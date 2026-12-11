@@ -56,6 +56,9 @@ func (h *MemoryHost) Checkpoint(ctx context.Context, vm VM, logf func(string, ..
 	}
 	cp := &memCheckpoint{h: h, data: map[string][]byte{}}
 	for _, d := range vm.Disks {
+		// like on Hyper-V, the frozen disks of a checkpoint have no size
+		// yet: Open reports it
+		d.Size = 0
 		cp.disks = append(cp.disks, d)
 		cp.data[d.Path] = bytes.Clone(h.data[d.Path])
 	}

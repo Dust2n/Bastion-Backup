@@ -95,6 +95,12 @@ func TestVMBackupEndToEnd(t *testing.T) {
 	if host.Pending() != 0 {
 		t.Errorf("%d Checkpoints nicht entfernt", host.Pending())
 	}
+	// progress: every disk counts once, also when List already knew its size
+	var total int64
+	s.db.QueryRow(`SELECT total FROM jobs WHERE snapshot_id=?`, snap1).Scan(&total)
+	if want := int64(len(dc) + len(webSys) + len(webData)); total != want {
+		t.Errorf("Fortschritt: Gesamtgröße %d, erwartet %d", total, want)
+	}
 	sn, err := s.loadSnapshot(snap1)
 	if err != nil {
 		t.Fatal(err)
