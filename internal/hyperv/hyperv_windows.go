@@ -58,21 +58,21 @@ function Wait-HvJob($r, $what) {
 // ps runs a script in Windows PowerShell (needed for the WMI cmdlets) and
 // decodes the JSON it writes to out.
 func ps(ctx context.Context, script string, out any) error {
-	u := utf16.Encode([]rune(psPrelude + script))
+	// errors go to stderr as plain text: without the catch, PowerShell
+	// writes them as CLIXML when the output is redirected
+	full := "try {\n" + psPrelude + script + "\n} catch {\n  [Console]::Error.WriteLine($_.Exception.Message)\n  exit 1\n}\n"
+	u := utf16.Encode([]rune(full))
 	b := make([]byte, len(u)*2)
 	for i, c := range u {
 		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
 	}
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-EncodedCommand", base64.StdEncoding.EncodeToString(b))
+		"-InputFormat", "None", "-EncodedCommand", base64.StdEncoding.EncodeToString(b))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
-		if i := strings.Index(msg, "\n"); i > 0 {
-			msg = strings.TrimSpace(msg[:i]) // first line holds the message, the rest is position info
-		}
 		if msg == "" {
 			msg = err.Error()
 		}
@@ -166,49 +166,76 @@ func (h *winHost) forget(id string) {
 	h.saveRecords(keep)
 }
 
-func removeScript(vmID, cpID string) string {
-	return fmt.Sprintf(`
-$vm = Get-VM -Id %s -ErrorAction SilentlyContinue
-if ($vm) { $vm | Get-VMSnapshot -SnapshotType Recovery | Where-Object { $_.Id.Guid -eq %s } | Remove-VMSnapshot }
-`, psq(vmID), psq(cpID))
+// removeScriptBody removes the checkpoint whose ID is in $cpid. A
+// checkpoint that is already gone counts as removed.
+const removeScriptBody = `
+function Remove-HvCheckpoint($cpid) {
+  $s = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "InstanceID='Microsoft:$cpid'"
+  if ($s) {
+    $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSnapshotService
+    Wait-HvJob ($svc.DestroySnapshot($s)) 'Checkpoint entfernen'
+  }
+}
+`
+
+func removeScript(cpID string) string {
+	return removeScriptBody + fmt.Sprintf("Remove-HvCheckpoint %s\n", psq(cpID))
 }
 
+// checkpointScript creates a recovery checkpoint. It is found through the
+// WMI job (Get-VMSnapshot may not list it yet right afterwards); the
+// frozen disks are the parents of the differencing disks the VM writes to
+// from now on.
 func checkpointScript(vmID string) string {
-	return fmt.Sprintf(`
+	return removeScriptBody + fmt.Sprintf(`
 $id = %s
 $vm = Get-WmiObject -Namespace $ns -Class Msvm_ComputerSystem -Filter "Name='$id'"
 if (-not $vm) { throw 'VM nicht gefunden' }
 $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSnapshotService
-$before = @(Get-VM -Id $id | Get-VMSnapshot -SnapshotType Recovery | ForEach-Object { $_.Id.Guid })
 $running = $vm.EnabledState -eq 2
 $consistency = if ($running) { 'crash' } else { 'offline' }
 $levels = if ($running) { 1, 2 } else { 2 }
-$err = $null; $notes = @()
+$snap = $null; $err = $null; $notes = @()
 foreach ($lvl in $levels) {
   $set = ([wmiclass]"\\.\${ns}:Msvm_VirtualSystemSnapshotSettingData").CreateInstance()
   $set.ConsistencyLevel = $lvl            # 1 = application consistent, 2 = crash consistent
   $set.IgnoreNonSnapshottableDisks = $true
   $set.GuestBackupType = 2                # copy: application logs in the guest stay untouched
   try {
-    Wait-HvJob ($svc.CreateSnapshot($vm, $set.GetText(2), 32768)) 'Checkpoint'
+    $r = $svc.CreateSnapshot($vm, $set.GetText(2), 32768)
+    Wait-HvJob $r 'Checkpoint'
+    if ($r.ReturnValue -eq 4096) {
+      $snap = ([wmi]$r.Job).GetRelated('Msvm_VirtualSystemSettingData') | Select-Object -First 1
+    } else {
+      $snap = [wmi]$r.ResultingSnapshot
+    }
+    if (-not $snap) { throw 'Der neue Checkpoint wurde nicht gefunden' }
     if ($lvl -eq 1) { $consistency = 'application' }
     $err = $null
     break
   } catch {
     $err = $_.Exception.Message
-    if ($lvl -eq 1) { $notes += "Anwendungskonsistenter Checkpoint nicht möglich ($err), sichere absturzkonsistent" }
+    if ($lvl -eq 1) { $notes += "Anwendungskonsistenter Checkpoint nicht möglich, sichere absturzkonsistent: $err" }
   }
 }
 if ($err) { throw $err }
-$cp = Get-VM -Id $id | Get-VMSnapshot -SnapshotType Recovery | Where-Object { $before -notcontains $_.Id.Guid } |
-  Sort-Object CreationTime | Select-Object -Last 1
-if (-not $cp) { throw 'Der neue Checkpoint wurde nicht gefunden' }
-[pscustomobject]@{
-  id = $cp.Id.Guid; name = $cp.Name; consistency = $consistency; notes = @($notes)
-  disks = @($cp.HardDrives | Where-Object { $_.Path } | ForEach-Object {
-    [pscustomobject]@{ path = $_.Path; controller = "$($_.ControllerType)"; controller_number = $_.ControllerNumber; location = $_.ControllerLocation }
+$cpid = "$($snap.ConfigurationID)"
+try {
+  $disks = @(Get-VM -Id $id | Get-VMHardDiskDrive | Where-Object { $_.Path } | ForEach-Object {
+    $frozen = (Get-VHD -Path $_.Path).ParentPath
+    if (-not $frozen) {
+      $notes += "$($_.Path) ist nicht Teil des Checkpoints und wird nicht gesichert"
+    } else {
+      [pscustomobject]@{ path = $frozen; controller = "$($_.ControllerType)"; controller_number = $_.ControllerNumber; location = $_.ControllerLocation }
+    }
   })
-} | ConvertTo-Json -Depth 4 -Compress
+} catch {
+  $e = $_.Exception.Message
+  try { Remove-HvCheckpoint $cpid } catch {}
+  throw $e
+}
+[pscustomobject]@{ id = $cpid; name = $snap.ElementName; consistency = $consistency; notes = @($notes); disks = $disks } |
+  ConvertTo-Json -Depth 4 -Compress
 `, psq(vmID))
 }
 
@@ -218,7 +245,7 @@ func (h *winHost) Checkpoint(ctx context.Context, vm VM, logf func(string, ...an
 	for _, r := range h.records() {
 		if strings.EqualFold(r.VM, vm.ID) {
 			logf("VM %s: entferne übrig gebliebenen Checkpoint %s", vm.Name, r.Name)
-			if err := ps(ctx, removeScript(r.VM, r.ID), nil); err != nil {
+			if err := ps(ctx, removeScript(r.ID), nil); err != nil {
 				logf("VM %s: alter Checkpoint nicht entfernt: %v", vm.Name, err)
 			} else {
 				h.forget(r.ID)
@@ -260,7 +287,7 @@ func (c *winCheckpoint) Open(d Disk) (DiskReader, error) {
 
 func (c *winCheckpoint) Release(ctx context.Context) error {
 	c.once.Do(func() {
-		c.err = ps(ctx, removeScript(c.vm, c.id), nil)
+		c.err = ps(ctx, removeScript(c.id), nil)
 		if c.err == nil {
 			c.h.forget(c.id)
 		}
