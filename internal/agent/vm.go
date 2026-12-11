@@ -144,6 +144,11 @@ func (a *Agent) backupVMs(ctx context.Context, rep *reporter, p proto.BackupPara
 
 // vm backs up one VM into one volume.
 func (r *backupRun) vm(ctx context.Context, host hyperv.Host, vm hyperv.VM, hostname string) (vol *repo.Volume, warns []string, err error) {
+	// the sizes from List are only an estimate for the progress: from here
+	// on the disks of this VM count with the size actually read
+	for _, d := range vm.Disks {
+		r.total -= d.Size
+	}
 	r.rep.Log("VM %s (%s): erstelle Checkpoint", vm.Name, vm.State)
 	cp, err := host.Checkpoint(ctx, vm, r.rep.Log)
 	if err != nil {
@@ -228,12 +233,20 @@ func (r *backupRun) vmDisk(ctx context.Context, cp hyperv.Checkpoint, d hyperv.D
 	}
 	defer dr.Close()
 	size := dr.Size()
-	if d.Size == 0 {
-		r.total += size // unknown before
-	}
+	r.total += size
 	r.rep.Log("Lese %s (%s)", d.Path, layout.Human(size))
 	n := &repo.Node{Path: name, Type: repo.TypeFile, Size: size, StreamSize: size, Mtime: mtime}
 	buf := make([]byte, vmBlockSize)
+	progress := func() {
+		r.rep.Set(func(p *proto.Progress) {
+			p.Bytes, p.Total = r.bytes, r.total
+			p.Message = name
+			if r.total > 0 {
+				p.Percent = min(99, float64(r.bytes)*100/float64(r.total))
+			}
+		})
+	}
+	defer progress()
 	last := time.Now()
 	for off := int64(0); off < size; off += vmBlockSize {
 		if err := ctx.Err(); err != nil {
@@ -254,13 +267,7 @@ func (r *backupRun) vmDisk(ctx context.Context, cp hyperv.Checkpoint, d hyperv.D
 		r.bytes += int64(len(b))
 		if time.Since(last) > time.Second {
 			last = time.Now()
-			r.rep.Set(func(p *proto.Progress) {
-				p.Bytes, p.Total = r.bytes, r.total
-				p.Message = name
-				if r.total > 0 {
-					p.Percent = min(99, float64(r.bytes)*100/float64(r.total))
-				}
-			})
+			progress()
 		}
 	}
 	return n, size, nil
