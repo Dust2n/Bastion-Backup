@@ -263,3 +263,8 @@ pre.log { background: var(--panel-2); border: 1px solid var(--border); border-ra
 .check-steps li.bad .mark, .check-steps li.bad b { color: var(--bad); }
 .dot.removed { background: transparent; border: 2px solid var(--muted); }
 .callout.ok { background: var(--ok-soft); } .callout.ok > .ic { color: var(--ok); }
+
+/* Hyper-V-VMs below their host */
+.vm-name { padding-left: 22px; }
+.ic.vm-ic { color: var(--muted); }
+.ic.vm-ic.big { width: 20px; height: 20px; }

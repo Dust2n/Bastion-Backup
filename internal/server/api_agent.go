@@ -160,6 +160,9 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request, p *principal
 		args = []any{info.Hostname, info.OS, info.OSVersion, info.Arch, info.Version, jsonStr(info.IPs), jsonStr(info.MACs), now(), jsonStr(info.Layout), p.AgentID}
 	}
 	s.db.Exec(q, args...)
+	if info.VMs != nil {
+		s.saveVMs(p.AgentID, *info.VMs)
+	}
 	// jobs the agent forgot about (agent restarted while running); image
 	// restores run in the rescue environment, not in the agent
 	s.db.Exec(`UPDATE jobs SET status='failed',message='Agent wurde während des Auftrags neu gestartet',finished=?

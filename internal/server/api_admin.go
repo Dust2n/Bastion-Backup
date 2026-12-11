@@ -41,6 +41,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/agents/{id}", s.admin("operator", s.handleAgentPatch))
 	mux.HandleFunc("DELETE /api/agents/{id}", s.admin("admin", s.handleAgentDelete))
 	mux.HandleFunc("POST /api/agents/{id}/backup", s.admin("operator", s.handleAgentBackup))
+	mux.HandleFunc("GET /api/agents/{id}/vms/{vm}", s.admin("viewer", s.handleVM))
 	mux.HandleFunc("POST /api/agents/{id}/update", s.admin("admin", s.handleAgentUpdate))
 	mux.HandleFunc("POST /api/agents/{id}/uninstall", s.admin("admin", s.handleAgentUninstall))
 	mux.HandleFunc("POST /api/agents/{id}/merge", s.admin("admin", s.handleAgentMerge))
@@ -203,6 +204,7 @@ type agentRow struct {
 	Snapshots  int      `json:"snapshots"`
 	Update     bool     `json:"update_available"`
 	Removed    int64    `json:"removed,omitempty"`
+	VMs        []vmRow  `json:"vms,omitempty"` // Hyper-V host
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
@@ -218,6 +220,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	defer rows.Close()
 	planNames := s.planNamesByAgent()
+	vms := s.listVMs("")
 	out := []agentRow{}
 	for rows.Next() {
 		var a agentRow
@@ -226,6 +229,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 		json.Unmarshal([]byte(ips), &a.IPs)
 		a.Online = now()-a.LastSeen < 120 && a.Removed == 0
 		a.Plans = planNames[a.ID]
+		a.VMs = vms[a.ID]
 		if b, ok := agentBinaryFor(a.OS, a.Arch); ok && b.Version != "" && b.Version != a.Version {
 			a.Update = true
 		}
@@ -290,6 +294,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 		"snapshots": s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{id}),
 		"jobs":      s.queryJobs(`WHERE j.agent_id=?`, []any{id}, 30),
 		"plans":     s.planNamesByAgent()[id],
+		"vms":       s.listVMs(id)[id],
 	})
 }
 
@@ -311,6 +316,7 @@ func (s *Server) handleAgentPatch(w http.ResponseWriter, r *http.Request, u *use
 func (s *Server) handleAgentDelete(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
 	s.db.Exec(`DELETE FROM agents WHERE id=?`, id)
+	s.db.Exec(`DELETE FROM vms WHERE agent_id=?`, id)
 	s.db.Exec(`DELETE FROM plan_targets WHERE target=?`, "agent:"+id)
 	s.db.Exec(`UPDATE jobs SET status='canceled',finished=? WHERE agent_id=? AND status IN ('queued','running','waiting')`, now(), id)
 	if r.URL.Query().Get("snapshots") == "1" {
@@ -350,6 +356,9 @@ func (s *Server) handleAgentMerge(w http.ResponseWriter, r *http.Request, u *use
 		{`UPDATE snapshots SET agent_id=? WHERE agent_id=?`, []any{id, old}},
 		{`UPDATE jobs SET agent_id=? WHERE agent_id=?`, []any{id, old}},
 		{`UPDATE restore_tokens SET agent_id=? WHERE agent_id=?`, []any{id, old}},
+		// VMs the new agent has reported already win
+		{`UPDATE OR IGNORE vms SET agent_id=? WHERE agent_id=?`, []any{id, old}},
+		{`DELETE FROM vms WHERE agent_id=?`, []any{old}},
 		{`INSERT OR IGNORE INTO plan_targets(plan_id,target) SELECT plan_id,? FROM plan_targets WHERE target=?`, []any{"agent:" + id, "agent:" + old}},
 		{`DELETE FROM plan_targets WHERE target=?`, []any{"agent:" + old}},
 		{`UPDATE agents SET grp=CASE WHEN grp='' THEN ? ELSE grp END, replaces='' WHERE id=?`, []any{grp, id}},
@@ -373,16 +382,27 @@ func (s *Server) handleAgentMerge(w http.ResponseWriter, r *http.Request, u *use
 func (s *Server) handleAgentBackup(w http.ResponseWriter, r *http.Request, u *user) {
 	var req struct {
 		PlanID int64 `json:"plan_id"`
+		// VMs backs up only these VMs of a Hyper-V host, once and without
+		// a plan: the retention of the plans does not see the backup
+		VMs []string `json:"vms"`
 	}
 	readJSON(r, &req)
 	id := r.PathValue("id")
 	params := proto.BackupParams{PlanID: req.PlanID, Kind: "image", UseSnapshot: true}
+	if len(req.VMs) > 0 {
+		req.PlanID = 0
+		params = proto.BackupParams{Kind: proto.KindVM, Paths: req.VMs}
+	}
 	jid, err := s.enqueue(id, req.PlanID, proto.JobBackup, params, u.Name)
 	if err != nil {
 		httpErr(w, 409, "%v", err)
 		return
 	}
-	s.audit(u.Name, "backup_now", fmt.Sprintf("%s Plan %d", id, req.PlanID))
+	what := fmt.Sprintf("Plan %d", req.PlanID)
+	if len(req.VMs) > 0 {
+		what = "VMs " + strings.Join(req.VMs, ", ")
+	}
+	s.audit(u.Name, "backup_now", id+" "+what)
 	writeJSON(w, map[string]any{"job_id": jid})
 }
 

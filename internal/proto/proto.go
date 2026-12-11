@@ -4,6 +4,7 @@ package proto
 import (
 	"encoding/json"
 
+	"bastion/internal/hyperv"
 	"bastion/internal/layout"
 	"bastion/internal/repo"
 )
@@ -39,6 +40,10 @@ type AgentInfo struct {
 	MACs       []string        `json:"macs"`
 	Layout     *layout.Machine `json:"layout,omitempty"`
 	RunningJob int64           `json:"running_job,omitempty"`
+	// VMs are the virtual machines of a Hyper-V host. Sent every few
+	// minutes, not with every poll: nil means "unchanged", an empty list
+	// means the host has no VMs (any more).
+	VMs *[]hyperv.VM `json:"vms,omitempty"`
 }
 
 // Job types.

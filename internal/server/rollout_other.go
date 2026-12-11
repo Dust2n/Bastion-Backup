@@ -17,3 +17,6 @@ func (s *Server) checkSMB(target string, c *cred, add func(name string, err erro
 	add("SMB", errors.New("nur mit Windows-Server möglich"), "")
 	return false
 }
+
+func (s *Server) checkHyperVSMB(target string, c *cred, add func(name string, err error, detail string)) {
+}

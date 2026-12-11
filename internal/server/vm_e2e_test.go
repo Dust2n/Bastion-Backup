@@ -66,12 +66,17 @@ func TestVMBackupEndToEnd(t *testing.T) {
 		}
 	}()
 
+	var wait func(id int64, typ string, wantOK bool) (string, string)
 	run := func(typ string, params any, wantOK bool) (string, string) {
 		t.Helper()
 		id, err := s.enqueue(resp.AgentID, 0, typ, params, "test")
 		if err != nil {
 			t.Fatal(err)
 		}
+		return wait(id, typ, wantOK)
+	}
+	wait = func(id int64, typ string, wantOK bool) (string, string) {
+		t.Helper()
 		deadline := time.Now().Add(90 * time.Second)
 		for time.Now().Before(deadline) {
 			var status, msg, snap, logText string
@@ -126,6 +131,61 @@ func TestVMBackupEndToEnd(t *testing.T) {
 	// changed block + tree; vm.json is inline
 	if added := chunkCount(st) - before; added > 2 {
 		t.Errorf("geänderter Block hat %d neue Chunks erzeugt", added)
+	}
+
+	// the host reported its VMs: each one is listed with its own backups
+	addUser(s, "vmadmin", "ein-langes-passwort")
+	tok, _ := rescueLogin(t, s, "vmadmin", "ein-langes-passwort")
+	auth := map[string]string{"Authorization": "Bearer session:" + tok}
+	vmsOf := func() map[string]vmRow {
+		t.Helper()
+		w := do(s, "GET", "/api/agents", "", auth)
+		var agents []agentRow
+		json.Unmarshal(w.Body.Bytes(), &agents)
+		out := map[string]vmRow{}
+		for _, a := range agents {
+			if a.ID == resp.AgentID {
+				for _, v := range a.VMs {
+					out[v.Name] = v
+				}
+			}
+		}
+		return out
+	}
+	vms := vmsOf()
+	if len(vms) != 2 || vms["dc01"].Backups != 2 || vms["web01"].Backups != 1 || vms["dc01"].Consistency != "application" ||
+		vms["dc01"].DiskBytes != int64(len(dc)) || vms["web01"].Disks != 2 || vms["dc01"].LastBackup == 0 {
+		t.Fatalf("VMs beim Rechner: %+v", vms)
+	}
+
+	// back up one VM only, without a plan
+	w := do(s, "POST", "/api/agents/"+resp.AgentID+"/backup", `{"vms":["web01"]}`, map[string]string{"Authorization": "Bearer session:" + tok, "X-Bastion": "1"})
+	var jr struct {
+		JobID int64 `json:"job_id"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &jr); w.Code != 200 || jr.JobID == 0 {
+		t.Fatalf("einzelne VM sichern: %d %s", w.Code, w.Body)
+	}
+	snapWeb, _ := wait(jr.JobID, proto.JobBackup, true)
+	if sn, _ := s.loadSnapshot(snapWeb); sn == nil || len(sn.Volumes) != 1 || sn.Volumes[0].Key != "web01" || sn.PlanID != 0 {
+		t.Fatalf("einzelne VM: %+v", sn)
+	}
+	w = do(s, "GET", "/api/agents/"+resp.AgentID+"/vms/"+vms["web01"].ID, "", auth)
+	var detail struct {
+		VM      vmRow      `json:"vm"`
+		Info    hyperv.VM  `json:"info"`
+		Backups []vmBackup `json:"backups"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &detail)
+	if w.Code != 200 || len(detail.Backups) != 2 || detail.Backups[0].SnapshotID != snapWeb || detail.Info.CPUs != 4 || len(detail.Info.NICs) != 0 {
+		t.Fatalf("VM-Seite: %d %+v", w.Code, detail)
+	}
+
+	// a VM removed from the host stays listed while it has backups
+	s.saveVMs(resp.AgentID, []hyperv.VM{{ID: vms["dc01"].ID, Name: "dc01", State: "Running"}, {ID: "neu", Name: "test", State: "Off"}})
+	s.saveVMs(resp.AgentID, []hyperv.VM{{ID: vms["dc01"].ID, Name: "dc01", State: "Running"}})
+	if vms := vmsOf(); len(vms) != 2 || vms["web01"].Gone == 0 || vms["dc01"].Gone != 0 {
+		t.Fatalf("entfernte VMs: %+v", vms)
 	}
 
 	// 3. restore: disks bit-identical, vm.json describes the VM

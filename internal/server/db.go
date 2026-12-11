@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS rollouts(
 CREATE TABLE IF NOT EXISTS restore_tokens(
   hash TEXT PRIMARY KEY, code_hash TEXT DEFAULT '', job_id INTEGER, snapshot_id TEXT, agent_id TEXT, expires INTEGER);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS vms(
+  agent_id TEXT, id TEXT, name TEXT, state TEXT DEFAULT '', data TEXT DEFAULT '{}', seen INTEGER DEFAULT 0,
+  gone INTEGER DEFAULT 0, PRIMARY KEY(agent_id, id));
 CREATE TABLE IF NOT EXISTS storages(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, kind TEXT, path TEXT, username TEXT DEFAULT '',
   secret BLOB, is_default INTEGER DEFAULT 0, created INTEGER);
