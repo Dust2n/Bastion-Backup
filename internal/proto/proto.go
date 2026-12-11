@@ -50,6 +50,11 @@ const (
 	JobUninstall    = "uninstall"
 )
 
+// KindVM backs up the virtual machines of a Hyper-V host. Each VM becomes
+// one volume of the snapshot: vm.json with its settings and one raw file
+// per virtual disk under disks/.
+const KindVM = "vm"
+
 type Job struct {
 	ID     int64           `json:"id"`
 	Type   string          `json:"type"`
@@ -58,8 +63,8 @@ type Job struct {
 
 type BackupParams struct {
 	PlanID   int64    `json:"plan_id"`
-	Kind     string   `json:"kind"`            // image | files
-	Paths    []string `json:"paths,omitempty"` // for kind=files
+	Kind     string   `json:"kind"`            // image | files | vm
+	Paths    []string `json:"paths,omitempty"` // kind=files: folders; kind=vm: VM names (empty = all)
 	Excludes []string `json:"excludes,omitempty"`
 	// ExcludePaths are absolute paths on the machine that are left out
 	// with everything below them. The server sets it for the agent on its

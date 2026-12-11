@@ -44,6 +44,9 @@ type backupRun struct {
 func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams) proto.JobResult {
 	lowPriority(true)
 	defer lowPriority(false)
+	if p.Kind == proto.KindVM {
+		return a.backupVMs(ctx, rep, p)
+	}
 
 	host, _ := os.Hostname()
 	snap := &repo.Snapshot{

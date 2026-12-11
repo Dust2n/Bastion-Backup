@@ -22,7 +22,7 @@ export async function pagePlans() {
     plans.length ? h('div', { class: 'grid cards' }, plans.map((x) => {
       const p = x.plan;
       return h('a', { class: 'plan-card' + (p.enabled ? '' : ' off'), href: '#/plans/' + p.id },
-        h('div', { class: 'row-between' }, h('h3', {}, p.name), p.kind === 'image' ? badge('info', 'Image') : badge('', 'Dateien')),
+        h('div', { class: 'row-between' }, h('h3', {}, p.name), p.kind === 'image' ? badge('info', 'Image') : p.kind === 'vm' ? badge('info', 'Hyper-V-VMs') : badge('', 'Dateien')),
         h('dl', { class: 'kv small' },
           h('dt', {}, 'Zeitplan'), h('dd', {}, scheduleText(p.schedule), x.next ? h('div', { class: 'muted' }, 'nächster Lauf ' + x.next) : null),
           h('dt', {}, 'Speicherort'), h('dd', {}, icon('db'), ' ', storeName(p.storage_id)),
@@ -47,8 +47,15 @@ export async function pagePlanEdit(id) {
   const cronInput = h('input', { name: 'schedule', value: p.schedule, class: 'mono' });
   const cronWrap = field('Cron-Ausdruck (Minute Stunde Tag Monat Wochentag)', cronInput);
   if (!custom) cronWrap.classList.add('hidden');
-  const pathsWrap = field('Zu sichernde Ordner (einer pro Zeile)', h('textarea', { name: 'paths', placeholder: 'C:\\Users\nD:\\Daten\n/home' }, (p.paths || []).join('\n')));
-  if (p.kind !== 'files') pathsWrap.classList.add('hidden');
+  const pathsArea = h('textarea', { name: 'paths' }, (p.paths || []).join('\n'));
+  const pathsWrap = field('', pathsArea);
+  const pathsLabel = pathsWrap.querySelector('span');
+  const setKind = (kind) => {
+    pathsWrap.classList.toggle('hidden', kind !== 'files' && kind !== 'vm');
+    if (pathsLabel) pathsLabel.textContent = kind === 'vm' ? 'VMs (Name, eine pro Zeile; leer = alle VMs des Hosts)' : 'Zu sichernde Ordner (einer pro Zeile)';
+    pathsArea.placeholder = kind === 'vm' ? 'dc01\nsql01' : 'C:\\Users\nD:\\Daten\n/home';
+  };
+  setKind(p.kind);
   const storeSel = h('select', { name: 'storage_id' }, storages.map((s) => h('option', { value: s.id, selected: s.id === curStorage, disabled: !s.online },
     `${s.name} – ${s.path}${s.online ? ` (${bytes(s.free)} frei)` : ' (nicht erreichbar)'}`)));
 
@@ -56,9 +63,10 @@ export async function pagePlanEdit(id) {
     card('Allgemein',
       h('div', { class: 'form-grid' },
         field('Name', h('input', { name: 'name', value: p.name, required: true, placeholder: 'z. B. Arbeitsplätze täglich' })),
-        field('Art', h('select', { name: 'kind', onchange: (e) => pathsWrap.classList.toggle('hidden', e.target.value !== 'files') },
+        field('Art', h('select', { name: 'kind', onchange: (e) => setKind(e.target.value) },
           h('option', { value: 'image', selected: p.kind === 'image' }, 'Image – ganzer Rechner (bootfähig)'),
-          h('option', { value: 'files', selected: p.kind === 'files' }, 'Dateien und Ordner'))),
+          h('option', { value: 'files', selected: p.kind === 'files' }, 'Dateien und Ordner'),
+          h('option', { value: 'vm', selected: p.kind === 'vm' }, 'Hyper-V-VMs – laufende VMs des Hosts'))),
         field('Zeitplan', h('select', { onchange: (e) => { if (e.target.value !== 'custom') cronInput.value = e.target.value; cronWrap.classList.toggle('hidden', e.target.value !== 'custom'); } },
           presets.map(([c, t]) => h('option', { value: c, selected: !custom && c === p.schedule }, t)), h('option', { value: 'custom', selected: custom }, 'Eigener Cron-Ausdruck'))),
         field('Speicherort', storeSel, h('span', {}, 'Wo die Backups liegen. ', h('a', { href: '#/storages' }, 'Speicherorte verwalten')))),
