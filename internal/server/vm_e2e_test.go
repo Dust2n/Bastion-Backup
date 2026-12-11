@@ -152,6 +152,9 @@ func TestVMBackupEndToEnd(t *testing.T) {
 		}
 	}
 
+	// a VM volume has no original location to restore to
+	run(proto.JobRestoreFiles, proto.RestoreFilesParams{SnapshotID: snap1, Volume: "dc01", Overwrite: "always"}, false)
+
 	// 4. one VM fails: the other is saved, the job is shown as failed
 	host.Fail = "web01"
 	snap3, msg := run(proto.JobBackup, proto.BackupParams{Kind: proto.KindVM}, false)

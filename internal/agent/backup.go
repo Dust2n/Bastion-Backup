@@ -431,12 +431,19 @@ func (a *Agent) restoreFiles(ctx context.Context, rep *reporter, p proto.Restore
 	if vol == nil {
 		return proto.JobResult{Message: "Volume " + p.Volume + " nicht im Backup"}
 	}
-	if vol.WinStream != (runtime.GOOS == "windows") {
+	plain := vol.FS == "hyperv" // VM disks: plain data, no file system metadata
+	if !plain && vol.WinStream != (runtime.GOOS == "windows") {
 		return proto.JobResult{Message: "Backup stammt von einem anderen Betriebssystem; Dateien bitte über die Weboberfläche herunterladen"}
 	}
 	root := vol.Root
 	if p.Target != "" {
 		root = p.Target
+	}
+	if plain && p.Target == "" {
+		return proto.JobResult{Message: "Für VM-Backups bitte einen Zielordner angeben (die Wiederherstellung als VM folgt)"}
+	}
+	if p.Format && plain {
+		return proto.JobResult{Message: "Formatieren ist bei VM-Backups nicht möglich"}
 	}
 	if p.Format {
 		if p.Target != "" || len(p.Paths) > 0 {
@@ -450,9 +457,18 @@ func (a *Agent) restoreFiles(ctx context.Context, rep *reporter, p proto.Restore
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return proto.JobResult{Message: err.Error()}
 	}
-	w := fsx.NewWriter(root)
-	w.Overwrite = p.Overwrite
-	w.DelayLocked = true
+	var w transfer.Writer
+	var fw *fsx.Writer
+	if plain {
+		pw := fsx.NewPlainWriter(root)
+		pw.Overwrite = p.Overwrite
+		w = pw
+	} else {
+		fw = fsx.NewWriter(root)
+		fw.Overwrite = p.Overwrite
+		fw.DelayLocked = true
+		w = fw
+	}
 	sel := append([]string(nil), p.Paths...)
 	sort.Strings(sel)
 	rep.Log("Stelle %s nach %s wieder her (%d Auswahl)", vol.Key, root, len(sel))
@@ -475,7 +491,7 @@ func (a *Agent) restoreFiles(ctx context.Context, rep *reporter, p proto.Restore
 	if len(st.Errors) > 0 {
 		msg += fmt.Sprintf(", %d Fehler", len(st.Errors))
 	}
-	if w.PendingReboot {
+	if fw != nil && fw.PendingReboot {
 		msg += "; geöffnete Dateien werden beim nächsten Neustart ersetzt"
 	}
 	return proto.JobResult{Success: len(st.Errors) == 0 || st.Files > 0, Message: msg}
