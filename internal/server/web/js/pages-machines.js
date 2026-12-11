@@ -77,27 +77,38 @@ export async function pageAgents() {
   const list = h('div');
   const render = () => {
     const q = agentFilter.q.toLowerCase();
-    const rows = agents.filter((a) => (!q || a.hostname.toLowerCase().includes(q) || (a.ips || []).join(' ').includes(q))
+    const hosts = agents.filter((a) => (!q || a.hostname.toLowerCase().includes(q) || (a.ips || []).join(' ').includes(q) || (a.vms || []).some((v) => v.name.toLowerCase().includes(q)))
       && (!agentFilter.group || a.group === agentFilter.group)
       && (agentFilter.status === 'removed' ? a.removed : !a.removed)
-      && (!agentFilter.status || (agentFilter.status === 'offline' ? !a.online : agentFilter.status === 'problem' ? a.last_status === 'failed' || !a.last_backup : true)));
+      && (!agentFilter.status || (agentFilter.status === 'offline' ? !a.online : agentFilter.status === 'problem' ? a.last_status === 'failed' || !a.last_backup || (a.vms || []).some((v) => !v.last_backup) : true)));
+    // the VMs of a Hyper-V host follow it, indented; a search for a VM
+    // name shows only the matching VMs of the host
+    const rows = hosts.flatMap((a) => {
+      const hostHit = !q || a.hostname.toLowerCase().includes(q) || (a.ips || []).join(' ').includes(q);
+      const vms = (a.vms || []).filter((v) => hostHit || v.name.toLowerCase().includes(q))
+        .filter((v) => agentFilter.status !== 'problem' || a.last_status === 'failed' || !a.last_backup || !v.last_backup);
+      return [a, ...vms.map((v) => ({ ...v, vm: true, host: a }))];
+    });
     list.replaceChildren(table([
-      ['Rechner', (a) => h('div', { class: 'cell-main' }, h('span', { class: 'dot' + (a.online ? ' on' : a.removed ? ' removed' : ''), title: a.removed ? 'Agent deinstalliert ' + ago(a.removed) : a.online ? 'online' : 'offline, zuletzt ' + ago(a.last_seen) }),
-        h('div', {}, h('a', { href: '#/agents/' + a.id }, a.hostname), a.removed ? h('span', { class: 'badge warn sp' }, 'deinstalliert') : null, h('div', { class: 'small muted' }, (a.ips || [])[0] || '')))],
-      ['System', (a) => h('span', { class: 'small' }, a.os_version || osText(a.os))],
-      ['Gruppe', (a) => a.group ? h('span', { class: 'tag' }, a.group) : h('span', { class: 'muted' }, '–')],
-      ['Letztes Backup', (a) => h('div', {}, a.last_backup ? ago(a.last_backup) : 'noch nie', a.last_status ? h('div', {}, badge(a.last_status)) : null)],
-      ['Pläne', (a) => a.removed ? h('span', { class: 'muted' }, '–') : (a.plans || []).length ? h('span', { class: 'small' }, a.plans.join(', ')) : badge('canceled', 'kein Plan')],
-      ['Agent', (a) => h('span', { class: 'small' }, a.version, a.update_available && !a.removed ? h('span', { class: 'badge info sp' }, 'Update') : null)],
-      ['', (a) => can('operator') && !a.removed ? h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); backupNow(a, plans); } }, icon('play'), 'Sichern') : '', 'right'],
-    ], rows, { onclick: (a) => location.hash = '#/agents/' + a.id, empty: 'Keine Rechner gefunden' }));
+      ['Rechner', (a) => a.vm ? vmName(a) : h('div', { class: 'cell-main' }, h('span', { class: 'dot' + (a.online ? ' on' : a.removed ? ' removed' : ''), title: a.removed ? 'Agent deinstalliert ' + ago(a.removed) : a.online ? 'online' : 'offline, zuletzt ' + ago(a.last_seen) }),
+        h('div', {}, h('a', { href: '#/agents/' + a.id }, a.hostname), a.removed ? h('span', { class: 'badge warn sp' }, 'deinstalliert') : null,
+          (a.vms || []).length ? h('span', { class: 'badge info sp', title: 'Hyper-V-Host' }, `Hyper-V · ${a.vms.length} VM${a.vms.length === 1 ? '' : 's'}`) : null,
+          h('div', { class: 'small muted' }, (a.ips || [])[0] || '')))],
+      ['System', (a) => a.vm ? vmState(a) : h('span', { class: 'small' }, a.os_version || osText(a.os))],
+      ['Gruppe', (a) => a.vm ? null : a.group ? h('span', { class: 'tag' }, a.group) : h('span', { class: 'muted' }, '–')],
+      ['Letztes Backup', (a) => a.vm ? vmLast(a) : h('div', {}, a.last_backup ? ago(a.last_backup) : 'noch nie', a.last_status ? h('div', {}, badge(a.last_status)) : null)],
+      ['Pläne', (a) => a.vm ? vmPlanCell(vmPlans(a, a.host, plans)) : a.removed ? h('span', { class: 'muted' }, '–') : (a.plans || []).length ? h('span', { class: 'small' }, a.plans.join(', ')) : badge('canceled', 'kein Plan')],
+      ['Agent', (a) => a.vm ? h('span', { class: 'small muted' }, bytes(a.disk_bytes)) : h('span', { class: 'small' }, a.version, a.update_available && !a.removed ? h('span', { class: 'badge info sp' }, 'Update') : null)],
+      ['', (a) => can('operator') && !(a.vm ? a.host.removed || a.gone : a.removed) ? h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); a.vm ? vmBackupNow(a.host, a, plans) : backupNow(a, plans); } }, icon('play'), 'Sichern') : '', 'right'],
+    ], rows, { onclick: (a) => location.hash = a.vm ? vmHref(a) : '#/agents/' + a.id, key: (a) => a.vm ? a.agent_id + '/' + a.id : a.id, empty: 'Keine Rechner gefunden' }));
   };
   render();
   onPage('agent', (ev) => { const a = agents.find((x) => x.id === ev.id); if (a) { a.online = ev.online; if (ev.removed) a.removed = Date.now() / 1000; render(); } });
   const active = agents.filter((a) => !a.removed);
   const chip = (v, t) => h('button', { class: 'chip' + (agentFilter.status === v ? ' active' : ''), onclick: (e) => { agentFilter.status = v; e.target.parentNode.querySelectorAll('.chip').forEach((c) => c.classList.remove('active')); e.target.classList.add('active'); render(); } }, t);
   return h('div', {},
-    pageHead('Rechner', `${active.length} Rechner mit Agent · ${active.filter((a) => a.online).length} online`,
+    pageHead('Rechner', `${active.length} Rechner mit Agent · ${active.filter((a) => a.online).length} online` +
+      (active.some((a) => (a.vms || []).length) ? ` · ${active.reduce((n, a) => n + (a.vms || []).length, 0)} Hyper-V-VMs` : ''),
       can('admin') && active.some((a) => a.update_available) ? h('button', { class: 'btn', onclick: () => confirmBox('Agents aktualisieren', 'Alle Agents mit älterer Version erhalten ein Update und starten neu.', 'Aktualisieren', () => api('POST', '/api/agents/all/update' + (agentFilter.group ? '?group=' + encodeURIComponent(agentFilter.group) : ''))) }, icon('refresh'), 'Alle aktualisieren') : null,
       h('a', { href: '#/rollout', class: 'btn primary' }, icon('plus'), 'Agent verteilen')),
     card(null,
@@ -108,6 +119,94 @@ export async function pageAgents() {
         groups.length ? h('select', { onchange: (e) => { agentFilter.group = e.target.value; render(); } },
           h('option', { value: '' }, 'Alle Gruppen'), groups.map((g) => h('option', { value: g, selected: g === agentFilter.group }, g))) : null),
       list));
+}
+
+// ---------- Hyper-V-VMs ----------
+const vmStateText = { Running: 'läuft', Off: 'aus', Saved: 'gespeichert', Paused: 'angehalten', Starting: 'startet', Stopping: 'fährt herunter' };
+const consistency = { application: ['ok', 'anwendungskonsistent'], crash: ['warn', 'absturzkonsistent'], offline: ['info', 'ausgeschaltet gesichert'] };
+const vmHref = (v) => `#/agents/${v.agent_id}/vms/${encodeURIComponent(v.id)}`;
+const vmName = (v) => h('div', { class: 'cell-main vm-name' }, icon('server', 'vm-ic'),
+  h('div', {}, h('a', { href: vmHref(v), onclick: (e) => e.stopPropagation() }, v.name), h('div', { class: 'small muted' }, 'VM' + (v.generation ? ` · Gen ${v.generation}` : '') + (v.cpus ? ` · ${v.cpus} CPU · ${bytes(v.memory)}` : ''))));
+const vmState = (v) => v.gone ? h('span', { class: 'badge warn', title: 'Seit ' + dt(v.gone) + ' nicht mehr auf dem Host. Die Backups bleiben erhalten.' }, 'nicht mehr auf dem Host')
+  : h('span', { class: 'small' }, vmStateText[v.state] || v.state || '–');
+const vmLast = (v) => h('div', {}, v.last_backup ? ago(v.last_backup) : 'noch nie',
+  v.consistency && consistency[v.consistency] ? h('div', {}, badge(...consistency[v.consistency])) : null);
+// vmPlans: the VM plans of the host that include this VM (no names = all VMs)
+function vmPlans(v, host, plans) {
+  return plans.filter((p) => p.plan.kind === 'vm' && (host.plans || []).includes(p.plan.name)
+    && (!(p.plan.paths || []).length || p.plan.paths.some((n) => n.toLowerCase() === v.name.toLowerCase())));
+}
+const vmPlanCell = (list) => list.length ? h('span', { class: 'small' }, list.map((p) => p.plan.name).join(', ')) : badge('canceled', 'kein Plan');
+
+function vmBackupNow(host, v, plans) {
+  const mine = vmPlans(v, host, plans);
+  const sel = h('select', { name: 'plan' }, h('option', { value: 'vm' }, `Nur ${v.name}, einmalig (Standard-Speicherort, ohne Aufbewahrung)`),
+    mine.map((p) => h('option', { value: p.plan.id }, `Plan ${p.plan.name} (${(p.plan.paths || []).length ? p.plan.paths.join(', ') : 'alle VMs des Hosts'})`)));
+  modal(`Backup von ${v.name}`, h('div', {}, field('Umfang', sel),
+    h('p', { class: 'small muted' }, `Die VM läuft weiter. Bastion legt auf ${host.hostname} einen Checkpoint an, liest die eingefrorenen Festplatten und entfernt ihn danach wieder.`),
+    !host.online ? h('div', { class: 'callout warn' }, icon('alert'), `${host.hostname} ist offline. Das Backup startet, sobald der Host erreichbar ist.`) : null),
+    h('button', { class: 'btn primary', onclick: () => {
+      closeModal();
+      const body = sel.value === 'vm' ? { vms: [v.name] } : { plan_id: Number(sel.value) };
+      act(async () => { const r = await api('POST', `/api/agents/${host.id}/backup`, body); location.hash = '#/jobs/' + r.job_id; }, null, () => {});
+    } }, icon('play'), 'Starten'));
+}
+
+function vmTable(vms, host, plans) {
+  return table([
+    ['VM', vmName],
+    ['Zustand', vmState],
+    ['Festplatten', (v) => h('span', { class: 'small' }, `${v.disks || '–'} · ${bytes(v.disk_bytes)}`)],
+    ['Letztes Backup', vmLast],
+    ['Backups', (v) => num(v.backups), 'right'],
+    ['Pläne', (v) => vmPlanCell(vmPlans(v, host, plans))],
+    ['', (v) => can('operator') && !host.removed && !v.gone ? h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); vmBackupNow(host, v, plans); } }, icon('play'), 'Sichern') : '', 'right'],
+  ], vms, { onclick: (v) => location.hash = vmHref(v), empty: 'Keine VMs' });
+}
+
+export async function pageVM(agentID, vmID) {
+  vmID = decodeURIComponent(vmID);
+  const [d, plans, agent] = await Promise.all([api('GET', `/api/agents/${agentID}/vms/${encodeURIComponent(vmID)}`), api('GET', '/api/plans'), api('GET', '/api/agents/' + agentID)]);
+  const v = d.vm, i = d.info || {}, host = { ...agent.agent, plans: agent.plans || [] };
+  const mem = i.dynamic_memory ? `${bytes(i.memory_startup)} (dynamisch ${bytes(i.memory_minimum)} – ${bytes(i.memory_maximum)})` : bytes(i.memory_startup || v.memory);
+  return h('div', {},
+    pageHead(h('span', { class: 'cell-main' }, icon('server', 'vm-ic big'), v.name),
+      h('span', {}, 'Hyper-V-VM auf ', h('a', { href: '#/agents/' + agentID }, d.host.hostname), ` · ${v.gone ? 'nicht mehr auf dem Host' : vmStateText[v.state] || v.state || 'Zustand unbekannt'}`,
+        v.seen ? ` · gemeldet ${ago(v.seen)}` : ''),
+      can('operator') && !d.host.removed && !v.gone ? h('button', { class: 'btn primary', onclick: () => vmBackupNow(host, v, plans) }, icon('play'), 'Jetzt sichern') : null),
+    v.gone ? h('div', { class: 'callout warn' }, icon('alert'), `Diese VM ist seit ${dt(v.gone)} nicht mehr auf ${d.host.hostname}. Ihre Backups bleiben erhalten, bis die Aufbewahrung sie löscht.`) : null,
+    (i.tpm) ? h('div', { class: 'callout warn' }, icon('alert'), 'Die VM hat ein virtuelles TPM. Dessen Schlüssel werden noch nicht gesichert: BitLocker-Wiederherstellungsschlüssel bereithalten.') : null,
+    h('div', { class: 'grid two-one' },
+      card('Festplatten', (i.disks || []).length ? table([
+        ['Anschluss', (x) => h('span', { class: 'small' }, `${x.controller} ${x.controller_number}:${x.location}`)],
+        ['Datei', (x) => h('span', { class: 'small mono' }, x.path)],
+        ['Größe', (x) => bytes(x.size), 'right'],
+      ], i.disks) : h('div', { class: 'empty' }, 'Keine Angaben vom Host'),
+      (i.nics || []).length ? h('div', {}, h('h3', {}, 'Netzwerk'), table([
+        ['Karte', (x) => x.name],
+        ['Switch', (x) => x.switch || h('span', { class: 'muted' }, 'nicht verbunden')],
+        ['MAC', (x) => h('span', { class: 'small mono' }, (x.mac || '') + (x.static_mac ? ' (fest)' : ''))],
+        ['VLAN', (x) => x.vlan || '–'],
+      ], i.nics)) : null),
+      card('Hardware',
+        h('dl', { class: 'kv' },
+          h('dt', {}, 'Generation'), h('dd', {}, i.generation || v.generation || '–', i.version ? h('span', { class: 'muted small' }, ` · Konfiguration ${i.version}`) : null),
+          h('dt', {}, 'Prozessoren'), h('dd', {}, i.cpus || v.cpus || '–'),
+          h('dt', {}, 'Arbeitsspeicher'), h('dd', {}, mem),
+          h('dt', {}, 'Secure Boot'), h('dd', {}, i.secure_boot ? 'an' + (i.secure_boot_template ? ` (${i.secure_boot_template})` : '') : 'aus'),
+          h('dt', {}, 'vTPM'), h('dd', {}, i.tpm ? 'ja' : 'nein'),
+          h('dt', {}, 'Pläne'), h('dd', {}, vmPlanCell(vmPlans(v, host, plans))),
+          h('dt', {}, 'Pfad'), h('dd', { class: 'small mono' }, i.path || '–'),
+          h('dt', {}, 'VM-ID'), h('dd', { class: 'small mono' }, v.id)))),
+    card(`Backups (${d.backups.length})`, table([
+      ['Zeitpunkt', (b) => h('a', { href: `#/snapshots/${b.snapshot_id}?vol=${encodeURIComponent(v.name)}` }, dt(b.time))],
+      ['Plan', (b) => b.plan_name || h('span', { class: 'muted' }, 'manuell')],
+      ['Konsistenz', (b) => consistency[b.consistency] ? badge(...consistency[b.consistency]) : b.consistency],
+      ['Größe', (b) => bytes(b.size), 'right'],
+      ['', (b) => h('span', { class: 'actions' }, b.keep ? h('span', { class: 'badge ok', title: 'Wird von der Aufbewahrung nicht gelöscht' }, icon('pin')) : null,
+        h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); location.hash = `#/snapshots/${b.snapshot_id}?vol=${encodeURIComponent(v.name)}`; } }, icon('search'), 'Durchsuchen')), 'right'],
+    ], d.backups, { onclick: (b) => location.hash = `#/snapshots/${b.snapshot_id}?vol=${encodeURIComponent(v.name)}`, empty: 'Noch keine Backups dieser VM' })),
+    card('Aufträge (VM-Backups des Hosts)', jobTable(d.jobs, { live: true, filter: (j) => j.agent_id === agentID })));
 }
 
 export function backupNow(a, plans) {
@@ -131,13 +230,15 @@ function diskBars(lay) {
   h('div', { class: 'small muted' }, `Firmware: ${(lay.firmware || '').toUpperCase()} · helle Linie = belegter Anteil`));
 }
 
+const kindText = { image: 'Image', files: 'Dateien', vm: 'Hyper-V-VMs' };
+
 function timeline(snaps) {
   if (!snaps.length) return h('div', { class: 'empty' }, 'Noch keine Backups');
   const now = Date.now() / 1000, span = 30 * 86400;
   return h('div', { class: 'timeline' },
     h('div', { class: 'tl-bar' }, snaps.filter((s) => now - s.time < span).map((s) => h('a', {
-      href: '#/snapshots/' + s.id, class: 'tl-dot ' + (s.kind === 'image' ? 'img' : 'files'),
-      style: `left:${100 - (now - s.time) / span * 100}%`, title: `${dt(s.time)} · ${s.kind === 'image' ? 'Image' : 'Dateien'} · ${bytes(s.bytes)}`,
+      href: '#/snapshots/' + s.id, class: 'tl-dot ' + (s.kind === 'files' ? 'files' : 'img'),
+      style: `left:${100 - (now - s.time) / span * 100}%`, title: `${dt(s.time)} · ${kindText[s.kind] || 'Dateien'} · ${bytes(s.bytes)}`,
     }))),
     h('div', { class: 'tl-axis small muted' }, h('span', {}, 'vor 30 Tagen'), h('span', {}, 'vor 15 Tagen'), h('span', {}, 'heute')));
 }
@@ -172,6 +273,7 @@ export async function pageAgent(id) {
           h('dt', {}, 'Angemeldet'), h('dd', {}, dt(d.enrolled)),
           h('dt', {}, 'MAC'), h('dd', { class: 'small' }, (d.macs || []).join(', ') || '–'),
           h('dt', {}, 'Agent-ID'), h('dd', { class: 'small mono' }, a.id)))),
+    (d.vms || []).length ? card(`Virtuelle Maschinen (${d.vms.length})`, vmTable(d.vms, { ...a, plans: d.plans || [] }, plans)) : null,
     card(`Backups (${d.snapshots.length})`, timeline(d.snapshots), snapshotTable(d.snapshots, a)),
     card('Aufträge', jobTable(d.jobs, { live: true, filter: (j) => j.agent_id === id })));
 }
@@ -185,7 +287,7 @@ function groupDialog(a) {
 function snapshotTable(snaps, agent) {
   return table([
     ['Zeitpunkt', (s) => h('a', { href: '#/snapshots/' + s.id }, dt(s.time))],
-    ['Art', (s) => s.kind === 'image' ? badge('info', 'Image') : badge('', 'Dateien')],
+    ['Art', (s) => s.kind === 'image' ? badge('info', 'Image') : s.kind === 'vm' ? badge('info', 'Hyper-V') : badge('', 'Dateien')],
     ['Plan', (s) => s.plan_name || h('span', { class: 'muted' }, 'manuell')],
     ['Dateien', (s) => num(s.files), 'right'],
     ['Größe', (s) => bytes(s.bytes), 'right'],
@@ -201,10 +303,13 @@ function snapshotTable(snaps, agent) {
 // ---------- Backup-Browser ----------
 const browse = { snap: null, vol: '', path: '', sel: new Set(), q: '' };
 
-export async function pageSnapshot(id) {
+export async function pageSnapshot(id, vol) {
   const d = await api('GET', '/api/snapshots/' + id);
   const s = d.snapshot;
   if (browse.snap !== id) { browse.snap = id; browse.vol = d.volumes[0]?.key || ''; browse.path = ''; browse.sel.clear(); browse.q = ''; }
+  // opened from the page of a VM: show its volume
+  vol = vol && decodeURIComponent(vol);
+  if (vol && vol !== browse.vol && d.volumes.some((v) => v.key === vol)) { browse.vol = vol; browse.path = ''; browse.sel.clear(); browse.q = ''; history.replaceState(null, '', '#/snapshots/' + id); }
   const vol = d.volumes.find((v) => v.key === browse.vol) || {};
   const listBox = h('div', {}, h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ' Lade …'));
   const selInfo = h('span', { class: 'muted small' });
@@ -250,7 +355,7 @@ export async function pageSnapshot(id) {
   const time = Date.parse(s.time) / 1000;
 
   return h('div', {},
-    pageHead(`Backup vom ${dt(time)}`, h('span', {}, h('a', { href: '#/agents/' + s.agent_id }, s.hostname), ` · ${s.kind === 'image' ? 'Image-Backup' : 'Datei-Backup'} · ${s.id}`),
+    pageHead(`Backup vom ${dt(time)}`, h('span', {}, h('a', { href: '#/agents/' + s.agent_id }, s.hostname), ` · ${{ image: 'Image-Backup', vm: 'Hyper-V-Backup' }[s.kind] || 'Datei-Backup'} · ${s.id}`),
       can('admin') && s.kind === 'image' ? h('button', { class: 'btn primary', onclick: () => restoreImageDialog({ id: s.id, kind: s.kind, time }, { id: s.agent_id, hostname: s.hostname }, d) }, icon('restore'), 'Ganzes System wiederherstellen') : null,
       can('operator') ? h('button', { class: 'btn', title: 'Liest das Backup vollständig wie bei einer Wiederherstellung und prüft jeden Datenblock', onclick: () => act(() => api('POST', `/api/snapshots/${s.id}/verify`), 'Prüfung gestartet – Fortschritt unter Aufträge') }, icon('shield'), 'Wiederherstellbarkeit prüfen') : null,
       can('operator') ? h('button', { class: 'btn', onclick: () => act(() => api('POST', `/api/snapshots/${s.id}/keep`, { keep: true }), 'Wird dauerhaft behalten') }, icon('pin'), 'Behalten') : null,

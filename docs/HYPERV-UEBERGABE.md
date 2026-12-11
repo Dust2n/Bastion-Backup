@@ -15,6 +15,9 @@ Stand 11.12.2026 abends. Diese Notiz ist zum Weiterarbeiten gedacht und wird vor
   - Bleibt ein Checkpoint nach einem Abbruch übrig, entfernt ihn der nächste Lauf. Die Merkdatei dafür ist `hyperv-checkpoints.json` im Agent-Statusordner.
 - Speicherformat: Jede VM wird ein Volume (`FS: "hyperv"`) mit `vm.json` (Hardware-Daten) und `disks/<controller><nr>-<platz>_<name>.raw`.
 - Datei-Wiederherstellung von VM-Volumes läuft über `fsx.PlainWriter` (Rohdaten, auch unter Windows). Ein Zielordner muss angegeben werden.
+- VMs einzeln in der Weboberfläche: Der Agent meldet alle 5 Minuten die VMs seines Hosts (`AgentInfo.VMs`, Tabelle `vms`). Unter **Rechner** stehen sie eingerückt unter ihrem Host. Jede VM hat eine eigene Seite (`#/agents/<id>/vms/<vm-id>`) mit Hardware, Festplatten, Netzwerk, ihren Backups und „Jetzt sichern“. Die Backups einer VM ermittelt der Server aus den Volumes der VM-Backups (`Volume.Root` = VM-ID), deshalb erscheinen auch ältere Backups. Eine vom Host entfernte VM bleibt sichtbar, solange sie Backups hat.
+- Einzelne VM sichern: `POST /api/agents/{id}/backup` mit `{"vms": ["name"]}`. Das Backup läuft ohne Plan und am Standard-Speicherort, die Aufbewahrung der Pläne bleibt unberührt.
+- Verteilung: Rolle „Hyper-V-Host“ unter **Agent-Verteilung**. Es werden nur VM-Pläne angeboten, und die Vorab-Prüfung prüft die Hyper-V-Rolle (WinRM: `Get-Service vmms`, SMB: Dienststeuerung).
 - Tests: `TestVMBackupEndToEnd` (in `internal/server`, mit echtem Server und Agent sowie simuliertem Hyper-V-Host).
 
 ## Real getestet
@@ -30,7 +33,9 @@ Getestet auf Windows Server 2025 mit Hyper-V (verschachtelt unter Proxmox) und z
 - Zweiter Lauf (Gast lief weiter): 100 GiB gelesen, 450 MiB übertragen, 8 Minuten. Ohne Change Tracking wird jedes Mal die ganze Platte gelesen, das kostet hier die Zeit.
 - Dabei gefunden und behoben: Die Fortschrittsanzeige zählte jede Platte doppelt (Größe aus `List` plus die vom Checkpoint gelesene), der Auftrag zeigte 200 statt 100 GiB. `MemoryHost` liefert Checkpoint-Platten jetzt wie Hyper-V ohne Größe, der E2E-Test prüft die Gesamtgröße.
 
-Noch **nicht** getestet: Wiederherstellung und Start der gesicherten Windows-VM.
+Ebenfalls auf HV01 getestet (Version 0.4.1-hv.3): Der Agent meldet GUEST01 mit Zustand, Hardware, 100 GiB und seinen Backups. Die Einzelsicherung „nur GUEST01“ lief anwendungskonsistent und ohne Plan (99,6 MiB neu). Die Vorab-Prüfung mit Rolle Hyper-V-Host meldet die Rolle über WinRM und SMB.
+
+Noch **nicht** getestet: Wiederherstellung und Start der gesicherten Windows-VM, die eigentliche Verteilung auf einen zweiten Hyper-V-Host und die neuen Seiten im Browser (auf pve04 gab es keine JavaScript-Laufzeit für eine Syntaxprüfung).
 
 ## Nächste Schritte
 1. Resilient Change Tracking: ab dem zweiten Lauf nur geänderte Blöcke lesen. Dafür den Checkpoint in einen Referenzpunkt umwandeln statt ihn zu löschen, und `QueryChangesVirtualDisk` nutzen.

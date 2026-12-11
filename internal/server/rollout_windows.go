@@ -76,6 +76,35 @@ func (s *Server) checkSMB(target string, c *cred, add func(name string, err erro
 	return true
 }
 
+// checkHyperVSMB checks over the service manager that the Hyper-V role is
+// installed and its management service runs.
+func (s *Server) checkHyperVSMB(target string, c *cred, add func(name string, err error, detail string)) {
+	_, closeShare, err := smbConnect(target, c)
+	if err != nil {
+		return // reported by checkSMB
+	}
+	defer closeShare()
+	m, err := connectSCM(target)
+	if err != nil {
+		return
+	}
+	defer m.Disconnect()
+	vs, err := m.OpenService("vmms")
+	if err != nil {
+		add("Hyper-V", errors.New("Rolle nicht installiert (Dienst vmms fehlt)"), "")
+		return
+	}
+	defer vs.Close()
+	st, err := vs.Query()
+	if err != nil {
+		add("Hyper-V", fmt.Errorf("Zustand des Dienstes vmms nicht lesbar: %v", err), "")
+	} else if st.State != svc.Running {
+		add("Hyper-V", errors.New("Rolle installiert, aber der Verwaltungsdienst vmms läuft nicht"), "")
+	} else {
+		add("Hyper-V", nil, "Rolle installiert, Verwaltungsdienst läuft")
+	}
+}
+
 // pushSMB installs the agent like PsExec: copy it to ADMIN$, run it as a
 // temporary service that installs the real agent service, remove it.
 func (s *Server) pushSMB(ctx context.Context, target string, c *cred, tok string, progress func(string)) error {

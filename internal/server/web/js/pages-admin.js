@@ -26,12 +26,28 @@ export async function pageRollout() {
   };
   renderHosts();
 
+  // a Hyper-V host gets the same agent; the role checks the Hyper-V role
+  // beforehand and offers only plans that back up VMs
+  const planSel = h('select', { name: 'plan_id' });
+  const roleHint = h('div', { class: 'small muted hidden' });
+  const fillPlans = (role) => {
+    const list = plans.filter((p) => role === 'hyperv' ? p.plan.kind === 'vm' : p.plan.kind !== 'vm');
+    planSel.replaceChildren(h('option', { value: 0 }, '– keiner –'), list.map((p) => h('option', { value: p.plan.id }, p.plan.name)));
+    if (role === 'hyperv' && list.length) planSel.value = list[0].plan.id;
+    roleHint.classList.toggle('hidden', role !== 'hyperv');
+    roleHint.replaceChildren(role !== 'hyperv' ? '' : list.length
+      ? 'Der Agent sichert die VMs des Hosts im laufenden Betrieb über Checkpoints. Nach der Installation erscheinen sie einzeln unter Rechner.'
+      : h('span', {}, 'Noch kein Plan mit der Art „Hyper-V-VMs“. ', h('a', { href: '#/plans/new' }, 'Plan anlegen'), ' oder ohne Plan verteilen und später zuweisen.'));
+  };
+  fillPlans('');
   const deployForm = h('form', { onsubmit: (e) => e.preventDefault() },
     h('div', { class: 'form-grid' },
+      field('Rolle', h('select', { name: 'role', onchange: (e) => fillPlans(e.target.value) }, h('option', { value: '' }, 'Rechner (Image- oder Datei-Backup)'), h('option', { value: 'hyperv' }, 'Hyper-V-Host (VMs sichern)'))),
       field('Zugangsdaten', h('select', { name: 'cred_id' }, credOpts())),
       field('Methode', h('select', { name: 'method' }, h('option', { value: 'auto' }, 'Automatisch'), h('option', { value: 'smb' }, 'SMB + Dienststeuerung (wie PsExec)'), h('option', { value: 'winrm' }, 'WinRM'), h('option', { value: 'ssh' }, 'SSH (Linux)'))),
-      field('Backup-Plan zuweisen', h('select', { name: 'plan_id' }, h('option', { value: 0 }, '– keiner –'), plans.map((p) => h('option', { value: p.plan.id }, p.plan.name)))),
+      field('Backup-Plan zuweisen', planSel),
       field('Gruppe', h('input', { name: 'group', placeholder: 'optional' }))),
+    roleHint,
     field('Zusätzliche Rechner (Name oder IP, einer pro Zeile)', h('textarea', { name: 'extra', rows: 2 })),
     h('div', { class: 'actions' },
       h('button', { class: 'btn', onclick: (e) => { const f = deployInput(); if (f) checkDialog(f, e.currentTarget); } }, icon('shield'), 'Vorab prüfen'),
@@ -50,7 +66,7 @@ export async function pageRollout() {
   const checkDialog = async (f, btn) => {
     const label = btn.innerHTML; btn.disabled = true; btn.textContent = `Prüfe ${f.targets.length} Rechner …`;
     let res;
-    try { res = await api('POST', '/api/rollouts/check', { targets: f.targets, method: f.method, cred_id: Number(f.cred_id) }); }
+    try { res = await api('POST', '/api/rollouts/check', { targets: f.targets, method: f.method, cred_id: Number(f.cred_id), role: f.role }); }
     catch (err) { toast(err.message, true); return; }
     finally { btn.disabled = false; btn.innerHTML = label; }
     const good = res.filter((r) => r.ok).map((r) => r.target);

@@ -1,6 +1,6 @@
 // Bastion web UI – bootstrap, login, navigation and routing.
 import { $, h, api, icon, state, formData, closeModal, modalOpen, connectEvents, disconnectEvents, clearPageListeners } from './lib.js';
-import { pageDashboard, pageAgents, pageAgent, pageSnapshot } from './pages-machines.js';
+import { pageDashboard, pageAgents, pageAgent, pageVM, pageSnapshot } from './pages-machines.js';
 import { pagePlans, pagePlanEdit, pageStorages, pageJobs, pageJob } from './pages-backup.js';
 import { pageRollout, pageRescue, pageSettings } from './pages-admin.js';
 
@@ -11,8 +11,8 @@ const nav = [
 ];
 
 const routes = [
-  [/^#?\/?$/, pageDashboard], [/^#\/agents$/, pageAgents], [/^#\/agents\/(\w+)$/, pageAgent],
-  [/^#\/snapshots\/([\w-]+)$/, pageSnapshot], [/^#\/plans$/, pagePlans], [/^#\/plans\/(new|\d+)$/, pagePlanEdit],
+  [/^#?\/?$/, pageDashboard], [/^#\/agents$/, pageAgents], [/^#\/agents\/(\w+)$/, pageAgent], [/^#\/agents\/(\w+)\/vms\/([^/?]+)$/, pageVM],
+  [/^#\/snapshots\/([\w-]+)(?:\?vol=(.*))?$/, pageSnapshot], [/^#\/plans$/, pagePlans], [/^#\/plans\/(new|\d+)$/, pagePlanEdit],
   [/^#\/storages$/, pageStorages], [/^#\/jobs$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob],
   [/^#\/rollout$/, pageRollout], [/^#\/rescue$/, pageRescue], [/^#\/settings$/, pageSettings],
 ];

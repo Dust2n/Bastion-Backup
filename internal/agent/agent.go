@@ -63,8 +63,12 @@ type Agent struct {
 	log    *log.Logger
 	layout *layout.Machine
 	layAt  time.Time
+	vmAt   time.Time
 	job    int64
 }
+
+// vmInventoryEvery is how often a Hyper-V host reports its VMs.
+const vmInventoryEvery = 5 * time.Minute
 
 func New(cfg *Config, logger *log.Logger) *Agent {
 	return &Agent{cfg: cfg, c: cfg.Client(), log: logger}
@@ -85,6 +89,21 @@ func (a *Agent) info() proto.AgentInfo {
 			a.log.Printf("Layout: %v", err)
 		}
 		a.layAt = time.Now()
+	}
+	if time.Since(a.vmAt) > vmInventoryEvery {
+		a.vmAt = time.Now()
+		if host := a.vmHost(); host != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			if vms, err := host.List(ctx); err == nil {
+				if vms == nil {
+					vms = []hyperv.VM{}
+				}
+				inf.VMs = &vms
+			} else {
+				a.log.Printf("Hyper-V-VMs: %v", err)
+			}
+			cancel()
+		}
 	}
 	return inf
 }

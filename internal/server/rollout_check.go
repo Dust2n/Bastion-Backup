@@ -35,6 +35,7 @@ func (s *Server) handleRolloutCheck(w http.ResponseWriter, r *http.Request, u *u
 		Targets []string `json:"targets"`
 		Method  string   `json:"method"`
 		CredID  int64    `json:"cred_id"`
+		Role    string   `json:"role"` // "" | hyperv: also check the Hyper-V role
 	}
 	if err := readJSON(r, &req); err != nil || len(req.Targets) == 0 {
 		httpErr(w, 400, "Mindestens einen Rechner auswählen")
@@ -60,7 +61,7 @@ func (s *Server) handleRolloutCheck(w http.ResponseWriter, r *http.Request, u *u
 			defer func() { <-sem }()
 			ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 			defer cancel()
-			out[i] = s.checkTarget(ctx, strings.TrimSpace(t), req.Method, c)
+			out[i] = s.checkTarget(ctx, strings.TrimSpace(t), req.Method, req.Role, c)
 		}(i, t)
 	}
 	wg.Wait()
@@ -75,7 +76,7 @@ func (s *Server) handleRolloutCheck(w http.ResponseWriter, r *http.Request, u *u
 	writeJSON(w, out)
 }
 
-func (s *Server) checkTarget(ctx context.Context, target, method string, c *cred) checkResult {
+func (s *Server) checkTarget(ctx context.Context, target, method, role string, c *cred) checkResult {
 	res := checkResult{Target: target, OK: true}
 	add := func(name string, err error, detail string) {
 		st := checkStep{Name: name, OK: err == nil, Detail: detail}
@@ -127,6 +128,9 @@ func (s *Server) checkTarget(ctx context.Context, target, method string, c *cred
 		}
 		if s.checkSMB(target, c, add) {
 			add("Verbindung Rechner → Server", nil, "wird bei der Installation geprüft (SMB kann keine Befehle ausführen)")
+			if role == "hyperv" {
+				s.checkHyperVSMB(target, c, add)
+			}
 		}
 	case "winrm":
 		if !wrm {
@@ -135,10 +139,13 @@ func (s *Server) checkTarget(ctx context.Context, target, method string, c *cred
 		if _, ok := agentBinaryFor("windows", "amd64"); !ok {
 			add("Agent-Programm", errors.New("fehlt in data/agents/windows-amd64/"), "")
 		}
-		s.checkWinRM(ctx, target, c, add)
+		s.checkWinRM(ctx, target, c, role, add)
 	case "ssh":
 		if !sh {
 			return fail("Methode", errors.New("SSH (22) nicht erreichbar"))
+		}
+		if role == "hyperv" {
+			return fail("Hyper-V", errors.New("Hyper-V-Hosts sind Windows-Rechner: Windows-Zugangsdaten und SMB oder WinRM verwenden"))
 		}
 		s.checkSSH(target, c, add)
 	default:
@@ -163,7 +170,7 @@ func (s *Server) serverHostPort() (string, string) {
 	return u.Hostname(), port
 }
 
-func (s *Server) checkWinRM(ctx context.Context, target string, c *cred, add func(string, error, string)) {
+func (s *Server) checkWinRM(ctx context.Context, target string, c *cred, role string, add func(string, error, string)) {
 	cl, err := winrmClient(target, c, 40*time.Second)
 	if err != nil {
 		add("Anmeldung (WinRM)", err, "")
@@ -174,6 +181,8 @@ func (s *Server) checkWinRM(ctx context.Context, target string, c *cred, add fun
 	// different fixes (server address vs. firewall)
 	script := fmt.Sprintf(`$p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 "admin=" + $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$hv = Get-Service vmms -ErrorAction SilentlyContinue
+"hyperv=" + $(if ($hv) { $hv.Status } else { 'none' })
 $h = '%s'
 $dns = $true
 try { [void][Net.Dns]::GetHostAddresses($h) } catch { $dns = $false; "server=dns" }
@@ -204,6 +213,16 @@ if ($dns) {
 		add("Adminrechte", fmt.Errorf("Konto ist auf %s kein Administrator %s", target, firstLine(stderr)), "")
 	} else {
 		add("Adminrechte", nil, "vorhanden")
+	}
+	if role == "hyperv" {
+		switch vals["hyperv"] {
+		case "Running":
+			add("Hyper-V", nil, "Rolle installiert, Verwaltungsdienst läuft")
+		case "none", "":
+			add("Hyper-V", errors.New("Rolle nicht installiert (Dienst vmms fehlt)"), "")
+		default:
+			add("Hyper-V", fmt.Errorf("Rolle installiert, aber der Verwaltungsdienst vmms läuft nicht (%s)", vals["hyperv"]), "")
+		}
 	}
 	if vals["server"] == "ok" {
 		add("Verbindung Rechner → Server", nil, host+":"+port+" erreichbar")
