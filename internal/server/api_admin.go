@@ -484,8 +484,8 @@ func (s *Server) handlePlanSave(w http.ResponseWriter, r *http.Request, u *user)
 		httpErr(w, 400, "Name fehlt")
 		return
 	}
-	if p.Kind != "image" && p.Kind != "files" {
-		httpErr(w, 400, "Art muss image oder files sein")
+	if p.Kind != "image" && p.Kind != "files" && p.Kind != proto.KindVM {
+		httpErr(w, 400, "Art muss image, files oder vm sein")
 		return
 	}
 	if p.Kind == "files" && len(p.Paths) == 0 {

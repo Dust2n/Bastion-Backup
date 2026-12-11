@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bastion/internal/client"
+	"bastion/internal/hyperv"
 	"bastion/internal/layout"
 	"bastion/internal/platform"
 	"bastion/internal/proto"
@@ -26,6 +27,8 @@ type Config struct {
 	AgentID     string `json:"agent_id"`
 	Secret      string `json:"secret"`
 	SigningKey  string `json:"signing_key"`
+	// VMHost replaces the local Hyper-V host (tests).
+	VMHost hyperv.Host `json:"-"`
 }
 
 func LoadConfig() (*Config, error) {
