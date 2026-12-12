@@ -160,6 +160,9 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request, p *principal
 		args = []any{info.Hostname, info.OS, info.OSVersion, info.Arch, info.Version, jsonStr(info.IPs), jsonStr(info.MACs), now(), jsonStr(info.Layout), p.AgentID}
 	}
 	s.db.Exec(q, args...)
+	if info.VMTarget != nil {
+		s.db.Exec(`UPDATE agents SET vm_target=? WHERE id=?`, jsonStr(info.VMTarget), p.AgentID)
+	}
 	if info.VMs != nil {
 		s.saveVMs(p.AgentID, *info.VMs)
 	}
@@ -538,7 +541,7 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request, p *pr
 	} else if !allowed {
 		// restoring another machine's backup onto this agent
 		var n int
-		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND status='running' AND type='restore_files' AND params LIKE ?`,
+		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND status='running' AND type IN ('restore_files','restore_vm') AND params LIKE ?`,
 			p.AgentID, "%"+id+"%").Scan(&n)
 		allowed = n > 0
 	}

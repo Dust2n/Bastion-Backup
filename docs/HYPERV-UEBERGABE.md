@@ -18,6 +18,11 @@ Stand 11.12.2026 abends. Diese Notiz ist zum Weiterarbeiten gedacht und wird vor
 - VMs einzeln in der Weboberfläche: Der Agent meldet alle 5 Minuten die VMs seines Hosts (`AgentInfo.VMs`, Tabelle `vms`). Unter **Rechner** stehen sie eingerückt unter ihrem Host. Jede VM hat eine eigene Seite (`#/agents/<id>/vms/<vm-id>`) mit Hardware, Festplatten, Netzwerk, ihren Backups und „Jetzt sichern“. Die Backups einer VM ermittelt der Server aus den Volumes der VM-Backups (`Volume.Root` = VM-ID), deshalb erscheinen auch ältere Backups. Eine vom Host entfernte VM bleibt sichtbar, solange sie Backups hat.
 - Einzelne VM sichern: `POST /api/agents/{id}/backup` mit `{"vms": ["name"]}`. Das Backup läuft ohne Plan und am Standard-Speicherort, die Aufbewahrung der Pläne bleibt unberührt.
 - Verteilung: Rolle „Hyper-V-Host“ unter **Agent-Verteilung**. Es werden nur VM-Pläne angeboten, und die Vorab-Prüfung prüft die Hyper-V-Rolle (WinRM: `Get-Service vmms`, SMB: Dienststeuerung).
+- **Wiederherstellung als VM** (Auftrag `restore_vm`, `POST /api/snapshots/{id}/restore-vm`, Ziele unter `GET /api/vm-targets`): legt eine VM aus dem Backup neu an. Die Blöcke gehen direkt in die neue Platte, ohne Zwischendatei, Null-Blöcke werden übersprungen. Ziel-Schnittstelle `hyperv.Target`/`Build`/`DiskWriter`:
+  - Hyper-V (`internal/hyperv/target_windows.go`): dynamische VHDX mit 1-MiB-Blöcken, per `Mount-VHD` eingebunden und offline geschaltet, dann über `\\.\PhysicalDriveN` beschrieben. Danach `New-VM` mit CPU, RAM (auch dynamisch), Platten an den Original-Controllern, Netzwerkkarten (Switch wählbar, sonst ohne Verbindung; MAC und VLAN optional), Secure Boot samt Vorlage, Startplatte, neues vTPM falls vorhanden.
+  - Proxmox VE (`internal/proxmox`): Der Linux-Agent auf dem Proxmox-Host erkennt `qm` und meldet Speicher und Bridges. `qm create` (Gen 2: q35, OVMF, EFI-Disk mit Microsoft-Schlüsseln bei Secure Boot), Volumes per `pvesm alloc` exakt in Originalgröße, beschrieben über `pvesm path`. Windows: SATA und e1000, weil die VirtIO-Treiber fehlen. Linux: VirtIO-SCSI und virtio-net. Speichertypen lvmthin, zfspool, lvm, dir, nfs, cifs, btrfs (rbd nicht, weil es kein lokales Gerät ist). Scheitert ein Schritt nach `qm create`, wird die VM samt Volumes zerstört, vorher nichts.
+  - Der Agent des Ziel-Hosts darf das Backup eines anderen Rechners lesen, solange sein `restore_vm`-Auftrag läuft (wie bei `restore_files`). Der Auftrag läuft am Speicherort des Backups.
+  - Weboberfläche: „Als VM“ an jedem Backup auf der VM-Seite und „<VM> als VM wiederherstellen“ in der Backup-Ansicht. Dialog mit Ziel-Host, Name, Ordner bzw. Speicher, Netzwerk, VM-ID, Gastsystem, MAC übernehmen, Starten. Nur für Admins.
 - Tests: `TestVMBackupEndToEnd` (in `internal/server`, mit echtem Server und Agent sowie simuliertem Hyper-V-Host).
 
 ## Real getestet
@@ -45,13 +50,15 @@ Dabei gelernt:
 - Eine dynamische VHDX belegt Speicher in Blöcken von 32 MiB. Beim blockweisen Hineinschreiben einer verstreut belegten NTFS-Platte wächst sie deutlich über die Datenmenge hinaus. `-BlockSizeBytes 1MB` hilft.
 - Ziel deshalb: „Wiederherstellung als VM“ schreibt direkt eine VHDX (Hyper-V) bzw. qcow2/raw (Proxmox) aus den Blöcken, ohne Zwischendatei.
 
-Noch **nicht** getestet: die Verteilung auf einen zweiten Hyper-V-Host.
+**Wiederherstellung als VM, echt getestet** (12.12.2026, 0.4.1+hv8): Über die Weboberfläche bzw. API des Ubuntu-Servers aus dem GUEST01-Backup die VM GUEST01-VM auf HV01 angelegt. Nach 7 Minuten fertig: 100 GiB gelesen, 14,4 GiB geschrieben, VHDX 14,4 GB. Windows startet, Heartbeat OK, Einstellungen wie im Original. Browsertest von VM-Seite, Backup-Ansicht und Dialog ohne JavaScript-Fehler.
+
+Noch **nicht** getestet: das Proxmox-Ziel auf einem echten Proxmox-Host (nur mit nachgebildetem `qm`/`pvesm` in `internal/proxmox/proxmox_test.go` und im E2E-Test). Ebenfalls offen: die Verteilung auf einen zweiten Hyper-V-Host.
 
 Browsertest (12.12.2026, 0.4.1-hv.5): Edge headless auf HV01, per Debug-Schnittstelle (CDP) gesteuert, meldet sich an und öffnet Übersicht, Rechner, Host, VM-Seite, Backup mit `?vol=`, Verteilung, Pläne und Aufträge, ohne JavaScript-Fehler. Edge startet nur unter einem Benutzerkonto (als SYSTEM Exit 1002), deshalb als geplante Aufgabe unter HV01\Administrator. Gefunden und behoben: Parameter `vol` in `pageSnapshot` kollidierte mit einer Konstanten gleichen Namens (Syntaxfehler, Weboberfläche blieb weiß), und `replaceChildren` mit einem Array ließ die Planliste der Rolle Hyper-V-Host leer.
 
 ## Nächste Schritte
 1. Resilient Change Tracking: ab dem zweiten Lauf nur geänderte Blöcke lesen. Dafür den Checkpoint in einen Referenzpunkt umwandeln statt ihn zu löschen, und `QueryChangesVirtualDisk` nutzen.
-2. Wiederherstellung als VM: VHDX aus den Blöcken schreiben und die VM aus `vm.json` anlegen (`New-VM`, Netzwerkkarten, Secure Boot). Zusätzlich als Ziel Proxmox: Platte als qcow2/raw, VM mit OVMF, Platte zunächst an SATA (keine VirtIO-Treiber im Gast). Der Weg ist von Hand nachgewiesen, siehe oben.
+2. Proxmox-Ziel auf echtem Host testen. Danach optional: VirtIO-Treiber in Windows-Gäste einspielen (dann SCSI/virtio statt SATA/e1000), Prüfung des freien Platzes im Thin-Pool vor dem Schreiben.
 3. vTPM-Schlüssel (`.vmgs`) sichern. Bisher gibt es dafür nur eine Warnung.
 4. Danach die Migration VMware → Hyper-V: optional vCenter-Anbindung über `govmomi`, Nacharbeiten im Gast (VMware Tools entfernen, Treiber, IP übernehmen).
 

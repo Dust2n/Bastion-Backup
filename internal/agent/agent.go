@@ -29,6 +29,9 @@ type Config struct {
 	SigningKey  string `json:"signing_key"`
 	// VMHost replaces the local Hyper-V host (tests).
 	VMHost hyperv.Host `json:"-"`
+	// VMTarget replaces the local Hyper-V or Proxmox host as restore
+	// target (tests).
+	VMTarget hyperv.Target `json:"-"`
 }
 
 func LoadConfig() (*Config, error) {
@@ -101,6 +104,15 @@ func (a *Agent) info() proto.AgentInfo {
 				inf.VMs = &vms
 			} else {
 				a.log.Printf("Hyper-V-VMs: %v", err)
+			}
+			cancel()
+		}
+		if t := a.vmTarget(); t != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			if ti, err := t.Info(ctx); err == nil {
+				inf.VMTarget = &ti
+			} else {
+				a.log.Printf("VM-Ziel: %v", err)
 			}
 			cancel()
 		}
@@ -224,6 +236,10 @@ func (a *Agent) runJob(ctx context.Context, job proto.Job) {
 			var p proto.RestoreFilesParams
 			json.Unmarshal(job.Params, &p)
 			res = a.restoreFiles(jctx, rep, p)
+		case proto.JobRestoreVM:
+			var p proto.RestoreVMParams
+			json.Unmarshal(job.Params, &p)
+			res = a.restoreVM(jctx, rep, p)
 		case proto.JobRestoreImage:
 			var p proto.RestoreImageParams
 			json.Unmarshal(job.Params, &p)

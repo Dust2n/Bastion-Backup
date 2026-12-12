@@ -798,7 +798,7 @@ func mimeHeader(s string) string {
 }
 
 var jobNames = map[string]string{
-	proto.JobBackup: "Backup", proto.JobRestoreFiles: "Datei-Wiederherstellung", proto.JobRestoreImage: "Image-Wiederherstellung",
+	proto.JobBackup: "Backup", proto.JobRestoreFiles: "Datei-Wiederherstellung", proto.JobRestoreImage: "Image-Wiederherstellung", proto.JobRestoreVM: "VM-Wiederherstellung",
 	proto.JobUpdate: "Agent-Update", proto.JobUninstall: "Deinstallation",
 	jobStorageMove: "Backups verschieben", jobVerify: "Restore-Prüfung",
 }
