@@ -276,3 +276,6 @@ func (w *Writer) Finish() error {
 	w.dirs = nil
 	return nil
 }
+
+// setSparse: Linux file systems leave skipped ranges as holes on their own.
+func setSparse(*os.File) bool { return true }

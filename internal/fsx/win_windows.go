@@ -505,3 +505,10 @@ func setBasic(h windows.Handle, n *repo.Node) {
 	}
 	windows.SetFileInformationByHandle(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&b)), uint32(unsafe.Sizeof(b)))
 }
+
+// setSparse marks f as sparse, so ranges skipped with Seek stay unallocated.
+// Without it NTFS fills them with zeros on disk.
+func setSparse(f *os.File) bool {
+	var ret uint32
+	return windows.DeviceIoControl(windows.Handle(f.Fd()), fsctlSetSparse, nil, 0, nil, 0, &ret, nil) == nil
+}

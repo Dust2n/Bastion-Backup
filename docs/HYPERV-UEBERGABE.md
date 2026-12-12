@@ -35,13 +35,23 @@ Getestet auf Windows Server 2025 mit Hyper-V (verschachtelt unter Proxmox) und z
 
 Ebenfalls auf HV01 getestet (Version 0.4.1-hv.3): Der Agent meldet GUEST01 mit Zustand, Hardware, 100 GiB und seinen Backups. Die Einzelsicherung „nur GUEST01“ lief anwendungskonsistent und ohne Plan (99,6 MiB neu). Die Vorab-Prüfung mit Rolle Hyper-V-Host meldet die Rolle über WinRM und SMB.
 
-Noch **nicht** getestet: Wiederherstellung und Start der gesicherten Windows-VM, die eigentliche Verteilung auf einen zweiten Hyper-V-Host.
+**Bootfähigkeit auf anderer Hardware** (12.12.2026, 0.4.1+hv7, ohne Agent im Gast): Backup von GUEST01 auf einen Bastion-Server unter Ubuntu 26.04 (Debian-Paket, VM 381 BASTION-U01), Agent auf HV01 über die Weboberfläche verteilt (Rolle Hyper-V-Host, WinRM). Das Backup lief anwendungskonsistent: 100 GiB gelesen, 8,6 GiB übertragen, etwa 10 Minuten. Dateiwiederherstellung des VM-Volumes auf einen Linux-Agent (6 Minuten, Rohdisk sparse mit 15 GB statt 100 GiB), danach von Hand mit `qemu-img` weiterverarbeitet:
+- **Neue Proxmox-VM** (q35, OVMF mit Secure Boot und Microsoft-Schlüsseln, Platte an SATA, e1000): Windows startet bis zum Sperrbildschirm, ohne Eingriff und ohne VirtIO-Treiber.
+- **Neue Hyper-V-VM** (Gen 2, Secure Boot MicrosoftWindows, VHDX aus `qemu-img convert -O vhdx -o subformat=dynamic`): Windows startet, Heartbeat OK, gleicher Rechnername und gleiche Version wie das Original.
+
+Dabei gelernt:
+- Hyper-V nimmt keine Sparse-Dateien als virtuelle Platte (0xC03A001A, auch nicht für `Convert-VHD`). Eine Rohdisk muss erst in eine VHDX geschrieben werden.
+- Unter Windows ist eine wiederhergestellte Sparse-Rohdisk eine Falle: Kurz nach der Wiederherstellung war der gesamte freie Platz des Volumes als „reserviert“ belegt (`fsutil volume diskfree`). Wahrscheinlich hatte ein Scanner die Datei per Speicherabbild geöffnet, nachgewiesen ist das nicht. Auf E: wäre damit die laufende GUEST01 stehen geblieben. Unter Linux (ext4) tritt das nicht auf.
+- Eine dynamische VHDX belegt Speicher in Blöcken von 32 MiB. Beim blockweisen Hineinschreiben einer verstreut belegten NTFS-Platte wächst sie deutlich über die Datenmenge hinaus. `-BlockSizeBytes 1MB` hilft.
+- Ziel deshalb: „Wiederherstellung als VM“ schreibt direkt eine VHDX (Hyper-V) bzw. qcow2/raw (Proxmox) aus den Blöcken, ohne Zwischendatei.
+
+Noch **nicht** getestet: die Verteilung auf einen zweiten Hyper-V-Host.
 
 Browsertest (12.12.2026, 0.4.1-hv.5): Edge headless auf HV01, per Debug-Schnittstelle (CDP) gesteuert, meldet sich an und öffnet Übersicht, Rechner, Host, VM-Seite, Backup mit `?vol=`, Verteilung, Pläne und Aufträge, ohne JavaScript-Fehler. Edge startet nur unter einem Benutzerkonto (als SYSTEM Exit 1002), deshalb als geplante Aufgabe unter HV01\Administrator. Gefunden und behoben: Parameter `vol` in `pageSnapshot` kollidierte mit einer Konstanten gleichen Namens (Syntaxfehler, Weboberfläche blieb weiß), und `replaceChildren` mit einem Array ließ die Planliste der Rolle Hyper-V-Host leer.
 
 ## Nächste Schritte
 1. Resilient Change Tracking: ab dem zweiten Lauf nur geänderte Blöcke lesen. Dafür den Checkpoint in einen Referenzpunkt umwandeln statt ihn zu löschen, und `QueryChangesVirtualDisk` nutzen.
-2. Wiederherstellung als VM: VHDX aus den Blöcken schreiben und die VM aus `vm.json` anlegen (`New-VM`, Netzwerkkarten, Secure Boot).
+2. Wiederherstellung als VM: VHDX aus den Blöcken schreiben und die VM aus `vm.json` anlegen (`New-VM`, Netzwerkkarten, Secure Boot). Zusätzlich als Ziel Proxmox: Platte als qcow2/raw, VM mit OVMF, Platte zunächst an SATA (keine VirtIO-Treiber im Gast). Der Weg ist von Hand nachgewiesen, siehe oben.
 3. vTPM-Schlüssel (`.vmgs`) sichern. Bisher gibt es dafür nur eine Warnung.
 4. Danach die Migration VMware → Hyper-V: optional vCenter-Anbindung über `govmomi`, Nacharbeiten im Gast (VMware Tools entfernen, Treiber, IP übernehmen).
 
