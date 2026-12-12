@@ -588,7 +588,7 @@ func (s *Server) handleRescueInfo(w http.ResponseWriter, r *http.Request, p *pri
 	}
 	s.db.Exec(`UPDATE jobs SET status='running',message='Wiederherstellungsumgebung verbunden' WHERE id=? AND status IN ('waiting','queued')`, p.RestoreJob)
 	s.appendLog(p.RestoreJob, []string{time.Now().Format("15:04:05 ") + "Wiederherstellungsumgebung verbunden von " + clientIP(r)})
-	writeJSON(w, proto.RestoreInfo{JobID: p.RestoreJob, Snapshot: snap})
+	writeJSON(w, proto.RestoreInfo{JobID: p.RestoreJob, Snapshot: snap, Volume: s.restoreVolume(p.RestoreJob)})
 }
 
 func (s *Server) handleRescueCode(w http.ResponseWriter, r *http.Request) {
@@ -616,7 +616,17 @@ func (s *Server) handleRescueCode(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := randToken(32)
 	s.db.Exec(`INSERT INTO restore_tokens(hash,job_id,snapshot_id,agent_id,expires) VALUES(?,?,?,?,?)`, sha(tok), jobID, snapID, agentID, now()+48*3600)
-	writeJSON(w, proto.RestoreInfo{JobID: jobID, Token: tok, Snapshot: snap})
+	writeJSON(w, proto.RestoreInfo{JobID: jobID, Token: tok, Snapshot: snap, Volume: s.restoreVolume(jobID)})
+}
+
+// restoreVolume returns the VM of a VM backup that a restore job writes
+// (empty for an image restore).
+func (s *Server) restoreVolume(jobID int64) string {
+	var params string
+	s.db.QueryRow(`SELECT params FROM jobs WHERE id=?`, jobID).Scan(&params)
+	var p proto.RestoreImageParams
+	json.Unmarshal([]byte(params), &p)
+	return p.Volume
 }
 
 // newRestoreToken creates the token (and optionally a code) for an image restore job.

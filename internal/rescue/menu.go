@@ -413,7 +413,8 @@ func redeemCode(c *client.Client, cfg Config, code string) (*proto.RestoreTicket
 }
 
 // chooseBackup logs in with a Bastion administrator, lets the user pick a
-// machine and one of its image backups and creates the restore job.
+// machine and one of its image backups (or a VM from a Hyper-V backup) and
+// creates the restore job.
 func (s *session) chooseBackup() (*proto.RestoreTicket, error) {
 	cfg := s.cfg()
 	if cfg.Server == "" {
@@ -446,80 +447,116 @@ func (s *session) chooseBackup() (*proto.RestoreTicket, error) {
 	if _, err := c.JSON(ctx, "GET", "/api/agents", nil, &agents); err != nil {
 		return nil, err
 	}
+	type snapRow struct {
+		ID       string `json:"id"`
+		Time     int64  `json:"time"`
+		Kind     string `json:"kind"`
+		PlanName string `json:"plan_name"`
+		Files    int64  `json:"files"`
+		Bytes    int64  `json:"bytes"`
+	}
+	// usable here: image backups of this operating system and VM backups
+	// (raw disks, independent of the system of the Hyper-V host)
+	usable := func(agentOS string, sn snapRow) bool {
+		return (sn.Kind == "image" && agentOS == runtime.GOOS) || sn.Kind == "vm"
+	}
 	shown := agents[:0]
-	hidden := 0
 	for _, a := range agents {
-		if a.OS == runtime.GOOS {
+		if a.LastBackup > 0 {
 			shown = append(shown, a)
-		} else {
-			hidden++
 		}
 	}
 	if len(shown) == 0 {
-		return nil, fmt.Errorf("keine Rechner mit %s-Backups vorhanden", runtime.GOOS)
+		return nil, fmt.Errorf("keine Rechner mit Backups vorhanden")
 	}
 	for {
 		rows := make([][]string, len(shown))
 		for i, a := range shown {
-			last := "noch kein Backup"
-			if a.LastBackup > 0 {
-				last = time.Unix(a.LastBackup, 0).Format("02.01.2006 15:04")
-			}
-			rows[i] = []string{a.Hostname, a.OSVersion, last}
+			rows[i] = []string{a.Hostname, a.OSVersion, time.Unix(a.LastBackup, 0).Format("02.01.2006 15:04")}
 		}
-		var info []string
-		if hidden > 0 {
-			info = []string{fmt.Sprintf("%d Rechner mit anderem Betriebssystem sind ausgeblendet.", hidden)}
-		}
+		info := []string{fmt.Sprintf("Image-Backups von %s-Rechnern und VMs aus Hyper-V-Backups.", map[string]string{"windows": "Windows", "linux": "Linux"}[runtime.GOOS])}
 		n := s.ui.selectRow("Rechner wählen", info, []string{"Rechner", "System", "Letztes Backup"}, rows, []int{20, 40, 16})
 		if n < 0 {
 			return nil, nil
 		}
 		agent := shown[n]
 
-		var snaps []struct {
-			ID       string `json:"id"`
-			Time     int64  `json:"time"`
-			Kind     string `json:"kind"`
-			PlanName string `json:"plan_name"`
-			Files    int64  `json:"files"`
-			Bytes    int64  `json:"bytes"`
-		}
+		var snaps []snapRow
 		if _, err := c.JSON(ctx, "GET", "/api/snapshots?agent="+agent.ID, nil, &snaps); err != nil {
 			return nil, err
 		}
-		images := snaps[:0]
+		list := snaps[:0]
 		for _, sn := range snaps {
-			if sn.Kind == "image" {
-				images = append(images, sn)
+			if usable(agent.OS, sn) {
+				list = append(list, sn)
 			}
 		}
-		if len(images) == 0 {
-			s.ui.message("Keine Image-Backups", []string{agent.Hostname + " hat noch kein Image-Backup."}, true, 0)
+		if len(list) == 0 {
+			s.ui.message("Keine passenden Backups", []string{agent.Hostname + " hat kein Backup, das sich hier wiederherstellen lässt.",
+				"Image-Backups lassen sich nur mit dem Rettungssystem ihres Betriebssystems zurückschreiben."}, true, 0)
 			continue
 		}
-		rows = make([][]string, len(images))
-		for i, sn := range images {
+		rows = make([][]string, len(list))
+		for i, sn := range list {
 			plan := sn.PlanName
 			if plan == "" {
 				plan = "manuell"
 			}
-			rows[i] = []string{time.Unix(sn.Time, 0).Format("02.01.2006 15:04"), layout.Human(sn.Bytes), fmt.Sprintf("%d", sn.Files), plan}
+			kind := "Image"
+			if sn.Kind == "vm" {
+				kind = "Hyper-V"
+			}
+			rows[i] = []string{time.Unix(sn.Time, 0).Format("02.01.2006 15:04"), kind, layout.Human(sn.Bytes), plan}
 		}
-		n = s.ui.selectRow("Backup von "+agent.Hostname, []string{"Das neueste Backup steht oben."}, []string{"Zeitpunkt", "Größe", "Dateien", "Plan"}, rows, []int{16, 11, 9, 24})
+		n = s.ui.selectRow("Backup von "+agent.Hostname, []string{"Das neueste Backup steht oben."}, []string{"Zeitpunkt", "Art", "Größe", "Plan"}, rows, []int{16, 8, 11, 24})
 		if n < 0 {
 			continue
 		}
-		snap := images[n]
+		snap := list[n]
+		body := map[string]any{"agent_id": agent.ID, "mode": "media"}
+		vmName := ""
+		if snap.Kind == "vm" {
+			var d struct {
+				Volumes []struct {
+					Key   string `json:"key"`
+					FS    string `json:"fs"`
+					Bytes int64  `json:"bytes"`
+				} `json:"volumes"`
+			}
+			if _, err := c.JSON(ctx, "GET", "/api/snapshots/"+snap.ID, nil, &d); err != nil {
+				return nil, err
+			}
+			var vms [][]string
+			var keys []string
+			for _, v := range d.Volumes {
+				if v.FS == "hyperv" {
+					vms = append(vms, []string{v.Key, layout.Human(v.Bytes)})
+					keys = append(keys, v.Key)
+				}
+			}
+			switch len(keys) {
+			case 0:
+				s.ui.message("Keine VM", []string{"Das Backup enthält keine VM."}, true, 0)
+				continue
+			case 1:
+				vmName = keys[0]
+			default:
+				k := s.ui.selectRow("VM wählen", []string{"Ihre Platten werden auf die Datenträger dieses Rechners geschrieben."}, []string{"VM", "Größe"}, vms, []int{30, 12})
+				if k < 0 {
+					continue
+				}
+				vmName = keys[k]
+			}
+			body["volume"] = vmName
+		}
 		var job struct {
 			JobID int64  `json:"job_id"`
 			Code  string `json:"code"`
 		}
-		if _, err := c.JSON(ctx, "POST", "/api/snapshots/"+snap.ID+"/restore-image",
-			map[string]any{"agent_id": agent.ID, "mode": "media"}, &job); err != nil {
+		if _, err := c.JSON(ctx, "POST", "/api/snapshots/"+snap.ID+"/restore-image", body, &job); err != nil {
 			return nil, fmt.Errorf("Auftrag anlegen: %v", err)
 		}
-		say("Auftrag %d angelegt: %s vom %s", job.JobID, agent.Hostname, time.Unix(snap.Time, 0).Format("02.01.2006 15:04"))
+		say("Auftrag %d angelegt: %s %s vom %s", job.JobID, agent.Hostname, vmName, time.Unix(snap.Time, 0).Format("02.01.2006 15:04"))
 		return redeemCode(client.New(cfg.Server, cfg.Fingerprint, ""), cfg, job.Code)
 	}
 }
