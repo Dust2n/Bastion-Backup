@@ -303,13 +303,13 @@ function snapshotTable(snaps, agent) {
 // ---------- Backup-Browser ----------
 const browse = { snap: null, vol: '', path: '', sel: new Set(), q: '' };
 
-export async function pageSnapshot(id, vol) {
+export async function pageSnapshot(id, wantVol) {
   const d = await api('GET', '/api/snapshots/' + id);
   const s = d.snapshot;
   if (browse.snap !== id) { browse.snap = id; browse.vol = d.volumes[0]?.key || ''; browse.path = ''; browse.sel.clear(); browse.q = ''; }
   // opened from the page of a VM: show its volume
-  vol = vol && decodeURIComponent(vol);
-  if (vol && vol !== browse.vol && d.volumes.some((v) => v.key === vol)) { browse.vol = vol; browse.path = ''; browse.sel.clear(); browse.q = ''; history.replaceState(null, '', '#/snapshots/' + id); }
+  wantVol = wantVol && decodeURIComponent(wantVol);
+  if (wantVol && wantVol !== browse.vol && d.volumes.some((v) => v.key === wantVol)) { browse.vol = wantVol; browse.path = ''; browse.sel.clear(); browse.q = ''; history.replaceState(null, '', '#/snapshots/' + id); }
   const vol = d.volumes.find((v) => v.key === browse.vol) || {};
   const listBox = h('div', {}, h('div', { class: 'empty' }, h('span', { class: 'spinner' }), ' Lade …'));
   const selInfo = h('span', { class: 'muted small' });
