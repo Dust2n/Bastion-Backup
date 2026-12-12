@@ -1,6 +1,7 @@
 package fsx
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -64,7 +65,7 @@ func (w *PlainWriter) Write(n *repo.Node, content io.Reader) error {
 		return err
 	}
 	if content != nil {
-		if _, err := io.Copy(f, content); err != nil {
+		if err := sparseCopy(f, content); err != nil {
 			f.Close()
 			os.Remove(tmp)
 			return fmt.Errorf("%s: %w", n.Path, err)
@@ -97,4 +98,53 @@ func (w *PlainWriter) Finish() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// sparseBlock is the unit in which sparseCopy looks for zeros. It matches
+// the block size of the Hyper-V backup, so an unused block of a virtual
+// disk is skipped as a whole.
+const sparseBlock = 1 << 20
+
+var zeroBlock = make([]byte, sparseBlock)
+
+// sparseCopy writes content to f and leaves blocks of zeros as holes: a
+// restored virtual disk of 100 GiB with 18 GiB in use then also occupies
+// only about 18 GiB on the target. If the file system cannot make the file
+// sparse, the zeros are written, as by io.Copy.
+func sparseCopy(f *os.File, content io.Reader) error {
+	if !setSparse(f) {
+		_, err := io.Copy(f, content)
+		return err
+	}
+	buf := make([]byte, sparseBlock)
+	var size, hole int64 // hole: zeros not written yet at the end
+	for {
+		n, err := io.ReadFull(content, buf)
+		if n > 0 {
+			if bytes.Equal(buf[:n], zeroBlock[:n]) {
+				hole += int64(n)
+			} else {
+				if hole > 0 {
+					if _, err := f.Seek(hole, io.SeekCurrent); err != nil {
+						return err
+					}
+					hole = 0
+				}
+				if _, err := f.Write(buf[:n]); err != nil {
+					return err
+				}
+			}
+			size += int64(n)
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if hole > 0 {
+		return f.Truncate(size)
+	}
+	return nil
 }
