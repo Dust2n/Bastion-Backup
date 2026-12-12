@@ -204,6 +204,7 @@ export async function pageVM(agentID, vmID) {
       ['Konsistenz', (b) => consistency[b.consistency] ? badge(...consistency[b.consistency]) : b.consistency],
       ['Größe', (b) => bytes(b.size), 'right'],
       ['', (b) => h('span', { class: 'actions' }, b.keep ? h('span', { class: 'badge ok', title: 'Wird von der Aufbewahrung nicht gelöscht' }, icon('pin')) : null,
+        can('admin') ? h('button', { class: 'btn small', title: 'Neue VM auf einem Hyper-V- oder Proxmox-Host aus diesem Backup anlegen', onclick: (e) => { e.stopPropagation(); restoreVMDialog({ id: b.snapshot_id, time: b.time, hostname: d.host.hostname }, v.name); } }, icon('restore'), 'Als VM') : null,
         h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); location.hash = `#/snapshots/${b.snapshot_id}?vol=${encodeURIComponent(v.name)}`; } }, icon('search'), 'Durchsuchen')), 'right'],
     ], d.backups, { onclick: (b) => location.hash = `#/snapshots/${b.snapshot_id}?vol=${encodeURIComponent(v.name)}`, empty: 'Noch keine Backups dieser VM' })),
     card('Aufträge (VM-Backups des Hosts)', jobTable(d.jobs, { live: true, filter: (j) => j.agent_id === agentID })));
@@ -357,6 +358,7 @@ export async function pageSnapshot(id, wantVol) {
   return h('div', {},
     pageHead(`Backup vom ${dt(time)}`, h('span', {}, h('a', { href: '#/agents/' + s.agent_id }, s.hostname), ` · ${{ image: 'Image-Backup', vm: 'Hyper-V-Backup' }[s.kind] || 'Datei-Backup'} · ${s.id}`),
       can('admin') && s.kind === 'image' ? h('button', { class: 'btn primary', onclick: () => restoreImageDialog({ id: s.id, kind: s.kind, time }, { id: s.agent_id, hostname: s.hostname }, d) }, icon('restore'), 'Ganzes System wiederherstellen') : null,
+      can('admin') && s.kind === 'vm' && vol.key ? h('button', { class: 'btn primary', onclick: () => restoreVMDialog({ id: s.id, time, hostname: s.hostname }, vol.key) }, icon('restore'), `${vol.key} als VM wiederherstellen`) : null,
       can('operator') ? h('button', { class: 'btn', title: 'Liest das Backup vollständig wie bei einer Wiederherstellung und prüft jeden Datenblock', onclick: () => act(() => api('POST', `/api/snapshots/${s.id}/verify`), 'Prüfung gestartet – Fortschritt unter Aufträge') }, icon('shield'), 'Wiederherstellbarkeit prüfen') : null,
       can('operator') ? h('button', { class: 'btn', onclick: () => act(() => api('POST', `/api/snapshots/${s.id}/keep`, { keep: true }), 'Wird dauerhaft behalten') }, icon('pin'), 'Behalten') : null,
       can('admin') ? h('button', { class: 'btn danger-o', onclick: () => confirmBox('Backup löschen', 'Das Backup wird gelöscht. Der Speicher wird bei der nächsten Bereinigung frei.', 'Löschen', async () => { await api('DELETE', '/api/snapshots/' + s.id); location.hash = '#/agents/' + s.agent_id; }, true) }, icon('trash')) : null),
@@ -394,6 +396,56 @@ async function restoreFilesDialog(s, vol, paths) {
       act(async () => { const r = await api('POST', `/api/snapshots/${s.id}/restore`, { agent_id: f.agent_id, volume: vol.key, paths, overwrite: f.overwrite, target: f.mode === 'alt' ? f.target : '', format: !!f.format }); location.hash = '#/jobs/' + r.job_id; }, null, () => {});
     },
   }, icon('restore'), 'Wiederherstellen'));
+}
+
+// restoreVMDialog creates a VM from a VM backup on a Hyper-V or Proxmox host.
+export async function restoreVMDialog(snap, vmName) {
+  const targets = await api('GET', '/api/vm-targets');
+  if (!targets.length) {
+    return modal('Als VM wiederherstellen', h('div', { class: 'callout warn' }, icon('alert'),
+      h('div', {}, 'Kein Ziel-Host vorhanden. Als Ziel dient ein Hyper-V-Host mit Bastion-Agent oder ein Proxmox-VE-Host, auf dem der Linux-Agent läuft. ',
+        h('a', { href: '#/rollout', onclick: closeModal }, 'Agent verteilen'))));
+  }
+  const opts = h('div', {});
+  const agentSel = h('select', { name: 'agent_id', onchange: () => render() }, targets.map((t) =>
+    h('option', { value: t.agent_id }, `${t.hostname} (${t.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V'})${t.online ? '' : ' – offline'}`)));
+  const none = () => h('option', { value: '' }, 'nicht verbunden');
+  const render = () => {
+    const t = targets.find((x) => x.agent_id === agentSel.value).target;
+    if (t.kind === 'proxmox') {
+      opts.replaceChildren(
+        field('Speicher für die Platten', h('select', { name: 'storage' }, (t.storages || []).map((st) => h('option', { value: st.name }, `${st.name} (${st.type}, ${bytes(st.free)} frei)`)))),
+        field('Netzwerk', h('select', { name: 'network' }, none(), (t.bridges || []).map((b) => h('option', { value: b }, b)))),
+        h('div', { class: 'grid two' },
+          field('VM-ID', h('input', { name: 'vmid', type: 'number', min: 100, placeholder: 'nächste freie' })),
+          field('Gastsystem', h('select', { name: 'os_type' }, h('option', { value: '' }, 'automatisch'), h('option', { value: 'windows' }, 'Windows'), h('option', { value: 'linux' }, 'Linux')),
+            'Windows bekommt SATA-Platten und e1000-Netzwerkkarten, weil ihm nach Hyper-V die VirtIO-Treiber fehlen.')));
+    } else {
+      opts.replaceChildren(
+        field('Ordner', h('input', { name: 'path', placeholder: t.path || 'Standard des Hosts' }), 'Darin entsteht ein Unterordner mit dem Namen der VM.'),
+        field('Netzwerk', h('select', { name: 'network' }, none(), (t.switches || []).map((sw) => h('option', { value: sw }, sw)))));
+    }
+  };
+  const form = h('form', { onsubmit: (e) => e.preventDefault() },
+    h('div', { class: 'callout' }, icon('server'), `${vmName} aus dem Backup vom ${dt(snap.time)} von ${snap.hostname}`),
+    field('Ziel-Host', agentSel),
+    field('Name der neuen VM', h('input', { name: 'name', value: vmName + '-restore' })),
+    opts,
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep_mac' }), 'MAC-Adressen übernehmen (nur, wenn das Original nicht mehr läuft)'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'start' }), 'Nach dem Anlegen starten'),
+    h('p', { class: 'small muted' }, 'Die Platten werden direkt aus dem Backup in die neue VM geschrieben, ungenutzte Bereiche belegen keinen Platz. Solange das Original läuft, die Netzwerkkarten besser nicht verbinden: Die Kopie hat denselben Rechnernamen und dieselbe Adresse.'));
+  render();
+  modal('Als VM wiederherstellen', form, h('button', {
+    class: 'btn primary', onclick: () => {
+      const f = formData(form);
+      if (!f.name.trim()) return toast('Bitte einen Namen angeben', true);
+      closeModal();
+      act(async () => {
+        const r = await api('POST', `/api/snapshots/${snap.id}/restore-vm`, { ...f, volume: vmName, vmid: f.vmid || 0 });
+        location.hash = '#/jobs/' + r.job_id;
+      }, null, () => {});
+    },
+  }, icon('restore'), 'VM anlegen'));
 }
 
 export async function restoreImageDialog(snap, agent, detail) {

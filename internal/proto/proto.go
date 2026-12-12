@@ -44,6 +44,9 @@ type AgentInfo struct {
 	// minutes, not with every poll: nil means "unchanged", an empty list
 	// means the host has no VMs (any more).
 	VMs *[]hyperv.VM `json:"vms,omitempty"`
+	// VMTarget: this host can create VMs from a backup (Hyper-V or Proxmox
+	// VE). Sent together with VMs; nil means unchanged.
+	VMTarget *hyperv.TargetInfo `json:"vm_target,omitempty"`
 }
 
 // Job types.
@@ -51,6 +54,7 @@ const (
 	JobBackup       = "backup"
 	JobRestoreFiles = "restore_files"
 	JobRestoreImage = "restore_image"
+	JobRestoreVM    = "restore_vm"
 	JobUpdate       = "update"
 	JobUninstall    = "uninstall"
 )
@@ -88,6 +92,14 @@ type RestoreFilesParams struct {
 	Overwrite  string   `json:"overwrite,omitempty"` // always | never | rename
 	// Format recreates the whole (data) volume before restoring it.
 	Format bool `json:"format,omitempty"`
+}
+
+// RestoreVMParams creates a VM from the VM volume of a backup on the
+// agent's host (Hyper-V or Proxmox VE).
+type RestoreVMParams struct {
+	SnapshotID string `json:"snapshot_id"`
+	Volume     string `json:"volume"`
+	hyperv.RestoreOptions
 }
 
 // ProgressReply tells the agent to cancel the running job.

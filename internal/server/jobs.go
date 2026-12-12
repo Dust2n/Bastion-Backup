@@ -219,8 +219,10 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 			}
 			params = jsonStr(bp)
 		}
-		if c.typ == proto.JobRestoreFiles {
-			var rp proto.RestoreFilesParams
+		if c.typ == proto.JobRestoreFiles || c.typ == proto.JobRestoreVM {
+			var rp struct {
+				SnapshotID string `json:"snapshot_id"`
+			}
 			json.Unmarshal([]byte(c.params), &rp)
 			storage = s.snapStorage(rp.SnapshotID)
 		}

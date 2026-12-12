@@ -64,6 +64,8 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/snapshots/{id}/download", s.admin("operator", s.handleDownloadFile))
 	mux.HandleFunc("POST /api/snapshots/{id}/restore", s.admin("operator", s.handleRestoreFiles))
 	mux.HandleFunc("POST /api/snapshots/{id}/restore-image", s.admin("admin", s.handleRestoreImage))
+	mux.HandleFunc("POST /api/snapshots/{id}/restore-vm", s.admin("admin", s.handleRestoreVM))
+	mux.HandleFunc("GET /api/vm-targets", s.admin("viewer", s.handleVMTargets))
 
 	mux.HandleFunc("GET /api/tokens", s.admin("admin", s.handleTokens))
 	mux.HandleFunc("POST /api/tokens", s.admin("admin", s.handleTokenCreate))

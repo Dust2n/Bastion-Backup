@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +53,9 @@ func TestVMBackupEndToEnd(t *testing.T) {
 		t.Fatalf("Anmeldung: %d", code)
 	}
 	cfg := &agent.Config{Server: ts.URL, Fingerprint: client.Fingerprint(ts.Certificate().Raw),
-		AgentID: resp.AgentID, Secret: resp.Secret, SigningKey: resp.SigningKey, VMHost: host}
+		AgentID: resp.AgentID, Secret: resp.Secret, SigningKey: resp.SigningKey, VMHost: host,
+		// explicit: the tests may run on a real Proxmox host
+		VMTarget: hyperv.NewMemoryTarget("hyperv")}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -218,6 +222,88 @@ func TestVMBackupEndToEnd(t *testing.T) {
 		}
 	}
 
+	// 3b. restore as VM on another host (Proxmox): the disks go straight
+	// into the new VM, the settings come from vm.json
+	pve := hyperv.NewMemoryTarget("proxmox")
+	resp2, code := enroll(t, s, s.createToken("t2", "", 0, 0, 1), "pve01", nil)
+	if code != 200 {
+		t.Fatalf("Anmeldung pve01: %d", code)
+	}
+	cfg2 := &agent.Config{Server: ts.URL, Fingerprint: cfg.Fingerprint, AgentID: resp2.AgentID, Secret: resp2.Secret,
+		SigningKey: resp2.SigningKey, VMTarget: pve}
+	done2 := make(chan struct{})
+	go func() {
+		agent.New(cfg2, log.New(io.Discard, "", 0)).Run(ctx)
+		close(done2)
+	}()
+	defer func() {
+		stop()
+		select {
+		case <-done2:
+		case <-time.After(10 * time.Second):
+		}
+	}()
+	adm := map[string]string{"Authorization": "Bearer session:" + tok, "X-Bastion": "1"}
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		var targets []vmTargetRow
+		json.Unmarshal(do(s, "GET", "/api/vm-targets", "", auth).Body.Bytes(), &targets)
+		found := false
+		for _, x := range targets {
+			found = found || (x.AgentID == resp2.AgentID && x.Target.Kind == "proxmox" && len(x.Target.Storages) == 1)
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pve01 meldet sich nicht als VM-Ziel: %+v", targets)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	restoreVM := func(body string, wantCode int) int64 {
+		t.Helper()
+		w := do(s, "POST", "/api/snapshots/"+snap1+"/restore-vm", body, adm)
+		var r struct {
+			JobID int64 `json:"job_id"`
+		}
+		json.Unmarshal(w.Body.Bytes(), &r)
+		if w.Code != wantCode {
+			t.Fatalf("restore-vm %s: %d %s", body, w.Code, w.Body)
+		}
+		return r.JobID
+	}
+	restoreVM(`{"agent_id":"`+resp2.AgentID+`","volume":"web01"}`, 400)                                         // no storage
+	restoreVM(`{"agent_id":"`+resp2.AgentID+`","volume":"web01","storage":"local-lvm","network":"vmbr9"}`, 400) // unknown bridge
+	restoreVM(`{"agent_id":"`+resp2.AgentID+`","volume":"gibtsnicht","storage":"local-lvm"}`, 400)
+	restoreVM(`{"agent_id":"gibtsnicht","volume":"web01","storage":"local-lvm"}`, 400)
+	jid := restoreVM(`{"agent_id":"`+resp2.AgentID+`","volume":"web01","storage":"local-lvm","network":"vmbr0","start":true}`, 200)
+	_, msg := wait(jid, proto.JobRestoreVM, true)
+	if len(pve.VMs) != 1 {
+		t.Fatalf("Proxmox: %d VMs angelegt (%s)", len(pve.VMs), msg)
+	}
+	got := pve.VMs[0]
+	if !got.Finished || got.Aborted || got.Opt.Name != "web01-restore" || got.Opt.Storage != "local-lvm" || got.Opt.Network != "vmbr0" ||
+		!got.Opt.Start || got.VM.CPUs != 4 || got.VM.MemoryStartup != 8<<30 || len(got.VM.Disks) != 2 {
+		t.Fatalf("Proxmox-VM: %+v", got)
+	}
+	if !bytes.Equal(got.Disks[`D:\VMs\web01\system.vhdx`], webSys) || !bytes.Equal(got.Disks[`E:\Daten\web01\daten.vhdx`], webData) {
+		t.Errorf("Platten der neuen VM weichen ab (%v)", keys2(got.Disks))
+	}
+	// a failure at the end removes everything again
+	pve.Fail = errors.New("qm: kaputt")
+	jid = restoreVM(`{"agent_id":"`+resp2.AgentID+`","volume":"dc01","name":"dc01-neu","storage":"local-lvm"}`, 200)
+	if _, msg := wait(jid, proto.JobRestoreVM, false); !strings.Contains(msg, "kaputt") || len(pve.VMs) != 2 || !pve.VMs[1].Aborted {
+		t.Errorf("Fehler am Ende: %s, %+v", msg, pve.VMs[1])
+	}
+	pve.Fail = nil
+	// on the Hyper-V host itself, with the switch and a name of its own
+	jid = restoreVM(`{"agent_id":"`+resp.AgentID+`","volume":"dc01","name":"dc01-test","network":"extern","keep_mac":true}`, 200)
+	wait(jid, proto.JobRestoreVM, true)
+	hvT := cfg.VMTarget.(*hyperv.MemoryTarget)
+	if len(hvT.VMs) != 1 || hvT.VMs[0].Opt.Name != "dc01-test" || !hvT.VMs[0].Opt.KeepMAC || hvT.VMs[0].Opt.Storage != "" ||
+		len(hvT.VMs[0].VM.NICs) != 1 || !bytes.Equal(hvT.VMs[0].Disks[`D:\VMs\dc01\dc01.vhdx`], dc) {
+		t.Errorf("Hyper-V-VM: %+v", hvT.VMs)
+	}
+
 	// a VM volume has no original location to restore to
 	run(proto.JobRestoreFiles, proto.RestoreFilesParams{SnapshotID: snap1, Volume: "dc01", Overwrite: "always"}, false)
 
@@ -237,4 +323,12 @@ func TestVMBackupEndToEnd(t *testing.T) {
 
 	// 5. unknown VM only
 	run(proto.JobBackup, proto.BackupParams{Kind: proto.KindVM, Paths: []string{"gibtsnicht"}}, false)
+}
+
+func keys2(m map[string][]byte) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }

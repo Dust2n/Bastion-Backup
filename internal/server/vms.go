@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -237,4 +238,128 @@ func (s *Server) vmPlansOf(agentID string) []*plan {
 		}
 	}
 	return out
+}
+
+// ---------- restore as VM ----------
+
+type vmTargetRow struct {
+	AgentID  string            `json:"agent_id"`
+	Hostname string            `json:"hostname"`
+	Online   bool              `json:"online"`
+	Target   hyperv.TargetInfo `json:"target"`
+}
+
+// vmTargets lists the agents that can create VMs (Hyper-V and Proxmox
+// hosts), as they reported it last.
+func (s *Server) vmTargets() []vmTargetRow {
+	rows, err := s.db.Query(`SELECT id,hostname,last_seen,vm_target FROM agents WHERE removed=0 AND vm_target<>'' ORDER BY hostname`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := []vmTargetRow{}
+	for rows.Next() {
+		var r vmTargetRow
+		var seen int64
+		var js string
+		rows.Scan(&r.AgentID, &r.Hostname, &seen, &js)
+		if json.Unmarshal([]byte(js), &r.Target) != nil || r.Target.Kind == "" {
+			continue
+		}
+		r.Online = now()-seen < 120
+		out = append(out, r)
+	}
+	return out
+}
+
+func (s *Server) handleVMTargets(w http.ResponseWriter, r *http.Request, u *user) {
+	writeJSON(w, s.vmTargets())
+}
+
+// handleRestoreVM creates a VM from one VM of a VM backup on a Hyper-V or
+// Proxmox host.
+func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user) {
+	snap, err := s.loadSnapshot(r.PathValue("id"))
+	if err != nil {
+		httpErr(w, 404, "%v", err)
+		return
+	}
+	var req struct {
+		AgentID string `json:"agent_id"`
+		Volume  string `json:"volume"`
+		hyperv.RestoreOptions
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, 400, "ungültige Anfrage")
+		return
+	}
+	var vol *repo.Volume
+	for i := range snap.Volumes {
+		if snap.Volumes[i].Key == req.Volume && snap.Volumes[i].FS == "hyperv" {
+			vol = &snap.Volumes[i]
+		}
+	}
+	if snap.Kind != proto.KindVM || vol == nil {
+		httpErr(w, 400, "Nur VMs aus einem Hyper-V-Backup können als VM wiederhergestellt werden")
+		return
+	}
+	var t *vmTargetRow
+	for _, x := range s.vmTargets() {
+		if x.AgentID == req.AgentID {
+			t = &x
+		}
+	}
+	if t == nil {
+		httpErr(w, 400, "Zielrechner ist kein Hyper-V- oder Proxmox-Host mit Bastion-Agent")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		req.Name = vol.Key + "-restore"
+	}
+	req.Network = strings.TrimSpace(req.Network)
+	contains := func(list []string, v string) bool {
+		for _, x := range list {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+	switch t.Target.Kind {
+	case "hyperv":
+		if req.Network != "" && !contains(t.Target.Switches, req.Network) {
+			httpErr(w, 400, "Virtueller Switch %s ist auf %s nicht bekannt", req.Network, t.Hostname)
+			return
+		}
+		req.Storage, req.VMID, req.OSType = "", 0, ""
+	case "proxmox":
+		ok := false
+		for _, st := range t.Target.Storages {
+			ok = ok || st.Name == req.Storage
+		}
+		if !ok {
+			httpErr(w, 400, "Bitte einen Speicher von %s für die Platten wählen", t.Hostname)
+			return
+		}
+		if req.Network != "" && !contains(t.Target.Bridges, req.Network) {
+			httpErr(w, 400, "Netzwerk-Bridge %s ist auf %s nicht bekannt", req.Network, t.Hostname)
+			return
+		}
+		if req.VMID != 0 && (req.VMID < 100 || req.VMID > 999999999) {
+			httpErr(w, 400, "VM-ID muss zwischen 100 und 999999999 liegen")
+			return
+		}
+		if req.OSType != "windows" && req.OSType != "linux" {
+			req.OSType = ""
+		}
+		req.Path = ""
+	}
+	jid, err := s.enqueue(t.AgentID, 0, proto.JobRestoreVM, proto.RestoreVMParams{SnapshotID: snap.ID, Volume: vol.Key, RestoreOptions: req.RestoreOptions}, u.Name)
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	s.audit(u.Name, "restore_vm", fmt.Sprintf("%s %s → %s auf %s (%s)", snap.ID, vol.Key, req.Name, t.Hostname, t.Target.Kind))
+	writeJSON(w, map[string]any{"job_id": jid})
 }
