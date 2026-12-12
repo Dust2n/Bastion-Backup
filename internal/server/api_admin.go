@@ -915,24 +915,42 @@ func (s *Server) handleRestoreImage(w http.ResponseWriter, r *http.Request, u *u
 		httpErr(w, 404, "%v", err)
 		return
 	}
-	if snap.Kind != "image" || snap.Layout == nil {
-		httpErr(w, 400, "Nur Image-Backups können als ganzes System wiederhergestellt werden")
-		return
-	}
 	var req struct {
 		AgentID  string `json:"agent_id"`
 		Mode     string `json:"mode"`
 		DelaySec int    `json:"delay_sec"`
 		Message  string `json:"message"`
+		Volume   string `json:"volume"` // VM backup: which VM
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, 400, "ungültige Anfrage")
 		return
 	}
+	if snap.Kind == proto.KindVM {
+		// the raw disks of a VM, written by the rescue system onto any
+		// machine booted from the media; "live" would reboot the host
+		if req.Mode != "media" {
+			httpErr(w, 400, "Eine VM aus einem Hyper-V-Backup lässt sich nur über das Rettungsmedium oder als neue VM wiederherstellen")
+			return
+		}
+		found := false
+		for _, v := range snap.Volumes {
+			found = found || (v.Key == req.Volume && v.FS == "hyperv")
+		}
+		if !found {
+			httpErr(w, 400, "VM %q nicht im Backup", req.Volume)
+			return
+		}
+	} else if snap.Kind != "image" || snap.Layout == nil {
+		httpErr(w, 400, "Nur Image-Backups können als ganzes System wiederhergestellt werden")
+		return
+	} else {
+		req.Volume = ""
+	}
 	if req.AgentID == "" {
 		req.AgentID = snap.AgentID
 	}
-	params := proto.RestoreImageParams{SnapshotID: snap.ID, DiskNumber: -1, DelaySec: req.DelaySec, Message: req.Message}
+	params := proto.RestoreImageParams{SnapshotID: snap.ID, DiskNumber: -1, DelaySec: req.DelaySec, Message: req.Message, Volume: req.Volume}
 	status := "queued"
 	if req.Mode == "media" {
 		status = "waiting"
@@ -960,7 +978,7 @@ func (s *Server) handleRestoreImage(w http.ResponseWriter, r *http.Request, u *u
 	}
 	s.db.Exec(`UPDATE jobs SET params=? WHERE id=?`, jsonStr(stored), jid)
 	s.notifyAgent(req.AgentID)
-	s.audit(u.Name, "restore_image", fmt.Sprintf("%s → %s (%s)", snap.ID, req.AgentID, req.Mode))
+	s.audit(u.Name, "restore_image", strings.TrimSpace(fmt.Sprintf("%s → %s (%s) %s", snap.ID, req.AgentID, req.Mode, req.Volume)))
 	writeJSON(w, map[string]any{"job_id": jid, "code": code})
 }
 

@@ -66,7 +66,8 @@ echo "Bastion Rettungssystem – Netzwerk wird eingerichtet ..."
 ip link set lo up
 IFACES=$(ls /sys/class/net | grep -v '^lo$')
 for i in $IFACES; do ip link set "$i" up; done
-dhclient -1 -timeout 30 $IFACES >/dev/null 2>&1 || echo "Warnung: keine IP-Adresse per DHCP erhalten"
+# dhclient (Debian) has no -timeout option: limit the try with timeout(1)
+timeout 40 dhclient -1 $IFACES >/dev/null 2>&1 || echo "Warnung: keine IP-Adresse per DHCP erhalten"
 
 S=""; F=""; AUTO=""
 for a in $(cat /proc/cmdline); do

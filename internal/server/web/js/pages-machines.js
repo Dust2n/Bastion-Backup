@@ -401,16 +401,26 @@ async function restoreFilesDialog(s, vol, paths) {
 // restoreVMDialog creates a VM from a VM backup on a Hyper-V or Proxmox host.
 export async function restoreVMDialog(snap, vmName) {
   const targets = await api('GET', '/api/vm-targets');
-  if (!targets.length) {
-    return modal('Als VM wiederherstellen', h('div', { class: 'callout warn' }, icon('alert'),
-      h('div', {}, 'Kein Ziel-Host vorhanden. Als Ziel dient ein Hyper-V-Host mit Bastion-Agent oder ein Proxmox-VE-Host, auf dem der Linux-Agent läuft. ',
-        h('a', { href: '#/rollout', onclick: closeModal }, 'Agent verteilen'))));
-  }
+  const MEDIA = '__media';
   const opts = h('div', {});
-  const agentSel = h('select', { name: 'agent_id', onchange: () => render() }, targets.map((t) =>
-    h('option', { value: t.agent_id }, `${t.hostname} (${t.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V'})${t.online ? '' : ' – offline'}`)));
+  const common = h('div', {});
+  const agentSel = h('select', { name: 'agent_id', onchange: () => render() },
+    targets.map((t) => h('option', { value: t.agent_id }, `${t.hostname} (${t.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V'})${t.online ? '' : ' – offline'}`)),
+    h('option', { value: MEDIA }, 'Rettungsmedium (USB, ISO, PXE) – beliebiger Rechner oder leere VM'));
   const none = () => h('option', { value: '' }, 'nicht verbunden');
+  const okBtn = h('button', { class: 'btn primary', onclick: () => submit() }, icon('restore'), 'VM anlegen');
   const render = () => {
+    const media = agentSel.value === MEDIA;
+    common.classList.toggle('hidden', media);
+    okBtn.lastChild.textContent = media ? 'Code erzeugen' : 'VM anlegen';
+    if (media) {
+      opts.replaceChildren(h('div', { class: 'steps' },
+        h('div', {}, h('b', {}, '1'), 'Zielrechner oder leere VM vom Bastion-Rettungsmedium starten (USB, ISO oder PXE).'),
+        h('div', {}, h('b', {}, '2'), 'Im Menü „Wiederherstellungs-Code“ den Code eingeben, der gleich angezeigt wird.'),
+        h('div', {}, h('b', {}, '3'), 'Zieldatenträger wählen: Die Platten der VM werden 1:1 darauf geschrieben, er muss mindestens so groß sein wie die Platte im Backup.')),
+        h('div', { class: 'callout warn' }, icon('alert'), 'Der Rechner muss mit der Firmware der VM starten: Generation 2 mit UEFI, Generation 1 mit BIOS. Windows bringt Treiber für SATA/AHCI mit; für RAID-Controller oder spezielle NVMe-Controller ggf. nicht.'));
+      return;
+    }
     const t = targets.find((x) => x.agent_id === agentSel.value).target;
     if (t.kind === 'proxmox') {
       opts.replaceChildren(
@@ -426,26 +436,41 @@ export async function restoreVMDialog(snap, vmName) {
         field('Netzwerk', h('select', { name: 'network' }, none(), (t.switches || []).map((sw) => h('option', { value: sw }, sw)))));
     }
   };
+  common.append(
+    field('Name der neuen VM', h('input', { name: 'name', value: vmName + '-restore' })));
   const form = h('form', { onsubmit: (e) => e.preventDefault() },
     h('div', { class: 'callout' }, icon('server'), `${vmName} aus dem Backup vom ${dt(snap.time)} von ${snap.hostname}`),
-    field('Ziel-Host', agentSel),
-    field('Name der neuen VM', h('input', { name: 'name', value: vmName + '-restore' })),
+    field('Ziel', agentSel),
+    common,
     opts,
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep_mac' }), 'MAC-Adressen übernehmen (nur, wenn das Original nicht mehr läuft)'),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'start' }), 'Nach dem Anlegen starten'),
-    h('p', { class: 'small muted' }, 'Die Platten werden direkt aus dem Backup in die neue VM geschrieben, ungenutzte Bereiche belegen keinen Platz. Solange das Original läuft, die Netzwerkkarten besser nicht verbinden: Die Kopie hat denselben Rechnernamen und dieselbe Adresse.'));
-  render();
-  modal('Als VM wiederherstellen', form, h('button', {
-    class: 'btn primary', onclick: () => {
-      const f = formData(form);
-      if (!f.name.trim()) return toast('Bitte einen Namen angeben', true);
-      closeModal();
-      act(async () => {
-        const r = await api('POST', `/api/snapshots/${snap.id}/restore-vm`, { ...f, volume: vmName, vmid: f.vmid || 0 });
-        location.hash = '#/jobs/' + r.job_id;
-      }, null, () => {});
-    },
-  }, icon('restore'), 'VM anlegen'));
+    h('div', { class: 'vm-only' },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep_mac' }), 'MAC-Adressen übernehmen (nur, wenn das Original nicht mehr läuft)'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'start' }), 'Nach dem Anlegen starten'),
+      h('p', { class: 'small muted' }, 'Die Platten werden direkt aus dem Backup in die neue VM geschrieben, ungenutzte Bereiche belegen keinen Platz. Solange das Original läuft, die Netzwerkkarten besser nicht verbinden: Die Kopie hat denselben Rechnernamen und dieselbe Adresse.')));
+  const vmOnly = form.querySelector('.vm-only');
+  const render0 = render;
+  const renderAll = () => { render0(); vmOnly.classList.toggle('hidden', agentSel.value === MEDIA); };
+  agentSel.onchange = renderAll;
+  const submit = async () => {
+    const f = formData(form);
+    if (f.agent_id !== MEDIA && !f.name.trim()) return toast('Bitte einen Namen angeben', true);
+    closeModal();
+    try {
+      if (f.agent_id === MEDIA) {
+        const r = await api('POST', `/api/snapshots/${snap.id}/restore-image`, { mode: 'media', volume: vmName });
+        modal('Code für das Rettungsmedium', h('div', {},
+          h('p', {}, `Zielrechner vom Bastion-Rettungsmedium (USB/ISO) oder per Netzwerk (PXE) starten und im Menü „Wiederherstellungs-Code“ diesen Code eingeben. Danach den Datenträger für ${vmName} wählen.`),
+          h('div', { class: 'code-big' }, r.code),
+          h('p', { class: 'small muted' }, 'Der Code ist 48 Stunden gültig. Alternativ im Rettungssystem anmelden und das Backup direkt auswählen.')),
+          h('button', { class: 'btn primary', onclick: () => { closeModal(); location.hash = '#/jobs/' + r.job_id; } }, 'Zum Auftrag'));
+        return;
+      }
+      const r = await api('POST', `/api/snapshots/${snap.id}/restore-vm`, { ...f, volume: vmName, vmid: f.vmid || 0 });
+      location.hash = '#/jobs/' + r.job_id;
+    } catch (e) { toast(e.message, true); }
+  };
+  renderAll();
+  modal('Als VM wiederherstellen', form, okBtn);
 }
 
 export async function restoreImageDialog(snap, agent, detail) {

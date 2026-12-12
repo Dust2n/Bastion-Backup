@@ -23,6 +23,12 @@ Stand 11.12.2026 abends. Diese Notiz ist zum Weiterarbeiten gedacht und wird vor
   - Proxmox VE (`internal/proxmox`): Der Linux-Agent auf dem Proxmox-Host erkennt `qm` und meldet Speicher und Bridges. `qm create` (Gen 2: q35, OVMF, EFI-Disk mit Microsoft-Schlüsseln bei Secure Boot), Volumes per `pvesm alloc` exakt in Originalgröße, beschrieben über `pvesm path`. Windows: SATA und e1000, weil die VirtIO-Treiber fehlen. Linux: VirtIO-SCSI und virtio-net. Speichertypen lvmthin, zfspool, lvm, dir, nfs, cifs, btrfs (rbd nicht, weil es kein lokales Gerät ist). Scheitert ein Schritt nach `qm create`, wird die VM samt Volumes zerstört, vorher nichts.
   - Der Agent des Ziel-Hosts darf das Backup eines anderen Rechners lesen, solange sein `restore_vm`-Auftrag läuft (wie bei `restore_files`). Der Auftrag läuft am Speicherort des Backups.
   - Weboberfläche: „Als VM“ an jedem Backup auf der VM-Seite und „<VM> als VM wiederherstellen“ in der Backup-Ansicht. Dialog mit Ziel-Host, Name, Ordner bzw. Speicher, Netzwerk, VM-ID, Gastsystem, MAC übernehmen, Starten. Nur für Admins.
+- **VM über das Rettungsmedium** (USB, ISO, PXE): Die Platten einer VM aus dem Backup werden roh auf die Datenträger eines beliebigen Rechners oder einer leeren VM geschrieben, also auch auf andere Hardware oder einen fremden Hypervisor.
+  - Server: `POST /api/snapshots/{id}/restore-image` mit `{"mode":"media","volume":"<VM>"}`. Bei VM-Backups ist nur `media` erlaubt („live“ würde den Hyper-V-Host überschreiben). `RestoreInfo.Volume` sagt dem Rettungssystem, welche VM es schreiben soll.
+  - Rettungssystem (`internal/rescue/vm.go`): liest `vm.json` und schlägt für jede Platte einen Datenträger vor (Startplatte zuerst; weitere Platten mit Esc überspringbar; der Datenträger muss mindestens so groß sein). Vor dem Schreiben warnt es, wenn die Firmware nicht passt (Gen 2 braucht UEFI, Gen 1 BIOS). Null-Blöcke werden verworfen statt geschrieben. Auf einem größeren Datenträger löscht es alte Reste hinter der Kopie und am Ende und verschiebt das Backup-GPT ans Ende (`sgdisk -e`, nur bei GPT).
+  - Verwerfen unter Linux (`raw_linux.go`): zuerst `fallocate(PUNCH_HOLE)`, das garantiert Nullen, braucht aber WRITE ZEROES, was ATA/SATA-Platten fehlt. Dann TRIM (`BLKDISCARD`): Der Bereich wird zurückgelesen und nur überschrieben, wo noch Daten stehen. Erst wenn auch das nicht geht, werden Nullen geschrieben. WinPE (`raw_windows.go`): `diskpart clean`, Datenträger offline, dann `\\.\PhysicalDriveN`. Nullen werden dort geschrieben.
+  - Menü „Backup auswählen“: Neben Image-Backups des eigenen Betriebssystems erscheinen VM-Backups aller Hosts. Bei mehreren VMs fragt es nach der VM.
+  - Weboberfläche: Im Dialog „Als VM wiederherstellen“ steht als Ziel zusätzlich „Rettungsmedium (USB, ISO, PXE)“. Es erzeugt einen Code, auch wenn kein Hyper-V- oder Proxmox-Ziel verbunden ist.
 - Tests: `TestVMBackupEndToEnd` (in `internal/server`, mit echtem Server und Agent sowie simuliertem Hyper-V-Host).
 
 ## Real getestet
@@ -51,6 +57,15 @@ Dabei gelernt:
 - Ziel deshalb: „Wiederherstellung als VM“ schreibt direkt eine VHDX (Hyper-V) bzw. qcow2/raw (Proxmox) aus den Blöcken, ohne Zwischendatei.
 
 **Wiederherstellung als VM, echt getestet** (12.12.2026, 0.4.1+hv8): Über die Weboberfläche bzw. API des Ubuntu-Servers aus dem GUEST01-Backup die VM GUEST01-VM auf HV01 angelegt. Nach 7 Minuten fertig: 100 GiB gelesen, 14,4 GiB geschrieben, VHDX 14,4 GB. Windows startet, Heartbeat OK, Einstellungen wie im Original. Browsertest von VM-Seite, Backup-Ansicht und Dialog ohne JavaScript-Fehler.
+
+**VM über das Rettungsmedium, echt getestet** (12.12.2026, 0.4.1+hv10/hv11): Linux-Rettungs-ISO auf dem Ubuntu-Server mit `rescue/linux/build.sh` gebaut. Leere Proxmox-VM 383 (q35, OVMF, 100-GiB-Platte an SATA, als Sparse-Datei über ein Loop-Device) vom ISO gestartet, Code aus `restore-image` eingegeben, Datenträger gewählt, mit JA bestätigt. Nach 8 min 19 s fertig, belegt sind 12,2 GiB statt 100 GiB. Danach startet Windows von der Platte bis zum Sperrbildschirm. Auch das Menü „Backup auswählen“ mit Admin-Anmeldung zeigt im Linux-Rettungssystem den Windows-Host HV01 mit seinem Hyper-V-Backup und legt den Auftrag samt VM an.
+
+Dabei gefunden und behoben:
+- **DHCP im Linux-Rettungssystem ging nie:** Debians `dhclient` kennt `-timeout` nicht, es gab nur die Hilfe aus und brach ab. Das betraf das init-Skript und das Netzwerkmenü, also auch Image-Restores. Jetzt läuft `timeout 40 dhclient -1`.
+- Der erste Lauf schrieb echte Nullen, weil `PUNCH_HOLE` auf SATA nicht geht. Eine thin provisionierte Zielplatte wäre auf volle Größe gewachsen. Daher der TRIM-Weg mit Rückleseprüfung (siehe oben).
+- Achtung beim Testen: Nach dem ersten Windows-Start steht der „Windows Boot Manager“ in den EFI-Variablen vor dem CD-Laufwerk, die VM startet dann trotz Proxmox-Boot-Reihenfolge Windows. Für einen weiteren ISO-Start die Platte abhängen.
+
+Offen: Ein Rettungsauftrag, dessen Rechner beim Schreiben ausgeschaltet wird, bleibt auf „läuft“ stehen (betrifft auch Image-Restores). Auch „Abbrechen“ hilft nicht: Es setzt nur `cancel=1`, und das holt niemand mehr ab. Abhilfe: Zeitpunkt der letzten Fortschrittsmeldung in `jobs` speichern und Rettungsaufträge ohne Meldung nach z. B. 15 Minuten als fehlgeschlagen beenden bzw. sofort abbrechen lassen. Das WinPE-Rettungssystem ist mit VM-Backups noch nicht echt getestet.
 
 Noch **nicht** getestet: das Proxmox-Ziel auf einem echten Proxmox-Host (nur mit nachgebildetem `qm`/`pvesm` in `internal/proxmox/proxmox_test.go` und im E2E-Test). Ebenfalls offen: die Verteilung auf einen zweiten Hyper-V-Host.
 

@@ -304,6 +304,42 @@ func TestVMBackupEndToEnd(t *testing.T) {
 		t.Errorf("Hyper-V-VM: %+v", hvT.VMs)
 	}
 
+	// 3c. a VM onto any machine through the rescue media: a job with a
+	// code, the rescue system learns which VM to write
+	media := func(body string, want int) (int64, string) {
+		t.Helper()
+		w := do(s, "POST", "/api/snapshots/"+snap1+"/restore-image", body, adm)
+		var r struct {
+			JobID int64  `json:"job_id"`
+			Code  string `json:"code"`
+		}
+		json.Unmarshal(w.Body.Bytes(), &r)
+		if w.Code != want {
+			t.Fatalf("restore-image %s: %d %s", body, w.Code, w.Body)
+		}
+		return r.JobID, r.Code
+	}
+	media(`{"volume":"web01"}`, 400) // live would reboot the Hyper-V host
+	media(`{"mode":"media","volume":"gibtsnicht"}`, 400)
+	mjob, mcode := media(`{"mode":"media","volume":"web01"}`, 200)
+	var mstatus string
+	s.db.QueryRow(`SELECT status FROM jobs WHERE id=?`, mjob).Scan(&mstatus)
+	if mstatus != "waiting" || mcode == "" {
+		t.Fatalf("Auftrag fürs Rettungsmedium: %s, Code %q", mstatus, mcode)
+	}
+	w = do(s, "POST", "/api/rescue/code", `{"code":"`+mcode+`"}`, nil)
+	var rinfo proto.RestoreInfo
+	json.Unmarshal(w.Body.Bytes(), &rinfo)
+	if w.Code != 200 || rinfo.Volume != "web01" || rinfo.JobID != mjob || rinfo.Snapshot == nil || rinfo.Snapshot.Kind != proto.KindVM || rinfo.Token == "" {
+		t.Fatalf("Code einlösen: %d %+v", w.Code, rinfo)
+	}
+	w = do(s, "GET", "/api/rescue/info", "", map[string]string{"Authorization": "Bearer restore:" + rinfo.Token})
+	var rinfo2 proto.RestoreInfo
+	json.Unmarshal(w.Body.Bytes(), &rinfo2)
+	if w.Code != 200 || rinfo2.Volume != "web01" {
+		t.Fatalf("Rettungssystem: %d %s", w.Code, w.Body)
+	}
+
 	// a VM volume has no original location to restore to
 	run(proto.JobRestoreFiles, proto.RestoreFilesParams{SnapshotID: snap1, Volume: "dc01", Overwrite: "always"}, false)
 

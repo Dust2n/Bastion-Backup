@@ -114,6 +114,9 @@ type RestoreImageParams struct {
 	DiskNumber int    `json:"disk_number"`    // -1 = original system disk
 	DelaySec   int    `json:"delay_sec"`      // warning before reboot
 	Message    string `json:"message,omitempty"`
+	// Volume: for a VM backup the VM whose disks the rescue system writes
+	// onto the target disks, block for block.
+	Volume string `json:"volume,omitempty"`
 }
 
 type UpdateParams struct {
@@ -180,4 +183,5 @@ type RestoreInfo struct {
 	JobID    int64          `json:"job_id"`
 	Token    string         `json:"token"`
 	Snapshot *repo.Snapshot `json:"snapshot"`
+	Volume   string         `json:"volume,omitempty"` // VM backup: the VM to restore
 }

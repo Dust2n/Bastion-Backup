@@ -15,7 +15,9 @@ func setDHCP(i netIf) error {
 	sh("dhclient", "-r", i.Name)
 	sh("ip", "addr", "flush", "dev", i.Name)
 	sh("ip", "link", "set", i.Name, "up")
-	_, err := sh("dhclient", "-1", "-timeout", "25", i.Name)
+	// ISC dhclient has no -timeout option (it prints its usage and fails):
+	// limit the try with timeout(1); on success dhclient forks and returns
+	_, err := sh("timeout", "30", "dhclient", "-1", i.Name)
 	return err
 }
 

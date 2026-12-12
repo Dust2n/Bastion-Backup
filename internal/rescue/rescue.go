@@ -175,8 +175,12 @@ func Run(auto bool) error {
 		return err
 	}
 	took := time.Since(s.start).Round(time.Second)
-	s.finish(true, fmt.Sprintf("Image erfolgreich wiederhergestellt (%s)", took))
-	lines := []string{fmt.Sprintf("%s ist wiederhergestellt (Dauer %s).", s.info.Snapshot.Hostname, took), ""}
+	name, what := s.info.Snapshot.Hostname, "Image"
+	if s.info.Snapshot.Kind == "vm" {
+		name, what = "VM "+s.info.Volume, "VM"
+	}
+	s.finish(true, fmt.Sprintf("%s erfolgreich wiederhergestellt (%s)", what, took))
+	lines := []string{fmt.Sprintf("%s ist wiederhergestellt (Dauer %s).", name, took), ""}
 	if s.auto {
 		lines = append(lines, "Neustart in 15 Sekunden …")
 		s.ui.message("Fertig", lines, false, 15*time.Second)
@@ -292,6 +296,9 @@ func (s *session) restore(ctx context.Context) error {
 		return beforeWipe{errors.New("kein Backup im Auftrag")}
 	}
 	say("Backup %s von %s (%s)", snap.ID, snap.Hostname, snap.Time.Local().Format("02.01.2006 15:04"))
+	if snap.Kind == "vm" {
+		return s.restoreVM(ctx)
+	}
 	src, err := sourceDisk(snap.Layout)
 	if err != nil {
 		return beforeWipe{err}
