@@ -32,7 +32,7 @@ export async function pageRollout() {
   const roleHint = h('div', { class: 'small muted hidden' });
   const fillPlans = (role) => {
     const list = plans.filter((p) => role === 'hyperv' ? p.plan.kind === 'vm' : p.plan.kind !== 'vm');
-    planSel.replaceChildren(h('option', { value: 0 }, '– keiner –'), list.map((p) => h('option', { value: p.plan.id }, p.plan.name)));
+    planSel.replaceChildren(h('option', { value: 0 }, '– keiner –'), ...list.map((p) => h('option', { value: p.plan.id }, p.plan.name)));
     if (role === 'hyperv' && list.length) planSel.value = list[0].plan.id;
     roleHint.classList.toggle('hidden', role !== 'hyperv');
     roleHint.replaceChildren(role !== 'hyperv' ? '' : list.length

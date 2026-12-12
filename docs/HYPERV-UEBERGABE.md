@@ -35,7 +35,9 @@ Getestet auf Windows Server 2025 mit Hyper-V (verschachtelt unter Proxmox) und z
 
 Ebenfalls auf HV01 getestet (Version 0.4.1-hv.3): Der Agent meldet GUEST01 mit Zustand, Hardware, 100 GiB und seinen Backups. Die Einzelsicherung „nur GUEST01“ lief anwendungskonsistent und ohne Plan (99,6 MiB neu). Die Vorab-Prüfung mit Rolle Hyper-V-Host meldet die Rolle über WinRM und SMB.
 
-Noch **nicht** getestet: Wiederherstellung und Start der gesicherten Windows-VM, die eigentliche Verteilung auf einen zweiten Hyper-V-Host und die neuen Seiten im Browser (auf pve04 gab es keine JavaScript-Laufzeit für eine Syntaxprüfung).
+Noch **nicht** getestet: Wiederherstellung und Start der gesicherten Windows-VM, die eigentliche Verteilung auf einen zweiten Hyper-V-Host.
+
+Browsertest (12.12.2026, 0.4.1-hv.5): Edge headless auf HV01, per Debug-Schnittstelle (CDP) gesteuert, meldet sich an und öffnet Übersicht, Rechner, Host, VM-Seite, Backup mit `?vol=`, Verteilung, Pläne und Aufträge, ohne JavaScript-Fehler. Edge startet nur unter einem Benutzerkonto (als SYSTEM Exit 1002), deshalb als geplante Aufgabe unter HV01\Administrator. Gefunden und behoben: Parameter `vol` in `pageSnapshot` kollidierte mit einer Konstanten gleichen Namens (Syntaxfehler, Weboberfläche blieb weiß), und `replaceChildren` mit einem Array ließ die Planliste der Rolle Hyper-V-Host leer.
 
 ## Nächste Schritte
 1. Resilient Change Tracking: ab dem zweiten Lauf nur geänderte Blöcke lesen. Dafür den Checkpoint in einen Referenzpunkt umwandeln statt ihn zu löschen, und `QueryChangesVirtualDisk` nutzen.
