@@ -93,6 +93,12 @@ type DiskWriter interface {
 
 // GuessOS returns "windows" or "linux" for a VM from Hyper-V.
 func GuessOS(vm VM) string {
+	if vm.OSType != "" { // backed up from Proxmox
+		if strings.HasPrefix(vm.OSType, "win") || vm.OSType == "wxp" || vm.OSType == "w2k" {
+			return "windows"
+		}
+		return "linux"
+	}
 	if vm.Generation == 2 && vm.SecureBoot && !strings.EqualFold(vm.SecureBootTemplate, "MicrosoftWindows") {
 		return "linux"
 	}

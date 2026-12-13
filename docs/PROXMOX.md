@@ -1,0 +1,40 @@
+# Proxmox VE: VMs sichern und wiederherstellen
+
+Der Linux-Agent erkennt einen Proxmox-VE-Host (`/usr/sbin/qm` und `/etc/pve`) und
+arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
+
+- **Inventur:** `qm list` + `qm config`. Vorlagen werden ausgelassen. Die VM-ID im
+  Backup ist die SMBIOS-UUID (bleibt bei Umbenennen und Migration gleich).
+- **Sichern** (Backup-Art „VM“, im Plan oder „Jetzt sichern“):
+  - *Laufende VM:* Proxmox-Snapshot ohne RAM (`bastion<zeit>`). Ist der
+    QEMU-Gast-Agent aktiviert und erreichbar, friert Proxmox die Dateisysteme im
+    Gast ein (Windows: VSS) → **anwendungskonsistent**, sonst absturzkonsistent.
+    Gelesen wird aus dem Speicher-Snapshot: LVM-Thin (`snap_<lv>_<snap>`) oder
+    ZFS (`snapdev=visible` für die Dauer des Lesens).
+  - *Ausgeschaltete VM:* `qm set --lock backup`, Platten direkt lesen, danach
+    `qm unlock`. Funktioniert mit allen Raw-Speichern (LVM, LVM-Thin, ZFS, `.raw`
+    auf dir/NFS/CIFS).
+  - Nicht unterstützt: laufende VMs auf Speicher ohne Snapshot (z. B. `.raw` auf
+    dir), qcow2/vmdk-Platten, Ceph/RBD. Platten mit `backup=0`, CD-Laufwerke,
+    EFI- und TPM-Zustand werden nicht gesichert (EFI wird beim Restore neu
+    angelegt; vTPM-Schlüssel gehen verloren → BitLocker-Schlüssel bereithalten).
+  - Reste eines abgebrochenen Backups (`bastion*`-Snapshots) werden vor dem
+    nächsten Backup gelöscht.
+- **Wiederherstellen** („Als neue VM“ auf einem Proxmox-Ziel): Eine VM aus
+  Proxmox bekommt ihre Hardware zurück – ostype, Bus und Slot jeder Platte samt
+  Optionen (discard, ssd, iothread, …), SCSI-Controller, NIC-Modell und VLAN,
+  Ballooning, Gast-Agent-Einstellung, BIOS/OVMF mit Secure-Boot-Schlüsseln.
+  Netzwerkkarten bleiben ohne Auswahl getrennt (`link_down=1`). VMs aus Hyper-V
+  bekommen wie bisher SATA/e1000 (Windows) bzw. VirtIO (Linux).
+
+## Getestet (13.12.2026, 0.4.1+hv13.pve1)
+
+Verschachtelter Proxmox VE 9.3.1 (VM 393 auf pve04), Speicher LVM-Thin und dir:
+
+| Fall | Ergebnis |
+|---|---|
+| Laufende UEFI-VM, 2 Platten auf LVM-Thin, Gast-Agent | anwendungskonsistent, Gast danach `thawed`, Snapshot + LVs entfernt |
+| Ausgeschaltete BIOS-VM, `.raw` auf dir | gesperrt gelesen, danach entsperrt |
+| Platte mit `backup=0` | ausgelassen, Warnung im Backup |
+| Zweites Backup | 8 GiB gelesen, < 1 MiB neu übertragen |
+| Restore als neue VM (LVM-Thin bzw. dir) | bootet in ~15 s, Original-Hardware, SHA-256 von 300 MB (Datenplatte) und 100 MB (Systemplatte) stimmen |

@@ -194,7 +194,7 @@ export async function pageAgents() {
       matches, list));
 }
 
-// ---------- Hyper-V-VMs ----------
+// ---------- VMs (Hyper-V, Proxmox) ----------
 const vmStateText = { Running: 'Läuft', Off: 'Aus', Saved: 'gespeichert', Paused: 'angehalten', Starting: 'startet', Stopping: 'fährt herunter' };
 const consistency = { application: ['ok', 'anwendungskonsistent'], crash: ['warn', 'absturzkonsistent'], offline: ['info', 'ausgeschaltet gesichert'] };
 const vmHref = (v) => `#/agents/${v.agent_id}/vms/${encodeURIComponent(v.id)}`;
@@ -247,7 +247,7 @@ export async function pageVM(agentID, vmID) {
   const mem = i.dynamic_memory ? `${bytes(i.memory_startup)} (dynamisch ${bytes(i.memory_minimum)} – ${bytes(i.memory_maximum)})` : bytes(i.memory_startup || v.memory);
   return h('div', {},
     pageHead(h('span', { class: 'cell-main' }, v.name, typeBadge({ vm: true })),
-      h('span', {}, 'Hyper-V-VM auf ', h('a', { href: '#/agents/' + agentID }, d.host.hostname), ` · ${v.gone ? 'nicht mehr auf dem Host' : vmStateText[v.state] || v.state || 'Zustand unbekannt'}`,
+      h('span', {}, i.source === 'proxmox' ? 'Proxmox-VM auf ' : 'Hyper-V-VM auf ', h('a', { href: '#/agents/' + agentID }, d.host.hostname), ` · ${v.gone ? 'nicht mehr auf dem Host' : vmStateText[v.state] || v.state || 'Zustand unbekannt'}`,
         v.seen ? ` · gemeldet ${ago(v.seen)}` : ''),
       can('operator') && !d.host.removed && !v.gone ? h('button', { class: 'btn primary', onclick: () => vmBackupNow(host, v, plans) }, icon('play'), 'Jetzt sichern') : null),
     v.gone ? h('div', { class: 'callout warn' }, icon('alert'), `Diese VM ist seit ${dt(v.gone)} nicht mehr auf ${d.host.hostname}. Ihre Backups bleiben erhalten, bis die Aufbewahrung sie löscht.`) : null,
@@ -308,7 +308,7 @@ function diskBars(lay) {
   h('div', { class: 'small muted' }, `Firmware: ${(lay.firmware || '').toUpperCase()} · helle Linie = belegter Anteil`));
 }
 
-const kindText = { image: 'Image', files: 'Dateien', vm: 'Hyper-V-VMs' };
+const kindText = { image: 'Image', files: 'Dateien', vm: 'VMs' };
 
 function timeline(snaps) {
   if (!snaps.length) return h('div', { class: 'empty' }, 'Noch keine Backups');
@@ -369,7 +369,7 @@ function groupDialog(a) {
 function snapshotTable(snaps, agent) {
   return table([
     ['Zeitpunkt', (s) => h('a', { href: '#/snapshots/' + s.id }, dt(s.time))],
-    ['Art', (s) => s.kind === 'image' ? badge('info', 'Image') : s.kind === 'vm' ? badge('info', 'Hyper-V') : badge('', 'Dateien')],
+    ['Art', (s) => s.kind === 'image' ? badge('info', 'Image') : s.kind === 'vm' ? badge('info', 'VM') : badge('', 'Dateien')],
     ['Plan', (s) => s.plan_name || h('span', { class: 'muted' }, 'manuell')],
     ['Dateien', (s) => num(s.files), 'right'],
     ['Größe', (s) => bytes(s.bytes), 'right'],
@@ -442,7 +442,7 @@ export async function pageSnapshot(id, wantVol) {
   const time = Date.parse(s.time) / 1000;
 
   return h('div', {},
-    pageHead(`Backup vom ${dt(time)}`, h('span', {}, h('a', { href: '#/agents/' + s.agent_id }, s.hostname), ` · ${{ image: 'Image-Backup', vm: 'Hyper-V-Backup' }[s.kind] || 'Datei-Backup'} · ${s.id}`),
+    pageHead(`Backup vom ${dt(time)}`, h('span', {}, h('a', { href: '#/agents/' + s.agent_id }, s.hostname), ` · ${{ image: 'Image-Backup', vm: 'VM-Backup' }[s.kind] || 'Datei-Backup'} · ${s.id}`),
       can('admin') && s.kind === 'image' ? h('button', { class: 'btn primary', onclick: () => restoreImageDialog({ id: s.id, kind: s.kind, time }, { id: s.agent_id, hostname: s.hostname }, d) }, icon('restore'), 'Wiederherstellen') : null,
       can('admin') && s.kind === 'vm' && vol.key ? h('button', { class: 'btn primary', onclick: () => restoreVMDialog({ id: s.id, time, hostname: s.hostname }, vol.key) }, icon('restore'), 'Wiederherstellen') : null,
       actionMenu(
@@ -584,7 +584,7 @@ export async function restoreVMDialog(snap, vmName, image = null) {
         h('div', { class: 'grid two' },
           field('VM-ID', h('input', { name: 'vmid', type: 'number', min: 100, placeholder: 'nächste freie' })),
           field('Gastsystem', h('select', { name: 'os_type' }, h('option', { value: '' }, 'automatisch'), h('option', { value: 'windows' }, 'Windows'), h('option', { value: 'linux' }, 'Linux')),
-            'Windows bekommt SATA-Platten und e1000-Netzwerkkarten, weil ihm nach Hyper-V die VirtIO-Treiber fehlen.')));
+            'VMs aus Proxmox behalten ihre Hardware. VMs aus Hyper-V: Windows bekommt SATA-Platten und e1000-Netzwerkkarten, weil ihm die VirtIO-Treiber fehlen.')));
     } else {
       const switches = () => (t.switches || []).map((sw) => h('option', { value: sw }, sw));
       const storage = h('div', {});

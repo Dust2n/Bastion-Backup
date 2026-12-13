@@ -67,7 +67,7 @@ Dabei gefunden und behoben:
 
 Offen: Ein Rettungsauftrag, dessen Rechner beim Schreiben ausgeschaltet wird, bleibt auf „läuft“ stehen (betrifft auch Image-Restores). Auch „Abbrechen“ hilft nicht: Es setzt nur `cancel=1`, und das holt niemand mehr ab. Abhilfe: Zeitpunkt der letzten Fortschrittsmeldung in `jobs` speichern und Rettungsaufträge ohne Meldung nach z. B. 15 Minuten als fehlgeschlagen beenden bzw. sofort abbrechen lassen. Das WinPE-Rettungssystem ist mit VM-Backups noch nicht echt getestet.
 
-Noch **nicht** getestet: das Proxmox-Ziel auf einem echten Proxmox-Host (nur mit nachgebildetem `qm`/`pvesm` in `internal/proxmox/proxmox_test.go` und im E2E-Test). Ebenfalls offen: die Verteilung auf einen zweiten Hyper-V-Host.
+Das Proxmox-Ziel ist seit 13.12.2026 auf einem echten (verschachtelten) Proxmox VE getestet, siehe `docs/PROXMOX.md`. Ebenfalls offen: die Verteilung auf einen zweiten Hyper-V-Host.
 
 Browsertest (12.12.2026, 0.4.1-hv.5): Edge headless auf HV01, per Debug-Schnittstelle (CDP) gesteuert, meldet sich an und öffnet Übersicht, Rechner, Host, VM-Seite, Backup mit `?vol=`, Verteilung, Pläne und Aufträge, ohne JavaScript-Fehler. Edge startet nur unter einem Benutzerkonto (als SYSTEM Exit 1002), deshalb als geplante Aufgabe unter HV01\Administrator. Gefunden und behoben: Parameter `vol` in `pageSnapshot` kollidierte mit einer Konstanten gleichen Namens (Syntaxfehler, Weboberfläche blieb weiß), und `replaceChildren` mit einem Array ließ die Planliste der Rolle Hyper-V-Host leer.
 
