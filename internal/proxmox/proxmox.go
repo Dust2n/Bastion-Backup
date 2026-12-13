@@ -1,6 +1,7 @@
-// Package proxmox creates virtual machines from a Hyper-V backup on a
-// Proxmox VE host. The Bastion agent runs on the Proxmox host itself and
-// uses its command line tools (qm, pvesm, pvesh).
+// Package proxmox backs up the virtual machines of a Proxmox VE host
+// (backup.go) and creates virtual machines from a VM backup on it. The
+// Bastion agent runs on the Proxmox host itself and uses its command line
+// tools (qm, pvesm, pvesh).
 //
 // A VM from Hyper-V gets hardware its guest can boot on without new
 // drivers: Windows has no VirtIO drivers, so its disks go to SATA and its
@@ -55,6 +56,8 @@ type Host struct {
 	Run Runner
 	// Open opens the raw content of a new volume (tests replace it).
 	Open func(path string) (*os.File, error)
+	// OpenRead opens a volume or snapshot for backup (tests replace it).
+	OpenRead func(path string) (*os.File, error)
 	// SysNet is /sys/class/net (tests replace it).
 	SysNet string
 }
@@ -67,7 +70,8 @@ func New() *Host {
 	if _, err := os.Stat("/etc/pve"); err != nil {
 		return nil
 	}
-	return &Host{Run: execRunner, Open: func(p string) (*os.File, error) { return os.OpenFile(p, os.O_WRONLY, 0) }, SysNet: "/sys/class/net"}
+	return &Host{Run: execRunner, Open: func(p string) (*os.File, error) { return os.OpenFile(p, os.O_WRONLY, 0) },
+		OpenRead: os.Open, SysNet: "/sys/class/net"}
 }
 
 // storage types whose volumes can be written as a local file or block
@@ -208,6 +212,27 @@ type build struct {
 	created bool
 }
 
+// native reports that the VM comes from Proxmox and keeps its hardware.
+func (b *build) native() bool {
+	return b.vm.Source == "proxmox" && (b.opt.OSType == "" || b.opt.OSType == hyperv.GuessOS(b.vm))
+}
+
+// diskOptions keeps the original options of a Proxmox disk (cache, ssd,
+// iothread, …), without those bound to the old volume or the backup.
+func (b *build) diskOptions(d hyperv.Disk) string {
+	if !b.native() || d.Slot == "" || b.slots[d.Path] != d.Slot {
+		return ""
+	}
+	var keep []string
+	for _, o := range strings.Split(d.Options, ",") {
+		k, _, _ := strings.Cut(o, "=")
+		if o != "" && k != "size" && k != "backup" && k != "replicate" && k != "import-from" {
+			keep = append(keep, o)
+		}
+	}
+	return strings.Join(keep, ",")
+}
+
 func (b *build) qm(ctx context.Context, args ...string) (string, error) {
 	return b.h.Run(ctx, "qm", args...)
 }
@@ -225,11 +250,32 @@ func (b *build) create(ctx context.Context) error {
 			ostype = "win10"
 		}
 	}
+	// a VM from Proxmox gets its own hardware back (its guest has the
+	// drivers for it), unless the guest system was chosen differently
+	same := b.native()
+	desc := fmt.Sprintf("Aus einem Bastion-Backup wiederhergestellt: Hyper-V-VM %s (Generation %d).", b.vm.Name, max(1, b.vm.Generation))
+	if b.vm.Source == "proxmox" {
+		desc = fmt.Sprintf("Aus einem Bastion-Backup wiederhergestellt: Proxmox-VM %s (ID %s).", b.vm.Name, b.vm.Path)
+	}
+	if same && b.vm.OSType != "" {
+		ostype = b.vm.OSType
+	}
 	args := []string{"create", strconv.Itoa(b.id), "--name", vmName(b.opt.Name), "--ostype", ostype,
 		"--cores", strconv.Itoa(max(1, b.vm.CPUs)), "--memory", strconv.FormatInt(mem, 10),
-		"--description", fmt.Sprintf("Aus einem Bastion-Backup wiederhergestellt: Hyper-V-VM %s (Generation %d).", b.vm.Name, max(1, b.vm.Generation))}
-	if b.os == "linux" {
+		"--description", desc}
+	if b.vm.DynamicMemory && same && b.vm.MemoryMinimum > 0 {
+		args = append(args, "--balloon", strconv.FormatInt(b.vm.MemoryMinimum>>20, 10))
+	}
+	if same && b.vm.SCSIHW != "" {
+		args = append(args, "--scsihw", b.vm.SCSIHW)
+	} else if b.os == "linux" {
 		args = append(args, "--scsihw", "virtio-scsi-single")
+	}
+	if same && b.vm.Agent != "" {
+		args = append(args, "--agent", b.vm.Agent)
+	}
+	if same && b.vm.Machine != "" && b.vm.Generation != 2 {
+		args = append(args, "--machine", b.vm.Machine)
 	}
 	if b.vm.Generation == 2 {
 		keys := "0"
@@ -256,6 +302,9 @@ func (b *build) create(ctx context.Context) error {
 	if bridge != "" {
 		for i, n := range b.vm.NICs {
 			v := model
+			if same && n.Model != "" {
+				v = n.Model
+			}
 			if b.opt.KeepMAC && len(n.MAC) == 12 {
 				v += "=" + macColons(n.MAC)
 			}
@@ -283,6 +332,20 @@ func (b *build) create(ctx context.Context) error {
 	bus, limit := "scsi", 30
 	if b.os == "windows" {
 		bus, limit = "sata", 6
+	}
+	if same {
+		for _, d := range b.vm.Disks {
+			if d.Slot == "" {
+				same = false
+			}
+		}
+	}
+	if same {
+		for _, d := range b.vm.Disks {
+			b.slots[d.Path] = d.Slot
+		}
+		b.logf("VM %d (%s) auf Proxmox angelegt, Platten an den Original-Anschlüssen", b.id, vmName(b.opt.Name))
+		return nil
 	}
 	for i, d := range hyperv.SortDisks(b.vm.Disks) {
 		if i >= limit {
@@ -338,7 +401,9 @@ func (b *build) Disk(ctx context.Context, d hyperv.Disk, size int64) (hyperv.Dis
 		return nil, errors.New("kein freier Name für die Platte gefunden")
 	}
 	opts := name
-	if b.os == "windows" || b.st.Type == "lvmthin" || b.st.Type == "zfspool" {
+	if o := b.diskOptions(d); o != "" {
+		opts += "," + o
+	} else if b.os == "windows" || b.st.Type == "lvmthin" || b.st.Type == "zfspool" {
 		opts += ",discard=on"
 	}
 	if _, err := b.qm(ctx, "set", strconv.Itoa(b.id), "--"+slot, opts); err != nil {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"runtime"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"bastion/internal/hyperv"
 	"bastion/internal/layout"
 	"bastion/internal/proto"
+	"bastion/internal/proxmox"
 	"bastion/internal/repo"
 	"bastion/internal/transfer"
 )
@@ -39,7 +41,13 @@ func (a *Agent) vmHost() hyperv.Host {
 	if a.cfg.VMHost != nil {
 		return a.cfg.VMHost
 	}
-	return hyperv.New(StateDir())
+	if h := hyperv.New(StateDir()); h != nil {
+		return h
+	}
+	if h := proxmox.New(); h != nil {
+		return h
+	}
+	return nil
 }
 
 // selectVMs keeps the VMs named in names (case-insensitive); none = all.
@@ -71,7 +79,7 @@ func selectVMs(vms []hyperv.VM, names []string) (sel []hyperv.VM, missing []stri
 func (a *Agent) backupVMs(ctx context.Context, rep *reporter, p proto.BackupParams) proto.JobResult {
 	host := a.vmHost()
 	if host == nil {
-		return proto.JobResult{Message: "Hyper-V ist auf diesem Rechner nicht installiert"}
+		return proto.JobResult{Message: "Weder Hyper-V noch Proxmox VE ist auf diesem Rechner installiert"}
 	}
 	all, err := host.List(ctx)
 	if err != nil {
@@ -80,7 +88,7 @@ func (a *Agent) backupVMs(ctx context.Context, rep *reporter, p proto.BackupPara
 	vms, missing := selectVMs(all, p.Paths)
 	hostname, _ := os.Hostname()
 	snap := &repo.Snapshot{
-		ID: newSnapshotID(), AgentID: a.cfg.AgentID, Hostname: hostname, OS: "windows",
+		ID: newSnapshotID(), AgentID: a.cfg.AgentID, Hostname: hostname, OS: runtime.GOOS,
 		PlanID: p.PlanID, Kind: proto.KindVM, Time: time.Now().UTC(), Parent: p.Parent,
 	}
 	for _, n := range missing {
@@ -148,6 +156,14 @@ func (r *backupRun) vm(ctx context.Context, host hyperv.Host, vm hyperv.VM, host
 	// on the disks of this VM count with the size actually read
 	for _, d := range vm.Disks {
 		r.total -= d.Size
+	}
+	if sk, ok := host.(interface {
+		SkippedDisks(context.Context, hyperv.VM) []string
+	}); ok {
+		if d := sk.SkippedDisks(ctx, vm); len(d) > 0 {
+			r.rep.Log("VM %s: Platten mit backup=0 ausgelassen: %s", vm.Name, strings.Join(d, ", "))
+			warns = append(warns, fmt.Sprintf("VM %s: Platten mit backup=0 nicht gesichert: %s", vm.Name, strings.Join(d, ", ")))
+		}
 	}
 	r.rep.Log("VM %s (%s): erstelle Checkpoint", vm.Name, vm.State)
 	cp, err := host.Checkpoint(ctx, vm, r.rep.Log)

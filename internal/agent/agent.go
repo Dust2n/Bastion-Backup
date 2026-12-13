@@ -103,7 +103,7 @@ func (a *Agent) info() proto.AgentInfo {
 				}
 				inf.VMs = &vms
 			} else {
-				a.log.Printf("Hyper-V-VMs: %v", err)
+				a.log.Printf("VMs des Hosts: %v", err)
 			}
 			cancel()
 		}

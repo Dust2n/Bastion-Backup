@@ -1,4 +1,6 @@
-// Package hyperv reads virtual machines of a Hyper-V host for backup.
+// Package hyperv reads virtual machines of a Hyper-V host for backup. Its
+// types (Host, VM, Checkpoint) are shared by the Proxmox VE host (package
+// proxmox).
 //
 // A backup of a VM works like this:
 //  1. List returns the VMs and their hardware settings.
@@ -44,6 +46,15 @@ type VM struct {
 
 	NICs  []NIC  `json:"nics,omitempty"`
 	Disks []Disk `json:"disks,omitempty"`
+
+	// Source is the hypervisor the VM was backed up from: "" = Hyper-V,
+	// "proxmox" = Proxmox VE. The fields below are only set for Proxmox
+	// and let a restore on Proxmox recreate the original hardware.
+	Source  string `json:"source,omitempty"`
+	OSType  string `json:"os_type,omitempty"` // Proxmox ostype (win11, l26, …)
+	SCSIHW  string `json:"scsihw,omitempty"`
+	Machine string `json:"machine,omitempty"`
+	Agent   string `json:"agent,omitempty"` // QEMU guest agent option
 }
 
 type NIC struct {
@@ -52,6 +63,7 @@ type NIC struct {
 	MAC       string `json:"mac,omitempty"`
 	StaticMAC bool   `json:"static_mac,omitempty"`
 	VLAN      int    `json:"vlan,omitempty"`
+	Model     string `json:"model,omitempty"` // Proxmox: virtio, e1000, …
 }
 
 // Disk is a virtual hard disk attached to a VM.
@@ -61,6 +73,10 @@ type Disk struct {
 	ControllerNumber int    `json:"controller_number"`
 	Location         int    `json:"location"`
 	Size             int64  `json:"size,omitempty"` // virtual size, filled in by Open
+	// Slot is the Proxmox bus slot (scsi0, sata1, virtio0, …) and Options
+	// its settings without the volume (discard=on,ssd=1); Proxmox only.
+	Slot    string `json:"slot,omitempty"`
+	Options string `json:"options,omitempty"`
 }
 
 // Checkpoint is a frozen state of one VM.
