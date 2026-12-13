@@ -66,9 +66,12 @@ func (s *Snapshot) ImageDisks() ([]layout.Disk, error) {
 		if d.System && (d.Style == "gpt") != (s.Layout.Firmware == "uefi") {
 			return nil, fmt.Errorf("Firmware und Partitionstabelle nicht kompatibel")
 		}
-		d.Size = (max(d.Size, layout.Required(d), layout.GiB) + layout.MiB - 1) / layout.MiB * layout.MiB
+		// 4 MiB steps: LVM rounds a volume up to its extents (4 MiB by
+		// default) and the rescue system finds the disks by exact size
+		const step = 4 * layout.MiB
+		d.Size = (max(d.Size, layout.Required(d), layout.GiB) + step - 1) / step * step
 		for used[d.Size] {
-			d.Size += layout.MiB
+			d.Size += step
 		}
 		if d.Size > 64<<40 || d.Style == "mbr" && (len(d.Partitions) > 4 || d.Size >= 2<<40) {
 			return nil, fmt.Errorf("Datenträger %d zu groß oder zu viele Partitionen", d.Number)

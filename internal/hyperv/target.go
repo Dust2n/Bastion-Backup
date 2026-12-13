@@ -91,6 +91,52 @@ type DiskWriter interface {
 	ZeroFilled() bool
 }
 
+// DiskBaseName returns a file name without extension for the new virtual
+// disk of the original disk path: a Hyper-V path (C:\VMs\db.vhdx → db) or
+// a Proxmox volume (local-lvm:vm-100-disk-1 → vm-100-disk-1,
+// local:100/vm-100-disk-0.qcow2 → vm-100-disk-0).
+func DiskBaseName(path string) string {
+	base := path
+	if i := strings.LastIndexAny(base, `\/:`); i >= 0 {
+		base = base[i+1:]
+	}
+	if i := strings.LastIndex(base, "."); i > 0 {
+		base = base[:i]
+	}
+	base = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return '_'
+		}
+		return r
+	}, base)
+	base = strings.Trim(base, " .")
+	if base == "" {
+		base = "disk"
+	}
+	return base
+}
+
+// BootDisksIDE returns the disks in boot order, placed for Hyper-V. A
+// generation 1 VM boots only from IDE: when none of the disks is on IDE (a
+// VM from Proxmox, whose disks are all listed on SCSI in boot order), the
+// boot disk goes to IDE 0:0 and the others stay on SCSI.
+func BootDisksIDE(vm VM) []Disk {
+	disks := SortDisks(vm.Disks)
+	if vm.Generation == 2 || len(disks) == 0 {
+		return disks
+	}
+	for _, d := range disks {
+		if strings.EqualFold(d.Controller, "IDE") {
+			return disks
+		}
+	}
+	disks[0].Controller, disks[0].ControllerNumber, disks[0].Location = "IDE", 0, 0
+	for i := range disks[1:] {
+		disks[i+1].Controller, disks[i+1].ControllerNumber, disks[i+1].Location = "SCSI", 0, i
+	}
+	return disks
+}
+
 // GuessOS returns "windows" or "linux" for a VM from Hyper-V.
 func GuessOS(vm VM) string {
 	if vm.OSType != "" { // backed up from Proxmox

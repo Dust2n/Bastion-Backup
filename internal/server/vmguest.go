@@ -34,7 +34,7 @@ func (s *Server) handleVMGuest(w http.ResponseWriter, r *http.Request, p *princi
 	var params string
 	var job proto.RestoreVMParams
 	if s.db.QueryRow("SELECT params FROM jobs WHERE id=? AND cancel=0", id).Scan(&params) != nil ||
-		json.Unmarshal([]byte(params), &job) != nil || job.RecoverySwitch == "" || job.Cluster == "" {
+		json.Unmarshal([]byte(params), &job) != nil || job.RecoverySwitch == "" {
 		httpErr(w, 400, "Kein Image-Auftrag")
 		return
 	}

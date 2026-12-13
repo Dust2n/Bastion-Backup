@@ -12,7 +12,15 @@ import (
 
 func virtualDisk(model string) bool {
 	model = strings.ToLower(strings.TrimSpace(model))
-	return strings.HasSuffix(model, "virtual disk") || strings.HasSuffix(model, "virtual hd")
+	return strings.HasSuffix(model, "virtual disk") || strings.HasSuffix(model, "virtual hd") || strings.HasSuffix(model, "qemu harddisk")
+}
+
+// hypervisorName is shown in the progress of an image restored as a VM.
+func hypervisorName(kind string) string {
+	if kind == "proxmox" {
+		return "Proxmox"
+	}
+	return "Hyper-V"
 }
 
 func matchGuestDisks(src []layout.Disk, available []TargetDisk) ([]TargetDisk, error) {
@@ -72,7 +80,8 @@ func (s *session) restoreGuest(ctx context.Context, snap *repo.Snapshot) error {
 			}
 		}
 	}
-	s.prog = s.ui.progress("Image als Hyper-V-VM")
+	hv := hypervisorName(s.ticket.Hypervisor)
+	s.prog = s.ui.progress("Image als " + hv + "-VM")
 	s.progress(2, "Erstelle Partitionen auf den neuen virtuellen Festplatten")
 	mounted, err := partitionGuestDisks(targets, src, plans)
 	defer unmountAll(mounted)
@@ -82,8 +91,8 @@ func (s *session) restoreGuest(ctx context.Context, snap *repo.Snapshot) error {
 	if err := s.writeVolumes(ctx, snap, mounted, total); err != nil {
 		return err
 	}
-	s.progress(97, "Bereite Hyper-V-Treiber und Bootloader vor")
-	if err := prepareGuest(mounted, src[0]); err != nil {
+	s.progress(97, "Bereite "+hv+"-Treiber und Bootloader vor")
+	if err := prepareGuest(mounted, src[0], s.ticket.Hypervisor); err != nil {
 		return err
 	}
 	return makeBootable(&targets[0], src[0], plans[0], mounted, snap)

@@ -25,6 +25,7 @@ balloon: 2048
 bios: ovmf
 boot: order=scsi1;ide2;net0
 cores: 2
+cpu: host
 efidisk0: local-lvm:vm-101-disk-0,efitype=4m,pre-enrolled-keys=1,size=4M
 ide2: local:iso/win.iso,media=cdrom,size=5G
 machine: pc-q35-9.2
@@ -258,6 +259,7 @@ func TestRestoreProxmoxKeepsHardware(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.has(t, "--ostype win11")
+	f.has(t, "--cpu host")
 	f.has(t, "--scsihw virtio-scsi-single")
 	f.has(t, "--balloon 2048")
 	f.has(t, "--agent 1,fstrim_cloned_disks=1")

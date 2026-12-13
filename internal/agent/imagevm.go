@@ -16,17 +16,35 @@ type imageBuild interface {
 	BootRescue(context.Context, io.Reader, []byte) error
 }
 
+// guestWatch lets the host notice a VM that stopped without a result of the
+// rescue system (crashed, killed for lack of memory, switched off by hand).
+type guestWatch interface {
+	GuestStopped(context.Context) (bool, error)
+}
+
 func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv.Target, snap *repo.Snapshot, opt hyperv.RestoreOptions) (string, error) {
 	disks, err := snap.ImageDisks()
 	if err != nil {
 		return "", err
 	}
-	if opt.Cluster == "" || opt.CSV == "" || opt.RecoverySwitch == "" || opt.CPUs < 1 || opt.MemoryMiB < 2048 {
+	if opt.RecoverySwitch == "" || opt.CPUs < 1 || opt.MemoryMiB < 2048 {
 		return "", fmt.Errorf("unvollständiges Image-Ziel")
+	}
+	info, err := target.Info(ctx)
+	if err != nil {
+		return "", err
 	}
 	vm := hyperv.VM{Name: opt.Name, CPUs: opt.CPUs, MemoryStartup: int64(opt.MemoryMiB) << 20, Generation: 1}
 	if snap.Layout.Firmware == "uefi" {
 		vm.Generation = 2
+	}
+	// the guest system decides the virtual hardware on Proxmox; Windows
+	// boots its rescue system (WinPE) and itself with Secure Boot
+	opt.OSType = "linux"
+	if snap.OS == "windows" {
+		opt.OSType = "windows"
+		vm.SecureBoot = vm.Generation == 2 && info.Kind == "proxmox"
+		vm.SecureBootTemplate = "MicrosoftWindows"
 	}
 	for i, d := range disks {
 		disk := hyperv.Disk{Path: fmt.Sprintf("Disk-%02d.vhdx", i), Size: d.Size, Controller: "SCSI", Location: i}
@@ -73,7 +91,7 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 	if ticket.SnapshotID != snap.ID || ticket.JobID != rep.job || !ticket.ImageVM || ticket.Token == "" {
 		return "", fmt.Errorf("ungültiges VM-Ticket")
 	}
-	ticket.Server, ticket.Fingerprint = a.cfg.Server, a.cfg.Fingerprint
+	ticket.Server, ticket.Fingerprint, ticket.Hypervisor = a.cfg.Server, a.cfg.Fingerprint, info.Kind
 	data, err := json.Marshal(ticket)
 	if err != nil {
 		return "", err
@@ -87,7 +105,9 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 	defer ticker.Stop()
 	deadline := time.Now().Add(15 * time.Minute)
 	var previous proto.Progress
-	for {
+	watch, _ := build.(guestWatch)
+	stopped := 0
+	for tick := 1; ; tick++ {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -103,6 +123,19 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 			}
 			break
 		}
+		// every 20 s: is the VM still running? The rescue system reports its
+		// result before it switches the VM off, so off without a result twice
+		// in a row is an error
+		if watch != nil && tick%5 == 0 {
+			if off, err := watch.GuestStopped(ctx); err == nil && off {
+				stopped++
+			} else {
+				stopped = 0
+			}
+			if stopped >= 2 {
+				return "", fmt.Errorf("die VM ist aus, ohne dass das Rettungssystem ein Ergebnis gemeldet hat (zu wenig Arbeitsspeicher auf dem Host? Konsole der VM prüfen)")
+			}
+		}
 		pr := state.Progress
 		if err == nil && (pr.Message != previous.Message || pr.Percent != previous.Percent || pr.Bytes != previous.Bytes) {
 			deadline = time.Now().Add(30 * time.Minute)
@@ -115,9 +148,12 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 	}
 	rep.Set(func(p *proto.Progress) {
 		p.Percent = 98
-		p.Message = "Entferne Rettungsmedium und registriere Clusterrolle"
+		p.Message = "Entferne Rettungsmedium"
+		if opt.Cluster != "" {
+			p.Message += " und registriere Clusterrolle"
+		}
 	})
-	rep.Log("Image geschrieben, prüfe Abschaltung und registriere Clusterrolle")
+	rep.Log("Image geschrieben, entferne Rettungsmedium und Ticketplatte")
 	desc, err := build.Finish(ctx)
 	complete = err == nil
 	return desc, err

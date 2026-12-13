@@ -10,7 +10,7 @@ import (
 )
 
 const inventoryScript = `
-$r = @{kind='hyperv'; switches=@(Get-VMSwitch | ForEach-Object { $_.Name }); path=(Get-VMHost).VirtualMachinePath}
+$r = @{kind='hyperv'; image_vm=$true; switches=@(Get-VMSwitch | ForEach-Object { $_.Name }); path=(Get-VMHost).VirtualMachinePath}
 if (Get-Service ClusSvc -ErrorAction SilentlyContinue) {
   try {
     Import-Module FailoverClusters
@@ -22,7 +22,6 @@ if (Get-Service ClusSvc -ErrorAction SilentlyContinue) {
         @{id=[string]$c.Id; path=$v.FriendlyVolumeName; free=[long]$v.Partition.FreeSpace}
       }
     })
-    $r.image_vm = $true
   } catch { $r.cluster_error = $_.Exception.Message; $r.csvs=@() }
 }
 $r | ConvertTo-Json -Depth 4 -Compress
@@ -65,8 +64,8 @@ if (%s -and !(Get-VMSwitch | Where-Object Name -eq %s)) { throw 'Wiederherstellu
 
 // BootRescue leaves the destination VHDXs blank. Only the small ticket disk is formatted here.
 func (b *winBuild) BootRescue(ctx context.Context, iso io.Reader, ticket []byte) error {
-	if b.opt.Cluster == "" || b.opt.RecoverySwitch == "" {
-		return fmt.Errorf("Cluster oder Wiederherstellungsnetz fehlt")
+	if b.opt.RecoverySwitch == "" {
+		return fmt.Errorf("Wiederherstellungsnetz fehlt")
 	}
 	dir := filepath.Join(b.dir, "BastionRescue")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -127,6 +126,15 @@ if ($vm.Generation -eq 2) {
 } else { Set-VMBios -VM $vm -StartupOrder CD,IDE,LegacyNetworkAdapter,Floppy }
 Start-VM -VM $vm
 `, nil)
+}
+
+// GuestStopped reports that the VM is off.
+func (b *winBuild) GuestStopped(ctx context.Context) (bool, error) {
+	var r struct {
+		Off bool `json:"off"`
+	}
+	err := ps(ctx, "[pscustomobject]@{ off = (Get-VM -Id "+psq(b.id)+").State -eq 'Off' } | ConvertTo-Json -Compress", &r)
+	return r.Off, err
 }
 
 func (b *winBuild) finishGuest(ctx context.Context) error {

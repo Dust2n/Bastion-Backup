@@ -101,10 +101,7 @@ type winBuild struct {
 
 // vhdxName gives the new disk the file name of the original one.
 func (b *winBuild) vhdxName(d Disk) string {
-	base := strings.TrimSuffix(filepath.Base(d.Path), filepath.Ext(d.Path))
-	if base == "" || base == "." {
-		base = "disk"
-	}
+	base := DiskBaseName(d.Path)
 	name := base + ".vhdx"
 	for i := 2; ; i++ {
 		used := false
@@ -258,14 +255,14 @@ func (b *winBuild) createVM(ctx context.Context) error {
 	}{Name: b.opt.Name, Base: b.base, Generation: max(1, b.vm.Generation),
 		CPUs: max(1, b.vm.CPUs), Memory: b.vm.MemoryStartup, Dynamic: b.vm.DynamicMemory, MemMin: b.vm.MemoryMinimum, MemMax: b.vm.MemoryMaximum,
 		SecureBoot: b.vm.SecureBoot, Template: b.vm.SecureBootTemplate, TPM: b.vm.TPM && b.vm.Generation == 2,
-		Switch: b.opt.Network, Start: b.opt.Start && b.opt.Cluster == ""}
+		Switch: b.opt.Network, Start: b.opt.Start && b.opt.Cluster == "" && b.opt.RecoverySwitch == ""}
 	if spec.Memory < 32<<20 {
 		spec.Memory = 1 << 30
 	}
 	if spec.Dynamic && (spec.MemMin <= 0 || spec.MemMax < spec.Memory) {
 		spec.Dynamic = false
 	}
-	for _, d := range SortDisks(b.vm.Disks) {
+	for _, d := range BootDisksIDE(b.vm) {
 		p, ok := b.files[d.Path]
 		if !ok {
 			continue // not in the backup (e.g. not part of the checkpoint)
@@ -308,6 +305,11 @@ func (b *winBuild) Finish(ctx context.Context) (string, error) {
 	if b.opt.RecoverySwitch != "" {
 		if err := b.finishGuest(ctx); err != nil {
 			return "", err
+		}
+		if b.opt.Start && b.opt.Cluster == "" {
+			if err := ps(ctx, "Start-VM -VM (Get-VM -Id "+psq(b.id)+")", nil); err != nil {
+				return "", fmt.Errorf("VM starten: %w", err)
+			}
 		}
 	} else if err := b.createVM(ctx); err != nil {
 		return "", err

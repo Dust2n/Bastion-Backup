@@ -54,6 +54,7 @@ type VM struct {
 	OSType  string `json:"os_type,omitempty"` // Proxmox ostype (win11, l26, …)
 	SCSIHW  string `json:"scsihw,omitempty"`
 	Machine string `json:"machine,omitempty"`
+	CPU     string `json:"cpu,omitempty"`   // Proxmox CPU model (cpu option)
 	Agent   string `json:"agent,omitempty"` // QEMU guest agent option
 }
 

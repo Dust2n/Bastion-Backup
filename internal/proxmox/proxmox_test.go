@@ -20,6 +20,7 @@ type fake struct {
 	calls   []string
 	failOn  string // command prefix that fails
 	created bool
+	ticket  string // bastion-vm.json on the ticket disk when it was unmounted
 }
 
 func (f *fake) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -51,6 +52,14 @@ func (f *fake) run(ctx context.Context, name string, args ...string) (string, er
 		}
 		os.Truncate(p, int64(size)<<10)
 		return "successfully created '" + vol + "'\n", nil
+	case c == "pvesm status --content iso":
+		return "Name Type Status Total Used Available %\nlocal dir active 100 1 99 1%\n", nil
+	case strings.HasPrefix(c, "qm status "):
+		return "status: stopped\n", nil
+	case name == "umount":
+		b, _ := os.ReadFile(filepath.Join(args[0], "bastion-vm.json"))
+		f.ticket = string(b)
+		os.Remove(filepath.Join(args[0], "bastion-vm.json"))
 	case strings.HasPrefix(c, "pvesm path "):
 		return filepath.Join(f.dir, strings.SplitN(args[1], ":", 2)[1]) + "\n", nil
 	}
@@ -59,6 +68,7 @@ func (f *fake) run(ctx context.Context, name string, args ...string) (string, er
 
 func newFake(t *testing.T) (*fake, *Host) {
 	f := &fake{t: t, dir: t.TempDir()}
+	os.MkdirAll(filepath.Join(f.dir, "iso"), 0o755)
 	net := t.TempDir()
 	for _, n := range []string{"vmbr0", "vmbr1", "eno1"} {
 		os.MkdirAll(filepath.Join(net, n), 0o755)
@@ -135,6 +145,7 @@ func TestRestoreWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.has(t, "qm create 382 --name GUEST01-restore --ostype win11 --cores 2 --memory 4096")
+	f.has(t, "--cpu x86-64-v2-AES")
 	f.has(t, "--machine q35 --bios ovmf --efidisk0 local-lvm:1,efitype=4m,pre-enrolled-keys=1")
 	f.has(t, "--net0 e1000,bridge=vmbr0,tag=20,link_down=1") // no network chosen: not connected, new MAC
 	f.has(t, "qm set 382 --sata1 local-lvm:vm-382-disk-0,discard=on")
@@ -221,4 +232,54 @@ func TestVMName(t *testing.T) {
 			t.Errorf("vmName(%q) = %q, erwartet %q", in, got, want)
 		}
 	}
+}
+
+func TestImageVMRescue(t *testing.T) {
+	f, h := newFake(t)
+	if ti, _ := h.Info(context.Background()); !ti.ImageVM {
+		t.Fatal("Image-VM nicht angeboten")
+	}
+	// as the agent builds it for a UEFI Windows image
+	vm := hyperv.VM{Name: "SRV01-restore", Generation: 2, CPUs: 4, MemoryStartup: 8 << 30, SecureBoot: true,
+		Disks: []hyperv.Disk{{Path: "Disk-00.vhdx", Controller: "SCSI", Size: 4 << 20}, {Path: "Disk-01.vhdx", Controller: "SCSI", Location: 1, Size: 8 << 20}}}
+	opt := hyperv.RestoreOptions{Name: "SRV01-restore", Storage: "local-thick", RecoverySwitch: "vmbr1", Network: "vmbr0", OSType: "windows", CPUs: 4, MemoryMiB: 8192}
+	b, err := h.Create(context.Background(), vm, opt, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.(*build).BootRescue(context.Background(), strings.NewReader("ISO"), []byte(`{"image_vm":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	f.has(t, "qm set 382 --sata0 local-thick:vm-382-disk-0,discard=on")
+	f.has(t, "qm set 382 --sata1 local-thick:vm-382-disk-1")
+	f.has(t, "pvesm alloc local-thick 382 vm-382-disk-2 131072")
+	f.has(t, "qm set 382 --ide3 local-thick:vm-382-disk-2")
+	f.has(t, "mkfs.vfat -F 32 -n BASTION --offset 2048 "+filepath.Join(f.dir, "vm-382-disk-2")+" 130048")
+	f.has(t, "qm set 382 --net0 e1000,bridge=vmbr1 --ide2 local:iso/bastion-rescue-vm382.iso,media=cdrom --boot order=ide2")
+	f.has(t, "qm start 382")
+	f.has(t, "pre-enrolled-keys=1")
+	f.has(t, "Bastion-Systemabbild wiederhergestellt (UEFI)")
+	if f.ticket != `{"image_vm":true}` {
+		t.Fatalf("Ticket %q", f.ticket)
+	}
+	raw, _ := os.ReadFile(filepath.Join(f.dir, "vm-382-disk-2"))
+	if len(raw) != 128<<20 || raw[510] != 0x55 || raw[511] != 0xAA || raw[446+4] != 0x0C {
+		t.Fatal("Partitionstabelle der Ticketplatte fehlt")
+	}
+	iso := filepath.Join(f.dir, "iso", "bastion-rescue-vm382.iso")
+	if b, _ := os.ReadFile(iso); string(b) != "ISO" {
+		t.Fatal("ISO nicht abgelegt")
+	}
+	desc, err := b.Finish(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.has(t, "qm set 382 --delete ide2,net0")
+	f.has(t, "qm disk unlink 382 --idlist ide3 --force 1")
+	f.has(t, "qm set 382 --net0 e1000,bridge=vmbr0")
+	f.has(t, "qm set 382 --boot order=sata0")
+	if _, err := os.Stat(iso); !os.IsNotExist(err) {
+		t.Fatal("ISO nicht entfernt")
+	}
+	t.Log(desc)
 }

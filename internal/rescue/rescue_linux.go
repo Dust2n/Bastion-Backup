@@ -341,6 +341,9 @@ func makeBootable(t *TargetDisk, src layout.Disk, plan []layout.Planned, mounted
 	if _, ok := mounted["/"]; !ok {
 		return fmt.Errorf("Root-Dateisystem nicht eingehängt")
 	}
+	if err := fixFstab(filepath.Join(targetRoot, "etc/fstab"), snap.Layout); err != nil {
+		return fmt.Errorf("/etc/fstab anpassen: %w", err)
+	}
 	for _, m := range []string{"dev", "proc", "sys", "run"} {
 		dir := filepath.Join(targetRoot, m)
 		os.MkdirAll(dir, 0o755)
@@ -425,7 +428,13 @@ func checkEmptyGuestDisk(d TargetDisk) error {
 	return nil
 }
 
-func prepareGuest(m Mounted, disk layout.Disk) error {
+// prepareGuest puts the drivers of the new VM's virtual hardware into the
+// initramfs: VMBus/storvsc/netvsc on Hyper-V, VirtIO and AHCI on Proxmox.
+func prepareGuest(m Mounted, disk layout.Disk, hypervisor string) error {
+	mods, name := []string{"hv_vmbus", "hv_storvsc", "hv_netvsc"}, "hyperv"
+	if hypervisor == "proxmox" {
+		mods, name = []string{"virtio_pci", "virtio_scsi", "virtio_blk", "virtio_net", "ahci", "sd_mod"}, "proxmox"
+	}
 	if m["/"] != targetRoot {
 		return fmt.Errorf("Root-Dateisystem fehlt")
 	}
@@ -445,14 +454,71 @@ func prepareGuest(m Mounted, disk layout.Disk) error {
 			return err
 		}
 		defer f.Close()
-		_, err = f.WriteString("\nhv_vmbus\nhv_storvsc\nhv_netvsc\n")
+		_, err = f.WriteString("\n" + strings.Join(mods, "\n") + "\n")
 		return err
 	case have("dracut"):
 		dir := filepath.Join(targetRoot, "etc/dracut.conf.d")
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(dir, "90-bastion-hyperv.conf"), []byte("add_drivers+=\" hv_vmbus hv_storvsc hv_netvsc \"\n"), 0644)
+		return os.WriteFile(filepath.Join(dir, "90-bastion-"+name+".conf"), []byte("add_drivers+=\" "+strings.Join(mods, " ")+" \"\n"), 0644)
 	}
-	return fmt.Errorf("initramfs kann nicht für Hyper-V vorbereitet werden")
+	return fmt.Errorf("initramfs kann nicht für die neue VM vorbereitet werden")
+}
+
+// fixFstab mounts the restored file systems by UUID. The partitions are
+// created anew with new GPT partition GUIDs (PARTUUID) and without names
+// (PARTLABEL), so fstab entries using these would no longer be found and
+// systemd would stop in the emergency shell. The file system UUIDs are kept
+// on restore.
+func fixFstab(path string, m *layout.Machine) error {
+	if m == nil {
+		return nil
+	}
+	uuids := map[string]string{} // mount point -> file system UUID
+	var walk func([]layout.Partition)
+	walk = func(ps []layout.Partition) {
+		for _, p := range ps {
+			if p.Volume != "" && p.UUID != "" && p.FS != "swap" {
+				uuids[p.Volume] = p.UUID
+			}
+			walk(p.Children)
+		}
+	}
+	for _, d := range m.Disks {
+		walk(d.Partitions)
+	}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	out, changed := rewriteFstab(string(raw), uuids)
+	if !changed {
+		return nil
+	}
+	return os.WriteFile(path, []byte(out), 0o644)
+}
+
+func rewriteFstab(fstab string, uuids map[string]string) (string, bool) {
+	lines := strings.SplitAfter(fstab, "\n")
+	changed := false
+	for i, l := range lines {
+		f := strings.Fields(l)
+		if len(f) < 2 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		if !strings.HasPrefix(f[0], "PARTUUID=") && !strings.HasPrefix(f[0], "PARTLABEL=") {
+			continue
+		}
+		uuid, ok := uuids[strings.ReplaceAll(f[1], "\\040", " ")]
+		if !ok {
+			continue
+		}
+		lines[i] = strings.Replace(l, f[0], "UUID="+uuid, 1)
+		changed = true
+	}
+	return strings.Join(lines, ""), changed
 }
