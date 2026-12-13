@@ -11,6 +11,7 @@ require (
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.34.4
+	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
 require (

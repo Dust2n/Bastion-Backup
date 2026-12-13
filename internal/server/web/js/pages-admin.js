@@ -384,66 +384,126 @@ export async function pageRescue() {
 }
 
 // ---------- Einstellungen ----------
+function certificatePanel(cert, s) {
+  const endpoint = '/api/settings/web-certificate';
+  const details = (c) => h('dl', { class: 'cert-details' },
+    [['DNS-Name', c.host], ['Aussteller', c.issuer], ['Gültig bis', dt(c.expires)],
+      ['Weitere Namen (SAN)', c.names.filter(n => n !== c.host).join(', ') || '–'],
+      ['Zwischenzertifikate', c.intermediates], ['SHA-256', h('code', {}, c.fingerprint)]]
+      .map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  const host = h('input', { required: true, value: cert.host || '', placeholder: 'backup.firma.local', autocomplete: 'off' });
+  const file = h('input', { required: true, type: 'file', accept: '.pfx,.p12,application/x-pkcs12' });
+  const password = h('input', { type: 'password', autocomplete: 'new-password' });
+  const error = h('div', { class: 'small', role: 'alert' });
+  const check = h('button', { type: 'submit', class: 'btn primary' }, icon('shield'), 'Zertifikat prüfen');
+  const submit = async e => {
+    e.preventDefault();
+    error.textContent = '';
+    check.disabled = true;
+    try {
+      if (location.protocol !== 'https:') throw new Error('Öffne Bastion über HTTPS, um ein Zertifikat zu importieren.');
+      const f = file.files[0];
+      if (!f || f.size > 1048576) throw new Error('Eine PFX- oder P12-Datei bis 1 MiB auswählen.');
+      const pfx = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(new Error('Datei konnte nicht gelesen werden.'));
+        reader.readAsDataURL(f);
+      });
+      const payload = { host: host.value, password: password.value, pfx };
+      const preview = await api('POST', endpoint, { ...payload, preview: true });
+      password.value = '';
+      modal('Webzertifikat aktivieren?', h('div', {}, details(preview),
+        h('p', {}, 'Neue HTTPS-Verbindungen zu diesem DNS-Namen verwenden sofort das Zertifikat.'),
+        cert.host ? h('p', { class: 'callout warn' }, 'Das bisherige Webzertifikat für ' + cert.host + ' wird ersetzt.') : null),
+        h('button', { class: 'btn primary', onclick: () => {
+          closeModal();
+          act(() => api('POST', endpoint, payload), 'Webzertifikat aktiviert');
+        } }, 'Aktivieren'));
+    } catch (e) { error.textContent = e.message; }
+    finally { check.disabled = false; }
+  };
+  const url = cert.host ? 'https://' + cert.host + (location.port ? ':' + location.port : '') : '';
+  return h('div', {},
+    card('Zertifikat der Weboberfläche', cert.host ? [
+      h('a', { href: url, target: '_blank', rel: 'noopener' }, url),
+      cert.expires * 1000 < Date.now() + 30 * 86400000 ? h('p', { class: 'callout warn' }, cert.expires * 1000 <= Date.now() ? 'Zertifikat abgelaufen' : 'Zertifikat läuft in weniger als 30 Tagen ab.') : null,
+      details(cert), h('button', { class: 'btn danger-o small', onclick: () => confirmBox('Webzertifikat entfernen?',
+        'Bastion verwendet danach wieder das Standardzertifikat. Der Browser kann eine Warnung anzeigen.', 'Entfernen', () => api('DELETE', endpoint), true) }, 'Zertifikat entfernen'),
+    ] : h('p', { class: 'muted' }, 'Aktuell verwendet Bastion das Standardzertifikat. Ein Domänenzertifikat gilt für den unten angegebenen DNS-Namen.')),
+    card(cert.host ? 'Zertifikat ersetzen' : 'Domänenzertifikat importieren',
+      h('form', { onsubmit: submit }, field('DNS-Name der Weboberfläche', host, 'Der Name muss auf diesen Server zeigen und im Zertifikat enthalten sein.'),
+        h('div', { class: 'form-grid' }, field('PFX- oder P12-Datei', file, 'Mit privatem Schlüssel und ggf. Zwischenzertifikaten, maximal 1 MiB'),
+          field('PFX-Passwort', password, 'Wird nur zum Öffnen der Datei verwendet.')),
+        error, check),
+      h('p', { class: 'small muted' }, 'Öffne Bastion anschließend über den DNS-Namen. Die Clients müssen der ausstellenden Zertifizierungsstelle vertrauen. Beim Aufruf über die IP bleibt das bisherige Zertifikat aktiv.')),
+    fold('Bestehendes Agent-Zertifikat', h('p', {}, s.effective_public_url), h('code', { class: 'cert-pin' }, s.fingerprint)));
+}
+
 let settingsSection = 0;
 export async function pageSettings() {
   if (!can('admin')) return h('div', {}, pageHead('Einstellungen'), card('Eigenes Passwort', passwordForm()));
-  const [s, users, audit, d, dr] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/users'), api('GET', '/api/audit'), api('GET', '/api/dashboard'), api('GET', '/api/server-backup')]);
+  const [s, users, audit, d, dr, cert] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/users'), api('GET', '/api/audit'), api('GET', '/api/dashboard'), api('GET', '/api/server-backup'), api('GET', '/api/settings/web-certificate')]);
   const f = (name, label, attrs, hint) => field(label, h('input', { name, value: s[name] || '', ...attrs }), hint);
   const sw = (name, checked, label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', name, checked }), label);
-  const general = h('form', { onsubmit: (e) => e.preventDefault() },
-    card('Allgemein',
-      h('div', { class: 'form-grid' },
-        f('public_url', 'Server-Adresse für Agents', { placeholder: s.effective_public_url }),
-        f('max_parallel_backups', 'Gleichzeitige Backups', { type: 'number', min: 1, placeholder: '10' }, 'leer = 10'),
-        f('bandwidth_kbps', 'Bandbreite pro Maschine (KB/s)', { type: 'number', min: 0, placeholder: '0' }, '0 = unbegrenzt'),
-        f('job_stall_minutes', 'Auftrag abbrechen ohne Meldung nach (Min.)', { type: 'number', min: 0, placeholder: '30' }, 'Maschine meldet sich nicht mehr; 0 = nie'),
-      ),
-      h('h3', {}, 'Aufbewahrung und Bereinigung'),
-      h('div', { class: 'form-grid' },
-        f('gc_time', 'Tägliche Bereinigung um', { placeholder: '03:30' }),
-        f('keep_jobs_days', 'Aufträge aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '180' }, '0 = unbegrenzt'),
-        f('keep_audit_days', 'Audit-Protokoll aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '730' }, '0 = unbegrenzt'),
-        f('scrub_time', 'Tägliche Integritätsprüfung um', { placeholder: '' }, 'leer = aus'),
-      ),
-      h('h3', {}, 'Agent-Verteilung'),
-      h('div', { class: 'form-grid' },
-        f('rollout_retry_minutes', 'Agent-Verteilung: neuer Versuch alle (Min.)', { type: 'number', min: 0, placeholder: '15' }, 'für ausgeschaltete/nicht erreichbare Maschinen'),
-        f('rollout_retry_hours', 'Agent-Verteilung: Versuche über (Stunden)', { type: 'number', min: 0, placeholder: '24' }, '0 = nicht wiederholen'),
-      ),
-      h('h3', {}, 'Prüfung und Zeitpläne'),
-      h('div', { class: 'form-grid' },
-        f('verify_time', 'Restore-Prüfung um', { placeholder: '04:30' }, 'jeweils das neueste Backup jeder Maschine'),
-        f('verify_days', 'Restore-Prüfung alle (Tage)', { type: 'number', min: 0, placeholder: '7' }, '0 = aus'),
-        f('skip_offline_days', 'Zeitplan: Maschinen überspringen nach (Tagen offline)', { type: 'number', min: 0, placeholder: '30' }, 'gilt für Ziele „alle“ und Gruppen; 0 = nie'),
-        f('queue_expire_hours', 'Nicht abgeholtes Backup verwerfen nach (Std.)', { type: 'number', min: 0, placeholder: '24' }, '0 = nie'),
-      ),
-      h('h3', {}, 'Zertifikate, Updates und Monitoring'),
-      h('div', { class: 'form-grid' },
-        f('ldap_fingerprints', 'AD: vertraute Zertifikate', { placeholder: 'SHA-256-Fingerabdrücke, durch Leerzeichen getrennt' }, 'für die AD-Suche, wenn das Zertifikat des Domänencontrollers von einer internen CA stammt'),
-        f('auto_update_agents', 'Nach Server-Update Agents aktualisieren', { placeholder: '0' }, '1 = alle Agents erhalten nach einem Server-Update automatisch die neue Version'),
-        f('auto_rescue_build', 'Nach Server-Update Rettungssystem neu bauen', { placeholder: '1' }, '0 = aus; gilt nur, wenn bereits ein WinPE-Rettungssystem vorhanden ist'),
-        f('monitor_token', 'Monitoring-Token', { placeholder: 'leer = aus' }, 'mind. 16 Zeichen; GET /api/monitor mit „Authorization: Bearer monitor:<Token>“')),
-      h('p', { class: 'small muted' }, 'Zertifikat SHA-256: ', h('span', { class: 'mono' }, s.fingerprint), ` · Daten: ${s.data_dir}`)),
-    fold('E-Mail-Benachrichtigung',
-      h('div', { class: 'form-grid' },
-        f('smtp_host', 'SMTP-Server'), f('smtp_port', 'Port', { placeholder: '587' }), f('smtp_user', 'Benutzer'),
-        field('Passwort', h('input', { name: 'smtp_pass', type: 'password', placeholder: s.smtp_pass_set ? '(gespeichert)' : '' })),
-        f('smtp_from', 'Absender'), f('notify_to', 'Empfänger (Komma-getrennt)'),
-        f('notify_stale_days', 'Warnen nach Tagen ohne Backup', { type: 'number', min: 0, placeholder: '3' })),
-      sw('notify_failure_cb', s.notify_failure !== '0', 'Bei fehlgeschlagenen Aufträgen benachrichtigen')),
-    fold('Netzwerkstart (PXE)',
-      h('div', { class: 'form-grid' }, f('pxe_ip', 'IP-Adresse für PXE', {}, 'leer = automatisch')),
-      sw('pxe_enabled_cb', s.pxe_enabled === '1', 'PXE-Dienste aktivieren (Neustart des Servers nötig)'),
-      sw('pxe_dhcp_cb', s.pxe_dhcp !== '0', 'proxyDHCP beantworten')),
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: () => {
-        const x = formData(general);
-        x.notify_failure = x.notify_failure_cb ? '1' : '0'; x.pxe_enabled = x.pxe_enabled_cb ? '1' : '0'; x.pxe_dhcp = x.pxe_dhcp_cb ? '1' : '0';
-        for (const k of Object.keys(x)) { if (k.endsWith('_cb')) delete x[k]; else x[k] = String(x[k]); }
-        if (!x.smtp_pass) delete x.smtp_pass;
-        act(() => api('PUT', '/api/settings', x), 'Einstellungen gespeichert');
-      } }, icon('check'), 'Speichern'),
-      h('button', { class: 'btn', onclick: () => act(() => api('POST', '/api/settings/test-mail'), 'Test-E-Mail gesendet', () => {}) }, 'Test-E-Mail senden')));
+  const savePanel = (title, ...content) => {
+    const form = h('form', { onsubmit: e => {
+      e.preventDefault();
+      const values = {};
+      for (const input of form.querySelectorAll('[name]')) {
+        if (input.name === 'smtp_pass' && !input.value) continue;
+        values[input.name] = input.type === 'checkbox' ? (input.checked ? '1' : '0') : input.value;
+      }
+      act(() => api('PUT', '/api/settings', values), 'Einstellungen gespeichert', () => {
+        if (form.elements.smtp_pass?.value) {
+          form.elements.smtp_pass.value = '';
+          form.elements.smtp_pass.placeholder = '(gespeichert)';
+        }
+      });
+    } }, ...content, h('div', { class: 'actions settings-save' },
+      h('button', { class: 'btn primary', type: 'submit' }, icon('check'), 'Speichern')));
+    return card(title, form);
+  };
+  const grid = (...children) => h('div', { class: 'form-grid' }, children);
+  const title = text => h('h3', {}, text);
+  const server = savePanel('Server und Agents',
+    f('public_url', 'Server-Adresse für Agents', { placeholder: s.effective_public_url }, 'Diese Adresse wird auch vom Rettungssystem verwendet.'),
+    title('Verteilung'), grid(
+      f('rollout_retry_minutes', 'Erneut versuchen nach (Min.)', { type: 'number', min: 0, placeholder: '15' }),
+      f('rollout_retry_hours', 'Wiederholen für (Std.)', { type: 'number', min: 0, placeholder: '24' }, '0 = nicht wiederholen')),
+    title('Nach einem Server-Update'),
+    sw('auto_update_agents', s.auto_update_agents === '1', 'Agents automatisch aktualisieren'),
+    sw('auto_rescue_build', s.auto_rescue_build !== '0', 'Vorhandenes WinPE-Rettungssystem neu bauen (Windows)'),
+    title('Active Directory'), f('ldap_fingerprints', 'Vertraute Zertifikate der Domänencontroller', { placeholder: 'SHA-256-Fingerabdrücke' }, 'Mehrere Fingerabdrücke durch Leerzeichen trennen.'),
+    h('p', { class: 'small muted' }, 'Datenverzeichnis: ', h('code', {}, s.data_dir)));
+  const backup = savePanel('Backups und Aufträge', grid(
+    f('max_parallel_backups', 'Gleichzeitige Backups', { type: 'number', min: 1, placeholder: '10' }),
+    f('bandwidth_kbps', 'Bandbreite pro Maschine (KB/s)', { type: 'number', min: 0, placeholder: '0' }, '0 = unbegrenzt')),
+    title('Zeitlimits'), grid(
+    f('job_stall_minutes', 'Ohne Rückmeldung (Min.)', { type: 'number', min: 0, placeholder: '30' }, '0 = kein Agent-Zeitlimit'),
+    f('queue_expire_hours', 'Wartende Backups verwerfen nach (Std.)', { type: 'number', min: 0, placeholder: '24' }, '0 = nie'),
+    f('skip_offline_days', 'Offline-Maschinen überspringen nach (Tagen)', { type: 'number', min: 0, placeholder: '30' }, 'Für Gruppen und alle Maschinen, 0 = nie')),
+    title('Verbindungsabbrüche'), f('backup_retries', 'Automatische Backup-Wiederholungen', { type: 'number', min: 0, max: 3, placeholder: '1' },
+      '0 = aus. Bis zu drei neue Versuche nach 5, 10 und 15 Minuten Wartezeit. Nur für Backups ohne gespeicherten Snapshot.'),
+    title('Wiederherstellung prüfen'), grid(
+    f('verify_time', 'Uhrzeit', { placeholder: '04:30' }, 'Jeweils das neueste Backup pro Maschine'),
+    f('verify_days', 'Intervall (Tage)', { type: 'number', min: 0, placeholder: '7' }, '0 = aus')));
+  const retention = savePanel('Bereinigung und Aufbewahrung', grid(
+    f('gc_time', 'Tägliche Bereinigung um', { placeholder: '03:30' }),
+    f('scrub_time', 'Tägliche Integritätsprüfung um', { placeholder: 'HH:MM' }, 'Leer = aus'),
+    f('keep_jobs_days', 'Aufträge aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '180' }, '0 = unbegrenzt'),
+    f('keep_audit_days', 'Protokoll aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '730' }, '0 = unbegrenzt')));
+  const mail = savePanel('Benachrichtigungen', grid(
+    f('smtp_host', 'SMTP-Server'), f('smtp_port', 'Port', { placeholder: '587' }), f('smtp_user', 'Benutzer'),
+    f('smtp_pass', 'Passwort', { type: 'password', autocomplete: 'new-password', placeholder: s.smtp_pass_set ? '(gespeichert)' : '' }),
+    f('smtp_from', 'Absender'), f('notify_to', 'Empfänger (durch Komma getrennt)'),
+    f('notify_stale_days', 'Warnen nach Tagen ohne Backup', { type: 'number', min: 0, placeholder: '3' })),
+    sw('notify_failure', s.notify_failure !== '0', 'Bei fehlgeschlagenen Aufträgen benachrichtigen'),
+    h('button', { type: 'button', class: 'btn small', onclick: () => act(() => api('POST', '/api/settings/test-mail'), 'Test-E-Mail gesendet', () => {}) }, 'Gespeicherte Einstellungen testen'),
+    title('Monitoring'), f('monitor_token', 'Monitoring-Token', { type: 'password', autocomplete: 'new-password', placeholder: 'Leer = aus' }, 'Mindestens 16 Zeichen für GET /api/monitor mit Authorization: Bearer monitor:<Token>'));
+  const pxe = savePanel('Netzwerkstart (PXE)', f('pxe_ip', 'IP-Adresse für PXE', {}, 'Leer = automatisch'),
+    sw('pxe_enabled', s.pxe_enabled === '1', 'PXE-Dienste aktivieren (Serverneustart erforderlich)'),
+    sw('pxe_dhcp', s.pxe_dhcp !== '0', 'proxyDHCP beantworten'));
   const userForm = h('form', { onsubmit: (e) => e.preventDefault() }, h('div', { class: 'form-grid' },
     field('Benutzer', h('input', { name: 'name' })),
     field('Passwort (min. 10 Zeichen)', h('input', { name: 'password', type: 'password' })),
@@ -470,23 +530,28 @@ export async function pageSettings() {
     copyBox('bastion-server.exe -install-service -data C:\\BastionData'),
     h('p', { class: 'small muted' }, '-from: Ordner eines Speicherorts (die neueste Sicherung wird gewählt) oder eine .bsb-Datei. Neuere Backups aus den Speicherorten werden beim ersten Start automatisch übernommen. Den neuen Server unter derselben Adresse (IP/Name) betreiben, dann verbinden sich alle Agents von selbst.')));
   const sections = [
-    ['Allgemein', general],
+    ['Server und Agents', server],
+    ['Webzertifikat', certificatePanel(cert, s)],
+    ['Backups und Aufträge', backup],
+    ['Benachrichtigungen', mail],
+    ['Netzwerkstart', pxe],
     ['Server-Sicherung', drCard],
     ['Benutzer', card('Benutzer',
         table([['Name', (u) => u.name], ['Rolle', (u) => u.role], ['', (u) => u.name !== state.me.name ? h('button', { class: 'btn small danger-o', onclick: () => confirmBox('Benutzer löschen', `„${u.name}“ wirklich löschen?`, 'Löschen', () => api('DELETE', '/api/users/' + u.id), true) }, icon('trash'), 'Löschen') : h('span', { class: 'muted small' }, 'Sie'), 'right']], users),
         h('h3', {}, 'Neuer Benutzer'), userForm, h('h3', {}, 'Eigenes Passwort'), passwordForm())],
-    ['Wartung', card('Wartung',
+    ['Wartung', h('div', {}, retention, card('Manuelle Wartung',
         h('p', {}, d.repo?.message || 'Noch keine Bereinigung gelaufen.'),
         d.repo?.time ? h('p', { class: 'small muted' }, 'Stand ' + dt(d.repo.time)) : null,
         d.scrub ? h('p', {}, 'Integritätsprüfung: ', d.scrub.message, ' (' + dt(d.scrub.time) + ')') : null,
         h('div', { class: 'actions' },
           h('button', { class: 'btn', onclick: () => act(() => api('POST', '/api/maintenance/gc'), 'Bereinigung gestartet', () => {}) }, icon('trash'), 'Jetzt bereinigen'),
           h('button', { class: 'btn', onclick: () => act(() => api('POST', '/api/maintenance/scrub'), 'Prüfung gestartet', () => {}) }, icon('shield'), 'Integrität prüfen')),
-        h('p', { class: 'small muted' }, 'Die Bereinigung löscht Daten, die zu keinem Backup mehr gehören – je Speicherort. Die Integritätsprüfung entschlüsselt und prüft alle gespeicherten Blöcke.'))],
+        h('p', { class: 'small muted' }, 'Die Bereinigung löscht Daten, die zu keinem Backup mehr gehören – je Speicherort. Die Integritätsprüfung entschlüsselt und prüft alle gespeicherten Blöcke.')))],
     ['Protokoll', card('Protokoll der Verwaltung', table([
       ['Zeit', (a) => dt(a.time)], ['Benutzer', (a) => a.user], ['Aktion', (a) => h('code', {}, a.action)], ['Details', (a) => h('span', { class: 'small' }, a.detail)]], audit.slice(0, 100)))],
   ];
-  const tabs = h('div', { class: 'tabs settings-tabs' });
+  const tabs = h('div', { class: 'settings-nav', role: 'group', 'aria-label': 'Einstellungsbereiche' });
+  const icons = ['server', 'shield', 'calendar', 'send', 'monitor', 'life', 'gear', 'refresh', 'list'];
   const switchSection = (index) => {
     settingsSection = index;
     sections.forEach(([, panel], i) => {
@@ -495,12 +560,11 @@ export async function pageSettings() {
       tabs.children[i].setAttribute('aria-pressed', String(i === index));
     });
   };
-  sections.forEach(([label], i) => tabs.append(h('button', { onclick: () => switchSection(i) }, label)));
+  sections.forEach(([label], i) => tabs.append(h('button', { onclick: () => switchSection(i) }, icon(icons[i]), label)));
   switchSection(settingsSection);
-  return h('div', {}, pageHead('Einstellungen'), tabs,
-    !dr.passphrase_set ? h('div', { class: 'callout warn' }, icon('alert'),
-      h('button', { class: 'btn small', onclick: () => switchSection(1) }, 'Server-Sicherung einrichten')) : null,
-    sections.map(([, panel]) => panel));
+  return h('div', {}, pageHead('Einstellungen', null,
+    !dr.passphrase_set ? h('button', { class: 'btn small', onclick: () => switchSection(sections.findIndex(([,panel]) => panel === drCard)) }, icon('alert'), 'Server-Sicherung einrichten') : null),
+    h('div', { class: 'settings-layout' }, tabs, h('div', { class: 'settings-content' }, sections.map(([, panel]) => panel))));
 }
 
 function passwordForm() {

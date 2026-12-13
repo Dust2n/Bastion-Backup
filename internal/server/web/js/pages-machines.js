@@ -1,8 +1,11 @@
 // Übersicht, Maschinen und Details, Backup-Browser und Wiederherstellung.
+import { bootTests, machineTests } from './boot-tests.js';
 import {
-  h, api, icon, bytes, num, dt, ago, dur, badge, jobText, osText, can, toast, act, progress, meter, table, modal, closeModal,
-  confirmBox, formData, field, pageHead, card, fold, actionMenu, kpi, barChart, donut, onPage,
+  h, api, icon, bytes, num, dt, ago, dur, badge, jobText, osText, can, toast, act, progress, table, modal, closeModal,
+  confirmBox, formData, field, pageHead, card, fold, actionMenu, onPage,
 } from './lib.js';
+
+import { summaries, healthPanel, backupActivity, storagePanel, calendarPanel, forecast } from './dashboard.js';
 
 // ---------- jobs (shared) ----------
 export function jobStatus(j) {
@@ -15,12 +18,12 @@ export function jobStatus(j) {
 
 export function jobTable(jobs, opts = {}) {
   const cols = [
-    ['Auftrag', (j) => h('div', {}, h('a', { href: '#/jobs/' + j.id }, jobText[j.type] || j.type), j.plan_name ? h('div', { class: 'small muted' }, j.plan_name) : null)],
+    ['Auftrag', (j) => h('div', {}, h('a', { href: '#/jobs/' + j.id }, (jobText[j.type] || j.type) + ' #' + j.id), j.plan_name ? h('div', { class: 'small muted' }, j.plan_name) : null)],
     ['Maschine', (j) => j.agent_id ? h('a', { href: '#/agents/' + j.agent_id, onclick: (e) => e.stopPropagation() }, j.hostname) : h('span', { class: 'muted' }, j.hostname)],
     ['Status', jobStatus, 'w-status'],
     ['Zeit', (j) => h('span', { class: 'small', title: 'erstellt ' + dt(j.created) }, j.finished ? dt(j.finished) : j.started ? 'seit ' + dur(Date.now() / 1000 - j.started) : dt(j.created))],
   ];
-  if (!opts.compact) cols.push(['Meldung', (j) => h('span', { class: 'small msg' }, j.message)]);
+  if (!opts.compact) cols.push(['Meldung', (j) => h('span', { class: 'small msg' }, j.message, j.status === 'queued' && j.not_before ? ' · ab ' + dt(j.not_before) : '', j.retry_id ? h('a', { href: '#/jobs/' + j.retry_id, onclick: e => e.stopPropagation() }, ' · Folgeauftrag #' + j.retry_id) : null)]);
   const t = table(cols, jobs || [], { onclick: (j) => location.hash = '#/jobs/' + j.id, key: (j) => j.id, prepend: opts.live, empty: opts.empty });
   if (opts.live) onPage('job', (j) => { t.update(j, !opts.filter || opts.filter(j)); });
   t.classList.add('stack-table');
@@ -32,7 +35,7 @@ const isActive = (j) => ['queued', 'running', 'waiting'].includes(j.status);
 const sectionLink = (title, href, label) => h('div', { class: 'row-between' },
   h('h2', {}, title), h('a', { href, class: 'small' }, label));
 
-function attention(d, storages) {
+function attention(d, storages, stats) {
   const issues = [];
   const issue = (tone, title, detail, href) => h('a', { class: 'issue ' + tone, href },
     icon('alert'), h('div', {}, h('strong', {}, title), h('div', { class: 'small muted' }, detail)),
@@ -41,21 +44,22 @@ function attention(d, storages) {
   if (d.failed24) {
     const failed = d.recent.filter((j) => j.type === 'backup' && j.status === 'failed' && j.finished > Date.now() / 1000 - 86400);
     for (const j of failed) issues.push(issue('bad', j.hostname + ' · Backup fehlgeschlagen', j.message || dt(j.finished), '#/jobs/' + j.id));
-    if (failed.length < d.failed24) issues.push(issue('bad', 'Fehlgeschlagene Backups', 'Alle fehlgeschlagenen Aufträge anzeigen', '#/jobs?status=failed'));
+    if (failed.length < d.failed24) issues.push(issue('bad', 'Fehlgeschlagene Backups', 'Alle fehlgeschlagenen Aufträge anzeigen', '#/jobs?status=failed&type=backup'));
   }
   for (const s of storages.filter((s) => !s.online)) issues.push(issue('bad', s.name, 'Speicherort nicht erreichbar', '#/storages'));
   for (const w of d.warnings || []) issues.push(h('div', { class: 'issue warn' }, icon('alert'), h('span', {}, w)));
-  for (const r of d.problems || []) issues.push(issue('warn', r.hostname,
-    r.last_backup ? 'Letztes Backup ' + ago(r.last_backup) : 'Noch kein Backup vorhanden', '#/agents/' + r.id));
+  for (const s of storages.filter(s => s.online && s.total > 0)) {
+    const { days } = forecast(s, stats.history[s.id] || [], stats.at);
+    if (s.free / s.total < 0.1) issues.push(issue('bad', s.name, 'Weniger als 10 % Speicher frei', '#/storages'));
+    else if (days !== null && days <= 14) issues.push(issue('warn', s.name, 'Bei gleichbleibendem Wachstum reicht der freie Platz für höchstens zwei Wochen.', '#/storages'));
+  }
   if (!issues.length) return null;
   return card('Handlungsbedarf', issues.slice(0, 4), issues.length > 4 ? fold(`Weitere Hinweise (${issues.length - 4})`, issues.slice(4)) : null);
 }
 
 export async function pageDashboard() {
-  const [d, stats, storages, active] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/stats'),
+  const [d, stats, storages, active] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/stats?days=30'),
     api('GET', '/api/storages'), api('GET', '/api/jobs?status=active&limit=20')]);
-  const ratio = d.repo?.bytes ? d.logical_bytes / d.repo.bytes : 0;
-  const days = stats.days.map((x) => ({ label: new Date(x.day).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }), short: x.day.slice(8) + '.', ok: x.ok, failed: x.failed }));
   const current = new Map(active.map((j) => [j.id, j]));
   const live = h('div');
   const renderActive = () => {
@@ -86,23 +90,11 @@ export async function pageDashboard() {
     pageHead('Übersicht', null,
       h('button', { class: 'btn', onclick: () => window.dispatchEvent(new Event('bastion-refresh')) }, icon('refresh'), 'Aktualisieren'),
       can('admin') && !d.agents ? h('a', { class: 'btn primary', href: '#/rollout' }, icon('plus'), 'Maschine hinzufügen') : null),
-    h('div', { class: 'grid kpis' },
-      h('a', { href: '#/agents' }, kpi('monitor', 'Maschinen online', `${d.online} / ${d.agents}`, d.agents ? d.agents === d.online ? 'Alle erreichbar' : `${d.agents - d.online} offline` : 'Noch keine Maschinen')),
-      kpi('check', 'Erfolgreiche Backups', d.ok24, 'Letzte 24 Stunden', 'ok'),
-      kpi('alert', 'Fehlgeschlagene Backups', d.failed24, 'Letzte 24 Stunden', d.failed24 ? 'bad' : '')),
-    attention(d, storages), live,
-    h('div', { class: 'grid two-one' },
-      card('Backups der letzten 14 Tage', days.some((x) => x.ok || x.failed)
-        ? barChart(days, [{ key: 'ok', cls: 'ok', label: 'Erfolgreich' }, { key: 'failed', cls: 'bad', label: 'Fehlgeschlagen' }])
-        : h('div', { class: 'empty' }, 'In diesem Zeitraum wurden keine Backups abgeschlossen.')),
-      card(sectionLink('Speicherorte', '#/storages', 'Verwalten'),
-        storages.length ? storages.map((s) => h('div', { class: 'store-mini' },
-          h('div', { class: 'row-between' }, h('strong', {}, s.name), s.online && s.total
-            ? h('span', { class: 'small muted' }, bytes(s.free) + ' frei') : s.online ? badge('ok', 'Online') : badge('failed', 'Offline')),
-          s.online && s.total ? meter(s.total - s.free, s.total, `${bytes(s.total - s.free)} von ${bytes(s.total)} belegt`) : null))
-          : h('p', { class: 'muted' }, 'Noch kein Speicherort eingerichtet.'),
-        fold('Speicherdetails', h('p', { class: 'small' }, `${d.snapshots} Backups · ${bytes(d.logical_bytes)} Inhalt`,
-          ratio ? ` · ${bytes(d.repo.bytes)} gespeichert · Deduplizierung ${ratio.toFixed(1).replace('.', ',')} : 1` : '')))),
+    summaries(d, stats), live,
+    h('div', { class: 'grid two dash-pair' }, healthPanel(stats, d.stale_days), backupActivity(stats.days)),
+    attention(d, storages, stats),
+    storagePanel(storages, d, stats),
+    calendarPanel(stats),
     card(sectionLink('Letzte abgeschlossene Aufträge', '#/jobs?status=all', 'Alle anzeigen'),
       jobTable(d.recent.filter((j) => !isActive(j)).slice(0, 5), { compact: true, empty: 'Noch keine abgeschlossenen Aufträge' })));
 }
@@ -261,6 +253,7 @@ export async function pageVM(agentID, vmID) {
         can('admin') ? h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); restoreVMDialog({ id: b.snapshot_id, time: b.time, hostname: d.host.hostname }, v.name); } }, icon('restore'), 'Wiederherstellen') : null,
         h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); location.hash = `#/snapshots/${b.snapshot_id}?vol=${encodeURIComponent(v.name)}`; } }, icon('search'), 'Durchsuchen')), 'right'],
     ], d.backups, { stack: true, onclick: (b) => location.hash = `#/snapshots/${b.snapshot_id}?vol=${encodeURIComponent(v.name)}`, empty: 'Noch keine Backups dieser VM' })),
+    can('admin') ? await bootTests(agentID, vmID, v.name, undefined, !!d.backups.length) : null,
     fold('Hardware, Datenträger und Netzwerk',
       h('div', { class: 'grid two-one' },
       card('Festplatten', (i.disks || []).length ? table([
@@ -342,6 +335,7 @@ export async function pageAgent(id) {
       h('button', { class: 'btn small', onclick: () => confirmBox('Verlauf übernehmen', `Backups, Aufträge, Pläne und Gruppe des bisherigen Eintrags von ${d.replaces.hostname} gehen auf diesen Agent über; der bisherige Eintrag wird entfernt.`, 'Übernehmen', () => api('POST', `/api/agents/${id}/merge`)) }, 'Verlauf übernehmen')) : null,
     a.removed ? h('div', { class: 'callout warn' }, icon('alert'), `Der Agent wurde ${dt(a.removed)} auf der Maschine deinstalliert. Die Backups bleiben erhalten und können weiter durchsucht und wiederhergestellt werden. Für neue Backups den Agent erneut verteilen.`) : null,
     (d.vms || []).length ? card(`Virtuelle Maschinen (${d.vms.length})`, vmTable(d.vms, { ...a, plans: d.plans || [] }, plans)) : null,
+    can('admin') ? await machineTests(id, a.hostname, d.test_scopes, a.removed) : null,
     card(`Backups (${d.snapshots.length})`, d.snapshots.length ? timeline(d.snapshots) : null, snapshotTable(d.snapshots, a)),
     fold('Datenträger und technische Details',
       h('div', { class: 'grid two-one' },

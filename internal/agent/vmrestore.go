@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ func (a *Agent) vmTarget() hyperv.Target {
 // restoreVM creates a VM from the VM volume of a backup: the settings come
 // from vm.json, the blocks of each disk are written straight into a new
 // virtual disk of the target, without an intermediate file.
-func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMParams) proto.JobResult {
+func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMParams) (result proto.JobResult) {
 	target := a.vmTarget()
 	if target == nil {
 		return proto.JobResult{Message: "Dieser Rechner ist weder ein Hyper-V- noch ein Proxmox-Host"}
@@ -43,6 +44,20 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 	snap, err := a.c.Snapshot(ctx, p.SnapshotID)
 	if err != nil {
 		return proto.JobResult{Message: err.Error()}
+	}
+	if p.TestOnly && p.GuestID == proto.ImageTest {
+		if snap.Kind != "image" || p.RecoverySwitch == "" {
+			return proto.JobResult{Message: "Systemabbild oder Rettungsnetz fehlt"}
+		}
+		var nonce [10]byte
+		rand.Read(nonce[:])
+		p.Name = fmt.Sprintf("btest-%x", nonce)
+		p.CPUs, p.MemoryMiB = 2, 2048
+		if snap.OS == "windows" {
+			p.MemoryMiB = 4096
+		}
+	} else if p.TestOnly && snap.Kind != proto.KindVM {
+		return proto.JobResult{Message: "Starttest erfordert ein VM-Backup"}
 	}
 	if snap.Kind == "image" {
 		desc, err := a.restoreImageVM(ctx, rep, target, snap, p.RestoreOptions)
@@ -53,7 +68,7 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 	}
 	var vol *repo.Volume
 	for i := range snap.Volumes {
-		if snap.Volumes[i].Key == p.Volume {
+		if snap.Volumes[i].Key == p.Volume && (!p.TestOnly || (p.GuestID != "" && snap.Volumes[i].Root == p.GuestID)) {
 			vol = &snap.Volumes[i]
 		}
 	}
@@ -81,6 +96,18 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 		}
 	}
 
+	if p.TestOnly {
+		if len(byFile) != len(meta.VM.Disks) || len(byFile) == 0 {
+			return proto.JobResult{Message: "Plattenliste des VM-Backups unvollständig"}
+		}
+		var nonce [10]byte
+		rand.Read(nonce[:])
+		p.RestoreOptions = hyperv.RestoreOptions{TestOnly: true, Name: fmt.Sprintf("btest-%x", nonce), Storage: p.Storage}
+		meta.VM.NICs = nil
+		meta.VM.DynamicMemory = false
+		meta.VM.Agent = "enabled=1"
+		rep.Log("Isolierter Starttest für %s aus %s, ohne Netzwerkkarten", p.Volume, snap.ID)
+	}
 	// 2. VM and disks
 	rep.Log("Lege VM %s an (aus %s von %s, %s)", p.Name, meta.VM.Name, meta.Host, meta.Time.Local().Format("02.01.2006 15:04"))
 	build, err := target.Create(ctx, meta.VM, p.RestoreOptions, rep.Log)
@@ -89,6 +116,23 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 	}
 	ok := false
 	defer func() {
+		if p.TestOnly {
+			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			if probe, supported := build.(hyperv.BootProbe); supported {
+				if err := probe.RemoveTest(cleanup); err != nil {
+					result.Success = false
+					result.Message += fmt.Sprintf(" · Bereinigung fehlgeschlagen, Test-VM %s prüfen: %v", p.Name, err)
+					rep.Log("%s", result.Message)
+				} else {
+					rep.Log("Test-VM %s und ihre Testplatten entfernt", p.Name)
+					result.Message += " · Testkopie entfernt"
+				}
+			} else {
+				build.Abort(cleanup)
+			}
+			return
+		}
 		if !ok {
 			rep.Log("Räume die halb angelegte VM wieder ab")
 			actx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -115,10 +159,21 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 		return proto.JobResult{Message: "Im Backup dieser VM ist keine Platte"}
 	}
 
+	if p.TestOnly && dw.count != len(byFile) {
+		return proto.JobResult{Message: "Nicht alle gesicherten Platten wiederhergestellt"}
+	}
 	// 3. finish
 	desc, err := build.Finish(ctx)
 	if err != nil {
 		return proto.JobResult{Message: err.Error()}
+	}
+	if p.TestOnly {
+		probe, available := build.(hyperv.BootProbe)
+		if !available {
+			return proto.JobResult{Message: "Kein Starttest auf diesem Ziel möglich"}
+		}
+		rep.Log("%s · %d Platten wiederhergestellt", desc, dw.count)
+		return confirmBoot(ctx, rep, probe, p.Volume)
 	}
 	ok = true
 	msg := fmt.Sprintf("%s: %d Platte(n), %s gelesen, %s geschrieben", desc, dw.count, layout.Human(st.Bytes), layout.Human(dw.written))
@@ -210,4 +265,20 @@ func copyBlocks(w io.WriterAt, r io.Reader, skipZero bool) (int64, error) {
 			return written, err
 		}
 	}
+}
+
+func confirmBoot(ctx context.Context, rep *reporter, probe hyperv.BootProbe, name string) proto.JobResult {
+	rep.Set(func(pr *proto.Progress) {
+		pr.Percent = 99
+		pr.Message = "Isolierter Start · warte bis zu 5 Minuten auf Gast-Rückmeldung"
+	})
+	check, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	started := time.Now()
+	if err := probe.CheckBoot(check); err != nil {
+		return proto.JobResult{Message: fmt.Sprintf("%s · Start nicht bestätigt: %v", name, err)}
+	}
+	msg := fmt.Sprintf("%s · Gastbetriebssystem hat nach %s geantwortet", name, time.Since(started).Round(time.Second))
+	rep.Log("%s", msg)
+	return proto.JobResult{Success: true, Message: msg}
 }

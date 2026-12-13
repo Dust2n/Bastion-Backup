@@ -74,6 +74,12 @@ func (s *Server) planAgents(p *plan) []string {
 
 // enqueue creates a job. Backups are not queued twice for the same plan.
 func (s *Server) enqueue(agentID string, planID int64, typ string, params any, by string) (int64, error) {
+	s.enqueueMu.Lock()
+	defer s.enqueueMu.Unlock()
+	return s.enqueueLocked(agentID, planID, typ, params, by, retryInfo{})
+}
+
+func (s *Server) enqueueLocked(agentID string, planID int64, typ string, params any, by string, retry retryInfo) (int64, error) {
 	if typ == proto.JobBackup {
 		var n int
 		bp, _ := params.(proto.BackupParams)
@@ -94,8 +100,11 @@ func (s *Server) enqueue(agentID string, planID int64, typ string, params any, b
 	if now()-seen >= 120 {
 		msg = "wartet, bis der Rechner online ist"
 	}
-	res, err := s.db.Exec(`INSERT INTO jobs(agent_id,plan_id,type,params,status,created,created_by,message) VALUES(?,?,?,?,?,?,?,?)`,
-		agentID, planID, typ, jsonStr(params), "queued", now(), by, msg)
+	if retry.due > 0 {
+		msg = fmt.Sprintf("Automatische Wiederholung %d nach Verbindungsabbruch", retry.attempt)
+	}
+	res, err := s.db.Exec(`INSERT INTO jobs(agent_id,plan_id,type,params,status,created,created_by,message,retry_of,retry_attempt,not_before) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		agentID, planID, typ, jsonStr(params), "queued", now(), by, msg, retry.parent, retry.attempt, retry.due)
 	if err != nil {
 		return 0, err
 	}
@@ -147,20 +156,22 @@ func (s *Server) jobWaiting(id int64, why string) {
 
 // dispatch hands the next queued job to an agent.
 func (s *Server) dispatch(agentID string) (*proto.Job, error) {
-	rows, err := s.db.Query(`SELECT id,type,plan_id,params FROM jobs WHERE agent_id=? AND status='queued' ORDER BY id`, agentID)
+	rows, err := s.db.Query(`SELECT id,type,plan_id,params,retry_of,retry_attempt FROM jobs WHERE agent_id=? AND status='queued' AND not_before<=? ORDER BY id`, agentID, now())
 	if err != nil {
 		return nil, err
 	}
 	type cand struct {
-		id     int64
-		typ    string
-		planID int64
-		params string
+		parent  int64
+		attempt int
+		id      int64
+		typ     string
+		planID  int64
+		params  string
 	}
 	var cands []cand
 	for rows.Next() {
 		var c cand
-		rows.Scan(&c.id, &c.typ, &c.planID, &c.params)
+		rows.Scan(&c.id, &c.typ, &c.planID, &c.params, &c.parent, &c.attempt)
 		cands = append(cands, c)
 	}
 	rows.Close()
@@ -168,6 +179,13 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 		params := c.params
 		storage := int64(0)
 		if c.typ == proto.JobBackup {
+			if c.parent != 0 {
+				if err := s.retryStillValid(c.parent, c.planID, agentID, c.params, c.attempt); err != nil {
+					s.db.Exec("UPDATE jobs SET status='canceled',message=?,finished=? WHERE id=? AND status='queued'", err.Error(), now(), c.id)
+					s.publishJob(c.id)
+					continue
+				}
+			}
 			s.gcMu.Lock()
 			gc := s.gcRunning
 			s.gcMu.Unlock()
@@ -202,7 +220,22 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 			}
 			params = jsonStr(bp)
 		}
-		if c.typ == proto.JobRestoreFiles || c.typ == proto.JobRestoreVM {
+		if c.typ == proto.JobBootTest {
+			var p bootParams
+			json.Unmarshal([]byte(params), &p)
+			var ok int
+			kind, capability := "vm", "$.boot_test"
+			if p.GuestID == proto.ImageTest {
+				kind, capability = "image", "$.image_boot_test"
+			}
+			if s.db.QueryRow(`SELECT count(*) FROM snapshots WHERE id=? AND deleted=0 AND damaged=0 AND (verified=0 OR verify_ok=1) AND kind=? AND agent_id=?
+ AND EXISTS(SELECT 1 FROM agents WHERE id=? AND removed=0 AND json_extract(NULLIF(vm_target,''),?)=1)`, p.SnapshotID, kind, p.Source, agentID, capability).Scan(&ok) != nil || ok != 1 {
+				s.db.Exec("UPDATE jobs SET status='failed',finished=?,message='Testziel oder VM-Backup nicht mehr verfügbar' WHERE id=? AND status='queued'", now(), c.id)
+				s.publishJob(c.id)
+				continue
+			}
+		}
+		if c.typ == proto.JobRestoreFiles || c.typ == proto.JobRestoreVM || c.typ == proto.JobBootTest {
 			var rp struct {
 				SnapshotID string `json:"snapshot_id"`
 			}

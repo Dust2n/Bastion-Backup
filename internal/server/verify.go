@@ -22,12 +22,15 @@ const jobVerify = "verify"
 var verifyMu sync.Mutex // one check at a time; they read a lot of data
 
 func (s *Server) startVerify(snapID, by string) (int64, error) {
+	return s.startVerifyFor(snapID, by, "", "")
+}
+func (s *Server) startVerifyFor(snapID, by, source, scope string) (int64, error) {
 	var host string
 	if err := s.db.QueryRow(`SELECT COALESCE(a.hostname,'?') FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0`, snapID).Scan(&host); err != nil {
 		return 0, errors.New("Backup nicht gefunden")
 	}
 	res, err := s.db.Exec(`INSERT INTO jobs(agent_id,plan_id,type,params,status,created,started,created_by,message,snapshot_id) VALUES('',0,?,?,?,?,?,?,?,?)`,
-		jobVerify, jsonStr(map[string]string{"snapshot": snapID, "hostname": host}), "running", now(), now(), by, "Prüfung von "+host+" wartet", snapID)
+		jobVerify, jsonStr(map[string]string{"snapshot": snapID, "hostname": host, "source": source, "vm": scope}), "running", now(), now(), by, "Prüfung von "+host+" wartet", snapID)
 	if err != nil {
 		return 0, err
 	}

@@ -165,3 +165,32 @@ func TestStalledJobFails(t *testing.T) {
 		t.Error("Zeitlimit 0 soll abschalten")
 	}
 }
+
+func TestStalledImageRestores(t *testing.T) {
+	s := testServer(t)
+	for i, c := range []struct {
+		hours, cancel int
+		want          string
+	}{
+		{29, 1, "canceled"}, {29, 0, "running"}, {0, 1, "running"}, {49, 0, "failed"},
+	} {
+		id := 11 + i
+		old := now() - 50*3600
+		_, err := s.db.Exec(`INSERT INTO jobs(id,type,status,created,started,updated,cancel) VALUES(?,'restore_image','running',?,?,?,?)`, id, old, old, now()-int64(c.hours)*3600, c.cancel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.Exec("INSERT INTO restore_tokens(hash,job_id) VALUES(?,?)", fmt.Sprint(id), id); err != nil {
+			t.Fatal(err)
+		}
+		s.failStalledJobs()
+		var status string
+		var finished, tokens int64
+		if err = s.db.QueryRow("SELECT status,finished,(SELECT COUNT(*) FROM restore_tokens WHERE job_id=jobs.id) FROM jobs WHERE id=?", id).Scan(&status, &finished, &tokens); err != nil {
+			t.Fatal(err)
+		}
+		if status != c.want || (finished == 0) != (c.want == "running") || (tokens == 1) != (c.want == "running") {
+			t.Errorf("job %d: %s finished=%d tokens=%d", id, status, finished, tokens)
+		}
+	}
+}

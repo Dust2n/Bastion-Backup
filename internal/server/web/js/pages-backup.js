@@ -1,6 +1,6 @@
 // Backup-Pläne, Speicherorte und Aufträge.
 import {
-  h, api, icon, bytes, num, dt, dur, badge, jobText, osText, can, toast, act, progress, meter, table, modal, closeModal,
+  h, api, icon, bytes, num, dt, dur, badge, jobText, osText, can, toast, act, progress, meter, barChart, table, modal, closeModal,
   confirmBox, formData, field, pageHead, card, fold, onPage,
 } from './lib.js';
 import { jobTable, jobStatus, machineType, typeBadge } from './pages-machines.js';
@@ -113,7 +113,9 @@ function initialTargets(p, agents) {
 function machinePicker(agents, targets, legacy) {
   const rows = [];
   const groups = [...new Set(agents.map((a) => a.group).filter(Boolean))].sort();
-  const rules = [['all', 'Alle Maschinen mit Agent'], ...groups.map((g) => ['group:' + g, 'Gruppe ' + g])];
+  const rules = [
+    [/Start nicht bestätigt|Gastagent|Heartbeat/i, 'Prüfe, ob QEMU-Gastagent oder Hyper-V-Integrationsdienste im Backup aktiv sind. Ohne Rückmeldung ist der Start nicht nachgewiesen.'],
+    [/Bereinigung fehlgeschlagen/i, 'Prüfe die im Protokoll genannte Testkopie auf dem Zielhost. Kontrolliere ihre Identität vor einer manuellen Bereinigung.'],['all', 'Alle Maschinen mit Agent'], ...groups.map((g) => ['group:' + g, 'Gruppe ' + g])];
   for (const host of agents) {
     const add = (a, key, label, detail, inherited) => rows.push({ a, key, label, detail, inherited, group: host.group,
       text: [label, host.hostname, host.group, ...(host.ips || [])].join(' ').toLowerCase() });
@@ -356,26 +358,102 @@ function storageDialog() {
 }
 
 // ---------- Aufträge ----------
-export async function pageJobs(status = 'active') {
-  const jobFilter = status === 'all' ? '' : status;
-  const jobs = await api('GET', '/api/jobs?limit=300' + (jobFilter ? '&status=' + jobFilter : ''));
-  const tab = (v, t) => h('button', { class: v === jobFilter ? 'active' : '', onclick: () => { location.hash = '#/jobs?status=' + (v || 'all'); } }, t);
-  const matches = (j) => !jobFilter || (jobFilter === 'active' ? ['queued', 'running', 'waiting'].includes(j.status) : j.status === jobFilter);
+export async function pageJobs(query = '') {
+  const params = new URLSearchParams(query);
+  const status = params.get('status') || 'active';
+  const filter = new URLSearchParams({ limit: '300' });
+  if (status !== 'all') filter.set('status', status);
+  for (const key of ['agent', 'type']) if (params.get(key)) filter.set(key, params.get(key));
+  // Local calendar days, including the last day even across DST changes.
+  for (const key of ['from', 'until']) {
+    const value = params.get(key);
+    if (!value) continue;
+    const day = new Date(value + 'T00:00:00');
+    if (!Number.isFinite(day.getTime())) continue;
+    if (key === 'until') day.setDate(day.getDate() + 1);
+    filter.set(key, day.getTime() / 1000);
+  }
+  const [jobs, agents] = await Promise.all([api('GET', '/api/jobs?' + filter), api('GET', '/api/agents')]);
+  const select = (name, label, entries) => field(label, h('select', { name },
+    entries.map(([value, text]) => h('option', { value, selected: value === params.get(name) }, text))));
+  const navigate = next => { location.hash = '#/jobs?' + next; };
+  const submit = e => {
+    e.preventDefault();
+    const next = new URLSearchParams({ status });
+    const data = new FormData(e.target);
+    if (data.get('until') && data.get('from') > data.get('until')) return toast('Das Enddatum liegt vor dem Startdatum.', true);
+    for (const [k, v] of data) if (v) next.set(k, v);
+    navigate(next);
+  };
+  const tab = (v, t) => h('button', { class: v === status ? 'active' : '', onclick: () => {
+    const next = new URLSearchParams(params);
+    next.set('status', v);
+    navigate(next);
+  } }, t);
+  const matches = j => (!filter.has('agent') || j.agent_id === filter.get('agent')) &&
+    (!filter.has('type') || j.type === filter.get('type')) &&
+    (!filter.has('from') || j.created >= Number(filter.get('from'))) &&
+    (!filter.has('until') || j.created < Number(filter.get('until'))) &&
+    (status === 'all' || (status === 'active' ? ['queued', 'running', 'waiting'].includes(j.status) : j.status === status));
   return h('div', {},
     pageHead('Aufträge', 'Backups, Wiederherstellungen und Wartung – live aktualisiert'),
-    card(null, h('div', { class: 'tabs job-tabs' }, tab('active', 'Aktiv'), tab('', 'Alle'), tab('failed', 'Fehlgeschlagen'), tab('success', 'Erfolgreich')),
-      jobTable(jobs, { live: true, filter: matches, empty: jobFilter === 'active' ? 'Gerade läuft nichts' : 'Keine Aufträge' })));
+    card(null, h('div', { class: 'tabs job-tabs' }, tab('active', 'Aktiv'), tab('all', 'Alle'), tab('failed', 'Fehlgeschlagen'), tab('success', 'Erfolgreich'), tab('canceled', 'Abgebrochen')),
+      h('form', { class: 'job-filters', onsubmit: submit },
+        select('agent', 'Maschine', [['', 'Alle Maschinen'], ...agents.map(a => [a.id, a.hostname + (a.removed ? ' (entfernt)' : '')])]),
+        select('type', 'Auftragstyp', [['', 'Alle Typen'], ...Object.entries(jobText)]),
+        field('Erstellt ab', h('input', { type: 'date', name: 'from', value: params.get('from') || '' })),
+        field('Bis einschließlich', h('input', { type: 'date', name: 'until', value: params.get('until') || '' })),
+        h('div', { class: 'actions' }, h('button', { class: 'btn primary' }, 'Filtern'),
+          h('button', { class: 'btn', type: 'button', onclick: () => navigate(new URLSearchParams({ status })) }, 'Zurücksetzen'))),
+      jobs.length === 300 ? h('p', { class: 'small muted' }, 'Die letzten 300 Treffer werden angezeigt. Grenze den Zeitraum für ältere Aufträge ein.') : null,
+      jobTable(jobs, { live: true, filter: matches, empty: filter.size > (status === 'all' ? 1 : 2) ? 'Keine Treffer für diese Filter' : status === 'active' ? 'Gerade läuft nichts' : 'Keine Aufträge' })));
+}
+
+function jobAdvice(j) {
+  const rules = [
+    [/Start nicht bestätigt|Gastagent|Heartbeat/i, 'Prüfe, ob QEMU-Gastagent oder Hyper-V-Integrationsdienste im Backup aktiv sind. Ohne Rückmeldung ist der Start nicht nachgewiesen.'],
+    [/Bereinigung fehlgeschlagen/i, 'Prüfe die im Protokoll genannte Testkopie auf dem Zielhost. Kontrolliere ihre Identität vor einer manuellen Bereinigung.'],
+    [/keine leere|nicht leer/i, 'Prüfe die Zuordnung der Zielplatte. Verwende für die Wiederherstellung eine neue, leere virtuelle Festplatte.'],
+    [/kein Datenträger|startplatte/i, 'Prüfe Größe und Controller der Zielplatte sowie die Speichertreiber im Rettungssystem.'],
+    [/Rettungssystem.*Ergebnis|VM ist aus/i, 'Prüfe die VM-Konsole, den verfügbaren Arbeitsspeicher und das Startmedium. Kontrolliere vor einem neuen Versuch den Zustand der Ziel-VM.'],
+    [/no space|speicherplatz|disk full|quota/i, 'Prüfe freien Speicherplatz und Kontingente auf der Quelle und am Speicherort.'],
+    [/permission denied|access denied|zugriff verweigert|berechtigung/i, 'Prüfe die Rechte des Dienstkontos auf Quelle und Ziel sowie die hinterlegten Zugangsdaten.'],
+    [/zertifikat|certificate|x509/i, 'Prüfe Uhrzeit, Server-Adresse und Zertifikatsfingerabdruck des Agents.'],
+    [/VSS|Schattenkopie/i, 'Prüfe die VSS-Writer, den freien Speicher und das Windows-Ereignisprotokoll der Quelle.'],
+    [/Speicherort|repository/i, 'Prüfe die Erreichbarkeit und Schreibrechte des Speicherorts im Backup-Plan.'],
+    [/verbindung|connection|timeout|zeitüberschreitung|nicht mehr gemeldet|neu gestartet|network|broken pipe|unexpected eof|no route|nicht abgeholt/i, 'Prüfe den Agent-Dienst, den letzten Kontakt und die Netzwerkverbindung zum Server.'],
+    [/Plan|Ziel dieses Plans/i, 'Prüfe, ob der Plan noch existiert und die Maschine weiterhin zugeordnet ist.'],
+  ];
+  return rules.find(([pattern]) => pattern.test(j.message))?.[1] ||
+    'Prüfe den letzten Protokolleintrag und die Dienstprotokolle zum Fehlerzeitpunkt.';
+}
+
+function throughput(j) {
+  if (j.status !== 'running' || !j.rates?.length || j.type === 'verify') return null;
+  const peak = Math.max(...j.rates.map(x => x.rate));
+  const unit = peak >= 1048576 ? 1048576 : peak >= 1024 ? 1024 : 1;
+  const time = x => new Date(x.at).toLocaleTimeString('de-DE');
+  const data = j.rates.map(x => ({ label: time(x), short: ' ', value: Math.round(x.rate / unit * 100) / 100 }));
+  return h('div', { class: 'job-throughput' },
+    h('div', { class: 'row-between' }, h('strong', {}, 'Durchsatz'), h('span', { class: 'small muted' }, time(j.rates[0]) + ' – ' + time(j.rates.at(-1)))),
+    barChart(data, [{ key: 'value', cls: 'ok', label: unit === 1048576 ? 'MiB/s' : unit === 1024 ? 'KiB/s' : 'B/s' }], 100));
 }
 
 export async function pageJob(id) {
-  let j = await api('GET', '/api/jobs/' + id);
+  let j;
   const head = h('div');
   const logBox = h('pre', { class: 'log' });
   const render = () => {
     const active = ['queued', 'running', 'waiting'].includes(j.status);
     head.replaceChildren(
       pageHead(`${jobText[j.type] || j.type} #${j.id}`, h('span', {}, j.agent_id ? h('a', { href: '#/agents/' + j.agent_id }, j.hostname) : 'Server', j.plan_name ? ` · Plan ${j.plan_name}` : '', ` · gestartet von ${j.created_by || '–'}`),
-        can('operator') && active ? h('button', { class: 'btn danger-o', onclick: () => act(() => api('POST', `/api/jobs/${id}/cancel`), 'Abbruch angefordert', () => {}) }, icon('x'), 'Abbrechen') : null),
+        can('operator') && j.type === 'backup' && j.status === 'failed' && !j.retry_id && !j.snapshot_id && !j.cancel ?
+          h('button', { class: 'btn primary', onclick: () => confirmBox('Backup erneut starten?',
+            'Ein neuer Auftrag für ' + j.hostname + (j.plan_id ? ' mit den aktuellen Planeinstellungen' : '') + ' wird eingeplant.', 'Erneut starten', async () => {
+              const result = await api('POST', '/api/jobs/' + id + '/retry');
+              location.hash = '#/jobs/' + result.job_id;
+            }) }, icon('refresh'), 'Backup wiederholen') : null,
+        can('operator') && active && !j.cancel ? h('button', { class: 'btn danger-o', onclick: () => act(() => api('POST', `/api/jobs/${id}/cancel`), 'Abbruch angefordert', () => {}) }, icon('x'), 'Abbrechen') : null),
       card(null,
         h('div', { class: 'stats-row' },
           h('div', {}, h('div', { class: 'kpi-l' }, 'Status'), badge(j.status)),
@@ -385,18 +463,44 @@ export async function pageJob(id) {
           j.speed ? h('div', {}, h('div', { class: 'kpi-l' }, 'Tempo'), bytes(j.speed) + '/s') : null,
           j.eta ? h('div', {}, h('div', { class: 'kpi-l' }, 'Restzeit'), dur(j.eta)) : null,
           j.snapshot_id ? h('div', {}, h('div', { class: 'kpi-l' }, 'Backup'), h('a', { href: '#/snapshots/' + j.snapshot_id }, 'öffnen')) : null),
+        j.retry_of ? h('p', {}, 'Wiederholung von ', h('a', { href: '#/jobs/' + j.retry_of }, 'Auftrag #' + j.retry_of)) : null,
+        j.retry_id ? h('p', {}, 'Folgeauftrag: ', h('a', { href: '#/jobs/' + j.retry_id }, 'Auftrag #' + j.retry_id)) : null,
+        j.status === 'running' && j.updated ? h('p', { class: 'small muted' }, 'Letzte Rückmeldung ', dt(j.updated), j.cancel ? ' · Abbruch angefordert' : '') : null,
+        j.status === 'queued' && j.not_before ? h('p', {}, 'Frühester Start ', dt(j.not_before)) : null,
         // a queued job says why it has not started (machine offline, limit, cleanup)
         j.status === 'queued' && j.message ? h('div', { class: 'callout warn' }, icon('alert'), h('span', {}, j.message)) : null,
         active ? h('div', { class: 'big-progress' }, progress(j.percent), h('div', { class: 'row-between small muted' }, h('span', {}, j.status === 'queued' ? '' : j.message), h('b', {}, Math.round(j.percent) + ' %'))) : h('p', { class: j.status === 'failed' ? 'callout bad' : 'msg' }, j.message || (j.status === 'failed' ? 'Der Auftrag ist fehlgeschlagen. Weitere Hinweise stehen im Protokoll.' : '')),
+        j.type === 'test_vm' && j.params?.snapshot_id ? h('p', { class: 'small' }, 'Getestete VM: ', j.params.volume, ' · ', h('a', { href: '#/snapshots/' + j.params.snapshot_id }, j.params.snapshot_id)) : null,
+        throughput(j),
+        j.status === 'failed' ? h('div', { class: 'callout' }, icon('life'), h('span', {}, h('strong', {}, 'Nächster Schritt · '), jobAdvice(j))) : null,
         j.type === 'restore_image' && j.status === 'waiting' && (j.message || '').includes('Code') ? h('div', { class: 'callout' }, icon('life'), 'Maschine vom Rettungsmedium starten und den Code eingeben – oder im Rettungssystem anmelden und das Backup auswählen.') : null));
     logBox.textContent = j.log || 'Noch keine Einträge';
   };
-  render();
+  // Subscribe before the first fetch. Coalesce events during a request so
+  // the last status change (including completion) always gets a fresh log.
   let pending = false;
-  onPage('job', async (x) => {
-    if (x.id !== j.id || pending) return;
+  let dirty = false;
+  async function refresh() {
+    if (pending) { dirty = true; return; }
     pending = true;
-    try { j = await api('GET', '/api/jobs/' + id); render(); logBox.scrollTop = logBox.scrollHeight; } finally { pending = false; }
+    try {
+      j = await api('GET', '/api/jobs/' + id);
+      render();
+      logBox.scrollTop = logBox.scrollHeight;
+    } catch (e) {
+      if (!j) throw e;
+      toast(e.message, true);
+    } finally {
+      pending = false;
+      if (dirty && j) {
+        dirty = false;
+        void refresh();
+      }
+    }
+  }
+  const unsubscribe = onPage('job', (x) => {
+    if (String(x.id) === String(id)) return refresh();
   });
+  try { await refresh(); } catch (e) { unsubscribe(); throw e; }
   return h('div', {}, head, card('Protokoll', logBox));
 }

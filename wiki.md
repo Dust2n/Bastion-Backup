@@ -138,7 +138,14 @@ Danach:
 5. Rettungssysteme bauen ([Kapitel 9](#9-rettungssystem-winpe--linux--pxe)).
 6. Agents verteilen und Pläne anlegen.
 
-**Eigenes Zertifikat:** `tls\cert.pem` und `key.pem` ersetzen und neu starten – am besten **vor** der Agent-Verteilung, weil verteilte Agents den alten Fingerabdruck pinnen.
+**Domänenzertifikat für die Weboberfläche**
+
+1. Einen eigenen DNS-Namen wie `backup.firma.local` auf die Server-IP zeigen lassen. Für Agents und Rettungsmedien die bisherige Adresse beibehalten.
+2. Ein Zertifikat für Serverauthentifizierung mit diesem DNS-Namen im SAN ausstellen lassen. Als PFX oder P12 mit privatem Schlüssel und Zwischenzertifikaten exportieren. Die Clients müssen der ausstellenden CA vertrauen.
+3. Über eine geprüfte HTTPS-Verbindung am Bastion-Server als Administrator anmelden. Unter **Einstellungen → Webzertifikat** den Namen ohne Port eingeben, Datei auswählen (maximal 1 MiB) und Passwort eingeben. **Zertifikat prüfen** öffnet die Vorschau. Nach **Aktivieren** gilt es für neue Verbindungen zu diesem Namen, etwa `https://backup.firma.local:8443`.
+4. Das Webzertifikat lässt sich dort ersetzen und entfernen. Bastion speichert den privaten Schlüssel verschlüsselt in der Datenbank. Das Importpasswort wird verworfen. Bei TLS-Terminierung an einem Reverse Proxy verwaltet der Proxy das sichtbare Zertifikat.
+
+Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP und andere Namen aktiv. Bereits verteilte Agents prüfen dessen Fingerabdruck.
 
 **Reverse-Proxy:** zusätzlich `-http 127.0.0.1:8080` starten und den Proxy darauf zeigen lassen.
 
@@ -162,7 +169,7 @@ Der Befehl enthält einen vertraulichen Einmalcode, der nach 24 Stunden abläuft
 ### Zentral installieren
 1. **Zugangsdaten** anlegen: Windows (Domänen-Admin oder lokaler Admin) bzw. Linux (SSH mit Passwort oder Schlüssel).
 2. **Rechner finden:** Active Directory (Domänencontroller, optional OU als Basis-DN) oder IP-Bereich (bis /20).
-   - Die AD-Suche meldet sich mit einem Domänenkonto an. Das Passwort geht nur über eine verschlüsselte Verbindung (StartTLS) an einen Domänencontroller, dessen Zertifikat geprüft ist: entweder kennt Windows bzw. das Betriebssystem des Servers die ausstellende CA, oder der SHA-256-Fingerabdruck des Zertifikats steht in den Einstellungen unter **„AD: vertraute Zertifikate“**.
+   - Die AD-Suche meldet sich mit einem Domänenkonto an. Das Passwort geht nur über eine verschlüsselte Verbindung (StartTLS) an einen Domänencontroller, dessen Zertifikat geprüft ist: entweder kennt Windows bzw. das Betriebssystem des Servers die ausstellende CA, oder der SHA-256-Fingerabdruck des Zertifikats steht in den Einstellungen unter **„Server und Agents → Vertraute Zertifikate der Domänencontroller“**.
    - Ist das Zertifikat unbekannt, bricht die Suche ab, **ohne das Passwort zu senden**, und nennt den Fingerabdruck des vorgelegten Zertifikats. Diesen am Domänencontroller gegenprüfen (`certutil -store My` bzw. Zertifikat-Snap-In) und eintragen.
    - `ldap_insecure = 1` schaltet die Prüfung ab (verschlüsselt, aber ohne Echtheitsprüfung wie bis 0.3.2). Nicht empfohlen.
 3. Rechner auswählen.
@@ -432,11 +439,11 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 | Seite | Inhalt |
 |---|---|
-| Übersicht | Kennzahlen, Backups der letzten 14 Tage, Belegung je Speicherort, Rechner ohne aktuelles Backup |
+| Übersicht | Backup-Status je Maschine und VM, Erfolgsquote und Daten der letzten 30 Tage, Speicherprognose und Kalender |
 | Rechner | Liste mit Status, Filter (offline, ohne Backup, deinstalliert), Gruppen; Detail mit Datenträger, Backups, Aufträgen |
 | Backup-Pläne | Pläne anlegen, ändern, sofort ausführen |
 | Speicherorte | Ziele, Belegung, Verschieben |
-| Aufträge | alle Aufträge mit Live-Fortschritt, Tempo, Restzeit, Protokoll, Abbrechen |
+| Aufträge | Filter nach Status, Maschine, Typ und Erstellungsdatum, Live-Durchsatz, Restzeit, Protokoll, Abbrechen und Backup-Wiederholung |
 | Agent-Verteilung | PowerShell, zentrale Installation, weitere Methoden, Verlauf, Installationscodes |
 | Rettungssysteme | Status und Befehle für WinPE/Linux/PXE, ISO-Download |
 | Einstellungen | Server-Sicherung, Allgemein, E-Mail, PXE, Benutzer, Wartung, Audit-Protokoll |
@@ -447,13 +454,44 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 ---
 
+### Dashboard lesen
+
+- **Backup-Status** zeigt den neuesten vorhandenen Sicherungsstand pro Agent und pro gemeldeter VM. Eine VM-Sicherung zählt nur für die enthaltenen Gäste. „Aktuell“ beschreibt das Alter und ist keine Wiederherstellungsgarantie. Die Warnschwelle steht unter **Einstellungen → Benachrichtigungen**. „Prüffehler“ markiert beschädigte oder bei der Prüfung durchgefallene Sicherungen.
+- **Erfolgsquote** zählt erfolgreiche Backup-Aufträge geteilt durch erfolgreiche und fehlgeschlagene Versuche in 30 Kalendertagen einschließlich heute. Wiederholungen zählen einzeln. Bei leerem Verlauf erscheint ein Strich.
+- **Neue Daten** summiert die in den noch erfassten Backup-Metadaten angegebenen neuen Bytes pro Tag. Die Laufwerksbelegung erfasst dagegen auch Bereinigungen und fremde Dateien. Bastion misst beim Start und stündlich, behält den letzten Messwert je Tag und zeigt bis zu 30 Tage. Nach mindestens vier Messtagen über mindestens 72 Stunden schätzt Bastion die Restlaufzeit aus der durchschnittlichen Nettozunahme seit Messbeginn im Fenster. Nach Größenänderungen beginnt die Berechnung neu.
+- **Geplante Backups** zeigt aktive automatische Pläne für heute ab jetzt und die folgenden sechs Tage in Serverzeit. Mehrere Starts pro Plan und Tag sind mit erstem und letztem Termin zusammengefasst.
+
+### Wiederherstellungstest je Maschine
+
+Unter **Maschinen → Maschine → Wiederherstellungstest** wählen Administratoren die Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest die neueste Sicherung der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Sicherungen steht der Starttest am jeweiligen Gast zur Verfügung.
+
+Für **Systemabbild starten** benötigt der Testhost zusätzlich ein Rettungsnetz mit DHCP und Zugriff auf Bastion sowie das passende Rettungsmedium. Nur während der Wiederherstellung hat das Rettungssystem Netzwerkzugriff. Vor dem Start des wiederhergestellten Systems entfernt der Agent das Rettungsmedium und alle Netzwerkkarten. Die Testkopie bekommt zwei CPUs und 2 GiB RAM für Linux oder 4 GiB für Windows.
+
+### Isolierter VM-Starttest
+
+Unter **Maschinen → Gast-VM → Isolierter VM-Starttest** können Administratoren die neueste Sicherung eines Gasts einmalig, täglich oder an einem Wochentag prüfen. Die Uhrzeit gilt in der angezeigten Serverzeitzone. Der Test folgt der VM-ID auch nach Umbenennungen.
+
+1. Einen Online-Testhost mit aktualisiertem Agent auswählen. Für Proxmox zusätzlich den Plattenspeicher festlegen. Hyper-V verwendet den lokalen Standardpfad ohne Clusterrolle.
+2. **Jetzt testen** oder **Automatischen Test einrichten** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GiB Reserve.
+3. Der Agent stellt die gesicherten Platten in einer neuen VM mit zufälligem Namen unter `btest-` ohne Netzwerkkarten wieder her. Nach dem Start wartet er höchstens fünf Minuten auf eine Antwort des QEMU-Gastagenten oder den Hyper-V-Heartbeat. Ein fehlender Gastdienst kann auch bei einem laufenden Betriebssystem zu einem negativen Ergebnis führen. Anwendungen und Netzwerkdienste werden dabei nicht geprüft.
+4. Der Agent entfernt die Testkopie nach dem Versuch auch bei Abbruch oder Fehler. Nach einem Ausfall des Hosts oder des Agenten den im Protokoll genannten Namen und die Testplatten kontrollieren. Unter **Aufträge → VM-Starttest** stehen Status und Protokoll. Ein Test der neuesten Sicherung ersetzt keinen Backup-Zeitplan.
+
 ## 13. Einstellungen (Referenz)
+
+**Aufträge wiederholen**
+
+Unter **Aufträge → Fehlgeschlagen** können Operatoren und Administratoren ein fehlgeschlagenes Backup öffnen und mit **Backup wiederholen** erneut einplanen. Der Folgeauftrag hat eine eigene Nummer und verweist auf den ursprünglichen Auftrag. Planbasierte Backups verwenden die aktuellen Planeinstellungen. Einmalige VM-Backups behalten ihre VM-Auswahl.
+
+Nach einem erkannten Verbindungsabbruch, einem Agent-Neustart während des Backups oder einem Agent-Zeitlimit wartet der erste automatische Versuch mindestens fünf Minuten. Bei weiteren Versuchen erhöht sich die Wartezeit auf zehn und dann fünfzehn Minuten. Die Anzahl ist unter **Einstellungen → Backups und Aufträge** einstellbar. Ein geplanter Versuch kann unter **Aktiv** abgebrochen werden. Für Wiederherstellungen, abgebrochene Backups und Aufträge mit bereits gespeichertem Snapshot gibt es keine automatische Wiederholung.
+
+Die Detailansicht zeigt während der Übertragung bis zu 60 Durchsatzmessungen. Die Restzeit erscheint, sobald Datenrate und Gesamtgröße bekannt sind.
 
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
 | `public_url` | automatisch | Adresse, unter der Agents den Server erreichen |
 | `max_parallel_backups` | 10 | gleichzeitige Backups |
 | `bandwidth_kbps` | 0 | Bandbreite je Rechner |
+| `backup_retries` | 1 | Automatische Backup-Wiederholungen, 0 bis 3 (0 = aus) |
 | `job_stall_minutes` | 30 | laufender Auftrag gilt als fehlgeschlagen, wenn sich der Rechner so lange nicht meldet; 0 = nie |
 | `keep_jobs_days` | 180 | abgeschlossene Aufträge samt Protokoll löschen; 0 = nie |
 | `keep_audit_days` | 730 | Audit-Protokoll löschen; 0 = nie |

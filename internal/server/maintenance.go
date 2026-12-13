@@ -139,6 +139,7 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 		}
 		orows.Close()
 	}
+	s.scheduledBootTests(last, cur)
 	s.failStalledJobs()
 	s.expireQueuedBackups()
 	s.flushStores()
@@ -227,6 +228,9 @@ func (s *Server) expireQueuedBackups() {
 // the rescue environment and have their own 48 hour limit.
 func (s *Server) failStalledJobs() {
 	limit := int64(s.settingInt("job_stall_minutes", 30)) * 60
+	if err := s.closeStalledImageRestores(limit); err != nil {
+		s.log.Printf("Bereinigung der Image-Wiederherstellungen: %v", err)
+	}
 	if limit <= 0 {
 		return
 	}
@@ -244,14 +248,18 @@ func (s *Server) failStalledJobs() {
 	rows.Close()
 	msg := fmt.Sprintf("Rechner hat sich seit über %d Minuten nicht mehr gemeldet", limit/60)
 	for _, id := range ids {
-		res, err := s.db.Exec(`UPDATE jobs SET status='failed',message=?,finished=? WHERE id=? AND status='running'`, msg, now(), id)
-		if err != nil {
-			continue
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		var typ, status string
+		if err := s.db.QueryRow(`UPDATE jobs SET status=CASE WHEN cancel=1 THEN 'canceled' ELSE 'failed' END,message=?,finished=? WHERE id=? AND status='running' AND MAX(updated,started)<? RETURNING type,status`, msg, now(), id, now()-limit).Scan(&typ, &status); err != nil {
 			continue
 		}
 		forgetSpeed(id)
+		if status == "canceled" {
+			s.publishJob(id)
+			continue
+		}
+		if typ == proto.JobBackup {
+			s.retryAfterDisconnect(id)
+		}
 		s.publishJob(id)
 		s.bg("notifyFailure", func() { s.notifyFailure(id) })
 	}
@@ -327,7 +335,7 @@ func (s *Server) applyRetention(agentID string, planID int64, snapshotID string)
 	bucket(p.KeepMonthly, func(t time.Time) string { return t.Format("2006-01") })
 	for _, x := range list {
 		if !keep[x.id] {
-			s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE id=?`, x.id)
+			s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE id=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE type='test_vm' AND status IN ('queued','running') AND json_extract(params,'$.snapshot_id')=?)`, x.id, x.id)
 		}
 	}
 }
@@ -789,7 +797,7 @@ func mimeHeader(s string) string {
 }
 
 var jobNames = map[string]string{
-	proto.JobBackup: "Backup", proto.JobRestoreFiles: "Datei-Wiederherstellung", proto.JobRestoreImage: "Image-Wiederherstellung", proto.JobRestoreVM: "VM-Wiederherstellung",
+	proto.JobBootTest: "VM-Starttest", proto.JobBackup: "Backup", proto.JobRestoreFiles: "Datei-Wiederherstellung", proto.JobRestoreImage: "Image-Wiederherstellung", proto.JobRestoreVM: "VM-Wiederherstellung",
 	proto.JobUpdate: "Agent-Update", proto.JobUninstall: "Deinstallation",
 	jobStorageMove: "Backups verschieben", jobVerify: "Restore-Prüfung",
 }
@@ -840,4 +848,52 @@ func (s *Server) notifyStale() {
 		s.sendMail(fmt.Sprintf("[Bastion] %d Rechner ohne aktuelles Backup", len(lines)),
 			fmt.Sprintf("Folgende Rechner haben seit mehr als %d Tagen kein Backup:\n\n%s\n\n%s\n", days, strings.Join(lines, "\n"), s.PublicURL()))
 	}
+}
+
+// Rescue clients cannot acknowledge cancellation after a shutdown. Allow
+// the normal stall interval for that acknowledgement. Without cancellation,
+// keep the full 48 hour rescue window, even if agent timeouts are disabled.
+func (s *Server) closeStalledImageRestores(limit int64) error {
+	t := now()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`UPDATE jobs SET
+        status=CASE WHEN cancel=1 THEN 'canceled' ELSE 'failed' END,
+        message=CASE WHEN cancel=1 THEN 'Abbruch angefordert, keine Rückmeldung vom Rettungssystem'
+                     ELSE 'Seit 48 Stunden keine Rückmeldung vom Rettungssystem' END,
+        finished=?
+        WHERE type='restore_image' AND status='running'
+        AND (MAX(updated,started,created)<? OR (cancel=1 AND ?>0 AND MAX(updated,started,created)<?))
+        RETURNING id`, t, t-48*3600, limit, t-limit)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := tx.Exec("DELETE FROM restore_tokens WHERE job_id=?", id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		forgetSpeed(id)
+		s.publishJob(id)
+	}
+	return nil
 }

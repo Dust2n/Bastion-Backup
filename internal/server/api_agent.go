@@ -169,11 +169,7 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request, p *principal
 	if info.VMs != nil {
 		s.saveVMs(p.AgentID, *info.VMs)
 	}
-	// jobs the agent forgot about (agent restarted while running); image
-	// restores run in the rescue environment, not in the agent
-	s.db.Exec(`UPDATE jobs SET status='failed',message='Agent wurde während des Auftrags neu gestartet',finished=?
-		WHERE agent_id=? AND status='running' AND id<>? AND type<>'restore_image'`,
-		now(), p.AgentID, info.RunningJob)
+	s.closeForgottenJobs(p.AgentID, info.RunningJob)
 
 	wake := s.wakeChan(p.AgentID)
 	deadline := time.After(25 * time.Second)
@@ -236,7 +232,7 @@ func (s *Server) handleProgress(w http.ResponseWriter, r *http.Request, p *princ
 		writeJSON(w, proto.ProgressReply{Cancel: true})
 		return
 	}
-	if p.restore() && typ == proto.JobRestoreVM {
+	if p.restore() && (typ == proto.JobRestoreVM || typ == proto.JobBootTest) {
 		s.appendLog(id, pr.Log)
 		pr.Log = nil
 		if _, err := s.db.Exec("UPDATE vm_guest SET progress=? WHERE job_id=?", jsonStr(pr), id); err != nil {
@@ -277,7 +273,7 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 		writeJSON(w, map[string]string{"ok": "ignored"})
 		return
 	}
-	if p.restore() && typ == proto.JobRestoreVM {
+	if p.restore() && (typ == proto.JobRestoreVM || typ == proto.JobBootTest) {
 		if _, err := s.db.Exec("UPDATE vm_guest SET result=? WHERE job_id=? AND result='null'", jsonStr(res), id); err != nil {
 			httpErr(w, 500, "Ergebnis konnte nicht gespeichert werden")
 			return
@@ -315,10 +311,21 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 			st, res.Message, pct = "failed", "Backup meldet Erfolg, aber es wurde kein Backup gespeichert", 0
 		}
 	}
-	s.db.Exec(`UPDATE jobs SET status=?,message=?,snapshot_id=?,finished=?,percent=CASE WHEN ?>0 THEN ? ELSE percent END WHERE id=?`,
+	result, err := s.db.Exec(`UPDATE jobs SET status=?,message=?,snapshot_id=?,finished=?,percent=CASE WHEN ?>0 THEN ? ELSE percent END WHERE id=? AND status IN ('running','waiting','queued')`,
 		st, res.Message, snapID, fin, pct, pct, id)
+	if err != nil {
+		httpErr(w, 500, "Auftrag konnte nicht abgeschlossen werden")
+		return
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		writeJSON(w, map[string]string{"ok": "ignored"})
+		return
+	}
 	s.appendLog(id, res.Log)
-	if typ == proto.JobRestoreVM {
+	if typ == proto.JobBackup && st == "failed" && snapID == "" && connectionFailure(res.Message) {
+		s.retryAfterDisconnect(id)
+	}
+	if typ == proto.JobRestoreVM || typ == proto.JobBootTest {
 		s.guestRefs.Delete(id)
 		s.db.Exec("DELETE FROM vm_guest WHERE job_id=?", id)
 		s.db.Exec("DELETE FROM restore_tokens WHERE job_id=?", id)
@@ -572,8 +579,8 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request, p *pr
 	} else if !allowed {
 		// restoring another machine's backup onto this agent
 		var n int
-		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND status='running' AND type IN ('restore_files','restore_vm') AND params LIKE ?`,
-			p.AgentID, "%"+id+"%").Scan(&n)
+		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND status='running' AND type IN ('restore_files','restore_vm','test_vm') AND json_extract(params,'$.snapshot_id')=?`,
+			p.AgentID, id).Scan(&n)
 		allowed = n > 0
 	}
 	if !allowed {

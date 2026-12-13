@@ -30,15 +30,17 @@ type CSV struct {
 
 // TargetInfo describes a target for the restore dialog.
 type TargetInfo struct {
-	Cluster      string    `json:"cluster,omitempty"`
-	CSVs         []CSV     `json:"csvs,omitempty"`
-	ImageVM      bool      `json:"image_vm,omitempty"`
-	ClusterError string    `json:"cluster_error,omitempty"`
-	Kind         string    `json:"kind"`               // hyperv | proxmox
-	Switches     []string  `json:"switches,omitempty"` // hyperv: virtual switches
-	Path         string    `json:"path,omitempty"`     // hyperv: default folder for new VMs
-	Storages     []Storage `json:"storages,omitempty"` // proxmox: storages for VM disks
-	Bridges      []string  `json:"bridges,omitempty"`  // proxmox: network bridges
+	ImageBootTest bool      `json:"image_boot_test,omitempty"`
+	BootTest      bool      `json:"boot_test,omitempty"`
+	Cluster       string    `json:"cluster,omitempty"`
+	CSVs          []CSV     `json:"csvs,omitempty"`
+	ImageVM       bool      `json:"image_vm,omitempty"`
+	ClusterError  string    `json:"cluster_error,omitempty"`
+	Kind          string    `json:"kind"`               // hyperv | proxmox
+	Switches      []string  `json:"switches,omitempty"` // hyperv: virtual switches
+	Path          string    `json:"path,omitempty"`     // hyperv: default folder for new VMs
+	Storages      []Storage `json:"storages,omitempty"` // proxmox: storages for VM disks
+	Bridges       []string  `json:"bridges,omitempty"`  // proxmox: network bridges
 }
 
 type Storage struct {
@@ -49,6 +51,7 @@ type Storage struct {
 
 // RestoreOptions are chosen in the restore dialog.
 type RestoreOptions struct {
+	TestOnly       bool   `json:"-"`
 	Cluster        string `json:"cluster,omitempty"`
 	CSV            string `json:"csv,omitempty"`
 	RecoverySwitch string `json:"recovery_switch,omitempty"`
@@ -241,3 +244,10 @@ func (d *memNewDisk) WriteAt(p []byte, off int64) (int, error) {
 }
 func (d *memNewDisk) Close() error     { return nil }
 func (d *memNewDisk) ZeroFilled() bool { return true }
+
+// BootProbe is only implemented by targets that can confirm a guest OS
+// heartbeat and remove the specific temporary VM after Finish.
+type BootProbe interface {
+	CheckBoot(context.Context) error
+	RemoveTest(context.Context) error
+}

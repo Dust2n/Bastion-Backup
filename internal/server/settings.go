@@ -20,6 +20,7 @@ var settingLabels = map[string]string{
 	"public_url":            "Server-Adresse für Agents",
 	"max_parallel_backups":  "Gleichzeitige Backups",
 	"bandwidth_kbps":        "Bandbreite pro Rechner",
+	"backup_retries":        "Automatische Backup-Wiederholungen",
 	"job_stall_minutes":     "Auftrag abbrechen ohne Meldung nach",
 	"gc_time":               "Tägliche Bereinigung um",
 	"keep_jobs_days":        "Aufträge aufbewahren",
@@ -44,6 +45,7 @@ var settingLabels = map[string]string{
 var minValue = map[string]int{
 	"max_parallel_backups":  1,
 	"bandwidth_kbps":        0,
+	"backup_retries":        0,
 	"job_stall_minutes":     0,
 	"keep_jobs_days":        0,
 	"keep_audit_days":       0,
@@ -75,6 +77,9 @@ func validSetting(key, v string) error {
 				return fmt.Errorf("%s: mindestens 1 (leer = Standard)", label)
 			}
 			return fmt.Errorf("%s: darf nicht negativ sein", label)
+		}
+		if key == "backup_retries" && n > 3 {
+			return fmt.Errorf("%s: höchstens 3", label)
 		}
 		if key == "smtp_port" && n > 65535 {
 			return fmt.Errorf("%s: höchstens 65535", label)

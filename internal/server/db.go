@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS vms(
   agent_id TEXT, id TEXT, name TEXT, state TEXT DEFAULT '', data TEXT DEFAULT '{}', seen INTEGER DEFAULT 0,
   gone INTEGER DEFAULT 0, PRIMARY KEY(agent_id, id));
+CREATE TABLE IF NOT EXISTS boot_rules(
+ source TEXT, vm TEXT, target TEXT, storage TEXT, weekday INTEGER, clock TEXT, last_day TEXT DEFAULT '', PRIMARY KEY(source,vm));
+CREATE TABLE IF NOT EXISTS volume_history(
+  storage_id INTEGER, day TEXT, at INTEGER, free INTEGER, total INTEGER, PRIMARY KEY(storage_id,day));
 CREATE TABLE IF NOT EXISTS storages(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, kind TEXT, path TEXT, username TEXT DEFAULT '',
   secret BLOB, is_default INTEGER DEFAULT 0, created INTEGER);
@@ -56,6 +60,7 @@ CREATE TABLE IF NOT EXISTS storages(
 
 // migrations add columns to databases created by older versions.
 var migrations = []struct{ table, column, def string }{
+	{"boot_rules", "recovery_switch", "TEXT NOT NULL DEFAULT ''"},
 	{"plans", "storage_id", "INTEGER DEFAULT 0"},
 	{"snapshots", "storage_id", "INTEGER DEFAULT 0"},
 	{"rollouts", "attempts", "INTEGER DEFAULT 0"},
@@ -67,6 +72,9 @@ var migrations = []struct{ table, column, def string }{
 	{"snapshots", "job_id", "INTEGER DEFAULT 0"},
 	{"snapshots", "damaged", "INTEGER DEFAULT 0"},
 	{"agents", "replaces", "TEXT DEFAULT ''"},
+	{"jobs", "retry_of", "INTEGER DEFAULT 0"},
+	{"jobs", "retry_attempt", "INTEGER DEFAULT 0"},
+	{"jobs", "not_before", "INTEGER DEFAULT 0"},
 	{"jobs", "updated", "INTEGER DEFAULT 0"},
 	{"agents", "vm_target", "TEXT DEFAULT ''"},
 	{"agents", "machine_type", "TEXT NOT NULL DEFAULT ''"},
@@ -107,6 +115,9 @@ func openDB(path string) (*sql.DB, error) {
 	}
 	if err := migrate(db); err != nil {
 		return nil, fmt.Errorf("Migration: %w", err)
+	}
+	if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS jobs_retry ON jobs(retry_of) WHERE retry_of>0"); err != nil {
+		return nil, err
 	}
 	// 0.2.0 and older could mark a successful rollout as failed
 	db.Exec(`UPDATE rollouts SET status='done',message='Agent installiert und angemeldet' WHERE agent_id<>'' AND status='failed'`)

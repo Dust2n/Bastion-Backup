@@ -30,6 +30,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bastion/internal/client"
@@ -62,10 +63,13 @@ type Server struct {
 	signKey    ed25519.PrivateKey
 	vault      []byte // key for stored credentials
 	tlsCert    tls.Certificate
+	webCert    atomic.Pointer[webCertificate]
+	webCertMu  sync.Mutex
 	fp         string
 
-	wakeMu sync.Mutex
-	wake   map[string]chan struct{}
+	enqueueMu sync.Mutex
+	wakeMu    sync.Mutex
+	wake      map[string]chan struct{}
 
 	bgRunning sync.WaitGroup // tasks started with bg
 
@@ -141,6 +145,9 @@ func New(opt Options, logger *log.Logger) (*Server, error) {
 	if err := s.loadTLS(); err != nil {
 		return nil, fmt.Errorf("TLS: %w", err)
 	}
+	if err := s.loadWebCertificate(); err != nil {
+		s.log.Printf("Webzertifikat nicht geladen: %v", err)
+	}
 	if err := s.ensureAdmin(); err != nil {
 		return nil, err
 	}
@@ -199,6 +206,10 @@ func (s *Server) PublicURL() string {
 	if u := s.setting("public_url", ""); u != "" {
 		return strings.TrimRight(u, "/")
 	}
+	return s.defaultPublicURL()
+}
+
+func (s *Server) defaultPublicURL() string {
 	host, _ := os.Hostname()
 	port := s.opt.Listen
 	if i := strings.LastIndex(port, ":"); i >= 0 {
@@ -263,12 +274,13 @@ func (s *Server) Run(ctx context.Context) error {
 	srv := &http.Server{
 		Addr:              s.opt.Listen,
 		Handler:           s.Handler(),
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{s.tlsCert}, MinVersion: tls.VersionTLS12},
+		TLSConfig:         &tls.Config{GetCertificate: s.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          log.New(discardTLSNoise{s.log}, "", 0),
 	}
 	go s.scheduler(ctx)
+	s.bg("Speicherverlauf", func() { s.sampleVolumes(ctx) })
 	s.bg("Start", func() {
 		s.afterVersionChange()
 		s.importNewerSnapshots()

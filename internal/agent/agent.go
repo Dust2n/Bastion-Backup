@@ -236,6 +236,18 @@ func (a *Agent) runJob(ctx context.Context, job proto.Job) {
 			var p proto.RestoreFilesParams
 			json.Unmarshal(job.Params, &p)
 			res = a.restoreFiles(jctx, rep, p)
+		case proto.JobBootTest:
+			var p proto.RestoreVMParams
+			if err := json.Unmarshal(job.Params, &p); err != nil {
+				res.Message = "Testparameter ungültig"
+				break
+			}
+			recovery := p.RecoverySwitch
+			p.RestoreOptions = hyperv.RestoreOptions{TestOnly: true, Storage: p.Storage}
+			if p.GuestID == proto.ImageTest {
+				p.RecoverySwitch = recovery
+			}
+			res = a.restoreVM(jctx, rep, p)
 		case proto.JobRestoreVM:
 			var p proto.RestoreVMParams
 			json.Unmarshal(job.Params, &p)

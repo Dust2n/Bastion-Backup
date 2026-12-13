@@ -13,7 +13,7 @@ const nav = [
 const routes = [
   [/^#?\/?$/, pageDashboard], [/^#\/agents$/, pageAgents], [/^#\/agents\/(\w+)$/, pageAgent], [/^#\/agents\/(\w+)\/vms\/([^/?]+)$/, pageVM],
   [/^#\/snapshots\/([\w-]+)(?:\?vol=(.*))?$/, pageSnapshot], [/^#\/plans$/, pagePlans], [/^#\/plans\/(new|\d+)$/, pagePlanEdit],
-  [/^#\/storages$/, pageStorages], [/^#\/jobs(?:\?status=(active|failed|success|all))?$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob],
+  [/^#\/storages$/, pageStorages], [/^#\/jobs(?:\?(.*))?$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob],
   [/^#\/rollout$/, pageRollout], [/^#\/rescue$/, pageRescue], [/^#\/settings$/, pageSettings],
 ];
 

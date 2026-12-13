@@ -22,7 +22,7 @@ type guestWatch interface {
 	GuestStopped(context.Context) (bool, error)
 }
 
-func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv.Target, snap *repo.Snapshot, opt hyperv.RestoreOptions) (string, error) {
+func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv.Target, snap *repo.Snapshot, opt hyperv.RestoreOptions) (desc string, err error) {
 	disks, err := snap.ImageDisks()
 	if err != nil {
 		return "", err
@@ -71,14 +71,29 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 	if err != nil {
 		return "", err
 	}
+	probe, supported := build.(hyperv.BootProbe)
 	complete := false
 	defer func() {
+		if opt.TestOnly && supported {
+			cleanup, stop := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer stop()
+			if e := probe.RemoveTest(cleanup); e != nil {
+				err = fmt.Errorf("%s · Bereinigung fehlgeschlagen, Test-VM %s prüfen: %w", fmt.Sprint(desc, err), opt.Name, e)
+			} else {
+				rep.Log("Test-VM %s entfernt", opt.Name)
+				desc += " · Testkopie entfernt"
+			}
+			return
+		}
 		if !complete {
 			cleanup, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer stop()
 			build.Abort(cleanup)
 		}
 	}()
+	if opt.TestOnly && !supported {
+		return "", fmt.Errorf("Kein Starttest auf diesem Ziel möglich")
+	}
 	guest, ok := build.(imageBuild)
 	if !ok {
 		return "", fmt.Errorf("Ziel unterstützt keinen Image-Restore")
@@ -154,7 +169,15 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 		}
 	})
 	rep.Log("Image geschrieben, entferne Rettungsmedium und Ticketplatte")
-	desc, err := build.Finish(ctx)
+	desc, err = build.Finish(ctx)
+	if err == nil && opt.TestOnly {
+		rep.Log("%s · Rettungsnetz entfernt", desc)
+		r := confirmBoot(ctx, rep, probe, snap.Hostname)
+		if !r.Success {
+			return "", fmt.Errorf("%s", r.Message)
+		}
+		return r.Message, nil
+	}
 	complete = err == nil
 	return desc, err
 }

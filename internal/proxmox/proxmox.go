@@ -127,7 +127,7 @@ func (h *Host) Info(ctx context.Context) (hyperv.TargetInfo, error) {
 	}
 	// an image becomes a VM through the rescue CD, which needs an ISO storage
 	_, isoErr := h.isoStorage(ctx)
-	return hyperv.TargetInfo{Kind: "proxmox", Storages: st, Bridges: h.bridges(), ImageVM: isoErr == nil}, nil
+	return hyperv.TargetInfo{Kind: "proxmox", BootTest: true, ImageBootTest: isoErr == nil, Storages: st, Bridges: h.bridges(), ImageVM: isoErr == nil}, nil
 }
 
 var invalidName = regexp.MustCompile(`[^A-Za-z0-9.-]+`)
@@ -174,6 +174,11 @@ func (h *Host) Create(ctx context.Context, vm hyperv.VM, opt hyperv.RestoreOptio
 	for _, d := range vm.Disks {
 		need += d.Size
 	}
+	if opt.TestOnly {
+		if err := testCapacity(vm.MemoryStartup, need, st.Free); err != nil {
+			return nil, err
+		}
+	}
 	if !storageTypes[st.Type].zeroInit && need > st.Free {
 		return nil, fmt.Errorf("Auf %s sind nur %d GiB frei, die Platten brauchen %d GiB", st.Name, st.Free>>30, need>>30)
 	}
@@ -195,7 +200,15 @@ func (h *Host) Create(ctx context.Context, vm hyperv.VM, opt hyperv.RestoreOptio
 	}
 	b := &build{h: h, vm: vm, opt: opt, id: id, st: *st, os: guest, logf: logf, vols: map[string]string{}}
 	if err := b.create(ctx); err != nil {
-		b.Abort(context.Background())
+		if b.opt.TestOnly && b.created {
+			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+			defer stop()
+			if e := b.RemoveTest(cleanup); e != nil {
+				return nil, fmt.Errorf("%w, Test-VM %d prüfen: %v", err, b.id, e)
+			}
+		} else {
+			b.Abort(context.Background())
+		}
 		return nil, err
 	}
 	return b, nil
@@ -223,7 +236,7 @@ func (b *build) native() bool {
 // diskOptions keeps the original options of a Proxmox disk (cache, ssd,
 // iothread, …), without those bound to the old volume or the backup.
 func (b *build) diskOptions(d hyperv.Disk) string {
-	if !b.native() || d.Slot == "" || b.slots[d.Path] != d.Slot {
+	if b.opt.TestOnly || !b.native() || d.Slot == "" || b.slots[d.Path] != d.Slot {
 		return ""
 	}
 	var keep []string
@@ -285,7 +298,9 @@ func (b *build) create(ctx context.Context) error {
 		cpu = b.vm.CPU
 	}
 	args = append(args, "--cpu", cpu)
-	if same && b.vm.Agent != "" {
+	if b.opt.TestOnly {
+		args = append(args, "--agent", "enabled=1")
+	} else if same && b.vm.Agent != "" {
 		args = append(args, "--agent", b.vm.Agent)
 	}
 	if same && b.vm.Machine != "" && b.vm.Generation != 2 {
