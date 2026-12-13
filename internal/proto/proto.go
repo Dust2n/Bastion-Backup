@@ -94,8 +94,7 @@ type RestoreFilesParams struct {
 	Format bool `json:"format,omitempty"`
 }
 
-// RestoreVMParams creates a VM from the VM volume of a backup on the
-// agent's host (Hyper-V or Proxmox VE).
+// RestoreVMParams selects a VM by volume, or the whole system image when Volume is empty.
 type RestoreVMParams struct {
 	SnapshotID string `json:"snapshot_id"`
 	Volume     string `json:"volume"`
@@ -153,9 +152,16 @@ type MissingResponse struct {
 	Missing []repo.ID `json:"missing"`
 }
 
-// RestoreTicket is written to the local disk before rebooting into the
-// rescue environment, or fetched with a code from USB/PXE media.
+// GuestState relays the rescue result to the Hyper-V host.
+type GuestState struct {
+	Progress Progress   `json:"progress"`
+	Result   *JobResult `json:"result,omitempty"`
+}
+
+// RestoreTicket is written to disk before booting the rescue environment,
+// or fetched with a code from USB/PXE media.
 type RestoreTicket struct {
+	ImageVM     bool   `json:"image_vm,omitempty"`
 	Server      string `json:"server"`
 	Fingerprint string `json:"fingerprint"`
 	Token       string `json:"token"`

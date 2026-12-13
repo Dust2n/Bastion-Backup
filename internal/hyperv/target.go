@@ -21,13 +21,24 @@ type Target interface {
 	Create(ctx context.Context, vm VM, opt RestoreOptions, logf func(string, ...any)) (Build, error)
 }
 
+// CSV identifies a shared volume independently of its mount point.
+type CSV struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+	Free int64  `json:"free"`
+}
+
 // TargetInfo describes a target for the restore dialog.
 type TargetInfo struct {
-	Kind     string    `json:"kind"`               // hyperv | proxmox
-	Switches []string  `json:"switches,omitempty"` // hyperv: virtual switches
-	Path     string    `json:"path,omitempty"`     // hyperv: default folder for new VMs
-	Storages []Storage `json:"storages,omitempty"` // proxmox: storages for VM disks
-	Bridges  []string  `json:"bridges,omitempty"`  // proxmox: network bridges
+	Cluster      string    `json:"cluster,omitempty"`
+	CSVs         []CSV     `json:"csvs,omitempty"`
+	ImageVM      bool      `json:"image_vm,omitempty"`
+	ClusterError string    `json:"cluster_error,omitempty"`
+	Kind         string    `json:"kind"`               // hyperv | proxmox
+	Switches     []string  `json:"switches,omitempty"` // hyperv: virtual switches
+	Path         string    `json:"path,omitempty"`     // hyperv: default folder for new VMs
+	Storages     []Storage `json:"storages,omitempty"` // proxmox: storages for VM disks
+	Bridges      []string  `json:"bridges,omitempty"`  // proxmox: network bridges
 }
 
 type Storage struct {
@@ -38,7 +49,12 @@ type Storage struct {
 
 // RestoreOptions are chosen in the restore dialog.
 type RestoreOptions struct {
-	Name string `json:"name"` // name of the new VM
+	Cluster        string `json:"cluster,omitempty"`
+	CSV            string `json:"csv,omitempty"`
+	RecoverySwitch string `json:"recovery_switch,omitempty"`
+	CPUs           int    `json:"cpus,omitempty"`
+	MemoryMiB      int    `json:"memory_mib,omitempty"`
+	Name           string `json:"name"` // name of the new VM
 	// Network: Hyper-V switch or Proxmox bridge for all network cards;
 	// empty = cards without connection, so that the copy does not clash
 	// with the original (same computer name and address).

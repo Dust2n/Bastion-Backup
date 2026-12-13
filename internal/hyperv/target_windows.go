@@ -26,15 +26,11 @@ func NewTarget() Target {
 type winTarget struct{}
 
 func (winTarget) Info(ctx context.Context) (TargetInfo, error) {
-	var r struct {
-		Switches []string `json:"switches"`
-		Path     string   `json:"path"`
-	}
-	err := ps(ctx, `[pscustomobject]@{ switches = @(Get-VMSwitch | ForEach-Object { $_.Name }); path = (Get-VMHost).VirtualMachinePath } | ConvertTo-Json -Compress`, &r)
-	if err != nil {
+	var r TargetInfo
+	if err := ps(ctx, inventoryScript, &r); err != nil {
 		return TargetInfo{}, fmt.Errorf("Hyper-V-Host abfragen: %w", err)
 	}
-	return TargetInfo{Kind: "hyperv", Switches: r.Switches, Path: r.Path}, nil
+	return r, nil
 }
 
 // validName rejects characters that Windows does not allow in folder names
@@ -43,7 +39,7 @@ func validName(n string) error {
 	if strings.TrimSpace(n) == "" {
 		return fmt.Errorf("Name der VM fehlt")
 	}
-	if strings.ContainsAny(n, `\/:*?"<>|`) || strings.HasSuffix(n, ".") || len(n) > 100 {
+	if strings.ContainsAny(n, "[]") || !filepath.IsLocal(n) || strings.TrimSpace(n) != n || strings.ContainsAny(n, `\/:*?"<>|`) || strings.HasSuffix(n, ".") || len(n) > 100 {
 		return fmt.Errorf("Name %q ist als VM-Name nicht möglich", n)
 	}
 	return nil
@@ -52,6 +48,13 @@ func validName(n string) error {
 func (winTarget) Create(ctx context.Context, vm VM, opt RestoreOptions, logf func(string, ...any)) (Build, error) {
 	if err := validName(opt.Name); err != nil {
 		return nil, err
+	}
+	if opt.Cluster != "" || opt.CSV != "" {
+		path, err := clusterPath(ctx, vm, opt)
+		if err != nil {
+			return nil, err
+		}
+		opt.Path = path
 	}
 	var r struct {
 		Exists bool   `json:"exists"`
@@ -73,8 +76,11 @@ if (-not $path) { $path = (Get-VMHost).VirtualMachinePath }
 		return nil, fmt.Errorf("Virtueller Switch %s nicht gefunden", opt.Network)
 	}
 	dir := filepath.Join(r.Path, opt.Name)
-	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
-		return nil, fmt.Errorf("Ordner %s gibt es schon und ist nicht leer", dir)
+	if err := os.MkdirAll(r.Path, 0755); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(dir, 0755); err != nil {
+		return nil, fmt.Errorf("neuer VM-Ordner: %w", err)
 	}
 	if vm.TPM {
 		logf("Die VM hatte ein vTPM. Sein Schlüssel ist nicht im Backup, die neue VM bekommt ein neues vTPM: BitLocker im Gast fragt dann nach dem Wiederherstellungsschlüssel.")
@@ -90,6 +96,7 @@ type winBuild struct {
 	files     map[string]string // original disk path -> new VHDX
 	mounted   []string
 	createdVM bool
+	id        string
 }
 
 // vhdxName gives the new disk the file name of the original one.
@@ -198,7 +205,7 @@ foreach ($d in @($s.disks)) {
   }
   Add-VMHardDiskDrive -VM $vm -ControllerType $d.controller -ControllerNumber $d.number -ControllerLocation $d.location -Path $d.path
 }
-foreach ($n in @($s.nics)) {
+foreach ($n in $s.nics) {
   $a = @{ VM = $vm; Name = $n.name; Passthru = $true }
   if ($s.switch) { $a.SwitchName = $s.switch }
   if ($n.mac) { $a.StaticMacAddress = $n.mac }
@@ -219,7 +226,7 @@ if ($s.start) { Start-VM -VM $vm }
 [pscustomobject]@{ id = $vm.Id.Guid } | ConvertTo-Json -Compress
 `
 
-func (b *winBuild) Finish(ctx context.Context) (string, error) {
+func (b *winBuild) createVM(ctx context.Context) error {
 	type disk struct {
 		Controller string `json:"controller"`
 		Number     int    `json:"number"`
@@ -251,7 +258,7 @@ func (b *winBuild) Finish(ctx context.Context) (string, error) {
 	}{Name: b.opt.Name, Base: b.base, Generation: max(1, b.vm.Generation),
 		CPUs: max(1, b.vm.CPUs), Memory: b.vm.MemoryStartup, Dynamic: b.vm.DynamicMemory, MemMin: b.vm.MemoryMinimum, MemMax: b.vm.MemoryMaximum,
 		SecureBoot: b.vm.SecureBoot, Template: b.vm.SecureBootTemplate, TPM: b.vm.TPM && b.vm.Generation == 2,
-		Switch: b.opt.Network, Start: b.opt.Start}
+		Switch: b.opt.Network, Start: b.opt.Start && b.opt.Cluster == ""}
 	if spec.Memory < 32<<20 {
 		spec.Memory = 1 << 30
 	}
@@ -273,7 +280,7 @@ func (b *winBuild) Finish(ctx context.Context) (string, error) {
 		}
 	}
 	if len(spec.Disks) == 0 {
-		return "", fmt.Errorf("keine Platte wiederhergestellt")
+		return fmt.Errorf("keine Platte wiederhergestellt")
 	}
 	for _, n := range b.vm.NICs {
 		x := nic{Name: n.Name, VLAN: n.VLAN}
@@ -288,7 +295,28 @@ func (b *winBuild) Finish(ctx context.Context) (string, error) {
 	}
 	b.createdVM = true // set before: New-VM may succeed and a later step fail
 	if err := ps(ctx, "$spec = "+psq(string(js))+"\n"+finishScript, &r); err != nil {
-		return "", fmt.Errorf("VM anlegen: %w", err)
+		return fmt.Errorf("VM anlegen: %w", err)
+	}
+	b.id = r.ID
+	if b.id == "" {
+		return fmt.Errorf("VM-ID fehlt")
+	}
+	return nil
+}
+
+func (b *winBuild) Finish(ctx context.Context) (string, error) {
+	if b.opt.RecoverySwitch != "" {
+		if err := b.finishGuest(ctx); err != nil {
+			return "", err
+		}
+	} else if err := b.createVM(ctx); err != nil {
+		return "", err
+	}
+	if b.opt.Cluster != "" {
+		if err := b.register(ctx); err != nil {
+			return "", fmt.Errorf("Clusterrolle für %s: %w", b.opt.Name, err)
+		}
+		b.logf("Clusterrolle %s auf %s registriert", b.opt.Name, b.opt.Cluster)
 	}
 	desc := fmt.Sprintf("VM %s auf Hyper-V angelegt (%s)", b.opt.Name, b.dir)
 	if b.opt.Start {
@@ -303,8 +331,31 @@ func (b *winBuild) Abort(ctx context.Context) {
 		b.dismount(ctx, p)
 	}
 	if b.createdVM {
-		ps(ctx, fmt.Sprintf(`Get-VM -Name %s -ErrorAction SilentlyContinue | Where-Object { $_.Path -like %s } | Remove-VM -Force`,
-			psq(b.opt.Name), psq(b.dir+"*")), nil)
+		err := ps(ctx, "$id = "+psq(b.id)+"\n$dir = "+psq(b.dir)+"\n$cluster = "+psq(b.opt.Cluster)+`
+$vm = Get-VM | Where-Object { $_.Path -and $_.Path.TrimEnd('\') -eq $dir -and (!$id -or $_.Id -eq $id) }
+if (@($vm).Count -gt 1) { throw 'VM-Zuordnung nicht eindeutig' }
+if ($vm) {
+  if ($cluster) {
+    Import-Module FailoverClusters
+    if ((Get-Cluster).Name -ne $cluster) { throw 'Cluster nicht erreichbar' }
+    $role = Get-ClusterGroup -VMId $vm.Id -ErrorAction SilentlyContinue
+    if ($role) {
+      Stop-ClusterGroup -InputObject $role -Wait 90 | Out-Null
+      Remove-ClusterGroup -InputObject $role -RemoveResources -Force
+    }
+  }
+  if ((Get-VM -Id $vm.Id).State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+  Remove-VM -VM $vm -Force
+} elseif ($id) { throw 'VM wurde verschoben oder entfernt' }
+$seed = Join-Path $dir 'BastionRescue\seed.vhdx'
+if ((Test-Path -LiteralPath $seed) -and (Get-VHD -Path $seed).Attached) { Dismount-VHD -Path $seed }
+`, nil)
+		if err != nil {
+			b.logf("Automatische Bereinigung abgebrochen, %s prüfen: %v", b.dir, err)
+			return
+		}
 	}
-	os.RemoveAll(b.dir)
+	if err := os.RemoveAll(b.dir); err != nil {
+		b.logf("Ordner %s prüfen: %v", b.dir, err)
+	}
 }

@@ -283,8 +283,7 @@ func (s *Server) handleVMTargets(w http.ResponseWriter, r *http.Request, u *user
 	writeJSON(w, s.vmTargets())
 }
 
-// handleRestoreVM creates a VM from one VM of a VM backup on a Hyper-V or
-// Proxmox host.
+// handleRestoreVM restores VM backups to a host and system images to a cluster.
 func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user) {
 	snap, err := s.loadSnapshot(r.PathValue("id"))
 	if err != nil {
@@ -306,8 +305,15 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 			vol = &snap.Volumes[i]
 		}
 	}
-	if snap.Kind != proto.KindVM || vol == nil {
-		httpErr(w, 400, "Nur VMs aus einem Hyper-V-Backup können als VM wiederhergestellt werden")
+	image := snap.Kind == "image"
+	if image {
+		if _, err := snap.ImageDisks(); err != nil {
+			httpErr(w, 400, "%v", err)
+			return
+		}
+		vol = &repo.Volume{}
+	} else if snap.Kind != proto.KindVM || vol == nil {
+		httpErr(w, 400, "Ein Systemabbild oder eine gesicherte Hyper-V-VM ist erforderlich")
 		return
 	}
 	var t *vmTargetRow
@@ -323,6 +329,9 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
 		req.Name = vol.Key + "-restore"
+		if image {
+			req.Name = snap.Hostname + "-restore"
+		}
 	}
 	req.Network = strings.TrimSpace(req.Network)
 	contains := func(list []string, v string) bool {
@@ -332,6 +341,30 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 			}
 		}
 		return false
+	}
+	if image || req.Cluster != "" || req.CSV != "" {
+		if t.Target.Kind != "hyperv" || !t.Online || req.Cluster == "" || req.Cluster != t.Target.Cluster || req.Path != "" {
+			httpErr(w, 400, "Aktiven Hyper-V-Clusterknoten und CSV wählen")
+			return
+		}
+		var csvs []string
+		for _, csv := range t.Target.CSVs {
+			csvs = append(csvs, csv.ID)
+		}
+		if req.CSV == "" || !contains(csvs, req.CSV) {
+			httpErr(w, 400, "CSV nicht verfügbar")
+			return
+		}
+	}
+	if image {
+		if !t.Target.ImageVM || req.RecoverySwitch == "" || req.Volume != "" || req.KeepMAC || !contains(t.Target.Switches, req.RecoverySwitch) ||
+			req.CPUs < 1 || req.CPUs > 64 || req.MemoryMiB < 2048 || req.MemoryMiB > 1048576 {
+			httpErr(w, 400, "Image-VM benötigt Wiederherstellungs-Switch, 1–64 CPUs und 2048–1048576 MiB RAM")
+			return
+		}
+	} else if req.RecoverySwitch != "" {
+		httpErr(w, 400, "Wiederherstellungsnetz nur für Images")
+		return
 	}
 	switch t.Target.Kind {
 	case "hyperv":
@@ -367,6 +400,10 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 		httpErr(w, 500, "%v", err)
 		return
 	}
-	s.audit(u.Name, "restore_vm", fmt.Sprintf("%s %s → %s auf %s (%s)", snap.ID, vol.Key, req.Name, t.Hostname, t.Target.Kind))
+	destination := t.Hostname
+	if req.Cluster != "" {
+		destination += " / " + req.Cluster + " / " + req.CSV
+	}
+	s.audit(u.Name, "restore_vm", fmt.Sprintf("%s %s → %s auf %s (%s)", snap.ID, vol.Key, req.Name, destination, t.Target.Kind))
 	writeJSON(w, map[string]any{"job_id": jid})
 }

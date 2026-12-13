@@ -538,15 +538,19 @@ async function restoreFilesDialog(s, vol, paths) {
 }
 
 // restoreVMDialog creates a VM from a VM backup on a Hyper-V or Proxmox host.
-export async function restoreVMDialog(snap, vmName) {
+export async function restoreVMDialog(snap, vmName, image = null) {
   let targets;
   try { targets = await api('GET', '/api/vm-targets'); }
   catch (err) { toast(err.message, true); return; }
+  if (image) {
+    targets = targets.filter((x) => x.online && x.target.image_vm && x.target.csvs?.length);
+    if (!targets.length) return toast('Kein aktiver Clusterknoten mit Bastion-Agent und verfügbarem CSV.', true);
+  }
   let media = !targets.length;
   const opts = h('div', {});
   const common = h('div', {});
   const agentSel = h('select', { name: 'agent_id' },
-    targets.map((t) => h('option', { value: t.agent_id }, `${t.hostname} (${t.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V'})${t.online ? '' : ' – offline'}`)));
+    targets.map((t) => h('option', { value: t.agent_id }, `${t.hostname} (${t.target.cluster || (t.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V')})${t.online ? '' : ' – offline'}`)));
   const destination = field('Zielhost', agentSel);
   const choice = (isMedia, ic, label, hint) => h('button', {
     type: 'button', class: 'choice', disabled: !isMedia && !targets.length,
@@ -582,30 +586,57 @@ export async function restoreVMDialog(snap, vmName) {
           field('Gastsystem', h('select', { name: 'os_type' }, h('option', { value: '' }, 'automatisch'), h('option', { value: 'windows' }, 'Windows'), h('option', { value: 'linux' }, 'Linux')),
             'Windows bekommt SATA-Platten und e1000-Netzwerkkarten, weil ihm nach Hyper-V die VirtIO-Treiber fehlen.')));
     } else {
+      const switches = () => (t.switches || []).map((sw) => h('option', { value: sw }, sw));
+      const storage = h('div', {});
+      const csv = h('select', { name: 'csv' },
+        !image && h('option', { value: '' }, 'Nur auf diesem Host'),
+        (t.csvs || []).map((v) => h('option', { value: v.id }, v.path + ' · ' + bytes(v.free) + ' frei')));
+      const updateStorage = () => storage.replaceChildren(csv.value
+        ? h('input', { type: 'hidden', name: 'cluster', value: t.cluster })
+        : field('Ordner', h('input', { name: 'path', placeholder: t.path || 'Standard des Hosts' }), 'Darin entsteht ein Unterordner mit dem Namen der VM.'));
+      csv.onchange = updateStorage;
+      updateStorage();
       opts.replaceChildren(h('div', { class: 'form-grid' },
-        field('Ordner', h('input', { name: 'path', placeholder: t.path || 'Standard des Hosts' }), 'Darin entsteht ein Unterordner mit dem Namen der VM.'),
-        field('Netzwerk', h('select', { name: 'network' }, none(), (t.switches || []).map((sw) => h('option', { value: sw }, sw))))));
+        t.cluster_error && h('div', { class: 'callout warn' }, t.cluster_error),
+        t.csvs?.length ? field('Cluster-Speicher (CSV)', csv, 'Auf einem CSV wird die VM als hochverfügbare Clusterrolle registriert.') : null,
+        storage,
+        image && h('div', { class: 'grid two' },
+          field('Virtuelle CPUs', h('input', { name: 'cpus', type: 'number', min: 1, max: 64, value: 4 })),
+          field('Arbeitsspeicher (MiB)', h('input', { name: 'memory_mib', type: 'number', min: 2048, max: 1048576, value: 8192 }))),
+        image && field('Temporäres Wiederherstellungsnetz', h('select', { name: 'recovery_switch' },
+          h('option', { value: '' }, 'Switch wählen …'), switches()), 'Isoliertes Netz mit DHCP und Zugriff auf den Bastion-Server wählen. Der Adapter wird vor dem ersten Systemstart entfernt.'),
+        field('Netzwerk nach Wiederherstellung', h('select', { name: 'network' }, none(), switches())),
+        image && h('div', { class: 'callout warn' }, 'Der Klon erhält eine neue Netzwerkkarte. Bastion-Agent neu anmelden. Bei BitLocker den Wiederherstellungsschlüssel bereithalten.')));
     }
   };
   common.append(
     field('Name der neuen VM', h('input', { name: 'name', value: vmName + '-restore' })));
   const form = h('form', { onsubmit: (e) => e.preventDefault() },
     h('div', { class: 'callout' }, icon('server'), `${vmName} aus dem Backup vom ${dt(snap.time)} von ${snap.hostname}`),
-    choices, h('div', { class: 'form-grid' }, destination, common),
+    image ? h('div', { class: 'steps' },
+      h('div', {}, image.snapshot.layout.firmware === 'uefi' ? 'Generation 2 · UEFI' : 'Generation 1 · BIOS'),
+      image.image_disks.map((d) => h('div', {}, 'Datenträger ' + d.number + ' → ' + bytes(d.size) + ' VHDX' + (d.system ? ' (System)' : '')))) : choices,
+    h('div', { class: 'form-grid' }, destination, common),
     opts,
     h('div', { class: 'vm-only' },
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep_mac' }), 'MAC-Adressen übernehmen (nur, wenn das Original nicht mehr läuft)'),
+      !image && h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep_mac' }), 'MAC-Adressen übernehmen (nur, wenn das Original nicht mehr läuft)'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'start' }), 'Nach dem Anlegen starten'),
       h('p', { class: 'small muted' }, 'Wenn das Original noch läuft, die neue VM vom Netzwerk getrennt lassen. Beide haben denselben Namen und dieselbe Adresse.')));
   const vmOnly = form.querySelector('.vm-only');
   agentSel.onchange = render;
   render();
   restoreSteps('Wiederherstellen', form, (f) => {
+    if (image && (!f.recovery_switch || !f.csv)) return toast('Wiederherstellungsnetz und CSV auswählen', true);
+    if (image && !form.reportValidity()) return;
     if (!media && !f.name.trim()) return toast('Bitte einen Namen angeben', true);
     return {
       rows: [
         ['Backup', snap.hostname + ' · ' + dt(snap.time)], ['VM', vmName],
         ['Ziel', media ? 'Rettungsmedium (USB, ISO oder PXE)' : agentSel.selectedOptions[0].textContent],
+        f.csv && ['Clusterrolle', f.cluster],
+        f.csv && ['CSV', form.elements.csv.selectedOptions[0].textContent],
+        image && ['Hardware', f.cpus + ' CPUs · ' + f.memory_mib + ' MiB'],
+        image && ['Wiederherstellungsnetz', f.recovery_switch],
         !media && ['Neue VM', f.name], f.storage && ['Speicher', f.storage],
         f.path && ['Ordner', f.path], f.vmid && ['VM-ID', f.vmid],
         !media && ['Netzwerk', f.network || 'Nicht verbunden'],
@@ -614,6 +645,7 @@ export async function restoreVMDialog(snap, vmName) {
       ],
       label: media ? 'Code erzeugen' : 'VM anlegen',
       warning: media ? 'Die Zielplatte wird später am Rettungsmedium ausgewählt und überschrieben.'
+        : image && f.network ? 'Vor dem Verbinden Namens- und IP-Konflikte mit dem Original ausschließen.'
         : f.keep_mac ? 'Das Original darf mit denselben MAC-Adressen nicht mehr laufen.' : '',
     };
   }, async (f) => {
@@ -626,7 +658,7 @@ export async function restoreVMDialog(snap, vmName) {
         h('button', { class: 'btn primary', onclick: () => { closeModal(); location.hash = '#/jobs/' + r.job_id; } }, 'Zum Auftrag'));
       return;
     }
-    const r = await api('POST', `/api/snapshots/${snap.id}/restore-vm`, { ...f, volume: vmName, vmid: f.vmid || 0 });
+    const r = await api('POST', `/api/snapshots/${snap.id}/restore-vm`, { ...f, volume: image ? '' : vmName, vmid: f.vmid || 0 });
     location.hash = '#/jobs/' + r.job_id;
   }, true);
 }
@@ -646,6 +678,9 @@ export async function restoreImageDialog(snap, agent, detail) {
       detail.system_disk ? h('div', {}, h('b', {}, '2'), `Zielplatte mindestens ${bytes(detail.required_disk)} (Original ${bytes(detail.system_disk.size)}) – kleinere Platten sind möglich`) : null,
       h('div', {}, h('b', {}, '3'), 'Partitionen werden passend angelegt, das System wird startfähig gemacht')),
     h('div', { class: 'choices' },
+      h('button', { type: 'button', class: 'choice', style: 'grid-column: 1 / -1', disabled: !detail.image_disks?.length,
+        onclick: () => restoreVMDialog({ ...snap, hostname: agent.hostname }, agent.hostname, detail) },
+        icon('vm'), h('b', {}, 'Als neue VM'), h('span', { class: 'small muted' }, detail.image_error || 'Hyper-V-Cluster mit gemeinsamem Speicher (S2D)')),
       opt('live', 'play', 'Im laufenden Betrieb', 'Maschine startet von selbst in die Wiederherstellung – kein USB-Stick nötig'),
       opt('media', 'life', 'USB / ISO / PXE', 'Maschine startet nicht mehr oder hat eine neue Festplatte')),
     liveOpts,

@@ -24,6 +24,8 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/agent/enroll", s.handleEnroll)
 	mux.HandleFunc("POST /api/agent/poll", s.agentOnly(s.handlePoll))
 	mux.HandleFunc("POST /api/agent/goodbye", s.agentOnly(s.handleGoodbye))
+	mux.HandleFunc("POST /api/agent/jobs/{id}/guest", s.agentOnly(s.handleVMGuest))
+	mux.HandleFunc("GET /api/agent/jobs/{id}/guest", s.agentOnly(s.handleVMGuest))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/progress", s.agentOrRestore(s.handleProgress))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/result", s.agentOrRestore(s.handleResult))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/stale", s.agentOnly(s.handleStale))
@@ -218,7 +220,7 @@ func (s *Server) jobFor(r *http.Request, p *principal) (int64, string, string, e
 }
 
 func (s *Server) handleProgress(w http.ResponseWriter, r *http.Request, p *principal) {
-	id, status, _, err := s.jobFor(r, p)
+	id, status, typ, err := s.jobFor(r, p)
 	if err != nil {
 		httpErr(w, 403, "%v", err)
 		return
@@ -232,6 +234,16 @@ func (s *Server) handleProgress(w http.ResponseWriter, r *http.Request, p *princ
 		// the server already closed this job (e.g. no report for too
 		// long, see failStalledJobs): tell the agent to stop working on it
 		writeJSON(w, proto.ProgressReply{Cancel: true})
+		return
+	}
+	if p.restore() && typ == proto.JobRestoreVM {
+		s.appendLog(id, pr.Log)
+		pr.Log = nil
+		if _, err := s.db.Exec("UPDATE vm_guest SET progress=? WHERE job_id=?", jsonStr(pr), id); err != nil {
+			httpErr(w, 500, "Fortschritt konnte nicht gespeichert werden")
+			return
+		}
+		writeJSON(w, proto.ProgressReply{})
 		return
 	}
 	if status == "waiting" {
@@ -263,6 +275,15 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 	}
 	if status != "running" && status != "waiting" && status != "queued" {
 		writeJSON(w, map[string]string{"ok": "ignored"})
+		return
+	}
+	if p.restore() && typ == proto.JobRestoreVM {
+		if _, err := s.db.Exec("UPDATE vm_guest SET result=? WHERE job_id=? AND result='null'", jsonStr(res), id); err != nil {
+			httpErr(w, 500, "Ergebnis konnte nicht gespeichert werden")
+			return
+		}
+		s.db.Exec("DELETE FROM restore_tokens WHERE job_id=?", id)
+		writeJSON(w, map[string]string{"ok": "1"})
 		return
 	}
 	st := "failed"
@@ -297,6 +318,11 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 	s.db.Exec(`UPDATE jobs SET status=?,message=?,snapshot_id=?,finished=?,percent=CASE WHEN ?>0 THEN ? ELSE percent END WHERE id=?`,
 		st, res.Message, snapID, fin, pct, pct, id)
 	s.appendLog(id, res.Log)
+	if typ == proto.JobRestoreVM {
+		s.guestRefs.Delete(id)
+		s.db.Exec("DELETE FROM vm_guest WHERE job_id=?", id)
+		s.db.Exec("DELETE FROM restore_tokens WHERE job_id=?", id)
+	}
 	if st != "waiting" && typ == proto.JobRestoreImage {
 		s.db.Exec(`DELETE FROM restore_tokens WHERE job_id=?`, id)
 	}
@@ -394,6 +420,10 @@ func (s *Server) handleGetChunk(w http.ResponseWriter, r *http.Request, p *princ
 	st, _, err := s.storeFor(p)
 	if err != nil {
 		httpErr(w, 503, "Speicherort nicht verfügbar: %v", err)
+		return
+	}
+	if p.ImageGuest && !s.guestChunkAllowed(p, st, id) {
+		httpErr(w, 403, "Block nicht im freigegebenen Backup")
 		return
 	}
 	z, err := st.GetCompressed(id)
@@ -569,6 +599,10 @@ func (s *Server) serveDataFile(w http.ResponseWriter, r *http.Request, rel strin
 }
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, p *principal) {
+	if p.ImageGuest {
+		httpErr(w, 403, "Kein Download mit VM-Ticket")
+		return
+	}
 	s.serveDataFile(w, r, r.PathValue("path"), "agents", "rescue")
 }
 

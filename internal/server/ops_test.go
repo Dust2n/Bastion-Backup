@@ -255,8 +255,16 @@ func TestRescueBuildJob(t *testing.T) {
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			var st, logText string
-			s.db.QueryRow(`SELECT status,log FROM jobs WHERE id=?`, id).Scan(&st, &logText)
-			if st != "running" || time.Now().After(deadline) {
+			if err := s.db.QueryRow(`SELECT status,log FROM jobs WHERE id=?`, id).Scan(&st, &logText); err != nil {
+				t.Fatal(err)
+			}
+			// The job status is published before deferred cleanup releases the build lock.
+			if st != "running" && rescueBuildMu.TryLock() {
+				rescueBuildMu.Unlock()
+				return st, logText
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("Build %d noch nicht beendet (%s)", id, st)
 				return st, logText
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -283,13 +291,19 @@ func TestRescueBuildJob(t *testing.T) {
 	}
 	// success without output is not accepted either
 	script(`exit 0`)
-	id, _ = s.startRescueBuild("test")
+	id, err = s.startRescueBuild("test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if st, _ := wait(id); st != "failed" {
 		t.Fatalf("Build ohne Ergebnis: %s", st)
 	}
 	// a complete build is published
 	script(`head -c 2000000 /dev/zero > "$1/winpe.wim"; head -c 3000000 /dev/zero > "$1/bastion-rescue-winpe.iso"; echo Fertig`)
-	id, _ = s.startRescueBuild("test")
+	id, err = s.startRescueBuild("test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if st, logText := wait(id); st != "success" {
 		t.Fatalf("Build: %s\n%s", st, logText)
 	}

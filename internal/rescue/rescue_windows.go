@@ -55,13 +55,20 @@ func findTicket() (*proto.RestoreTicket, error) {
 			continue
 		}
 		p := fmt.Sprintf(`%c:\BastionRecovery\ticket.json`, l)
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(fmt.Sprintf(`%c:\bastion-vm.json`, l))
+		guest := err == nil
+		if !guest {
+			b, err = os.ReadFile(p)
+		}
 		if err != nil {
 			continue
 		}
 		var t proto.RestoreTicket
 		if err := json.Unmarshal(b, &t); err != nil {
 			return nil, err
+		}
+		if t.ImageVM != guest {
+			continue
 		}
 		return &t, nil
 	}
@@ -188,11 +195,32 @@ func partition(t *TargetDisk, src layout.Disk, plan []layout.Planned, osName str
 				mounted[p.Source.Volume] = string(wp.letter) + `:\`
 			}
 		}
+		if wp.letter == 0 && p.Source.Role != layout.RoleMSR {
+			return nil, fmt.Errorf("keine freien Laufwerksbuchstaben in WinPE")
+		}
 		lastParts = append(lastParts, wp)
 	}
 	b.WriteString("exit\n")
 	if err := diskpart(b.String()); err != nil {
 		return nil, err
+	}
+	return mounted, nil
+}
+
+func partitionGuestDisks(targets []TargetDisk, src []layout.Disk, plans [][]layout.Planned) (Mounted, error) {
+	mounted := Mounted{}
+	for i, d := range src {
+		systemParts := lastParts
+		m, err := partition(&targets[i], d, plans[i], "windows")
+		if i > 0 {
+			lastParts = systemParts
+		}
+		if err != nil {
+			return nil, err
+		}
+		for key, dst := range m {
+			mounted[key] = dst
+		}
 	}
 	return mounted, nil
 }
@@ -234,10 +262,9 @@ func makeBootable(t *TargetDisk, src layout.Disk, plan []layout.Planned, mounted
 	// Point the drive letters in the restored registry at the new
 	// partitions, so C: stays C: (and D: stays D:).
 	letters := map[byte]string{}
-	for _, wp := range lastParts {
-		v := wp.plan.Source.Volume
-		if len(v) == 2 && v[1] == ':' && wp.letter != 0 {
-			letters[wp.letter] = strings.ToUpper(v)
+	for v, dst := range mounted {
+		if len(v) == 2 && v[1] == ':' && len(dst) > 0 {
+			letters[dst[0]] = strings.ToUpper(v)
 		}
 	}
 	if err := FixDriveLetters(t.Number, fmt.Sprintf(`%c:\Windows\System32\config\SYSTEM`, sys), letters); err != nil {
@@ -321,6 +348,68 @@ func FixDriveLetters(diskNumber int, hive string, letters map[byte]string) error
 			return err
 		}
 		say("  %s → neue Partition", n)
+	}
+	return nil
+}
+
+func powerOffGuest() {
+	exec.Command("wpeutil", "shutdown").Run()
+}
+
+func checkEmptyGuestDisk(d TargetDisk) error {
+	parts, err := diskLayout(d.Number)
+	if err != nil || len(parts) != 0 || !virtualDisk(d.Model) {
+		return fmt.Errorf("Datenträger %d ist keine leere virtuelle Festplatte", d.Number)
+	}
+	return nil
+}
+
+func prepareGuest(m Mounted, disk layout.Disk) error {
+	var root string
+	for _, p := range disk.Partitions {
+		if p.Role == layout.RoleSystem {
+			root = m[p.Volume]
+		}
+	}
+	if root == "" {
+		return fmt.Errorf("Systemlaufwerk fehlt")
+	}
+	if err := os.Remove(filepath.Join(root, "ProgramData", "Bastion", "agent.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	hive, unload, err := loadHive(filepath.Join(root, "Windows", "System32", "config", "SYSTEM"))
+	if err != nil {
+		return err
+	}
+	defer unload()
+	sel, err := registry.OpenKey(hive, "Select", registry.QUERY_VALUE)
+	if err != nil {
+		return err
+	}
+	n, _, err := sel.GetIntegerValue("Default")
+	sel.Close()
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"vmbus", "storvsc"} {
+		if _, err := os.Stat(filepath.Join(root, "Windows", "System32", "drivers", name+".sys")); err != nil {
+			return fmt.Errorf("Hyper-V-Treiber fehlt: %w", err)
+		}
+		k, err := registry.OpenKey(hive, fmt.Sprintf(`ControlSet%03d\Services\%s`, n, name), registry.SET_VALUE|registry.ENUMERATE_SUB_KEYS)
+		if err != nil {
+			return err
+		}
+		err = k.SetDWordValue("Start", 0)
+		if sub, e := registry.OpenKey(k, "StartOverride", registry.SET_VALUE); e == nil {
+			if err == nil {
+				err = sub.SetDWordValue("0", 0)
+			}
+			sub.Close()
+		}
+		k.Close()
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
