@@ -30,6 +30,8 @@ func (winTarget) Info(ctx context.Context) (TargetInfo, error) {
 	if err := ps(ctx, inventoryScript, &r); err != nil {
 		return TargetInfo{}, fmt.Errorf("Hyper-V-Host abfragen: %w", err)
 	}
+	r.BootTest = true
+	r.ImageBootTest = r.ImageVM
 	return r, nil
 }
 
@@ -74,6 +76,23 @@ if (-not $path) { $path = (Get-VMHost).VirtualMachinePath }
 	}
 	if !r.Switch {
 		return nil, fmt.Errorf("Virtueller Switch %s nicht gefunden", opt.Network)
+	}
+	if opt.TestOnly {
+		var need int64
+		for _, d := range vm.Disks {
+			need += d.Size
+		}
+		if need <= 0 {
+			return nil, fmt.Errorf("Plattengröße fehlt")
+		}
+		err := ps(ctx, fmt.Sprintf(`
+ $disk=Get-Volume -FilePath %s
+ if (!$disk -or $disk.SizeRemaining -lt %d) { throw 'Speicher für Testplatten einschließlich 1 GiB Reserve fehlt' }
+ if (((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB) -lt %d) { throw 'Arbeitsspeicher für Test-VM einschließlich 1 GiB Reserve fehlt' }
+ `, psq(r.Path), need+(1<<30), vm.MemoryStartup+(1<<30)), nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	dir := filepath.Join(r.Path, opt.Name)
 	if err := os.MkdirAll(r.Path, 0755); err != nil {
@@ -329,6 +348,38 @@ func (b *winBuild) Finish(ctx context.Context) (string, error) {
 
 // Abort removes the VM (if New-VM ran) and the folder with the new disks.
 func (b *winBuild) Abort(ctx context.Context) {
+	if err := b.remove(ctx); err != nil {
+		b.logf("Automatische Bereinigung abgebrochen, %s prüfen: %v", b.dir, err)
+	}
+}
+
+func (b *winBuild) RemoveTest(ctx context.Context) error {
+	if !b.opt.TestOnly || !strings.HasPrefix(b.opt.Name, "btest-") {
+		return fmt.Errorf("keine Test-VM")
+	}
+	return b.remove(ctx)
+}
+
+func (b *winBuild) CheckBoot(ctx context.Context) error {
+	if !b.opt.TestOnly || b.id == "" {
+		return fmt.Errorf("keine Test-VM")
+	}
+	b.logf("Prüfe Netzwerkisolation und Hyper-V-Heartbeat von %s", b.id)
+	return ps(ctx, "$id = "+psq(b.id)+"\n$name = "+psq(b.opt.Name)+`
+ $vm=Get-VM -Id $id
+ if ($vm.Name -ne $name -or @(Get-VMNetworkAdapter -VM $vm).Count -ne 0) {throw 'Test-VM oder Netzwerkisolation nicht bestätigt'}
+ Set-VM -VM $vm -AutomaticStartAction Nothing
+ Start-VM -VM $vm
+ while ($true) {
+   Start-Sleep -Seconds 4
+   $vm=Get-VM -Id $id
+   if ($vm.State -eq 'Off') {throw 'Test-VM vor Heartbeat ausgeschaltet'}
+   if ($vm.State -eq 'Running' -and [string]$vm.Heartbeat -in @('OkApplicationsHealthy','OkApplicationsUnknown')) {break}
+ }
+ `, nil)
+}
+
+func (b *winBuild) remove(ctx context.Context) error {
 	for _, p := range append([]string(nil), b.mounted...) {
 		b.dismount(ctx, p)
 	}
@@ -353,11 +404,8 @@ $seed = Join-Path $dir 'BastionRescue\seed.vhdx'
 if ((Test-Path -LiteralPath $seed) -and (Get-VHD -Path $seed).Attached) { Dismount-VHD -Path $seed }
 `, nil)
 		if err != nil {
-			b.logf("Automatische Bereinigung abgebrochen, %s prüfen: %v", b.dir, err)
-			return
+			return err
 		}
 	}
-	if err := os.RemoveAll(b.dir); err != nil {
-		b.logf("Ordner %s prüfen: %v", b.dir, err)
-	}
+	return os.RemoveAll(b.dir)
 }

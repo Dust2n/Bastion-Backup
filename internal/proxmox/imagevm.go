@@ -200,6 +200,9 @@ func (b *build) finishGuest(ctx context.Context) error {
 		return err
 	}
 	b.isoPath = ""
+	if b.opt.TestOnly {
+		return nil
+	}
 	// the network card of the restored system
 	bridge, down := b.opt.Network, false
 	if bridge == "" {

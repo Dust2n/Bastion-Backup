@@ -140,7 +140,7 @@ func (b *winBuild) GuestStopped(ctx context.Context) (bool, error) {
 func (b *winBuild) finishGuest(ctx context.Context) error {
 	wait, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	err := ps(wait, "$id = "+psq(b.id)+"\n$sw = "+psq(b.opt.Network)+`
+	err := ps(wait, "$id = "+psq(b.id)+"\n$sw = "+psq(b.opt.Network)+"\n$test = $"+fmt.Sprint(b.opt.TestOnly)+`
 while (($vm = Get-VM -Id $id).State -ne 'Off') { Start-Sleep 2 }
 Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
 Get-VMDvdDrive -VM $vm | Remove-VMDvdDrive
@@ -149,7 +149,7 @@ if ($vm.Generation -eq 2) {
   $boot = Get-VMHardDiskDrive -VM $vm -ControllerType SCSI -ControllerNumber 0 -ControllerLocation 0
   Set-VMFirmware -VM $vm -BootOrder $boot
 } else { Set-VMBios -VM $vm -StartupOrder IDE,CD,LegacyNetworkAdapter,Floppy }
-if ($sw) { Add-VMNetworkAdapter -VM $vm -SwitchName $sw } else { Add-VMNetworkAdapter -VM $vm }
+if (!$test) { if ($sw) { Add-VMNetworkAdapter -VM $vm -SwitchName $sw } else { Add-VMNetworkAdapter -VM $vm } }
 `, nil)
 	if err != nil {
 		return fmt.Errorf("Rettungsmedium entfernen: %w", err)

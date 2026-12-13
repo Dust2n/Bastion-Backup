@@ -111,3 +111,73 @@ func TestImageVMTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestMachineImageBoot(t *testing.T) {
+	s := testServer(t)
+	addUser(s, "restoreadmin", "ein-langes-passwort")
+	tok, _ := rescueLogin(t, s, "restoreadmin", "ein-langes-passwort")
+	admin := map[string]string{"Authorization": "Bearer session:" + tok, "X-Bastion": "1"}
+	host := map[string]string{"Authorization": "Bearer agent:hv:secret"}
+	target := hyperv.TargetInfo{Kind: "hyperv", Cluster: "lab", ImageVM: true,
+		CSVs: []hyperv.CSV{{ID: "csv1", Free: 1 << 40}}, Switches: []string{"rescue"}}
+	if _, err := s.db.Exec("INSERT INTO agents(id,hostname,last_seen,vm_target,secret_hash) VALUES('hv','HV01',?,?,?)",
+		now(), jsonStr(target), sha("secret")); err != nil {
+		t.Fatal(err)
+	}
+	snap := repo.Snapshot{ID: "img", Hostname: "bastion-w01", Kind: "image", OS: "windows",
+		Volumes: []repo.Volume{{Key: "C:"}}, Layout: &layout.Machine{Firmware: "bios", Disks: []layout.Disk{
+			{Style: "mbr", Size: 64 << 30, Partitions: []layout.Partition{{Role: layout.RoleSystem, Volume: "C:", Size: 63 << 30}}}}}}
+	if _, err := s.db.Exec("INSERT INTO snapshots(id,agent_id,data,kind,time) VALUES('img','src',?,'image',20)", jsonStr(snap)); err != nil {
+		t.Fatal(err)
+	}
+	req := `{"source":"src","vm":"@image","target":"hv","recovery_switch":"rescue","clock":"06:30","day":-1,"network":"production","start":true}`
+	url := "/api/boot-tests"
+	target.BootTest = true
+	for _, supported := range []bool{false, true} {
+		target.ImageBootTest = supported
+		s.db.Exec("UPDATE agents SET vm_target=? WHERE id='hv'", jsonStr(target))
+		if w := do(s, "PUT", url, req, admin); (w.Code == 200) != supported {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if w := do(s, "POST", url, strings.Replace(req, "rescue", "invalid", 1), admin); w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+	if w := do(s, "POST", url, req, admin); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	j, err := s.dispatch("hv")
+	var p bootParams
+	if err != nil || j == nil || json.Unmarshal(j.Params, &p) != nil || p.GuestID != proto.ImageTest || p.Network != "" || p.Start || p.RecoverySwitch != "rescue" {
+		t.Fatal(j, err)
+	}
+	base := fmt.Sprintf("/api/agent/jobs/%d/", j.ID)
+	w := do(s, "POST", base+"guest", "", host)
+	var ticket proto.RestoreTicket
+	if json.Unmarshal(w.Body.Bytes(), &ticket) != nil || !ticket.ImageVM || ticket.Token == "" || ticket.SnapshotID != snap.ID {
+		t.Fatalf("Ticket: %d", w.Code)
+	}
+	guest := map[string]string{"Authorization": "Bearer restore:" + ticket.Token}
+	if do(s, "GET", base+"guest", "", guest).Code != 403 || do(s, "POST", base+"guest", "", host).Code != 409 {
+		t.Fatal("Ticket konnte erneut angefordert oder als Agent verwendet werden")
+	}
+	if w := do(s, "GET", "/api/agent/chunks/"+strings.Repeat("a", 64), "", guest); w.Code != 403 {
+		t.Fatalf("fremder Block nicht abgewiesen: %d", w.Code)
+	}
+	do(s, "POST", base+"progress", `{"percent":73}`, guest)
+	do(s, "POST", base+"result", `{"success":true}`, guest)
+	var state proto.GuestState
+	w = do(s, "GET", base+"guest", "", host)
+	if json.Unmarshal(w.Body.Bytes(), &state) != nil || state.Progress.Percent != 73 || state.Result == nil || !state.Result.Success {
+		t.Fatalf("Gaststatus: %d %s", w.Code, w.Body)
+	}
+	if do(s, "GET", "/api/rescue/info", "", guest).Code == 200 {
+		t.Fatal("Ticket nach Ende gültig")
+	}
+	do(s, "POST", base+"result", `{"success":false,"message":"Clusterrolle fehlgeschlagen"}`, host)
+	var status string
+	s.db.QueryRow("SELECT status FROM jobs WHERE id=?", j.ID).Scan(&status)
+	if status != "failed" {
+		t.Fatalf("Host-Ergebnis fehlt: %s", status)
+	}
+}

@@ -55,9 +55,13 @@ const (
 	JobRestoreFiles = "restore_files"
 	JobRestoreImage = "restore_image"
 	JobRestoreVM    = "restore_vm"
+	JobBootTest     = "test_vm"
 	JobUpdate       = "update"
 	JobUninstall    = "uninstall"
 )
+
+// ImageTest identifies an isolated boot of a machine image.
+const ImageTest = "@image"
 
 // KindVM backs up the virtual machines of a Hyper-V host. Each VM becomes
 // one volume of the snapshot: vm.json with its settings and one raw file
@@ -96,6 +100,7 @@ type RestoreFilesParams struct {
 
 // RestoreVMParams selects a VM by volume, or the whole system image when Volume is empty.
 type RestoreVMParams struct {
+	GuestID    string `json:"vm,omitempty"`
 	SnapshotID string `json:"snapshot_id"`
 	Volume     string `json:"volume"`
 	hyperv.RestoreOptions

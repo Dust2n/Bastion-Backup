@@ -55,6 +55,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/jobs", s.admin("viewer", s.handleJobs))
 	mux.HandleFunc("GET /api/jobs/{id}", s.admin("viewer", s.handleJob))
+	mux.HandleFunc("POST /api/jobs/{id}/retry", s.admin("operator", s.handleJobRetry))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.admin("operator", s.handleJobCancel))
 
 	mux.HandleFunc("GET /api/snapshots", s.admin("viewer", s.handleSnapshots))
@@ -66,6 +67,9 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/snapshots/{id}/restore", s.admin("operator", s.handleRestoreFiles))
 	mux.HandleFunc("POST /api/snapshots/{id}/restore-image", s.admin("admin", s.handleRestoreImage))
 	mux.HandleFunc("POST /api/snapshots/{id}/restore-vm", s.admin("admin", s.handleRestoreVM))
+	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/boot-tests", s.admin("admin", s.handleBootTest))
+	}
 	mux.HandleFunc("GET /api/vm-targets", s.admin("viewer", s.handleVMTargets))
 
 	mux.HandleFunc("GET /api/tokens", s.admin("admin", s.handleTokens))
@@ -97,6 +101,9 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	}))
 
 	mux.HandleFunc("GET /api/settings", s.admin("admin", s.handleSettings))
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		mux.HandleFunc(method+" /api/settings/web-certificate", s.admin("admin", s.handleWebCertificate))
+	}
 	mux.HandleFunc("PUT /api/settings", s.admin("admin", s.handleSettingsSave))
 	mux.HandleFunc("POST /api/settings/test-mail", s.admin("admin", func(w http.ResponseWriter, r *http.Request, u *user) {
 		if err := s.sendMail("[Bastion] Test", "Die E-Mail-Benachrichtigung funktioniert."); err != nil {
@@ -296,10 +303,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	writeJSON(w, map[string]any{
 		"agent": a, "macs": macList, "layout": m, "enrolled": enrolled, "replaces": prev,
-		"snapshots": s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{id}),
-		"jobs":      s.queryJobs(`WHERE j.agent_id=?`, []any{id}, 30),
-		"plans":     s.planNamesByAgent()[id],
-		"vms":       s.listVMs(id)[id],
+		"snapshots":   s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{id}),
+		"test_scopes": s.machineTestScopes(id),
+		"jobs":        s.queryJobs(`WHERE j.agent_id=?`, []any{id}, 30),
+		"plans":       s.planNamesByAgent()[id],
+		"vms":         s.listVMs(id)[id],
 	})
 }
 
@@ -717,9 +725,14 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, u *user) {
 		Failed  int    `json:"failed"`
 		NewByte int64  `json:"new_bytes"`
 	}
-	days := make([]day, 14)
+	n := 14
+	if r.URL.Query().Get("days") == "30" {
+		n = 30
+	}
+	days := make([]day, n)
 	idx := map[string]int{}
-	start := time.Now().AddDate(0, 0, -13)
+	current := time.Now()
+	start := current.AddDate(0, 0, 1-n)
 	for i := range days {
 		d := start.AddDate(0, 0, i).Format("2006-01-02")
 		days[i].Day = d
@@ -752,7 +765,26 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		rows.Close()
 	}
-	writeJSON(w, map[string]any{"days": days})
+	out := map[string]any{"days": days}
+	if n == 30 {
+		health, err := s.backupHealth()
+		if err != nil {
+			httpErr(w, 500, "Backup-Status nicht verfügbar")
+			return
+		}
+		history, err := s.volumeHistory()
+		if err != nil {
+			httpErr(w, 500, "Speicherverlauf nicht verfügbar")
+			return
+		}
+		calendar, err := s.backupCalendar(current)
+		if err != nil {
+			httpErr(w, 500, "Kalender nicht verfügbar")
+			return
+		}
+		out["health"], out["history"], out["calendar"], out["at"], out["zone"] = health, history, calendar, current.Unix(), current.Format("MST")
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handlePlanDelete(w http.ResponseWriter, r *http.Request, u *user) {
@@ -778,32 +810,38 @@ func (s *Server) handlePlanRun(w http.ResponseWriter, r *http.Request, u *user) 
 // ---------- jobs ----------
 
 type jobRow struct {
-	ID         int64   `json:"id"`
-	AgentID    string  `json:"agent_id"`
-	Hostname   string  `json:"hostname"`
-	PlanID     int64   `json:"plan_id"`
-	PlanName   string  `json:"plan_name"`
-	Type       string  `json:"type"`
-	Status     string  `json:"status"`
-	Percent    float64 `json:"percent"`
-	Message    string  `json:"message"`
-	Files      int64   `json:"files"`
-	Bytes      int64   `json:"bytes"`
-	Total      int64   `json:"total"`
-	SnapshotID string  `json:"snapshot_id"`
-	Created    int64   `json:"created"`
-	Started    int64   `json:"started"`
-	Finished   int64   `json:"finished"`
-	CreatedBy  string  `json:"created_by"`
-	Speed      float64 `json:"speed,omitempty"` // bytes per second
-	ETA        int64   `json:"eta,omitempty"`   // seconds left
-	Log        string  `json:"log,omitempty"`
-	Params     any     `json:"params,omitempty"`
+	RetryOf    int64        `json:"retry_of,omitempty"`
+	RetryID    int64        `json:"retry_id,omitempty"`
+	NotBefore  int64        `json:"not_before,omitempty"`
+	Updated    int64        `json:"updated,omitempty"`
+	Rates      []rateSample `json:"rates,omitempty"`
+	Cancel     bool         `json:"cancel,omitempty"`
+	ID         int64        `json:"id"`
+	AgentID    string       `json:"agent_id"`
+	Hostname   string       `json:"hostname"`
+	PlanID     int64        `json:"plan_id"`
+	PlanName   string       `json:"plan_name"`
+	Type       string       `json:"type"`
+	Status     string       `json:"status"`
+	Percent    float64      `json:"percent"`
+	Message    string       `json:"message"`
+	Files      int64        `json:"files"`
+	Bytes      int64        `json:"bytes"`
+	Total      int64        `json:"total"`
+	SnapshotID string       `json:"snapshot_id"`
+	Created    int64        `json:"created"`
+	Started    int64        `json:"started"`
+	Finished   int64        `json:"finished"`
+	CreatedBy  string       `json:"created_by"`
+	Speed      float64      `json:"speed,omitempty"` // bytes per second
+	ETA        int64        `json:"eta,omitempty"`   // seconds left
+	Log        string       `json:"log,omitempty"`
+	Params     any          `json:"params,omitempty"`
 }
 
 func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
 	rows, err := s.db.Query(`SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE '?' END),j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,j.message,
-		j.files,j.bytes,j.total,j.snapshot_id,j.created,j.started,j.finished,j.created_by
+		j.files,j.bytes,j.total,j.snapshot_id,j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,COALESCE((SELECT id FROM jobs child WHERE child.retry_of=j.id AND child.retry_of>0),0)
 		FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id LEFT JOIN plans p ON p.id=j.plan_id `+where+
 		fmt.Sprintf(` ORDER BY j.id DESC LIMIT %d`, limit), args...)
 	out := []jobRow{}
@@ -813,8 +851,11 @@ func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
 	defer rows.Close()
 	for rows.Next() {
 		var j jobRow
-		rows.Scan(&j.ID, &j.AgentID, &j.Hostname, &j.PlanID, &j.PlanName, &j.Type, &j.Status, &j.Percent, &j.Message,
-			&j.Files, &j.Bytes, &j.Total, &j.SnapshotID, &j.Created, &j.Started, &j.Finished, &j.CreatedBy)
+		if err := rows.Scan(&j.ID, &j.AgentID, &j.Hostname, &j.PlanID, &j.PlanName, &j.Type, &j.Status, &j.Percent, &j.Message,
+			&j.Files, &j.Bytes, &j.Total, &j.SnapshotID, &j.Created, &j.Started, &j.Finished, &j.CreatedBy, &j.RetryOf, &j.NotBefore, &j.Updated, &j.Cancel, &j.RetryID); err != nil {
+			s.log.Printf("Auftrag lesen: %v", err)
+			continue
+		}
 		if j.Status == "running" {
 			j.Speed, j.ETA = jobSpeed(j.ID, j.Bytes, j.Total)
 		}
@@ -829,6 +870,21 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request, u *user) {
 	if a := q.Get("agent"); a != "" {
 		where += " AND j.agent_id=?"
 		args = append(args, a)
+	}
+	if typ := q.Get("type"); typ != "" {
+		where += " AND j.type=?"
+		args = append(args, typ)
+	}
+	for _, bound := range []struct{ name, op string }{{"from", ">="}, {"until", "<"}} {
+		if v := q.Get(bound.name); v != "" {
+			stamp, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				httpErr(w, 400, "Ungültiger Zeitraum")
+				return
+			}
+			where += " AND j.created" + bound.op + "?"
+			args = append(args, stamp)
+		}
 	}
 	if st := q.Get("status"); st == "active" {
 		where += " AND j.status IN ('queued','running','waiting')"
@@ -856,6 +912,9 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request, u *user) {
 	json.Unmarshal([]byte(params), &pm)
 	delete(pm, "token") // never show restore tokens
 	j.Params = pm
+	if j.Status == "running" {
+		j.Rates = jobRates(j.ID)
+	}
 	writeJSON(w, j)
 }
 
@@ -1212,7 +1271,7 @@ func (s *Server) handleInstallInfo(w http.ResponseWriter, r *http.Request, u *us
 var settingKeys = []string{"public_url", "max_parallel_backups", "bandwidth_kbps", "gc_time", "scrub_time",
 	"smtp_host", "smtp_port", "smtp_user", "smtp_from", "notify_to", "notify_failure", "notify_stale_days",
 	"pxe_enabled", "pxe_ip", "pxe_dhcp", "rollout_retry_minutes", "rollout_retry_hours", "verify_time", "verify_days",
-	"job_stall_minutes", "keep_jobs_days", "keep_audit_days", "monitor_token",
+	"backup_retries", "job_stall_minutes", "keep_jobs_days", "keep_audit_days", "monitor_token",
 	"skip_offline_days", "queue_expire_hours", "ldap_fingerprints", "ldap_insecure",
 	"auto_update_agents", "auto_rescue_build"}
 
@@ -1236,6 +1295,18 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request, u *u
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, 400, "ungültige Anfrage")
 		return
+	}
+	s.webCertMu.Lock()
+	defer s.webCertMu.Unlock()
+	if address, ok := req["public_url"]; ok {
+		address = strings.TrimSpace(address)
+		if address == "" {
+			address = s.defaultPublicURL()
+		}
+		if c := s.webCert.Load(); c != nil && sameHost(c.host, address) {
+			httpErr(w, 400, "Der DNS-Name der Weboberfläche ist für das Domänenzertifikat reserviert")
+			return
+		}
 	}
 	// check everything first: a refused form changes nothing
 	var bad []string

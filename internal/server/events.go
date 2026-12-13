@@ -78,11 +78,26 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, u *user) {
 // Transfer speed and remaining time per running job, from the byte
 // counts of consecutive progress reports (exponential moving average).
 
+type rateSample struct {
+	At   int64   `json:"at"`
+	Rate float64 `json:"rate"`
+}
+
+func jobRates(job int64) []rateSample {
+	speedMu.Lock()
+	defer speedMu.Unlock()
+	if sp := speeds[job]; sp != nil {
+		return append([]rateSample(nil), sp.samples...)
+	}
+	return nil
+}
+
 type speed struct {
-	bytes int64
-	at    time.Time
-	rate  float64 // bytes per second
-	total int64
+	samples []rateSample
+	bytes   int64
+	at      time.Time
+	rate    float64 // bytes per second
+	total   int64
 }
 
 var (
@@ -113,6 +128,10 @@ func (s *Server) trackSpeed(job, bytes, total int64) {
 		sp.rate = 0.7*sp.rate + 0.3*cur
 	}
 	sp.bytes, sp.at, sp.total = bytes, now, total
+	sp.samples = append(sp.samples, rateSample{now.UnixMilli(), sp.rate})
+	if len(sp.samples) > 60 {
+		sp.samples = sp.samples[1:]
+	}
 }
 
 // jobSpeed returns bytes/s and the estimated seconds left (0 = unknown).

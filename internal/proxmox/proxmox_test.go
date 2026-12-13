@@ -283,3 +283,35 @@ func TestImageVMRescue(t *testing.T) {
 	}
 	t.Log(desc)
 }
+
+func TestBootProbeSafety(t *testing.T) {
+	f, h := newFake(t)
+	cfg := "name: btest-abc\nnet0: virtio,bridge=vmbr0"
+	h.Run = func(ctx context.Context, cmd string, args ...string) (string, error) {
+		if cmd == "qm" && args[0] == "config" {
+			return cfg, nil
+		}
+		return f.run(ctx, cmd, args...)
+	}
+	ctx := context.Background()
+	b := &build{h: h, logf: t.Logf, created: true, id: 382, opt: hyperv.RestoreOptions{Name: "btest-abc", TestOnly: true}}
+	if b.CheckBoot(ctx) == nil {
+		t.Fatal("accepted network adapter")
+	}
+	cfg = "name: other"
+	if b.RemoveTest(ctx) == nil || len(f.calls) > 0 {
+		t.Fatal(f.calls)
+	}
+	cfg = "name: btest-abc"
+	if err := b.CheckBoot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RemoveTest(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.has(t, "qm guest cmd 382 ping")
+	f.has(t, "qm destroy 382")
+	if b.RemoveTest(ctx) == nil {
+		t.Fatal("removed twice")
+	}
+}

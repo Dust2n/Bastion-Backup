@@ -13,7 +13,7 @@ import (
 // The cleartext secret never enters the job parameters or the audit log.
 func (s *Server) handleVMGuest(w http.ResponseWriter, r *http.Request, p *principal) {
 	id, status, typ, err := s.jobFor(r, p)
-	if err != nil || status != "running" || typ != proto.JobRestoreVM {
+	if err != nil || status != "running" || (typ != proto.JobRestoreVM && typ != proto.JobBootTest) {
 		httpErr(w, 403, "Kein laufender VM-Auftrag")
 		return
 	}
@@ -34,7 +34,7 @@ func (s *Server) handleVMGuest(w http.ResponseWriter, r *http.Request, p *princi
 	var params string
 	var job proto.RestoreVMParams
 	if s.db.QueryRow("SELECT params FROM jobs WHERE id=? AND cancel=0", id).Scan(&params) != nil ||
-		json.Unmarshal([]byte(params), &job) != nil || job.RecoverySwitch == "" {
+		json.Unmarshal([]byte(params), &job) != nil || job.RecoverySwitch == "" || (typ == proto.JobBootTest && job.GuestID != proto.ImageTest) {
 		httpErr(w, 400, "Kein Image-Auftrag")
 		return
 	}
