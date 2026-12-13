@@ -67,10 +67,14 @@ func (s *session) progress(pct float64, msg string, log ...string) {
 }
 
 func (s *session) report(pct float64, msg string, log ...string) {
+	s.reportTransfer(pct, msg, 0, 0, log...)
+}
+
+func (s *session) reportTransfer(pct float64, msg string, done, total int64, log ...string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	s.c.JSON(ctx, "POST", fmt.Sprintf("/api/agent/jobs/%d/progress", s.ticket.JobID),
-		proto.Progress{Percent: pct, Message: msg, Log: append(log, time.Now().Format("15:04:05 ")+msg)}, nil)
+		proto.Progress{Percent: pct, Bytes: done, Total: total, Message: msg, Log: append(log, time.Now().Format("15:04:05 ")+msg)}, nil)
 }
 
 // speed returns bytes/s (moving average) for the bytes restored so far.
@@ -123,6 +127,9 @@ func Run(auto bool) error {
 	}
 	s.ticket = *t
 	s.c = client.New(t.Server, t.Fingerprint, "restore:"+t.Token)
+	if t.ImageVM {
+		s.auto = true
+	}
 	if s.auto {
 		s.autoNetwork(t.Network)
 	}
@@ -142,6 +149,10 @@ func Run(auto bool) error {
 		if err == nil {
 			break
 		}
+		if t.ImageVM {
+			powerOffGuest()
+			return err
+		}
 		if !s.unreachable() {
 			if s.auto {
 				s.ui.close()
@@ -154,6 +165,15 @@ func Run(auto bool) error {
 	if s.prog != nil {
 		s.prog.stop()
 		s.prog = nil
+	}
+	if t.ImageVM {
+		if err != nil {
+			s.finish(false, err.Error())
+		} else {
+			s.finish(true, "Systemabbild geschrieben")
+		}
+		powerOffGuest()
+		return err
 	}
 	if err != nil {
 		s.finish(false, "Wiederherstellung fehlgeschlagen: "+err.Error())
@@ -296,6 +316,9 @@ func (s *session) restore(ctx context.Context) error {
 		return beforeWipe{errors.New("kein Backup im Auftrag")}
 	}
 	say("Backup %s von %s (%s)", snap.ID, snap.Hostname, snap.Time.Local().Format("02.01.2006 15:04"))
+	if s.ticket.ImageVM {
+		return s.restoreGuest(ctx, snap)
+	}
 	if snap.Kind == "vm" {
 		return s.restoreVM(ctx)
 	}
@@ -356,54 +379,8 @@ func (s *session) restore(ctx context.Context) error {
 	}
 	defer unmountAll(mounted)
 
-	var done int64
-	vols := append([]repo.Volume(nil), snap.Volumes...)
-	sort.Slice(vols, func(i, j int) bool { return len(vols[i].Key) < len(vols[j].Key) }) // "/" before "/boot"
-	for _, v := range vols {
-		dst, ok := mounted[v.Key]
-		if !ok {
-			say("Volume %s wird übersprungen (nicht auf dem Systemdatenträger)", v.Key)
-			continue
-		}
-		s.progress(pct(done, total), fmt.Sprintf("Stelle %s wieder her (%s)", v.Key, layout.Human(v.Bytes)))
-		w := fsx.NewWriter(dst)
-		base := done
-		last := time.Now()
-		lastScreen := time.Now()
-		st, err := transfer.RestoreVolume(ctx, func(ctx context.Context, id repo.ID) ([]byte, error) { return s.c.GetChunk(ctx, id) },
-			v, w, nil, func(st transfer.RestoreStats) {
-				if time.Since(lastScreen) < time.Second {
-					return
-				}
-				lastScreen = time.Now()
-				all := base + st.Bytes
-				rate := s.speed(all)
-				eta := "–"
-				if rate > 0 && total > all {
-					eta = (time.Duration(float64(total-all)/rate) * time.Second).Round(time.Second).String()
-				}
-				info := fmt.Sprintf("Volume %s · %d Dateien · %s von %s", v.Key, st.Files, layout.Human(all), layout.Human(total))
-				speed := fmt.Sprintf("Tempo %s/s · Restzeit %s · läuft seit %s", layout.Human(int64(rate)), eta, time.Since(s.start).Round(time.Second))
-				if s.prog != nil {
-					s.prog.set(pct(all, total), info, speed)
-				}
-				if time.Since(last) > 5*time.Second {
-					last = time.Now()
-					s.report(pct(all, total), fmt.Sprintf("%s: %d Dateien, %s · %s/s", v.Key, st.Files, layout.Human(st.Bytes), layout.Human(int64(rate))))
-				}
-			})
-		if err != nil {
-			return fmt.Errorf("%s: %w", v.Key, err)
-		}
-		for i, e := range st.Errors {
-			if i < 20 {
-				say("  Fehler: %s", e)
-			}
-		}
-		if len(st.Errors) > 0 {
-			s.progress(pct(base+st.Bytes, total), fmt.Sprintf("%s: %d Dateien konnten nicht geschrieben werden", v.Key, len(st.Errors)), st.Errors...)
-		}
-		done += v.Bytes
+	if err := s.writeVolumes(ctx, snap, mounted, total); err != nil {
+		return err
 	}
 
 	s.progress(97, "Mache das System startfähig")
@@ -476,4 +453,64 @@ func loadConfig() Config {
 		}
 	}
 	return c
+}
+
+func (s *session) writeVolumes(ctx context.Context, snap *repo.Snapshot, mounted Mounted, total int64) error {
+	var done int64
+	vols := append([]repo.Volume(nil), snap.Volumes...)
+	sort.Slice(vols, func(i, j int) bool { return len(vols[i].Key) < len(vols[j].Key) }) // "/" before "/boot"
+	for _, v := range vols {
+		dst, ok := mounted[v.Key]
+		if !ok && s.ticket.ImageVM {
+			return fmt.Errorf("Volume %s hat kein Ziel", v.Key)
+		}
+		if !ok {
+			say("Volume %s wird übersprungen (nicht auf dem Systemdatenträger)", v.Key)
+			continue
+		}
+		s.progress(pct(done, total), fmt.Sprintf("Stelle %s wieder her (%s)", v.Key, layout.Human(v.Bytes)))
+		w := fsx.NewWriter(dst)
+		base := done
+		last := time.Now()
+		lastScreen := time.Now()
+		st, err := transfer.RestoreVolume(ctx, func(ctx context.Context, id repo.ID) ([]byte, error) { return s.c.GetChunk(ctx, id) },
+			v, w, nil, func(st transfer.RestoreStats) {
+				if time.Since(lastScreen) < time.Second {
+					return
+				}
+				lastScreen = time.Now()
+				all := base + st.Bytes
+				rate := s.speed(all)
+				eta := "–"
+				if rate > 0 && total > all {
+					eta = (time.Duration(float64(total-all)/rate) * time.Second).Round(time.Second).String()
+				}
+				info := fmt.Sprintf("Volume %s · %d Dateien · %s von %s", v.Key, st.Files, layout.Human(all), layout.Human(total))
+				speed := fmt.Sprintf("Tempo %s/s · Restzeit %s · läuft seit %s", layout.Human(int64(rate)), eta, time.Since(s.start).Round(time.Second))
+				if s.prog != nil {
+					s.prog.set(pct(all, total), info, speed)
+				}
+				if time.Since(last) > 5*time.Second {
+					last = time.Now()
+					s.reportTransfer(pct(all, total), fmt.Sprintf("%s: %d Dateien, %s · %s/s", v.Key, st.Files, layout.Human(st.Bytes), layout.Human(int64(rate))), all, total)
+				}
+			})
+		if err != nil {
+			return fmt.Errorf("%s: %w", v.Key, err)
+		}
+		for i, e := range st.Errors {
+			if i < 20 {
+				say("  Fehler: %s", e)
+			}
+		}
+		if len(st.Errors) > 0 && s.ticket.ImageVM {
+			return fmt.Errorf("%s: %d Schreibfehler, erster Fehler: %s", v.Key, len(st.Errors), st.Errors[0])
+		}
+		if len(st.Errors) > 0 {
+			s.progress(pct(base+st.Bytes, total), fmt.Sprintf("%s: %d Dateien konnten nicht geschrieben werden", v.Key, len(st.Errors)), st.Errors...)
+		}
+		done += v.Bytes
+	}
+
+	return nil
 }

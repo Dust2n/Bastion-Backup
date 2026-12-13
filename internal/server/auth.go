@@ -231,6 +231,7 @@ type principal struct {
 	// set for rescue environments (restore token)
 	RestoreJob  int64
 	RestoreSnap string
+	ImageGuest  bool
 }
 
 func (p *principal) restore() bool { return p.RestoreJob != 0 }
@@ -257,8 +258,11 @@ func (s *Server) agentAuth(r *http.Request) (*principal, error) {
 		return &principal{AgentID: parts[1]}, nil
 	case strings.HasPrefix(tok, "restore:"):
 		p := &principal{}
-		err := s.db.QueryRow(`SELECT job_id,snapshot_id,agent_id FROM restore_tokens WHERE hash=? AND expires>?`,
-			sha(strings.TrimPrefix(tok, "restore:")), now()).Scan(&p.RestoreJob, &p.RestoreSnap, &p.AgentID)
+		err := s.db.QueryRow(`SELECT t.job_id,t.snapshot_id,t.agent_id,g.job_id IS NOT NULL
+			FROM restore_tokens t LEFT JOIN vm_guest g ON g.job_id=t.job_id
+			WHERE t.hash=? AND t.expires>? AND (g.job_id IS NULL OR EXISTS
+			(SELECT 1 FROM jobs WHERE id=g.job_id AND status='running' AND cancel=0))`,
+			sha(strings.TrimPrefix(tok, "restore:")), now()).Scan(&p.RestoreJob, &p.RestoreSnap, &p.AgentID, &p.ImageGuest)
 		if err != nil {
 			return nil, errors.New("Wiederherstellungs-Token ungültig oder abgelaufen")
 		}

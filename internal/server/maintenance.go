@@ -147,7 +147,15 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 	// image restores that never came back
 	s.db.Exec(`UPDATE jobs SET status='failed',message='Wiederherstellung hat sich innerhalb von 48 Stunden nicht gemeldet',finished=?
 		WHERE status='waiting' AND created<?`, now(), now()-48*3600)
-	s.db.Exec(`DELETE FROM restore_tokens WHERE expires<?`, now())
+	s.db.Exec(`DELETE FROM restore_tokens WHERE expires<? OR job_id IN (SELECT job_id FROM vm_guest WHERE job_id NOT IN (SELECT id FROM jobs WHERE status='running'))`, now())
+	s.db.Exec(`DELETE FROM vm_guest WHERE job_id NOT IN (SELECT id FROM jobs WHERE status='running')`)
+	s.guestRefs.Range(func(id, _ any) bool {
+		var n int
+		if s.db.QueryRow("SELECT COUNT(*) FROM vm_guest WHERE job_id=?", id).Scan(&n) == nil && n == 0 {
+			s.guestRefs.Delete(id)
+		}
+		return true
+	})
 	s.setSetting("sched_last", strconv.FormatInt(cur.Unix(), 10))
 }
 

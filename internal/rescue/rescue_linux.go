@@ -96,7 +96,8 @@ func lsblk() ([]blk, error) {
 	var r struct {
 		Blockdevices []blk `json:"blockdevices"`
 	}
-	return r.Blockdevices, json.Unmarshal([]byte(out), &r)
+	err = json.Unmarshal([]byte(out), &r)
+	return r.Blockdevices, err
 }
 
 func findTicket() (*proto.RestoreTicket, error) {
@@ -116,10 +117,10 @@ func findTicket() (*proto.RestoreTicket, error) {
 				}
 				if _, err := sh("mount", "-o", opts, b.Path, dir); err == nil {
 					var t *proto.RestoreTicket
-					for _, p := range []string{"bastion/ticket.json", "boot/bastion/ticket.json"} {
+					for _, p := range []string{"bastion-vm.json", "bastion/ticket.json", "boot/bastion/ticket.json"} {
 						if raw, err := os.ReadFile(filepath.Join(dir, p)); err == nil {
 							var tt proto.RestoreTicket
-							if json.Unmarshal(raw, &tt) == nil {
+							if json.Unmarshal(raw, &tt) == nil && tt.ImageVM == (p == "bastion-vm.json") {
 								t = &tt
 							}
 						}
@@ -204,6 +205,27 @@ type mountEntry struct {
 var mountsDone []string
 
 func partition(t *TargetDisk, src layout.Disk, plan []layout.Planned, osName string) (Mounted, error) {
+	entries, err := formatLinuxDisk(t, src, plan)
+	if err != nil {
+		return nil, err
+	}
+	return mountLinuxVolumes(entries)
+}
+
+func partitionGuestDisks(targets []TargetDisk, src []layout.Disk, plans [][]layout.Planned) (Mounted, error) {
+	// Mount parents before children even when /boot and /boot/efi are on different disks.
+	var entries []mountEntry
+	for i, d := range src {
+		parts, err := formatLinuxDisk(&targets[i], d, plans[i])
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, parts...)
+	}
+	return mountLinuxVolumes(entries)
+}
+
+func formatLinuxDisk(t *TargetDisk, src layout.Disk, plan []layout.Planned) ([]mountEntry, error) {
 	gpt := src.Style == "gpt"
 	if !gpt && len(plan) > 4 {
 		return nil, fmt.Errorf("MBR mit mehr als 4 Partitionen wird nicht unterstützt")
@@ -272,6 +294,10 @@ func partition(t *TargetDisk, src layout.Disk, plan []layout.Planned, osName str
 			return nil, err
 		}
 	}
+	return entries, nil
+}
+
+func mountLinuxVolumes(entries []mountEntry) (Mounted, error) {
 	sort.Slice(entries, func(i, j int) bool { return len(entries[i].mount) < len(entries[j].mount) })
 	mounted := Mounted{}
 	os.MkdirAll(targetRoot, 0o755)
@@ -383,4 +409,50 @@ func makeBootable(t *TargetDisk, src layout.Disk, plan []layout.Planned, mounted
 		return fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+func powerOffGuest() {
+	unix.Sync()
+	unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
+	sh("poweroff", "-f")
+}
+
+func checkEmptyGuestDisk(d TargetDisk) error {
+	sig, err := sh("wipefs", "--noheadings", "--output", "TYPE", d.Path)
+	if err != nil || sig != "" || !virtualDisk(d.Model) {
+		return fmt.Errorf("%s ist keine leere virtuelle Festplatte", d.Path)
+	}
+	return nil
+}
+
+func prepareGuest(m Mounted, disk layout.Disk) error {
+	if m["/"] != targetRoot {
+		return fmt.Errorf("Root-Dateisystem fehlt")
+	}
+	if err := os.Remove(filepath.Join(targetRoot, "etc/bastion/agent.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if !have("grub-install") && !have("grub2-install") {
+		shims, _ := filepath.Glob(filepath.Join(targetRoot, "boot/efi/EFI/*/shimx64.efi"))
+		if firmware() != "uefi" || len(shims) == 0 {
+			return fmt.Errorf("kein unterstützter Bootloader im Image")
+		}
+	}
+	switch {
+	case have("update-initramfs"):
+		f, err := os.OpenFile(filepath.Join(targetRoot, "etc/initramfs-tools/modules"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = f.WriteString("\nhv_vmbus\nhv_storvsc\nhv_netvsc\n")
+		return err
+	case have("dracut"):
+		dir := filepath.Join(targetRoot, "etc/dracut.conf.d")
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, "90-bastion-hyperv.conf"), []byte("add_drivers+=\" hv_vmbus hv_storvsc hv_netvsc \"\n"), 0644)
+	}
+	return fmt.Errorf("initramfs kann nicht für Hyper-V vorbereitet werden")
 }

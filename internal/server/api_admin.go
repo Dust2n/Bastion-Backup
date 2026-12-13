@@ -926,6 +926,13 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, u *user)
 		v.Tree = nil // not needed by the UI
 		vols[i] = v
 	}
+	var imageDisks []layout.Disk
+	var imageError string
+	if snap.Kind == "image" {
+		if imageDisks, err = snap.ImageDisks(); err != nil {
+			imageError = err.Error()
+		}
+	}
 	snap.Volumes = nil
 	var disk *layout.Disk
 	var required int64
@@ -943,6 +950,7 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, u *user)
 	var verifyMsg string
 	s.db.QueryRow(`SELECT verified,verify_ok,verify_msg FROM snapshots WHERE id=?`, snap.ID).Scan(&verified, &verifyOK, &verifyMsg)
 	writeJSON(w, map[string]any{"snapshot": snap, "volumes": vols, "system_disk": disk, "required_disk": required,
+		"image_disks": imageDisks, "image_error": imageError,
 		"verified": verified, "verify_ok": verifyOK, "verify_msg": verifyMsg})
 }
 

@@ -44,6 +44,13 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 	if err != nil {
 		return proto.JobResult{Message: err.Error()}
 	}
+	if snap.Kind == "image" {
+		desc, err := a.restoreImageVM(ctx, rep, target, snap, p.RestoreOptions)
+		if err != nil {
+			return proto.JobResult{Message: err.Error()}
+		}
+		return proto.JobResult{Success: true, Message: desc}
+	}
 	var vol *repo.Volume
 	for i := range snap.Volumes {
 		if snap.Volumes[i].Key == p.Volume {

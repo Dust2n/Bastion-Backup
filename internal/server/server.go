@@ -54,6 +54,7 @@ type Server struct {
 	repoKey []byte
 	log     *log.Logger
 
+	guestRefs  sync.Map // VM job ID → immutable set of accessible chunks
 	storeMu    sync.Mutex
 	stores     map[int64]*repo.Store
 	agentStore map[string]int64 // agent → storage of its running job
