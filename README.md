@@ -4,7 +4,7 @@ Selbst gehostete, zentral verwaltete Backup-Lösung für Windows- und Linux-Rech
 
 Ausführliches Handbuch (Betrieb, Notfall, Referenz): [wiki.md](wiki.md)
 
-- **Zentrale Weboberfläche:** Rechner, Backup-Pläne, Zeitpläne, Aufträge, Wiederherstellung, Agent-Verteilung
+- **Zentrale Weboberfläche:** Maschinen, Backup-Pläne, Zeitpläne, Aufträge, Wiederherstellung, Agent-Verteilung
 - **Kleiner Agent:** ein Programm (ca. 10 MB), läuft als Windows-Dienst bzw. systemd-Dienst
 - **Backups im laufenden Betrieb:** über Snapshots (Windows: VSS mit Writern, anwendungskonsistent; Linux: LVM oder btrfs)
 - **Restore-Prüfung:** Backups werden regelmäßig vollständig gelesen und auf Startfähigkeit geprüft
@@ -19,6 +19,7 @@ Ausführliches Handbuch (Betrieb, Notfall, Referenz): [wiki.md](wiki.md)
   - im laufenden Betrieb; geöffnete Dateien werden beim Neustart ersetzt
   - Download einzelner Dateien oder ganzer Ordner als ZIP
 - **Zentrale Agent-Verteilung:**
+  - Ein PowerShell-Befehl für eine neue Windows-Maschine
   - Active-Directory-Suche oder IP-Scan
   - Push per SMB (wie PsExec), WinRM oder SSH
   - Installations-Tokens für GPO und Intune
@@ -91,32 +92,33 @@ Das Paket installiert den Server nach `/opt/bastion-server`, legt `/var/lib/bast
 - Hinter einem Reverse-Proxy (z. B. für ein öffentliches Zertifikat der Weboberfläche): zusätzlich `-http 127.0.0.1:8080` starten und den Proxy darauf zeigen lassen.
 
 ### 3. Agents verteilen
-Unter **Agent-Verteilung** gibt es drei Wege:
+Öffne als Bastion-Administrator **Maschinen → Maschine hinzufügen** oder **Agent-Verteilung**.
 
-**Automatisch:**
-1. Zugangsdaten hinterlegen (Domänen-Admin bzw. SSH).
-2. Rechner per AD-Suche oder IP-Scan finden.
-3. Rechner auswählen und „Agent installieren“ klicken.
-   - Windows: SMB + Dienststeuerung (nur wenn der Server unter Windows läuft) oder WinRM
-   - Linux: SSH (Passwort mit sudo oder Schlüssel)
+**Eine Windows-Maschine per PowerShell hinzufügen**
 
-**Token:** Für GPO-Startskripte, Intune oder manuelle Installation wird ein Befehl erzeugt:
+1. Unter **PowerShell** bei Bedarf Gruppe und Backup-Plan wählen.
+2. **Befehl erstellen** und dann **Befehl kopieren** anklicken.
+3. Auf der neuen Maschine (Windows x64) PowerShell **als Administrator** öffnen, den Befehl einfügen und mit Enter ausführen.
+4. Unter **Maschinen** prüfen, ob der Agent online ist.
 
-```
-bastion-agent.exe install --server https://backup01:8443 --token XXXX-XXXX-XXXX --fingerprint <sha256>
-```
+Der Befehl lädt den Agent herunter, prüft den Serverschlüssel und die SHA-256-Prüfsumme und startet die Installation. Er enthält einen vertraulichen Code für eine einzige Registrierung innerhalb von 24 Stunden. Kopiere ihn vor dem Verlassen der Seite. Das Ziel braucht eine Verbindung zur eingestellten HTTPS-Adresse und `curl.exe` mit Unterstützung für `--pinnedpubkey`.
 
-**Updates:** Neue Agent-Version mit `build.ps1 -Publish` bereitstellen und unter „Rechner“ auf „Alle aktualisieren“ klicken. Die Updates sind mit dem Server-Schlüssel signiert.
+**Zentral installieren** unterstützt mehrere Maschinen. Gib Namen oder IP-Adressen ein oder suche in Active Directory bzw. im Netzwerk. Hinterlege die Zugangsdaten, wähle **Vorab prüfen** und installiere den Agent auf den bereiten Maschinen.
+
+Unter **Weitere Methoden** erstellst du Installationscodes und Befehle für Linux, GPO, Intune und die manuelle Installation. Dort lassen sich Gültigkeit und Anzahl der Verwendungen einstellen.
+
+**Updates** kannst du mit `build.ps1 -Publish` bereitstellen und unter **Maschinen → Agents aktualisieren** verteilen. Die Updates sind mit dem Server-Schlüssel signiert.
 
 Für SMB-Push mit **lokalen** Administratorkonten muss auf den Clients `LocalAccountTokenFilterPolicy=1` gesetzt sein (Remote-UAC). Domänenkonten benötigen das nicht.
 
 ### 4. Backup-Pläne
 **Backup-Pläne → Neuer Plan:**
-- Art: **Image** (ganzer Rechner) oder **Dateien/Ordner**
+- **Image** für PCs, Server und einzelne Hyper-V-VMs oder **Dateien und Ordner** für Maschinen mit Agent
 - Zeitplan: Voreinstellung oder Cron-Ausdruck
 - Aufbewahrung: letzte, tägliche, wöchentliche und monatliche Backups
 - Bandbreite, Ausschlüsse
-- Zielrechner: einzelne Rechner, Gruppen oder alle
+- Maschinen nach Name, IP-Adresse, Host, Typ oder Gruppe filtern und einzeln oder über **Alle Treffer wählen** hinzufügen
+- Für künftige Maschinen eine automatische Auswahl für Gruppen, alle Agents oder die VMs eines Hosts hinzufügen
 
 Weitere Einstellungen:
 - Bei Image-Backups lässt Bastion `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, `System Volume Information`, Temp-Ordner und den Windows-Update-Cache automatisch aus.

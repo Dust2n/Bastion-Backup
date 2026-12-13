@@ -1,14 +1,174 @@
 // Agent-Verteilung, Rettungssysteme und Einstellungen.
-import { h, api, icon, bytes, dt, badge, can, state, toast, act, table, copyBox, formData, field, pageHead, card, onPage, modal, closeModal, confirmBox } from './lib.js';
+import { h, api, icon, bytes, dt, badge, can, state, toast, act, table, copyBox, formData, field, pageHead, card, fold, onPage, modal, closeModal, confirmBox } from './lib.js';
 
 // ---------- Agent-Verteilung ----------
-const rollout = { hosts: [], sel: new Set() };
+const planPicker = (plans) => h('select', { name: 'plan_id' },
+  h('option', { value: 0 }, 'Kein zusätzlicher Plan'),
+  plans.filter(({ plan }) => plan.kind !== 'vm').map(({ plan }) => h('option', { value: plan.id }, plan.name)));
+
+function powerShellSetup(info, plans, refreshTokens) {
+  const panel = card('Windows per PowerShell');
+  if (!info.server?.startsWith('https://')) {
+    panel.append(h('div', { class: 'callout warn' }, icon('alert'), h('span', {}, 'Für den PowerShell-Befehl ist eine HTTPS-Adresse erforderlich. ', h('a', { href: '#/settings' }, 'Server-Adresse bearbeiten'))));
+    return panel;
+  }
+  const ready = info.binaries?.some((b) => b.os_arch === 'windows-amd64' && b.path?.endsWith('.exe'));
+  if (!ready) {
+    panel.append(h('div', { class: 'callout warn' }, icon('alert'),
+      'Der Windows-Agent fehlt. Lege bastion-agent.exe unter agents/windows-amd64 im Datenverzeichnis ab und lies die Agent-Programme unter „Weitere Methoden“ neu ein.'));
+    return panel;
+  }
+
+  const options = fold('Gruppe und Backup-Plan (optional)', h('div', { class: 'form-grid' },
+    field('Gruppe', h('input', { name: 'group', placeholder: 'z. B. Büro' })),
+    field('Backup-Plan', planPicker(plans))));
+  const output = h('div', { 'aria-live': 'polite' });
+  let activeHash;
+  const create = h('button', { class: 'btn primary', onclick: async () => {
+    const f = formData(options);
+    create.disabled = true;
+    try {
+      const result = await api('POST', '/api/tokens', {
+        label: 'PowerShell · ' + state.me.name, group: f.group.trim(), plan_id: Number(f.plan_id), days: 1, uses: 1,
+      });
+      const command = result.commands.windows_download;
+      if (!command) throw new Error('Der Windows-Agent ist nicht verfügbar. Bitte Agent-Programme neu einlesen.');
+      activeHash = result.hash;
+      options.classList.add('hidden');
+      create.classList.add('hidden');
+      const text = h('textarea', { class: 'install-code', readonly: true, 'aria-label': 'PowerShell-Befehl', rows: 4, value: command, onclick: (e) => e.target.select() });
+      const reveal = fold('Befehl anzeigen', text);
+      const copy = h('button', { class: 'btn primary', onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(command);
+          copy.replaceChildren(icon('check'), 'Kopiert');
+        } catch {
+          reveal.open = true;
+          text.focus();
+          text.select();
+          toast('Kopiere den markierten Befehl mit Strg+C.');
+        }
+      } }, icon('copy'), 'Befehl kopieren');
+      output.replaceChildren(
+        h('div', { class: 'actions' }, copy, badge('ok', 'Einmalig · 24 Stunden')),
+        h('p', { class: 'small muted' }, 'Der Befehl enthält einen persönlichen Installationscode. Kopiere ihn, bevor du diese Seite verlässt.'),
+        reveal);
+      copy.focus();
+      await refreshTokens();
+    } catch (e) { toast(e.message, true); }
+    finally { create.disabled = false; }
+  } }, icon('terminal'), 'Befehl erstellen');
+
+  panel.updateToken = (tokens) => {
+    if (!activeHash) return;
+    const token = tokens.find((t) => t.hash === activeHash);
+    if (token && token.uses && token.expires > Date.now() / 1000) return;
+    activeHash = null;
+    const used = token?.uses === 0;
+    output.replaceChildren(h('div', { class: 'callout ' + (used ? 'ok' : 'warn') },
+      icon(used ? 'check' : 'alert'), used ? 'Maschine registriert.' : 'Der Befehl ist nicht mehr gültig.'));
+    create.classList.remove('hidden');
+    options.classList.remove('hidden');
+  };
+  panel.append(
+    h('p', { class: 'muted' }, 'Für einen Windows-PC oder Server mit 64 Bit. Du brauchst keine Zugangsdaten in Bastion zu speichern.'),
+    h('div', { class: 'install-step' }, h('span', {}, '1'), h('div', {},
+      h('strong', {}, 'Befehl für eine Maschine erstellen'),
+      h('p', { class: 'muted small' }, 'Bastion-Server · ', info.server), options, output, create)),
+    h('div', { class: 'install-step' }, h('span', {}, '2'), h('div', {},
+      h('strong', {}, 'Auf der Windows-Maschine ausführen'),
+      h('p', {}, 'PowerShell als Administrator öffnen, den Befehl einfügen und die Eingabetaste drücken. Der Agent wird heruntergeladen, geprüft und als Dienst gestartet.'))),
+    h('div', { class: 'install-step' }, h('span', {}, '3'), h('div', {},
+      h('strong', {}, 'Anmeldung prüfen'),
+      h('p', {}, 'Die Maschine erscheint nach der Anmeldung unter ', h('a', { href: '#/agents' }, 'Maschinen'), '.'))));
+  return panel;
+}
 
 export async function pageRollout() {
-  const [creds, rolls, plans, info, tokens] = await Promise.all([
-    can('admin') ? api('GET', '/api/credentials') : [], api('GET', '/api/rollouts'), api('GET', '/api/plans'),
-    api('GET', '/api/install-info'), can('admin') ? api('GET', '/api/tokens') : []]);
-  const credOpts = () => creds.length ? creds.map((c) => h('option', { value: c.id }, `${c.name} (${c.username})`)) : h('option', { value: 0 }, '– zuerst Zugangsdaten anlegen –');
+  const admin = can('admin');
+  const [rolls, plans, info, tokens, creds] = await Promise.all([
+    api('GET', '/api/rollouts'), admin ? api('GET', '/api/plans') : [],
+    admin ? api('GET', '/api/install-info') : {}, admin ? api('GET', '/api/tokens') : [],
+    admin ? api('GET', '/api/credentials') : [],
+  ]);
+  const history = h('div');
+  const renderHistory = (rows) => history.replaceChildren(table([
+    ['Maschine', (r) => r.agent_id ? h('a', { href: '#/agents/' + r.agent_id }, r.target) : r.target],
+    ['Methode', (r) => r.method],
+    ['Status', (r) => badge(r.status)],
+    ['Meldung', (r) => h('span', { class: 'small' }, r.message)],
+    ['Zeit', (r) => dt(r.updated)],
+    ['', (r) => admin ? h('span', { class: 'actions' },
+      r.status === 'failed' || r.status === 'waiting' ? h('button', { class: 'btn small',
+        onclick: () => act(() => api('POST', `/api/rollouts/${r.id}/retry`), null, refreshHistory) }, r.status === 'waiting' ? 'Jetzt versuchen' : 'Wiederholen') : null,
+      h('button', { class: 'btn small', onclick: () => act(() => api('DELETE', '/api/rollouts/' + r.id), null, refreshHistory) }, 'Entfernen')) : null],
+  ], rows, { empty: 'Noch keine zentralen Installationen', stack: true }));
+  const refreshHistory = async () => {
+    try { renderHistory(await api('GET', '/api/rollouts')); }
+    catch (e) { toast(e.message, true); }
+  };
+  let reload;
+  onPage('rollout', () => {
+    clearTimeout(reload);
+    reload = setTimeout(() => { if (history.isConnected) refreshHistory(); }, 400);
+  });
+  renderHistory(rolls);
+  const historyPanel = card('Zentrale Installationen', history);
+  if (!admin) return h('div', {}, pageHead('Agent-Verteilung'), historyPanel);
+
+  const tokenList = h('div');
+  const refreshTokens = async () => {
+    try { renderTokens(await api('GET', '/api/tokens')); }
+    catch (e) { toast(e.message, true); }
+  };
+  const windows = powerShellSetup(info, plans, refreshTokens);
+  const tokenOut = h('div');
+  const renderTokens = (list) => {
+    windows.updateToken?.(list);
+    const valid = list.filter((t) => t.uses && (!t.expires || t.expires > Date.now() / 1000));
+    if (tokenOut.dataset.hash && !valid.some((t) => t.hash === tokenOut.dataset.hash)) tokenOut.replaceChildren();
+    tokenList.replaceChildren(table([
+      ['Bezeichnung', (t) => t.label || '–'], ['Gruppe', (t) => t.group || '–'],
+      ['Verwendungen', (t) => t.uses < 0 ? 'Unbegrenzt' : t.uses],
+      ['Gültig bis', (t) => t.expires ? dt(t.expires) : 'Unbegrenzt'],
+      ['', (t) => h('button', { class: 'btn small danger-o', onclick: () => {
+        modal('Code widerrufen', h('p', {}, 'Der zugehörige Installationsbefehl wird ungültig. Installierte Agents bleiben verbunden.'),
+          h('button', { class: 'btn danger', onclick: () => {
+            closeModal();
+            act(async () => { await api('DELETE', '/api/tokens/' + t.hash); await refreshTokens(); }, 'Widerrufen', () => {});
+          } }, 'Widerrufen'));
+      } }, 'Widerrufen')],
+    ], valid, { empty: 'Keine aktiven Installationscodes', stack: true }));
+  };
+  renderTokens(tokens);
+  onPage('enrolled', () => { refreshTokens(); refreshHistory(); });
+
+  const tabs = h('div', { class: 'tabs rollout-tabs' });
+  const panels = [];
+  const show = (index) => panels.forEach((panel, i) => {
+    panel.classList.toggle('hidden', index !== i);
+    tabs.children[i].classList.toggle('active', index === i);
+    tabs.children[i].setAttribute('aria-pressed', String(index === i));
+  });
+  const tab = (title, ic, panel) => {
+    const index = panels.length;
+    panels.push(panel);
+    tabs.append(h('button', { onclick: () => show(index) }, icon(ic), title));
+  };
+  tab('PowerShell', 'terminal', windows);
+  tab('Zentral installieren', 'send', remoteSetup(creds, plans, () => { show(panels.indexOf(historyPanel)); refreshHistory(); }));
+  tab('Weitere Methoden', 'gear', otherMethods(info, plans, tokenOut, refreshTokens));
+  tab('Verlauf', 'list', historyPanel);
+  show(0);
+  return h('div', { class: 'rollout-page' }, pageHead('Maschine hinzufügen'), tabs, panels,
+    fold('Aktive Installationscodes verwalten', tokenList));
+}
+
+function remoteSetup(creds, plans, installed) {
+  const rollout = { hosts: [], sel: new Set() };
+  const credOpts = () => creds.length ? creds.map((c) => h('option', { value: c.id }, `${c.name} (${c.username})`)) : [h('option', { value: 0 }, 'Zuerst Zugangsdaten anlegen')];
+  const extraInput = h('textarea', { rows: 2, placeholder: 'PC-01\nPC-02' });
+  const extra = field('Name oder IP-Adresse, eine Maschine pro Zeile', extraInput);
   const results = h('div');
   const renderHosts = () => {
     results.replaceChildren(rollout.hosts.length ? h('div', {},
@@ -17,61 +177,70 @@ export async function pageRollout() {
         h('button', { class: 'btn small', onclick: () => { rollout.sel.clear(); renderHosts(); } }, 'Auswahl leeren'),
         h('span', { class: 'muted small' }, `${rollout.sel.size} von ${rollout.hosts.length} ausgewählt`)),
       table([
-        ['', (x) => h('input', { type: 'checkbox', checked: rollout.sel.has(x.name || x.ip), onchange: (e) => { const k = x.name || x.ip; e.target.checked ? rollout.sel.add(k) : rollout.sel.delete(k); renderHosts(); } }), 'w-check'],
-        ['Rechner', (x) => h('div', {}, x.name || x.ip, x.name && x.ip ? h('div', { class: 'muted small' }, x.ip) : null)],
+        ['', (x) => h('input', { type: 'checkbox', 'aria-label': x.name || x.ip, checked: rollout.sel.has(x.name || x.ip), onchange: (e) => { const k = x.name || x.ip; e.target.checked ? rollout.sel.add(k) : rollout.sel.delete(k); renderHosts(); } }), 'w-check'],
+        ['Maschine', (x) => h('div', {}, x.name || x.ip, x.name && x.ip ? h('div', { class: 'muted small' }, x.ip) : null)],
         ['System', (x) => h('span', { class: 'small' }, x.os || '?')],
         ['Dienste', (x) => h('span', { class: 'small' }, [x.smb && 'SMB', x.winrm && 'WinRM', x.ssh && 'SSH'].filter(Boolean).join(', ') || (x.last_logon ? 'zuletzt ' + dt(x.last_logon) : ''))],
         ['Agent', (x) => x.agent_id ? h('a', { href: '#/agents/' + x.agent_id }, badge('success', 'vorhanden')) : badge('', 'fehlt')],
-      ], rollout.hosts)) : h('div', { class: 'empty' }, icon('search'), ' Rechner über Active Directory oder einen IP-Bereich suchen.'));
+      ], rollout.hosts, { stack: true })) : h('div', { class: 'empty' }, 'Keine Maschinen gefunden.'));
   };
-  renderHosts();
-
-  // a Hyper-V host gets the same agent; the role checks the Hyper-V role
-  // beforehand and offers only plans that back up VMs
   const planSel = h('select', { name: 'plan_id' });
   const roleHint = h('div', { class: 'small muted hidden' });
   const fillPlans = (role) => {
-    const list = plans.filter((p) => role === 'hyperv' ? p.plan.kind === 'vm' : p.plan.kind !== 'vm');
+    const list = plans.filter((p) => p.plan.kind !== 'vm');
     planSel.replaceChildren(h('option', { value: 0 }, '– keiner –'), ...list.map((p) => h('option', { value: p.plan.id }, p.plan.name)));
-    if (role === 'hyperv' && list.length) planSel.value = list[0].plan.id;
+    if (role === 'hyperv') settings.open = true;
     roleHint.classList.toggle('hidden', role !== 'hyperv');
-    roleHint.replaceChildren(role !== 'hyperv' ? '' : list.length
-      ? 'Der Agent sichert die VMs des Hosts im laufenden Betrieb über Checkpoints. Nach der Installation erscheinen sie einzeln unter Rechner.'
-      : h('span', {}, 'Noch kein Plan mit der Art „Hyper-V-VMs“. ', h('a', { href: '#/plans/new' }, 'Plan anlegen'), ' oder ohne Plan verteilen und später zuweisen.'));
+    roleHint.replaceChildren('Ein hier gewählter Plan sichert den Host selbst. Seine VMs kannst du nach der Anmeldung unter „Backup-Pläne“ einzeln für ein Image auswählen.');
   };
+  const deployCred = h('select', { name: 'cred_id' }, credOpts());
+  const adCred = h('select', { name: 'cred_id' }, credOpts());
+  const settings = fold('Optionen für Installation und Backup', h('div', { class: 'form-grid' },
+      field('Methode', h('select', { name: 'method' }, h('option', { value: 'auto' }, 'Automatisch'), h('option', { value: 'smb' }, 'SMB + Dienststeuerung (wie PsExec)'), h('option', { value: 'winrm' }, 'WinRM'), h('option', { value: 'ssh' }, 'SSH (Linux)'))),
+      field('Backup-Plan zuweisen', planSel),
+      field('Gruppe', h('input', { name: 'group', placeholder: 'optional' }))));
   fillPlans('');
   const deployForm = h('form', { onsubmit: (e) => e.preventDefault() },
     h('div', { class: 'form-grid' },
-      field('Rolle', h('select', { name: 'role', onchange: (e) => fillPlans(e.target.value) }, h('option', { value: '' }, 'Rechner (Image- oder Datei-Backup)'), h('option', { value: 'hyperv' }, 'Hyper-V-Host (VMs sichern)'))),
-      field('Zugangsdaten', h('select', { name: 'cred_id' }, credOpts())),
-      field('Methode', h('select', { name: 'method' }, h('option', { value: 'auto' }, 'Automatisch'), h('option', { value: 'smb' }, 'SMB + Dienststeuerung (wie PsExec)'), h('option', { value: 'winrm' }, 'WinRM'), h('option', { value: 'ssh' }, 'SSH (Linux)'))),
-      field('Backup-Plan zuweisen', planSel),
-      field('Gruppe', h('input', { name: 'group', placeholder: 'optional' }))),
+      field('Rolle', h('select', { name: 'role', onchange: (e) => fillPlans(e.target.value) }, h('option', { value: '' }, 'PC oder Server (Image- oder Datei-Backup)'), h('option', { value: 'hyperv' }, 'Hyper-V-Host (VMs sichern)'))),
+      field('Zugangsdaten', deployCred)),
     roleHint,
-    field('Zusätzliche Rechner (Name oder IP, einer pro Zeile)', h('textarea', { name: 'extra', rows: 2 })),
+    settings,
     h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: (e) => { const f = deployInput(); if (f) checkDialog(f, e.currentTarget); } }, icon('shield'), 'Vorab prüfen'),
-      h('button', { class: 'btn primary', onclick: () => { const f = deployInput(); if (f) deploy(f); } }, icon('send'), 'Agent installieren')),
-    h('p', { class: 'small muted' }, 'Ausgeschaltete oder nicht erreichbare Rechner werden automatisch später erneut versucht (Einstellungen).'));
+      h('button', { class: 'btn primary', onclick: (e) => { const f = deployInput(); if (f) checkDialog(f, e.currentTarget); } }, icon('shield'), 'Vorab prüfen'),
+      h('button', { class: 'btn', onclick: () => {
+        const f = deployInput();
+        if (f) modal('Direkt installieren?', h('p', {}, 'Agent ohne Vorabprüfung auf diesen Maschinen installieren? ', f.targets.join(', ')),
+          h('button', { class: 'btn primary', onclick: () => { closeModal(); deploy(f); } }, 'Installieren'));
+      } }, 'Direkt installieren')),
+    h('p', { class: 'small muted' }, 'Ausgeschaltete oder nicht erreichbare Maschinen werden automatisch später erneut versucht (Einstellungen).'));
   const deployInput = () => {
     const f = formData(deployForm);
-    f.targets = [...new Set([...rollout.sel, ...f.extra.split('\n').map((x) => x.trim()).filter(Boolean)])];
-    if (!f.targets.length) { toast('Keine Rechner ausgewählt', true); return null; }
+    f.targets = [...new Set([...rollout.sel, ...extraInput.value.split('\n').map((x) => x.trim()).filter(Boolean)])];
+    if (!f.targets.length) { toast('Keine Maschinen ausgewählt', true); return null; }
     if (!Number(f.cred_id)) { toast('Zuerst Zugangsdaten anlegen', true); return null; }
     return f;
   };
-  const deploy = (f, targets = f.targets) =>
-    act(() => api('POST', '/api/rollouts', { targets, method: f.method, cred_id: Number(f.cred_id), plan_id: Number(f.plan_id), group: f.group }), `Verteilung auf ${targets.length} Rechner gestartet`)
-      .then(() => rollout.sel.clear());
+  const deploy = async (f, targets = f.targets) => {
+    try {
+      const r = await api('POST', '/api/rollouts', { targets, method: f.method, cred_id: Number(f.cred_id), plan_id: Number(f.plan_id), group: f.group });
+      if (r.queued !== targets.length) return toast(`${r.queued} von ${targets.length} Installationen eingeplant. Bitte Verlauf prüfen.`, true);
+      rollout.sel.clear();
+      extraInput.value = '';
+      if (rollout.hosts.length) renderHosts();
+      installed();
+      toast('Installation gestartet');
+    } catch (err) { toast(err.message, true); }
+  };
   const checkDialog = async (f, btn) => {
-    const label = btn.innerHTML; btn.disabled = true; btn.textContent = `Prüfe ${f.targets.length} Rechner …`;
+    const label = btn.innerHTML; btn.disabled = true; btn.textContent = `Prüfe ${f.targets.length} Maschinen …`;
     let res;
     try { res = await api('POST', '/api/rollouts/check', { targets: f.targets, method: f.method, cred_id: Number(f.cred_id), role: f.role }); }
     catch (err) { toast(err.message, true); return; }
     finally { btn.disabled = false; btn.innerHTML = label; }
     const good = res.filter((r) => r.ok).map((r) => r.target);
     const body = h('div', { class: 'check-list' },
-      h('p', {}, `${good.length} von ${res.length} Rechnern bereit.`),
+      h('p', {}, `${good.length} von ${res.length} Maschinen bereit.`),
       res.map((r) => h('details', { class: 'check-host' + (r.ok ? '' : ' bad'), open: !r.ok },
         h('summary', {}, badge(r.ok ? 'success' : 'failed', r.ok ? 'bereit' : 'Problem'), ' ', h('b', {}, r.target),
           r.method ? h('span', { class: 'muted small' }, ` · ${r.method.toUpperCase()}`) : null,
@@ -84,72 +253,100 @@ export async function pageRollout() {
 
   const searchBtn = (label, run) => h('button', { class: 'btn', onclick: async (e) => {
     const b = e.currentTarget; b.disabled = true; const t = b.textContent; b.textContent = 'Suche läuft …';
-    try { rollout.hosts = await run(); renderHosts(); } catch (err) { toast(err.message, true); }
+    try { rollout.hosts = await run() || []; rollout.sel.clear(); renderHosts(); } catch (err) { toast(err.message, true); }
     b.disabled = false; b.textContent = t;
   } }, label);
   const adForm = h('form', { onsubmit: (e) => e.preventDefault() }, h('div', { class: 'form-grid' },
     field('Domänencontroller', h('input', { name: 'server', placeholder: 'dc01.firma.local' })),
     field('Basis-DN (optional)', h('input', { name: 'base', placeholder: 'OU=Clients,DC=firma,DC=local' })),
-    field('Zugangsdaten', h('select', { name: 'cred_id' }, credOpts()))),
+    field('Zugangsdaten', adCred)),
     searchBtn('Im AD suchen', () => { const f = formData(adForm); return api('POST', '/api/discover/ldap', { server: f.server, base: f.base, cred_id: Number(f.cred_id) }); }));
   const scanForm = h('form', { onsubmit: (e) => e.preventDefault() }, h('div', { class: 'form-grid' },
     field('Netzwerk', h('input', { name: 'cidr', placeholder: '172.16.50.0/24' }))),
     searchBtn('Netzwerk durchsuchen', () => api('POST', '/api/discover/scan', { cidr: formData(scanForm).cidr })));
 
+  const credentials = h('div');
+  const accountList = h('div');
+  const refreshCredentials = async () => {
+    const updated = await api('GET', '/api/credentials');
+    const fresh = updated.find((c) => !creds.some((old) => old.id === c.id));
+    creds.splice(0, creds.length, ...updated);
+    for (const select of [deployCred, adCred]) {
+      const selected = select.value;
+      select.replaceChildren(...credOpts());
+      if (fresh) select.value = fresh.id;
+      else if (creds.some((c) => String(c.id) === selected)) select.value = selected;
+    }
+    renderCredentials();
+  };
+  const renderCredentials = () => accountList.replaceChildren(table([
+    ['Name', (c) => c.name], ['Benutzer', (c) => c.username], ['Art', (c) => c.kind],
+    ['', (c) => h('button', { class: 'btn small danger-o', onclick: () =>
+      modal('Zugangsdaten löschen', h('p', {}, `„${c.name}“ wirklich löschen?`), h('button', { class: 'btn danger', onclick: () => {
+        closeModal();
+        act(async () => { await api('DELETE', '/api/credentials/' + c.id); await refreshCredentials(); }, 'Gelöscht', () => {});
+      } }, 'Löschen')) }, 'Löschen')],
+  ], creds, { empty: 'Noch keine Zugangsdaten gespeichert.', stack: true }));
+  renderCredentials();
   const credForm = h('form', { onsubmit: (e) => e.preventDefault() }, h('div', { class: 'form-grid' },
     field('Bezeichnung', h('input', { name: 'name', placeholder: 'Domänen-Admin' })),
     field('Art', h('select', { name: 'kind' }, h('option', { value: 'windows' }, 'Windows (SMB/WinRM/AD)'), h('option', { value: 'ssh' }, 'Linux (SSH)'))),
     field('Benutzer', h('input', { name: 'username', placeholder: 'FIRMA\\admin oder root' })),
     field('Passwort oder privater SSH-Schlüssel', h('input', { name: 'secret', type: 'password' }))),
-    h('button', { class: 'btn', onclick: () => act(() => api('POST', '/api/credentials', formData(credForm)), 'Gespeichert') }, icon('plus'), 'Zugangsdaten speichern'));
+    h('button', { class: 'btn', onclick: () => act(async () => {
+      await api('POST', '/api/credentials', formData(credForm));
+      credForm.reset();
+      await refreshCredentials();
+    }, 'Gespeichert', () => {}) }, icon('plus'), 'Zugangsdaten speichern'));
 
-  const tokenOut = h('div');
-  const tokenForm = h('form', { onsubmit: (e) => e.preventDefault() }, h('div', { class: 'form-grid four' },
-    field('Bezeichnung', h('input', { name: 'label', placeholder: 'GPO Standort Nord' })),
-    field('Gruppe', h('input', { name: 'group' })),
-    field('Plan', h('select', { name: 'plan_id' }, h('option', { value: 0 }, '– keiner –'), plans.map((p) => h('option', { value: p.plan.id }, p.plan.name)))),
-    field('Gültig (Tage, 0 = unbegrenzt)', h('input', { type: 'number', name: 'days', value: 30 }))),
-    h('button', { class: 'btn', onclick: async () => {
-      try {
-        const r = await api('POST', '/api/tokens', { ...formData(tokenForm), uses: -1 });
-        tokenOut.replaceChildren(h('div', { class: 'callout' }, icon('shield'), h('span', {}, 'Token: ', h('b', { class: 'mono' }, r.token), ' – wird nur jetzt angezeigt.')),
-          h('h3', {}, 'Windows (PowerShell als Administrator)'), copyBox(r.commands.windows_download),
-          h('h3', {}, 'Windows (Programm liegt vor, z. B. GPO-Startskript)'), copyBox(r.commands.gpo),
-          h('h3', {}, 'Linux'), copyBox(r.commands.linux));
-      } catch (e) { toast(e.message, true); }
-    } }, 'Token erzeugen'), tokenOut);
-
-  const history = table([
-    ['Rechner', (r) => r.agent_id ? h('a', { href: '#/agents/' + r.agent_id }, r.target) : r.target],
-    ['Methode', (r) => r.method],
-    ['Status', (r) => badge(r.status)],
-    ['Meldung', (r) => h('span', { class: 'small' }, r.message)],
-    ['Zeit', (r) => dt(r.updated)],
-    ['', (r) => can('admin') ? h('span', { class: 'actions' }, r.status === 'failed' || r.status === 'waiting' ? h('button', { class: 'btn small', onclick: () => act(() => api('POST', `/api/rollouts/${r.id}/retry`)) }, r.status === 'waiting' ? 'Jetzt versuchen' : 'Wiederholen') : null,
-      h('button', { class: 'btn small', onclick: () => act(() => api('DELETE', '/api/rollouts/' + r.id)) }, icon('x'))) : '', 'right'],
-  ], rolls, { empty: 'Noch keine Verteilung' });
-  let reload;
-  onPage('rollout', () => { clearTimeout(reload); reload = setTimeout(() => window.dispatchEvent(new Event('bastion-refresh')), 400); });
-
+  credentials.append(accountList, h('h3', {}, 'Neue Zugangsdaten'), credForm);
+  const accounts = fold('Zugangsdaten verwalten', credentials);
+  accounts.open = !creds.length;
   return h('div', {},
-    pageHead('Agent-Verteilung', 'Agents zentral auf Windows- und Linux-Rechnern installieren'),
-    !info.binaries?.length ? h('div', { class: 'callout warn' }, icon('alert'), 'Auf dem Server liegen noch keine Agent-Programme (Ordner data/agents/<os>-<arch>/).') : null,
-    can('admin') ? h('div', { class: 'grid two' },
-      card('1. Rechner finden', h('h3', {}, 'Active Directory'), adForm, h('h3', {}, 'IP-Bereich'), scanForm),
-      card('Zugangsdaten',
-        creds.length ? table([['Name', (c) => c.name], ['Art', (c) => c.kind], ['Benutzer', (c) => c.username],
-          ['', (c) => h('button', { class: 'btn small danger-o', onclick: () => act(() => api('DELETE', '/api/credentials/' + c.id)) }, icon('trash')), 'right']], creds) : h('div', { class: 'muted small' }, 'Noch keine Zugangsdaten.'),
-        h('h3', {}, 'Neu'), credForm)) : null,
-    can('admin') ? card('2. Auswählen und installieren', results, h('h3', {}, 'Installation'), deployForm) : null,
-    card('Verlauf', history),
-    can('admin') ? card('Manuell, per GPO oder Intune',
-      h('p', { class: 'small muted' }, `Server: ${info.server} · Zertifikat SHA-256: `, h('span', { class: 'mono' }, info.fingerprint)),
-      tokenForm,
-      tokens.length ? h('div', {}, h('h3', {}, 'Vorhandene Tokens'), table([['Bezeichnung', (t) => t.label || '–'], ['Gruppe', (t) => t.group || '–'], ['Gültig bis', (t) => t.expires ? dt(t.expires) : 'unbegrenzt'],
-        ['', (t) => h('button', { class: 'btn small danger-o', onclick: () => act(() => api('DELETE', '/api/tokens/' + t.hash)) }, 'Widerrufen'), 'right']], tokens)) : null,
-      h('h3', {}, 'Agent-Programme auf dem Server'),
-      table([['Plattform', (b) => b.os_arch], ['Version', (b) => b.version || '?'], ['Größe', (b) => bytes(b.size)], ['SHA-256', (b) => h('span', { class: 'mono small' }, b.sha256.slice(0, 16) + '…')]], info.binaries || []),
-      h('button', { class: 'btn small', onclick: () => act(() => api('POST', '/api/agent-binaries/rescan'), 'Neu eingelesen') }, icon('refresh'), 'Neu einlesen')) : null);
+    card('1. Maschinen auswählen', extra,
+      fold('Im Active Directory suchen', adForm),
+      fold('Im Netzwerk suchen', scanForm), results),
+    card('2. Installation vorbereiten', accounts, deployForm));
+}
+
+function otherMethods(info, plans, tokenOut, refreshTokens) {
+  const create = h('button', { type: 'submit', class: 'btn primary' }, icon('plus'), 'Installationscode erstellen');
+  const form = h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const f = formData(form);
+    create.disabled = true;
+    try {
+      const r = await api('POST', '/api/tokens', { ...f, plan_id: Number(f.plan_id), uses: Number(f.uses) });
+      tokenOut.dataset.hash = r.hash;
+      tokenOut.replaceChildren(
+        h('p', { class: 'muted small' }, 'Code und Befehle werden nur jetzt angezeigt. Vertraulich behandeln.'),
+        h('h3', {}, 'Installationscode'), copyBox(r.token),
+        h('h3', {}, 'Linux (x64)'), copyBox(r.commands.linux),
+        h('h3', {}, 'Windows mit vorhandener Agent-Datei'), copyBox(r.commands.windows),
+        h('h3', {}, 'GPO oder Intune'), h('p', { class: 'muted small' }, 'Den Beispielpfad durch den Pfad zur Agent-Datei ersetzen.'), copyBox(r.commands.gpo),
+        ...(r.commands.windows_download ? [fold('Windows mit Download per PowerShell', copyBox(r.commands.windows_download))] : []));
+      await refreshTokens();
+    } catch (err) { toast(err.message, true); }
+    finally { create.disabled = false; }
+  } },
+    field('Bezeichnung', h('input', { name: 'label', required: true, placeholder: 'z. B. Büro Nord' })),
+    h('div', { class: 'form-grid' },
+      field('Verwendungen', h('select', { name: 'uses' }, h('option', { value: 1 }, 'Eine Maschine'), h('option', { value: -1 }, 'Mehrere Maschinen (unbegrenzt)'))),
+      field('Gültig in Tagen', h('input', { type: 'number', name: 'days', value: 1, min: 0, required: true }), '0 bedeutet unbegrenzt.')),
+    fold('Gruppe und Backup-Plan (optional)', h('div', { class: 'form-grid' },
+      field('Gruppe', h('input', { name: 'group' })), field('Backup-Plan', planPicker(plans)))),
+    create, tokenOut);
+  const binaries = h('div');
+  const render = (items) => binaries.replaceChildren(table([
+    ['Plattform', (b) => b.os_arch], ['Version', (b) => b.version || '–'], ['Größe', (b) => bytes(b.size)],
+    ['SHA-256', (b) => h('span', { class: 'mono small', title: b.sha256 }, b.sha256.slice(0, 16) + '…')],
+  ], items || [], { empty: 'Keine Agent-Programme gefunden.', stack: true }));
+  render(info.binaries);
+  return h('div', {}, card('Linux, GPO und Intune', form),
+    fold('Agent-Programme auf dem Server',
+      h('p', { class: 'small muted' }, info.server, ' · SHA-256 ', h('span', { class: 'mono' }, info.fingerprint)),
+      binaries,
+      h('button', { class: 'btn small', onclick: () => act(() => api('POST', '/api/agent-binaries/rescan'), 'Agent-Programme neu eingelesen') }, icon('refresh'), 'Neu einlesen')));
 }
 
 // ---------- Rettungssysteme ----------
@@ -178,15 +375,16 @@ export async function pageRescue() {
       h('dl', { class: 'kv' }, h('dt', {}, 'Status'), h('dd', {}, r.pxe_enabled ? badge('success', 'aktiv') : badge('', 'aus')),
         h('dt', {}, 'iPXE UEFI / BIOS'), h('dd', {}, ok(r.ipxe_efi), ' ', ok(r.ipxe_bios)), h('dt', {}, 'wimboot'), h('dd', {}, ok(r.wimboot))),
       h('p', { class: 'small' }, `iPXE und wimboot mit rescue\\pxe\\fetch-ipxe.ps1 nach ${data}${data.includes('\\') ? '\\' : '/'}pxe laden und PXE in den Einstellungen aktivieren. Der Server antwortet als proxyDHCP – der vorhandene DHCP-Server bleibt unverändert.`)),
-    card('So läuft eine Image-Wiederherstellung',
+    fold('So läuft eine Image-Wiederherstellung',
       h('ol', { class: 'steps-list' },
-        h('li', {}, 'Rechner öffnen → Backup wählen → „Image wiederherstellen“.'),
-        h('li', {}, h('b', {}, 'Im laufenden Betrieb: '), 'Der Rechner startet von selbst in die Wiederherstellung, die Festplatte wird passend partitioniert (auch kleiner als vorher), das Image zurückgespielt und das System startfähig gemacht.'),
-        h('li', {}, h('b', {}, 'Rechner startet nicht mehr: '), 'Vom USB-Stick/ISO oder per PXE starten. Im Menü mit einem Bastion-Administrator anmelden und das Backup auswählen – oder den Code aus der Weboberfläche eingeben.'),
+        h('li', {}, '„Maschinen“ öffnen → Maschine wählen → beim gewünschten Image „Wiederherstellen“ auswählen.'),
+        h('li', {}, h('b', {}, 'Im laufenden Betrieb: '), 'Die Maschine startet von selbst in die Wiederherstellung, die Festplatte wird passend partitioniert (auch kleiner als vorher), das Image zurückgespielt und das System startfähig gemacht.'),
+        h('li', {}, h('b', {}, 'Maschine startet nicht mehr: '), 'Vom USB-Stick/ISO oder per PXE starten. Im Menü mit einem Bastion-Administrator anmelden und das Backup auswählen – oder den Code aus der Weboberfläche eingeben.'),
         h('li', {}, 'Fortschritt mit Tempo und Restzeit erscheint live im Auftrag.'))));
 }
 
 // ---------- Einstellungen ----------
+let settingsSection = 0;
 export async function pageSettings() {
   if (!can('admin')) return h('div', {}, pageHead('Einstellungen'), card('Eigenes Passwort', passwordForm()));
   const [s, users, audit, d, dr] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/users'), api('GET', '/api/audit'), api('GET', '/api/dashboard'), api('GET', '/api/server-backup')]);
@@ -197,31 +395,43 @@ export async function pageSettings() {
       h('div', { class: 'form-grid' },
         f('public_url', 'Server-Adresse für Agents', { placeholder: s.effective_public_url }),
         f('max_parallel_backups', 'Gleichzeitige Backups', { type: 'number', min: 1, placeholder: '10' }, 'leer = 10'),
-        f('bandwidth_kbps', 'Bandbreite pro Rechner (KB/s)', { type: 'number', min: 0, placeholder: '0' }, '0 = unbegrenzt'),
-        f('job_stall_minutes', 'Auftrag abbrechen ohne Meldung nach (Min.)', { type: 'number', min: 0, placeholder: '30' }, 'Rechner meldet sich nicht mehr; 0 = nie'),
+        f('bandwidth_kbps', 'Bandbreite pro Maschine (KB/s)', { type: 'number', min: 0, placeholder: '0' }, '0 = unbegrenzt'),
+        f('job_stall_minutes', 'Auftrag abbrechen ohne Meldung nach (Min.)', { type: 'number', min: 0, placeholder: '30' }, 'Maschine meldet sich nicht mehr; 0 = nie'),
+      ),
+      h('h3', {}, 'Aufbewahrung und Bereinigung'),
+      h('div', { class: 'form-grid' },
         f('gc_time', 'Tägliche Bereinigung um', { placeholder: '03:30' }),
         f('keep_jobs_days', 'Aufträge aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '180' }, '0 = unbegrenzt'),
         f('keep_audit_days', 'Audit-Protokoll aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '730' }, '0 = unbegrenzt'),
         f('scrub_time', 'Tägliche Integritätsprüfung um', { placeholder: '' }, 'leer = aus'),
-        f('rollout_retry_minutes', 'Agent-Verteilung: neuer Versuch alle (Min.)', { type: 'number', min: 0, placeholder: '15' }, 'für ausgeschaltete/nicht erreichbare Rechner'),
+      ),
+      h('h3', {}, 'Agent-Verteilung'),
+      h('div', { class: 'form-grid' },
+        f('rollout_retry_minutes', 'Agent-Verteilung: neuer Versuch alle (Min.)', { type: 'number', min: 0, placeholder: '15' }, 'für ausgeschaltete/nicht erreichbare Maschinen'),
         f('rollout_retry_hours', 'Agent-Verteilung: Versuche über (Stunden)', { type: 'number', min: 0, placeholder: '24' }, '0 = nicht wiederholen'),
-        f('verify_time', 'Restore-Prüfung um', { placeholder: '04:30' }, 'jeweils das neueste Backup jedes Rechners'),
+      ),
+      h('h3', {}, 'Prüfung und Zeitpläne'),
+      h('div', { class: 'form-grid' },
+        f('verify_time', 'Restore-Prüfung um', { placeholder: '04:30' }, 'jeweils das neueste Backup jeder Maschine'),
         f('verify_days', 'Restore-Prüfung alle (Tage)', { type: 'number', min: 0, placeholder: '7' }, '0 = aus'),
-        f('skip_offline_days', 'Zeitplan: Rechner überspringen nach (Tagen offline)', { type: 'number', min: 0, placeholder: '30' }, 'gilt für Ziele „alle“ und Gruppen; 0 = nie'),
+        f('skip_offline_days', 'Zeitplan: Maschinen überspringen nach (Tagen offline)', { type: 'number', min: 0, placeholder: '30' }, 'gilt für Ziele „alle“ und Gruppen; 0 = nie'),
         f('queue_expire_hours', 'Nicht abgeholtes Backup verwerfen nach (Std.)', { type: 'number', min: 0, placeholder: '24' }, '0 = nie'),
+      ),
+      h('h3', {}, 'Zertifikate, Updates und Monitoring'),
+      h('div', { class: 'form-grid' },
         f('ldap_fingerprints', 'AD: vertraute Zertifikate', { placeholder: 'SHA-256-Fingerabdrücke, durch Leerzeichen getrennt' }, 'für die AD-Suche, wenn das Zertifikat des Domänencontrollers von einer internen CA stammt'),
         f('auto_update_agents', 'Nach Server-Update Agents aktualisieren', { placeholder: '0' }, '1 = alle Agents erhalten nach einem Server-Update automatisch die neue Version'),
         f('auto_rescue_build', 'Nach Server-Update Rettungssystem neu bauen', { placeholder: '1' }, '0 = aus; gilt nur, wenn bereits ein WinPE-Rettungssystem vorhanden ist'),
         f('monitor_token', 'Monitoring-Token', { placeholder: 'leer = aus' }, 'mind. 16 Zeichen; GET /api/monitor mit „Authorization: Bearer monitor:<Token>“')),
       h('p', { class: 'small muted' }, 'Zertifikat SHA-256: ', h('span', { class: 'mono' }, s.fingerprint), ` · Daten: ${s.data_dir}`)),
-    card('E-Mail-Benachrichtigung',
+    fold('E-Mail-Benachrichtigung',
       h('div', { class: 'form-grid' },
         f('smtp_host', 'SMTP-Server'), f('smtp_port', 'Port', { placeholder: '587' }), f('smtp_user', 'Benutzer'),
         field('Passwort', h('input', { name: 'smtp_pass', type: 'password', placeholder: s.smtp_pass_set ? '(gespeichert)' : '' })),
         f('smtp_from', 'Absender'), f('notify_to', 'Empfänger (Komma-getrennt)'),
         f('notify_stale_days', 'Warnen nach Tagen ohne Backup', { type: 'number', min: 0, placeholder: '3' })),
       sw('notify_failure_cb', s.notify_failure !== '0', 'Bei fehlgeschlagenen Aufträgen benachrichtigen')),
-    card('Netzwerkstart (PXE)',
+    fold('Netzwerkstart (PXE)',
       h('div', { class: 'form-grid' }, f('pxe_ip', 'IP-Adresse für PXE', {}, 'leer = automatisch')),
       sw('pxe_enabled_cb', s.pxe_enabled === '1', 'PXE-Dienste aktivieren (Neustart des Servers nötig)'),
       sw('pxe_dhcp_cb', s.pxe_dhcp !== '0', 'proxyDHCP beantworten')),
@@ -254,29 +464,43 @@ export async function pageSettings() {
       h('button', { class: 'btn primary', onclick: () => { const x = formData(drForm); act(() => api('PUT', '/api/server-backup', x), 'Gespeichert'); } }, icon('check'), 'Speichern'),
       dr.passphrase_set ? h('button', { class: 'btn', onclick: () => act(() => api('POST', '/api/server-backup/run'), 'Server-Sicherung geschrieben') }, icon('play'), 'Jetzt sichern') : null,
       dr.passphrase_set ? h('a', { class: 'btn', href: '/api/server-backup/download' }, icon('download'), 'Herunterladen') : null),
-    h('h3', {}, 'Wiederherstellen auf einem neuen Server'),
+    fold('Wiederherstellen auf einem neuen Server',
     h('p', { class: 'small' }, 'bastion-server.exe auf den neuen Server kopieren, dann (als Administrator):'),
     copyBox(`bastion-server.exe restore -from "\\\\NAS\\Backups\\Bastion" -data C:\\BastionData`),
     copyBox('bastion-server.exe -install-service -data C:\\BastionData'),
-    h('p', { class: 'small muted' }, '-from: Ordner eines Speicherorts (die neueste Sicherung wird gewählt) oder eine .bsb-Datei. Neuere Backups aus den Speicherorten werden beim ersten Start automatisch übernommen. Den neuen Server unter derselben Adresse (IP/Name) betreiben, dann verbinden sich alle Agents von selbst.'));
-  return h('div', {},
-    pageHead('Einstellungen'),
-    drCard,
-    general,
-    h('div', { class: 'grid two' },
-      card('Benutzer',
-        table([['Name', (u) => u.name], ['Rolle', (u) => u.role], ['', (u) => u.name !== state.me.name ? h('button', { class: 'btn small danger-o', onclick: () => act(() => api('DELETE', '/api/users/' + u.id)) }, icon('trash')) : h('span', { class: 'muted small' }, 'Sie'), 'right']], users),
-        h('h3', {}, 'Neuer Benutzer'), userForm, h('h3', {}, 'Eigenes Passwort'), passwordForm()),
-      card('Wartung',
+    h('p', { class: 'small muted' }, '-from: Ordner eines Speicherorts (die neueste Sicherung wird gewählt) oder eine .bsb-Datei. Neuere Backups aus den Speicherorten werden beim ersten Start automatisch übernommen. Den neuen Server unter derselben Adresse (IP/Name) betreiben, dann verbinden sich alle Agents von selbst.')));
+  const sections = [
+    ['Allgemein', general],
+    ['Server-Sicherung', drCard],
+    ['Benutzer', card('Benutzer',
+        table([['Name', (u) => u.name], ['Rolle', (u) => u.role], ['', (u) => u.name !== state.me.name ? h('button', { class: 'btn small danger-o', onclick: () => confirmBox('Benutzer löschen', `„${u.name}“ wirklich löschen?`, 'Löschen', () => api('DELETE', '/api/users/' + u.id), true) }, icon('trash'), 'Löschen') : h('span', { class: 'muted small' }, 'Sie'), 'right']], users),
+        h('h3', {}, 'Neuer Benutzer'), userForm, h('h3', {}, 'Eigenes Passwort'), passwordForm())],
+    ['Wartung', card('Wartung',
         h('p', {}, d.repo?.message || 'Noch keine Bereinigung gelaufen.'),
         d.repo?.time ? h('p', { class: 'small muted' }, 'Stand ' + dt(d.repo.time)) : null,
         d.scrub ? h('p', {}, 'Integritätsprüfung: ', d.scrub.message, ' (' + dt(d.scrub.time) + ')') : null,
         h('div', { class: 'actions' },
           h('button', { class: 'btn', onclick: () => act(() => api('POST', '/api/maintenance/gc'), 'Bereinigung gestartet', () => {}) }, icon('trash'), 'Jetzt bereinigen'),
           h('button', { class: 'btn', onclick: () => act(() => api('POST', '/api/maintenance/scrub'), 'Prüfung gestartet', () => {}) }, icon('shield'), 'Integrität prüfen')),
-        h('p', { class: 'small muted' }, 'Die Bereinigung löscht Daten, die zu keinem Backup mehr gehören – je Speicherort. Die Integritätsprüfung entschlüsselt und prüft alle gespeicherten Blöcke.'))),
-    card('Protokoll der Verwaltung', table([
-      ['Zeit', (a) => dt(a.time)], ['Benutzer', (a) => a.user], ['Aktion', (a) => h('code', {}, a.action)], ['Details', (a) => h('span', { class: 'small' }, a.detail)]], audit.slice(0, 100))));
+        h('p', { class: 'small muted' }, 'Die Bereinigung löscht Daten, die zu keinem Backup mehr gehören – je Speicherort. Die Integritätsprüfung entschlüsselt und prüft alle gespeicherten Blöcke.'))],
+    ['Protokoll', card('Protokoll der Verwaltung', table([
+      ['Zeit', (a) => dt(a.time)], ['Benutzer', (a) => a.user], ['Aktion', (a) => h('code', {}, a.action)], ['Details', (a) => h('span', { class: 'small' }, a.detail)]], audit.slice(0, 100)))],
+  ];
+  const tabs = h('div', { class: 'tabs settings-tabs' });
+  const switchSection = (index) => {
+    settingsSection = index;
+    sections.forEach(([, panel], i) => {
+      panel.classList.toggle('hidden', i !== index);
+      tabs.children[i].classList.toggle('active', i === index);
+      tabs.children[i].setAttribute('aria-pressed', String(i === index));
+    });
+  };
+  sections.forEach(([label], i) => tabs.append(h('button', { onclick: () => switchSection(i) }, label)));
+  switchSection(settingsSection);
+  return h('div', {}, pageHead('Einstellungen'), tabs,
+    !dr.passphrase_set ? h('div', { class: 'callout warn' }, icon('alert'),
+      h('button', { class: 'btn small', onclick: () => switchSection(1) }, 'Server-Sicherung einrichten')) : null,
+    sections.map(([, panel]) => panel));
 }
 
 function passwordForm() {

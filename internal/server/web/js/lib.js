@@ -24,6 +24,11 @@ export function h(tag, attrs, ...children) {
 
 // ---------- icons (static markup, never user data) ----------
 const P = {
+  terminal: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"/>',
+  vm: '<path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
@@ -58,6 +63,7 @@ export function icon(name, cls) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
   s.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''));
+  s.setAttribute('aria-hidden', 'true');
   s.innerHTML = P[name] || '';
   return s;
 }
@@ -88,7 +94,8 @@ export function ago(ts) {
   if (s < 90) return 'gerade eben';
   if (s < 3600) return `vor ${Math.round(s / 60)} Min.`;
   if (s < 86400) return `vor ${Math.round(s / 3600)} Std.`;
-  return `vor ${Math.round(s / 86400)} Tagen`;
+  const days = Math.round(s / 86400);
+  return days === 1 ? 'vor einem Tag' : `vor ${days} Tagen`;
 }
 export function dur(sec) {
   sec = Math.max(0, Math.round(sec));
@@ -119,7 +126,7 @@ export async function act(fn, okMsg, after) {
 }
 
 export function progress(p, cls) {
-  return h('div', { class: 'progress ' + (cls || ''), title: Math.round(p || 0) + ' %' }, h('div', { style: `width:${Math.max(1.5, Math.min(100, p || 0))}%` }));
+  return h('div', { class: 'progress ' + (cls || ''), title: Math.round(p || 0) + ' %' }, h('div', { style: `width:${Math.max(0, Math.min(100, p || 0))}%` }));
 }
 
 export function meter(used, total, label) {
@@ -129,32 +136,53 @@ export function meter(used, total, label) {
 
 // table: cols = [[title, render, cls?]], rows; onclick(row); key(row) for live updates
 export function table(cols, rows, opts = {}) {
-  if (!rows.length) return h('div', { class: 'empty' }, opts.empty || 'Keine Einträge');
+  if (!rows.length && !opts.prepend) return h('div', { class: 'empty' }, opts.empty || 'Keine Einträge');
   const tr = (r) => h('tr', { class: opts.onclick ? 'click' : '', 'data-key': opts.key ? opts.key(r) : null, onclick: opts.onclick ? () => opts.onclick(r) : null },
-    cols.map((c) => h('td', { class: c[2] || '' }, c[1](r))));
+    cols.map((c) => h('td', { class: c[2] || '', 'data-label': typeof c[0] === 'string' ? c[0] : '' }, c[1](r))));
   const tbody = h('tbody', {}, rows.map(tr));
-  const el = h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c[2] || '' }, c[0])))), tbody));
-  el.update = (r) => {
+  const el = h('div', { class: 'table-wrap' + (opts.stack ? ' stack-table' : '') }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c[2] || '' }, c[0])))), tbody));
+  const empty = h('div', { class: 'empty' }, opts.empty || 'Keine Einträge');
+  const syncEmpty = () => {
+    el.firstChild.hidden = !tbody.childElementCount;
+    empty.hidden = !!tbody.childElementCount;
+  };
+  if (opts.prepend) { el.append(empty); syncEmpty(); }
+  el.update = (r, show = true) => {
     const old = tbody.querySelector(`tr[data-key="${CSS.escape(String(opts.key(r)))}"]`);
-    if (old) old.replaceWith(tr(r)); else if (opts.prepend) tbody.prepend(tr(r));
+    if (!show) old?.remove();
+    else if (old) old.replaceWith(tr(r));
+    else if (opts.prepend) tbody.prepend(tr(r));
+    if (opts.prepend) syncEmpty();
   };
   return el;
 }
 
 export function copyBox(text) {
   return h('div', { class: 'copy' }, h('code', {}, text),
-    h('button', { class: 'btn small', onclick: () => { navigator.clipboard.writeText(text); toast('Kopiert'); } }, 'Kopieren'));
+    h('button', { type: 'button', class: 'btn small', onclick: async () => {
+      try { await navigator.clipboard.writeText(text); toast('Kopiert'); }
+      catch { toast('Kopieren nicht möglich. Bitte den Text markieren und kopieren.', true); }
+    } }, 'Kopieren'));
 }
 
+let previousFocus;
 export function modal(title, body, buttons, wide) {
   const box = $('#modal-box');
+  if (!modalOpen()) previousFocus = document.activeElement;
+  $('#app').inert = true;
   box.className = 'modal-box' + (wide ? ' wide' : '');
-  box.replaceChildren(h('div', { class: 'modal-head' }, h('h2', {}, title), h('button', { class: 'icon-btn', onclick: closeModal, title: 'Schließen' }, icon('x'))),
+  box.replaceChildren(h('div', { class: 'modal-head' }, h('h2', { id: 'modal-title' }, title), h('button', { class: 'icon-btn', onclick: closeModal, title: 'Schließen' }, icon('x'))),
     h('div', { class: 'modal-body' }, body), h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: closeModal }, 'Abbrechen'), buttons || []));
   $('#modal').classList.add('open');
-  setTimeout(() => box.querySelector('input,select,textarea')?.focus(), 50);
+  $('#modal').scrollTop = 0;
+  (box.querySelector('input:not([type=hidden]),select,textarea') || box).focus({ preventScroll: true });
 }
-export function closeModal() { $('#modal').classList.remove('open'); }
+export function closeModal() {
+  $('#modal').classList.remove('open');
+  $('#app').inert = false;
+  previousFocus?.focus();
+  previousFocus = null;
+}
 export const modalOpen = () => $('#modal').classList.contains('open');
 
 export function confirmBox(title, text, okText, fn, danger) {
@@ -181,6 +209,47 @@ export function card(title, ...body) {
   return h('section', { class: 'card' }, title ? h('div', { class: 'card-head' }, typeof title === 'string' ? h('h2', {}, title) : title) : null, body);
 }
 
+// A disclosure with ordinary buttons, including keyboard navigation.
+export function actionMenu(...items) {
+  const panel = h('div', { class: 'menu-list', hidden: true }, items);
+  const buttons = [...panel.querySelectorAll('button')];
+  if (!buttons.length) return null;
+  const trigger = h('button', { type: 'button', class: 'btn', 'aria-expanded': 'false' }, 'Mehr', icon('down'));
+  const root = h('div', { class: 'menu' }, trigger, panel);
+  const close = () => {
+    panel.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside);
+  };
+  const outside = (e) => { if (!root.contains(e.target)) close(); };
+  const open = () => {
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    const rect = trigger.getBoundingClientRect();
+    panel.style.right = Math.min(0, rect.right - panel.offsetWidth - 12) + 'px';
+    document.addEventListener('pointerdown', outside);
+  };
+  trigger.addEventListener('click', () => panel.hidden ? open() : close());
+  panel.addEventListener('click', (e) => {
+    if (e.target.closest('button')) { close(); trigger.focus(); }
+  }, true);
+  root.addEventListener('focusout', (e) => { if (!root.contains(e.relatedTarget)) close(); });
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { close(); trigger.focus(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    if (panel.hidden) open();
+    const index = buttons.indexOf(document.activeElement);
+    const next = e.key === 'ArrowDown' ? index + 1 : (index <= 0 ? buttons.length : index) - 1;
+    buttons[next % buttons.length].focus();
+  });
+  return root;
+}
+
+export function fold(title, ...body) {
+  return h('details', { class: 'fold' }, h('summary', {}, title), body);
+}
+
 export function kpi(ic, label, value, sub, tone) {
   return h('div', { class: 'kpi ' + (tone || '') }, h('div', { class: 'kpi-ic' }, icon(ic)),
     h('div', {}, h('div', { class: 'kpi-l' }, label), h('div', { class: 'kpi-v' }, value), sub ? h('div', { class: 'kpi-s' }, sub) : null));
@@ -190,14 +259,14 @@ export function kpi(ic, label, value, sub, tone) {
 function svg(tag, attrs, ...kids) {
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
-  for (const k of kids.flat()) if (k) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
   return e;
 }
 
 // stacked bar chart: series = [{key, cls, label}], data = [{label, [key]: n}]
 export function barChart(data, series, height = 160) {
-  const W = 640, H = height, pad = 22, bw = (W - pad) / data.length;
-  const max = Math.max(1, ...data.map((d) => series.reduce((s, x) => s + (d[x.key] || 0), 0)));
+  const W = 640, H = height, pad = 36, bw = (W - pad) / data.length;
+  const max = Math.max(2, ...data.map((d) => series.reduce((s, x) => s + (d[x.key] || 0), 0)));
   const g = svg('svg', { viewBox: `0 0 ${W} ${H + 22}`, class: 'chart', preserveAspectRatio: 'none' });
   for (let i = 0; i <= 2; i++) {
     const y = H - (H - 10) * i / 2;
@@ -248,8 +317,12 @@ export function onPage(type, fn) { fn.page = true; return on(type, fn); }
 export function connectEvents() {
   if (es) return;
   es = new EventSource('/api/events');
-  es.onopen = () => document.body.classList.add('live');
-  es.onerror = () => document.body.classList.remove('live');
+  const connection = (live) => {
+    document.body.classList.toggle('live', live);
+    $('.live-ind span').textContent = live ? 'Verbunden' : 'Verbindung unterbrochen';
+  };
+  es.onopen = () => connection(true);
+  es.onerror = () => connection(false);
   es.onmessage = (m) => {
     try {
       const ev = JSON.parse(m.data);
@@ -258,4 +331,4 @@ export function connectEvents() {
     } catch { /* ignore */ }
   };
 }
-export function disconnectEvents() { if (es) { es.close(); es = null; } }
+export function disconnectEvents() { if (es) { es.close(); es = null; document.body.classList.remove('live'); $('.live-ind span').textContent = 'Verbindung wird aufgebaut'; } }

@@ -46,6 +46,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/agents/{id}/uninstall", s.admin("admin", s.handleAgentUninstall))
 	mux.HandleFunc("POST /api/agents/{id}/merge", s.admin("admin", s.handleAgentMerge))
 
+	mux.HandleFunc("GET /api/plan-machines", s.admin("viewer", s.handlePlanInventory))
 	mux.HandleFunc("GET /api/plans", s.admin("viewer", s.handlePlans))
 	mux.HandleFunc("POST /api/plans", s.admin("admin", s.handlePlanSave))
 	mux.HandleFunc("PUT /api/plans/{id}", s.admin("admin", s.handlePlanSave))
@@ -189,24 +190,26 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, u *user
 // ---------- agents ----------
 
 type agentRow struct {
-	ID         string   `json:"id"`
-	Hostname   string   `json:"hostname"`
-	OS         string   `json:"os"`
-	OSVersion  string   `json:"os_version"`
-	Arch       string   `json:"arch"`
-	Version    string   `json:"version"`
-	IPs        []string `json:"ips"`
-	Group      string   `json:"group"`
-	LastSeen   int64    `json:"last_seen"`
-	Online     bool     `json:"online"`
-	LastBackup int64    `json:"last_backup"`
-	LastStatus string   `json:"last_status"`
-	Running    string   `json:"running"`
-	Plans      []string `json:"plans"`
-	Snapshots  int      `json:"snapshots"`
-	Update     bool     `json:"update_available"`
-	Removed    int64    `json:"removed,omitempty"`
-	VMs        []vmRow  `json:"vms,omitempty"` // Hyper-V host
+	MachineType string   `json:"machine_type,omitempty"`
+	Hypervisor  bool     `json:"hypervisor,omitempty"`
+	ID          string   `json:"id"`
+	Hostname    string   `json:"hostname"`
+	OS          string   `json:"os"`
+	OSVersion   string   `json:"os_version"`
+	Arch        string   `json:"arch"`
+	Version     string   `json:"version"`
+	IPs         []string `json:"ips"`
+	Group       string   `json:"group"`
+	LastSeen    int64    `json:"last_seen"`
+	Online      bool     `json:"online"`
+	LastBackup  int64    `json:"last_backup"`
+	LastStatus  string   `json:"last_status"`
+	Running     string   `json:"running"`
+	Plans       []string `json:"plans"`
+	Snapshots   int      `json:"snapshots"`
+	Update      bool     `json:"update_available"`
+	Removed     int64    `json:"removed,omitempty"`
+	VMs         []vmRow  `json:"vms,omitempty"` // Hyper-V host
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
@@ -214,7 +217,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 		COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT COUNT(*) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT status FROM jobs WHERE agent_id=a.id AND type='backup' AND status NOT IN ('queued','running') ORDER BY id DESC LIMIT 1),''),
-		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed
+		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed,a.machine_type,COALESCE(a.vm_target,'')<>''
 		FROM agents a ORDER BY a.removed>0, lower(a.hostname)`)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
@@ -227,7 +230,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 	for rows.Next() {
 		var a agentRow
 		var ips string
-		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed)
+		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor)
 		json.Unmarshal([]byte(ips), &a.IPs)
 		a.Online = now()-a.LastSeen < 120 && a.Removed == 0
 		a.Plans = planNames[a.ID]
@@ -270,8 +273,8 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 	var a agentRow
 	var ips, macs, lay, replaces string
 	var enrolled int64
-	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,version,ips,macs,grp,last_seen,layout,enrolled,removed,replaces FROM agents WHERE id=?`, id).
-		Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &macs, &a.Group, &a.LastSeen, &lay, &enrolled, &a.Removed, &replaces)
+	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,version,ips,macs,grp,last_seen,layout,enrolled,removed,replaces,machine_type,COALESCE(vm_target,'')<>'' FROM agents WHERE id=?`, id).
+		Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &macs, &a.Group, &a.LastSeen, &lay, &enrolled, &a.Removed, &replaces, &a.MachineType, &a.Hypervisor)
 	if err != nil {
 		httpErr(w, 404, "Agent nicht gefunden")
 		return
@@ -302,15 +305,39 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 
 func (s *Server) handleAgentPatch(w http.ResponseWriter, r *http.Request, u *user) {
 	var req struct {
-		Group *string `json:"group"`
+		Group       *string `json:"group"`
+		MachineType *string `json:"machine_type"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, 400, "ungültige Anfrage")
 		return
 	}
+	if req.MachineType != nil {
+		switch *req.MachineType {
+		case "", "server", "pc", "vm":
+		default:
+			httpErr(w, 400, "Unbekannter Maschinentyp")
+			return
+		}
+	}
 	if req.Group != nil {
-		s.db.Exec(`UPDATE agents SET grp=? WHERE id=?`, strings.TrimSpace(*req.Group), r.PathValue("id"))
-		s.audit(u.Name, "agent_group", r.PathValue("id")+" → "+*req.Group)
+		*req.Group = strings.TrimSpace(*req.Group)
+	}
+	id := r.PathValue("id")
+	res, err := s.db.Exec(`UPDATE agents SET grp=COALESCE(?,grp),machine_type=COALESCE(?,machine_type) WHERE id=?`, req.Group, req.MachineType, id)
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpErr(w, 404, "Maschine nicht gefunden")
+		return
+	}
+	if req.Group != nil {
+		s.audit(u.Name, "agent_group", id+" → "+*req.Group)
+	}
+	if req.MachineType != nil {
+		s.audit(u.Name, "machine_type", id+" → "+*req.MachineType)
 	}
 	writeJSON(w, map[string]string{"ok": "1"})
 }
@@ -319,7 +346,7 @@ func (s *Server) handleAgentDelete(w http.ResponseWriter, r *http.Request, u *us
 	id := r.PathValue("id")
 	s.db.Exec(`DELETE FROM agents WHERE id=?`, id)
 	s.db.Exec(`DELETE FROM vms WHERE agent_id=?`, id)
-	s.db.Exec(`DELETE FROM plan_targets WHERE target=?`, "agent:"+id)
+	s.db.Exec(`DELETE FROM plan_targets WHERE target=? OR instr(target,?)=1`, "agent:"+id, "vm:"+id+":")
 	s.db.Exec(`UPDATE jobs SET status='canceled',finished=? WHERE agent_id=? AND status IN ('queued','running','waiting')`, now(), id)
 	if r.URL.Query().Get("snapshots") == "1" {
 		s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE agent_id=?`, id)
@@ -333,7 +360,7 @@ func (s *Server) handleAgentDelete(w http.ResponseWriter, r *http.Request, u *us
 // removes the old entry. Only an administrator can confirm this.
 func (s *Server) handleAgentMerge(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
-	var old, grp string
+	var old, grp, machineType string
 	if err := s.db.QueryRow(`SELECT replaces FROM agents WHERE id=?`, id).Scan(&old); err != nil || old == "" {
 		httpErr(w, 404, "kein Vorgänger zum Übernehmen")
 		return
@@ -344,7 +371,7 @@ func (s *Server) handleAgentMerge(w http.ResponseWriter, r *http.Request, u *use
 		httpErr(w, 409, "Erst nach Ende der laufenden Aufträge möglich")
 		return
 	}
-	s.db.QueryRow(`SELECT grp FROM agents WHERE id=?`, old).Scan(&grp)
+	s.db.QueryRow(`SELECT grp,machine_type FROM agents WHERE id=?`, old).Scan(&grp, &machineType)
 	tx, err := s.db.Begin()
 	if err != nil {
 		httpErr(w, 500, "%v", err)
@@ -363,7 +390,9 @@ func (s *Server) handleAgentMerge(w http.ResponseWriter, r *http.Request, u *use
 		{`DELETE FROM vms WHERE agent_id=?`, []any{old}},
 		{`INSERT OR IGNORE INTO plan_targets(plan_id,target) SELECT plan_id,? FROM plan_targets WHERE target=?`, []any{"agent:" + id, "agent:" + old}},
 		{`DELETE FROM plan_targets WHERE target=?`, []any{"agent:" + old}},
-		{`UPDATE agents SET grp=CASE WHEN grp='' THEN ? ELSE grp END, replaces='' WHERE id=?`, []any{grp, id}},
+		{`INSERT OR IGNORE INTO plan_targets(plan_id,target) SELECT plan_id,? || substr(target,length(?)+1) FROM plan_targets WHERE instr(target,?)=1`, []any{"vm:" + id + ":", "vm:" + old + ":", "vm:" + old + ":"}},
+		{`DELETE FROM plan_targets WHERE instr(target,?)=1`, []any{"vm:" + old + ":"}},
+		{`UPDATE agents SET grp=CASE WHEN grp='' THEN ? ELSE grp END, machine_type=CASE WHEN machine_type='' THEN ? ELSE machine_type END, replaces='' WHERE id=?`, []any{grp, machineType, id}},
 		{`UPDATE agents SET replaces=? WHERE replaces=?`, []any{id, old}},
 		{`DELETE FROM agents WHERE id=?`, []any{old}},
 	}
@@ -386,14 +415,41 @@ func (s *Server) handleAgentBackup(w http.ResponseWriter, r *http.Request, u *us
 		PlanID int64 `json:"plan_id"`
 		// VMs backs up only these VMs of a Hyper-V host, once and without
 		// a plan: the retention of the plans does not see the backup
-		VMs []string `json:"vms"`
+		VMs       []string `json:"vms"`
+		GuestPlan bool     `json:"guest_plan"`
 	}
-	readJSON(r, &req)
+	if err := readJSON(r, &req); err != nil && r.ContentLength != 0 {
+		httpErr(w, 400, "Ungültige Backup-Anfrage")
+		return
+	}
+	if req.GuestPlan && req.PlanID <= 0 {
+		httpErr(w, 400, "Backup-Plan fehlt")
+		return
+	}
+
 	id := r.PathValue("id")
 	params := proto.BackupParams{PlanID: req.PlanID, Kind: "image", UseSnapshot: true}
 	if len(req.VMs) > 0 {
 		req.PlanID = 0
 		params = proto.BackupParams{Kind: proto.KindVM, Paths: req.VMs}
+	} else if req.PlanID > 0 {
+		p, err := s.getPlan(req.PlanID)
+		if err != nil {
+			httpErr(w, 404, "Plan nicht gefunden")
+			return
+		}
+		params.Kind = p.Kind
+		if req.GuestPlan {
+			params.Kind = proto.KindVM
+		}
+		var group string
+		x := p.selection()
+		if s.db.QueryRow(`SELECT grp FROM agents WHERE id=? AND removed=0`, id).Scan(&group) != nil ||
+			(params.Kind == proto.KindVM && p.Kind != proto.KindVM && len(x.guests[id]) == 0) ||
+			((params.Kind != proto.KindVM || p.Kind == proto.KindVM) && !x.includes(id, group)) {
+			httpErr(w, 400, "Maschine gehört nicht zu diesem Plan")
+			return
+		}
 	}
 	jid, err := s.enqueue(id, req.PlanID, proto.JobBackup, params, u.Name)
 	if err != nil {
@@ -468,6 +524,11 @@ func (s *Server) handleAgentUninstall(w http.ResponseWriter, r *http.Request, u 
 // ---------- plans ----------
 
 func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request, u *user) {
+	inventory, err := s.planInventory()
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
 	rows, err := s.db.Query(`SELECT id FROM plans ORDER BY name`)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
@@ -490,7 +551,8 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request, u *user) {
 		if sch, err := cronParser.Parse(p.Schedule); err == nil && p.Enabled {
 			next = sch.Next(time.Now()).Format("02.01.2006 15:04")
 		}
-		out = append(out, map[string]any{"plan": p, "agents": len(s.planAgents(p)), "next": next})
+		agents, guests := p.counts(inventory)
+		out = append(out, map[string]any{"plan": p, "agents": agents + guests, "guests": guests, "next": next})
 	}
 	writeJSON(w, out)
 }
@@ -510,9 +572,14 @@ func (s *Server) handlePlanSave(w http.ResponseWriter, r *http.Request, u *user)
 		httpErr(w, 400, "Art muss image, files oder vm sein")
 		return
 	}
-	if p.Kind == "files" && len(p.Paths) == 0 {
-		httpErr(w, 400, "Für Datei-Backups mindestens einen Pfad angeben")
-		return
+	for _, target := range p.Targets {
+		if strings.HasPrefix(target, "vm:") {
+			host, id, ok := strings.Cut(target[3:], ":")
+			if p.Kind != "image" || !ok || host == "" || id == "" {
+				httpErr(w, 400, "VMs über den Host benötigen einen Image-Plan")
+				return
+			}
+		}
 	}
 	if p.KeepLast < 0 || p.KeepDaily < 0 || p.KeepWeekly < 0 || p.KeepMonthly < 0 || p.BandwidthKBps < 0 {
 		httpErr(w, 400, "Aufbewahrung und Bandbreite dürfen nicht negativ sein (0 = alle behalten bzw. unbegrenzt)")
@@ -534,6 +601,13 @@ func (s *Server) handlePlanSave(w http.ResponseWriter, r *http.Request, u *user)
 		return out
 	}
 	p.Paths, p.Excludes = clean(p.Paths), clean(p.Excludes)
+	if p.Kind == "files" && len(p.Paths) == 0 {
+		httpErr(w, 400, "Für Datei-Backups mindestens einen Pfad angeben")
+		return
+	}
+	if p.Kind == "image" {
+		p.Paths = nil
+	}
 	if p.StorageID != 0 {
 		if _, err := s.storeByID(p.StorageID); err != nil {
 			httpErr(w, 400, "Speicherort: %v", err)
@@ -542,8 +616,17 @@ func (s *Server) handlePlanSave(w http.ResponseWriter, r *http.Request, u *user)
 	}
 	id := pathID(r)
 	oldStorage := int64(0)
+	if id != 0 {
+		oldStorage = s.planStorage(id)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	defer tx.Rollback()
 	if id == 0 {
-		res, err := s.db.Exec(`INSERT INTO plans(name,kind,schedule,paths,excludes,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot,enabled,storage_id,created)
+		res, err := tx.Exec(`INSERT INTO plans(name,kind,schedule,paths,excludes,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot,enabled,storage_id,created)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.Name, p.Kind, p.Schedule, jsonStr(p.Paths), jsonStr(p.Excludes), p.KeepLast, p.KeepDaily,
 			p.KeepWeekly, p.KeepMonthly, p.BandwidthKBps, p.UseSnapshot, p.Enabled, p.StorageID, now())
 		if err != nil {
@@ -552,14 +635,37 @@ func (s *Server) handlePlanSave(w http.ResponseWriter, r *http.Request, u *user)
 		}
 		id, _ = res.LastInsertId()
 	} else {
-		oldStorage = s.planStorage(id)
-		s.db.Exec(`UPDATE plans SET name=?,kind=?,schedule=?,paths=?,excludes=?,keep_last=?,keep_daily=?,keep_weekly=?,keep_monthly=?,bandwidth_kbps=?,use_snapshot=?,enabled=?,storage_id=? WHERE id=?`,
+		res, err := tx.Exec(`UPDATE plans SET name=?,kind=?,schedule=?,paths=?,excludes=?,keep_last=?,keep_daily=?,keep_weekly=?,keep_monthly=?,bandwidth_kbps=?,use_snapshot=?,enabled=?,storage_id=? WHERE id=?`,
 			p.Name, p.Kind, p.Schedule, jsonStr(p.Paths), jsonStr(p.Excludes), p.KeepLast, p.KeepDaily, p.KeepWeekly, p.KeepMonthly,
 			p.BandwidthKBps, p.UseSnapshot, p.Enabled, p.StorageID, id)
+		if err != nil {
+			httpErr(w, 500, "%v", err)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			httpErr(w, 404, "Plan nicht gefunden")
+			return
+		}
 	}
-	s.db.Exec(`DELETE FROM plan_targets WHERE plan_id=?`, id)
-	for _, t := range p.Targets {
-		s.db.Exec(`INSERT OR IGNORE INTO plan_targets(plan_id,target) VALUES(?,?)`, id, t)
+	if _, err = tx.Exec(`DELETE FROM plan_targets WHERE plan_id=?`, id); err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO plan_targets(plan_id,target) VALUES(?,?)`)
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	defer stmt.Close()
+	for _, target := range p.Targets {
+		if _, err = stmt.Exec(id, target); err != nil {
+			httpErr(w, 500, "%v", err)
+			return
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		httpErr(w, 500, "%v", err)
+		return
 	}
 	s.audit(u.Name, "plan_save", fmt.Sprintf("%d %s", id, p.Name))
 	resp := map[string]any{"id": id}
@@ -664,12 +770,7 @@ func (s *Server) handlePlanRun(w http.ResponseWriter, r *http.Request, u *user) 
 		httpErr(w, 404, "Plan nicht gefunden")
 		return
 	}
-	n := 0
-	for _, a := range s.planAgents(p) {
-		if _, err := s.enqueue(a, p.ID, proto.JobBackup, proto.BackupParams{PlanID: p.ID}, u.Name); err == nil {
-			n++
-		}
-	}
+	n := s.queuePlan(p, u.Name, false)
 	s.audit(u.Name, "plan_run", p.Name)
 	writeJSON(w, map[string]any{"queued": n})
 }
@@ -985,7 +1086,11 @@ func (s *Server) handleRestoreImage(w http.ResponseWriter, r *http.Request, u *u
 // ---------- tokens & install ----------
 
 func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request, u *user) {
-	rows, _ := s.db.Query(`SELECT hash,label,grp,plan_id,created,expires,uses FROM tokens WHERE label NOT LIKE 'rollout:%' ORDER BY created DESC`)
+	rows, err := s.db.Query(`SELECT hash,label,grp,plan_id,created,expires,uses FROM tokens WHERE label NOT LIKE 'rollout:%' ORDER BY created DESC`)
+	if err != nil {
+		httpErr(w, 500, "Installationscodes konnten nicht geladen werden")
+		return
+	}
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
@@ -999,11 +1104,14 @@ func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request, u *user) {
 
 func (s *Server) createToken(label, grp string, planID int64, days int, uses int) string {
 	tok := randCode(6) + "-" + randCode(6) + "-" + randCode(6)
+	created := now()
 	var exp int64
 	if days > 0 {
-		exp = now() + int64(days)*86400
+		exp = created + int64(days)*86400
 	}
-	s.db.Exec(`INSERT INTO tokens(hash,label,grp,plan_id,created,expires,uses) VALUES(?,?,?,?,?,?,?)`, sha(tok), label, grp, planID, now(), exp, uses)
+	if _, err := s.db.Exec(`INSERT INTO tokens(hash,label,grp,plan_id,created,expires,uses) VALUES(?,?,?,?,?,?,?)`, sha(tok), label, grp, planID, created, exp, uses); err != nil {
+		return ""
+	}
 	return tok
 }
 
@@ -1023,8 +1131,12 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request, u *us
 		req.Uses = -1
 	}
 	tok := s.createToken(req.Label, req.Group, req.PlanID, req.Days, req.Uses)
+	if tok == "" {
+		httpErr(w, 500, "Installationscode konnte nicht gespeichert werden")
+		return
+	}
 	s.audit(u.Name, "token_create", req.Label)
-	writeJSON(w, map[string]any{"token": tok, "commands": s.installCommands(tok)})
+	writeJSON(w, map[string]any{"token": tok, "hash": sha(tok), "commands": s.installCommands(tok)})
 }
 
 func (s *Server) handleTokenDelete(w http.ResponseWriter, r *http.Request, u *user) {
@@ -1034,10 +1146,8 @@ func (s *Server) handleTokenDelete(w http.ResponseWriter, r *http.Request, u *us
 
 func (s *Server) installCommands(tok string) map[string]string {
 	url, fp := s.PublicURL(), s.fp
-	return map[string]string{
+	commands := map[string]string{
 		"windows": fmt.Sprintf(`bastion-agent.exe install --server %s --token %s --fingerprint %s`, url, tok, fp),
-		"windows_download": fmt.Sprintf(`powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::ServerCertificateValidationCallback={param($a,$c)([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($c.GetRawCertData())).Replace('-','').ToLower() -eq '%[3]s')}; (New-Object Net.WebClient).DownloadFile('%[1]s/dl/agents/windows-amd64/bastion-agent.exe', \"$env:TEMP\bastion-agent.exe\"); & \"$env:TEMP\bastion-agent.exe\" install --server %[1]s --token %[2]s --fingerprint %[3]s"`,
-			url, tok, fp),
 		// -k only skips the CA check (self-signed certificate); the pinned
 		// public key is still enforced, so the binary that is about to
 		// run as root really comes from this server
@@ -1045,6 +1155,30 @@ func (s *Server) installCommands(tok string) map[string]string {
 			url, tok, fp, s.keyPin()),
 		"gpo": fmt.Sprintf(`\\SERVER\Freigabe\bastion-agent.exe install --server %s --token %s --fingerprint %s`, url, tok, fp),
 	}
+	if bin, ok := agentBinaryFor("windows", "amd64"); ok && strings.HasSuffix(bin.Path, ".exe") && bin.SHA256 != "" && s.keyPin() != "" && strings.HasPrefix(url, "https://") {
+		commands["windows_download"] = s.powerShellInstall(tok, bin.SHA256)
+	}
+	return commands
+}
+
+// Paste directly into an elevated Windows PowerShell or PowerShell 7 prompt.
+// The script block scopes variables and stops on failures. curl checks the
+// server key even for a self-signed certificate. Verify the EXE before use.
+func (s *Server) powerShellInstall(tok, checksum string) string {
+	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
+	url := s.PublicURL()
+	return strings.Join([]string{
+		`& { $ErrorActionPreference = 'Stop';`,
+		`if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'PowerShell als Administrator öffnen.' };`,
+		`$exe = Join-Path $env:TEMP ([guid]::NewGuid().ToString() + '.exe');`,
+		`try {`,
+		`curl.exe --disable --fail --silent --show-error --insecure --pinnedpubkey ` + quote("sha256//"+s.keyPin()) + ` --output $exe ` + quote(url+"/dl/agents/windows-amd64/bastion-agent.exe") + ";",
+		`if ($LASTEXITCODE -ne 0) { throw 'Agent konnte nicht heruntergeladen werden.' };`,
+		`if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne ` + quote(checksum) + `) { throw 'Prüfsumme des Agents stimmt nicht.' };`,
+		`& $exe install --server ` + quote(url) + ` --token ` + quote(tok) + ` --fingerprint ` + quote(s.fp) + ";",
+		`if ($LASTEXITCODE -ne 0) { throw 'Agent konnte nicht installiert werden.' }`,
+		`} finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue } }`,
+	}, " ")
 }
 
 // keyPin is the public key pin of the server certificate in the form

@@ -67,6 +67,7 @@ var migrations = []struct{ table, column, def string }{
 	{"agents", "replaces", "TEXT DEFAULT ''"},
 	{"jobs", "updated", "INTEGER DEFAULT 0"},
 	{"agents", "vm_target", "TEXT DEFAULT ''"},
+	{"agents", "machine_type", "TEXT NOT NULL DEFAULT ''"},
 }
 
 func migrate(db *sql.DB) error {

@@ -93,6 +93,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		detail += " – vermutlich Neuinstallation von " + replaces + ", Übernahme durch Administrator nötig"
 	}
 	s.audit("-", "enroll", detail)
+	s.publish("enrolled", nil)
 	writeJSON(w, proto.EnrollResponse{AgentID: id, Secret: secret,
 		SigningKey: base64.StdEncoding.EncodeToString(s.signKey.Public().(ed25519.PublicKey))})
 }
@@ -309,7 +310,7 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 			var agentID string
 			var planID int64
 			s.db.QueryRow(`SELECT agent_id,plan_id FROM jobs WHERE id=?`, id).Scan(&agentID, &planID)
-			s.applyRetention(agentID, planID)
+			s.applyRetention(agentID, planID, snapID)
 		}
 	}
 	writeJSON(w, map[string]string{"ok": "1"})

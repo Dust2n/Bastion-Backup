@@ -5,22 +5,23 @@ import { pagePlans, pagePlanEdit, pageStorages, pageJobs, pageJob } from './page
 import { pageRollout, pageRescue, pageSettings } from './pages-admin.js';
 
 const nav = [
-  ['', 'home', 'Übersicht'], ['agents', 'monitor', 'Rechner'], ['plans', 'calendar', 'Backup-Pläne'],
-  ['storages', 'db', 'Speicherorte'], ['jobs', 'list', 'Aufträge'], ['rollout', 'send', 'Agent-Verteilung'],
-  ['rescue', 'life', 'Rettungssysteme'], ['settings', 'gear', 'Einstellungen'],
+  ['Übersicht', [['', 'home', 'Dashboard'], ['agents', 'monitor', 'Maschinen'], ['jobs', 'list', 'Aufträge']]],
+  ['Sicherung', [['plans', 'calendar', 'Backup-Pläne'], ['storages', 'db', 'Speicherorte']]],
+  ['Verwaltung', [['rollout', 'send', 'Agent-Verteilung'], ['rescue', 'life', 'Rettungssysteme'], ['settings', 'gear', 'Einstellungen']]],
 ];
 
 const routes = [
   [/^#?\/?$/, pageDashboard], [/^#\/agents$/, pageAgents], [/^#\/agents\/(\w+)$/, pageAgent], [/^#\/agents\/(\w+)\/vms\/([^/?]+)$/, pageVM],
   [/^#\/snapshots\/([\w-]+)(?:\?vol=(.*))?$/, pageSnapshot], [/^#\/plans$/, pagePlans], [/^#\/plans\/(new|\d+)$/, pagePlanEdit],
-  [/^#\/storages$/, pageStorages], [/^#\/jobs$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob],
+  [/^#\/storages$/, pageStorages], [/^#\/jobs(?:\?status=(active|failed|success|all))?$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob],
   [/^#\/rollout$/, pageRollout], [/^#\/rescue$/, pageRescue], [/^#\/settings$/, pageSettings],
 ];
 
 // ---------- theme ----------
 function applyTheme(t) {
-  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   const dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('#theme-btn').title = dark ? 'Hellen Modus verwenden' : 'Dunklen Modus verwenden';
   $('#theme-btn').replaceChildren(icon(dark ? 'sun' : 'moon'));
 }
 $('#theme-btn').addEventListener('click', () => {
@@ -32,13 +33,34 @@ $('#theme-btn').addEventListener('click', () => {
 try { applyTheme(localStorage.getItem('bastion-theme')); } catch { applyTheme(null); }
 
 $('#logout').append(icon('logout'));
-$('#menu-btn').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
+$('#menu-btn').replaceChildren(icon('menu'));
+function toggleMenu(open) {
+  $('#sidebar').classList.toggle('open', open);
+  $('#menu-btn').setAttribute('aria-expanded', String(open));
+  $('.main-wrap').inert = open;
+  if (open) $('#nav a.active')?.focus();
+}
+$('#menu-btn').addEventListener('click', () => toggleMenu(!$('#sidebar').classList.contains('open')));
+matchMedia('(max-width: 1080px)').addEventListener('change', () => toggleMenu(false));
+$('#shade').addEventListener('click', () => toggleMenu(false));
+$('#nav').addEventListener('click', () => toggleMenu(false));
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modalOpen()) closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (modalOpen()) closeModal();
+  else if ($('#sidebar').classList.contains('open')) { toggleMenu(false); $('#menu-btn').focus(); }
+});
 
 // ---------- login ----------
 function showLogin() {
+  seq++;
+  clearPageListeners();
   disconnectEvents();
+  closeModal();
+  toggleMenu(false);
+  state.me = null;
+  $('#main').replaceChildren();
+  $('#modal-box').replaceChildren();
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
   setTimeout(() => $('#login-form [name=name]').focus(), 50);
@@ -61,7 +83,9 @@ async function start() {
   try { state.me = await api('GET', '/api/me'); } catch { return; }
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  $('#nav').replaceChildren(...nav.map(([k, ic, t]) => h('a', { href: '#/' + k, 'data-nav': k }, icon(ic), h('span', {}, t))));
+  $('#nav').replaceChildren(...nav.map(([label, items]) =>
+    h('div', { class: 'nav-group' }, h('div', { class: 'nav-label' }, label),
+      items.map(([k, ic, t]) => h('a', { href: '#/' + k, 'data-nav': k }, icon(ic), h('span', {}, t))))));
   $('#me').replaceChildren(h('b', {}, state.me.name), h('span', {}, ` · ${state.me.role} · v${state.me.version}`));
   connectEvents();
   route();
@@ -70,19 +94,26 @@ async function start() {
 // ---------- routing ----------
 let seq = 0;
 async function route(keepScroll) {
+  if (!state.me) return;
   const hash = location.hash || '#/';
   const my = ++seq;
   clearPageListeners();
-  $('#sidebar').classList.remove('open');
+  toggleMenu(false);
   let active = '';
-  // a backup belongs to the "Rechner" section
+  // a backup belongs to the "Maschinen" section
   const section = hash.startsWith('#/snapshots') ? 'agents' : (hash.match(/^#\/(\w+)/) || [, ''])[1];
   for (const a of document.querySelectorAll('[data-nav]')) {
     const isActive = a.dataset.nav === section;
     a.classList.toggle('active', isActive);
-    if (isActive) active = a.textContent;
+    if (isActive) {
+      active = a.textContent;
+      a.setAttribute('aria-current', 'page');
+    } else a.removeAttribute('aria-current');
   }
-  $('#crumb').textContent = active || 'Übersicht';
+  const group = nav.find(([, items]) => items.some(([k]) => k === section));
+  $('#crumb').replaceChildren(group ? group[0] : 'Bastion', h('span', {}, '/'),
+    h('a', { href: '#/' + (group ? section : '') }, active || 'Übersicht'));
+  document.title = (active || 'Übersicht') + ' · Bastion Backup';
   for (const [re, fn] of routes) {
     const m = hash.match(re);
     if (!m) continue;

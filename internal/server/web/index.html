@@ -13,25 +13,26 @@
   <form id="login-form" class="login-card">
     <div class="login-logo"><span class="logo"></span></div>
     <h1>Bastion Backup</h1>
-    <p class="muted">Bitte anmelden</p>
+    <p class="muted">Melde dich zur Verwaltung deiner Backups an.</p>
     <label class="field"><span>Benutzer</span><input name="name" autocomplete="username" required></label>
     <label class="field"><span>Passwort</span><input name="password" type="password" autocomplete="current-password" required></label>
-    <div id="login-error" class="error"></div>
+    <div id="login-error" class="error" role="alert"></div>
     <button class="btn primary block">Anmelden</button>
   </form>
 </div>
 <div id="app" class="hidden">
   <aside class="sidebar" id="sidebar">
-    <div class="brand"><span class="logo"></span><span>Bastion</span></div>
-    <nav id="nav"></nav>
+    <div class="brand"><span class="logo"></span><span>Bastion Backup</span></div>
+    <nav id="nav" aria-label="Hauptmenü"></nav>
     <div class="sidebar-foot">
-      <div class="live-ind" title="Live-Verbindung zum Server"><i></i><span>Live</span></div>
+      <div class="live-ind" role="status"><i></i><span>Verbindung wird aufgebaut</span></div>
       <div id="me" class="me"></div>
     </div>
   </aside>
+  <button id="shade" aria-label="Menü schließen"></button>
   <div class="main-wrap">
     <header class="topbar">
-      <button class="icon-btn menu-btn" id="menu-btn" title="Menü">☰</button>
+      <button class="icon-btn menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false" aria-label="Menü">☰</button>
       <div class="crumb" id="crumb"></div>
       <div class="top-actions">
         <button class="icon-btn" id="theme-btn" title="Hell/Dunkel"></button>
@@ -41,7 +42,7 @@
     <main id="main"></main>
   </div>
 </div>
-<div id="modal" class="modal"><div class="modal-box" id="modal-box"></div></div>
-<div id="toast" class="toast"></div>
+<div id="modal" class="modal"><div class="modal-box" id="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1"></div></div>
+<div id="toast" class="toast" role="status"></div>
 </body>
 </html>

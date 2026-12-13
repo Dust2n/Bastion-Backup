@@ -1,9 +1,9 @@
 // Backup-Pläne, Speicherorte und Aufträge.
 import {
   h, api, icon, bytes, num, dt, dur, badge, jobText, osText, can, toast, act, progress, meter, table, modal, closeModal,
-  confirmBox, formData, field, pageHead, card, onPage,
+  confirmBox, formData, field, pageHead, card, fold, onPage,
 } from './lib.js';
-import { jobTable, jobStatus } from './pages-machines.js';
+import { jobTable, jobStatus, machineType, typeBadge } from './pages-machines.js';
 
 // ---------- Pläne ----------
 const presets = [
@@ -11,93 +11,264 @@ const presets = [
   ['0 * * * *', 'Stündlich'], ['0 2 * * 0', 'Wöchentlich So 02:00'], ['0 3 1 * *', 'Monatlich am 1. um 03:00'], ['', 'Nur manuell'],
 ];
 const scheduleText = (c) => { const p = presets.find((x) => x[0] === c); return p ? p[1] : h('code', {}, c); };
-const retention = (p) => [p.keep_last && `${p.keep_last} letzte`, p.keep_daily && `${p.keep_daily} tägl.`, p.keep_weekly && `${p.keep_weekly} wöch.`, p.keep_monthly && `${p.keep_monthly} monatl.`].filter(Boolean).join(', ') || 'alle behalten';
+const planButton = (text, onclick, disabled = false) => h('button', { type: 'button', class: 'btn small', onclick, disabled }, text);
+const filterSelect = (title, items, onchange) => h('select', { 'aria-label': title, onchange },
+  [['', title], ...items].map(([value, name]) => h('option', { value }, name)));
+function pager(page, size, total, go) {
+  if (total <= size) return null;
+  return h('div', { class: 'plan-pager' },
+    planButton('Zurück', () => go(page - 1), !page),
+    h('span', { class: 'muted small' }, `Seite ${page + 1} von ${Math.ceil(total / size)}`),
+    planButton('Weiter', () => go(page + 1), (page + 1) * size >= total));
+}
 
 export async function pagePlans() {
-  const [plans, storages] = await Promise.all([api('GET', '/api/plans'), api('GET', '/api/storages')]);
+  const [plans, storages, agents] = await Promise.all([api('GET', '/api/plans'), api('GET', '/api/storages'), api('GET', '/api/plan-machines')]);
+  const index = new Map(agents.map((a) => [a.id, a]));
+  // Resolve selected machines once so typing never issues another request.
+  const searchable = (p) => {
+    const words = new Set([p.name, storeName(p.storage_id)]);
+    const add = (a) => {
+      if (!a) return;
+      if (p.kind === 'vm') {
+        for (const v of a.vms || []) {
+          if (!p.paths?.length || p.paths.some((name) => name.toLowerCase() === v.name.toLowerCase())) words.add(v.name);
+        }
+      }
+      words.add(a.hostname);
+      if (a.group) words.add(a.group);
+      for (const ip of a.ips || []) words.add(ip);
+    };
+    for (const t of p.targets || []) {
+      if (t === 'all') agents.forEach(add);
+      else if (t.startsWith('agent:')) add(index.get(t.slice(6)));
+      else if (t.startsWith('group:')) agents.filter((a) => a.group === t.slice(6)).forEach(add);
+      else if (t.startsWith('vm:')) {
+        const [, id, vm] = t.split(':');
+        const host = index.get(id);
+        if (!host) continue;
+        for (const v of host.vms || []) if (vm === '*' || vm === v.id) words.add(v.name);
+      }
+    }
+    return [...words].join('\n').toLowerCase();
+  };
   const storeName = (id) => (storages.find((s) => s.id === id) || storages.find((s) => s.is_default) || {}).name || '–';
+  const searchText = new Map(plans.map(({ plan }) => [plan.id, searchable(plan)]));
+  const list = h('div', { class: 'plan-list' });
+  const result = h('span', { role: 'status', class: 'muted small' });
+  const search = h('input', { type: 'search', placeholder: 'Plan, Maschine oder Speicherort suchen', 'aria-label': 'Plan, Maschine oder Speicherort suchen', oninput: () => render() });
+  const kind = filterSelect('Alle Arten', [['image', 'Image'], ['files', 'Dateien und Ordner']], () => render());
+  const status = filterSelect('Alle Status', [['on', 'Aktiv'], ['off', 'Pausiert'], ['empty', 'Ohne Maschinen']], () => render());
+  const run = (x) => confirmBox('Plan jetzt starten?', `„${x.plan.name}“ umfasst ${x.agents} ${x.agents === 1 ? 'Maschine' : 'Maschinen'}. Bereits laufende Aufträge werden übersprungen.`, 'Jetzt sichern', async () => {
+    const r = await api('POST', '/api/plans/' + x.plan.id + '/run');
+    toast(r.queued === 1 ? 'Ein Auftrag eingeplant' : r.queued + ' Aufträge eingeplant');
+  });
+  function render(page = 0) {
+    const q = search.value.trim().toLowerCase();
+    const filtered = plans.filter(({ plan: p, agents }) =>
+      (!kind.value || kind.value === (p.kind === 'files' ? 'files' : 'image')) &&
+      (!status.value || (status.value === 'empty' ? !agents : p.enabled === (status.value === 'on'))) &&
+      (!q || searchText.get(p.id).includes(q)));
+    result.textContent = filtered.length + ' von ' + plans.length;
+    const rows = table([
+      ['Backup-Plan', ({ plan: p }) => h('div', {}, h('a', { class: 'plan-name', href: '#/plans/' + p.id }, p.name),
+        h('div', { class: 'muted small' }, p.kind === 'files' ? 'Dateien und Ordner' : 'Image'))],
+      ['Status', ({ plan: p }) => p.enabled ? badge('success', 'Aktiv') : badge('', 'Pausiert')],
+      ['Maschinen', (x) => x.agents ? h('div', {}, h('b', {}, x.agents), x.guests ? h('div', { class: 'small muted' }, 'davon ' + x.guests + (x.guests === 1 ? ' VM' : ' VMs')) : null) : badge('warn', 'Keine')],
+      ['Zeitplan', (x) => h('div', {}, scheduleText(x.plan.schedule), x.next ? h('div', { class: 'muted small' }, 'Nächster Lauf ' + x.next) : null)],
+      ['Speicherort', (x) => storeName(x.plan.storage_id)],
+      ['', (x) => h('div', { class: 'actions' }, h('a', { class: 'btn small', href: '#/plans/' + x.plan.id }, can('admin') ? 'Bearbeiten' : 'Details'),
+        can('operator') ? h('button', { class: 'btn small', disabled: !x.agents, onclick: () => run(x) }, icon('play'), 'Jetzt sichern') : null)],
+    ], filtered.slice(page * 20, page * 20 + 20), { empty: 'Keine passenden Pläne', stack: true });
+    list.replaceChildren(rows, ...[pager(page, 20, filtered.length, render)].filter(Boolean));
+  }
+  render();
+  const active = plans.filter((x) => x.plan.enabled).length;
   return h('div', {},
-    pageHead('Backup-Pläne', 'Was, wann, wohin und wie lange gesichert wird',
+    pageHead('Backup-Pläne', plans.length ? active + ' aktiv · ' + (plans.length - active) + ' pausiert' : null,
       can('admin') ? h('a', { href: '#/plans/new', class: 'btn primary' }, icon('plus'), 'Neuer Plan') : null),
-    plans.length ? h('div', { class: 'grid cards' }, plans.map((x) => {
-      const p = x.plan;
-      return h('a', { class: 'plan-card' + (p.enabled ? '' : ' off'), href: '#/plans/' + p.id },
-        h('div', { class: 'row-between' }, h('h3', {}, p.name), p.kind === 'image' ? badge('info', 'Image') : p.kind === 'vm' ? badge('info', 'Hyper-V-VMs') : badge('', 'Dateien')),
-        h('dl', { class: 'kv small' },
-          h('dt', {}, 'Zeitplan'), h('dd', {}, scheduleText(p.schedule), x.next ? h('div', { class: 'muted' }, 'nächster Lauf ' + x.next) : null),
-          h('dt', {}, 'Speicherort'), h('dd', {}, icon('db'), ' ', storeName(p.storage_id)),
-          h('dt', {}, 'Aufbewahrung'), h('dd', {}, retention(p)),
-          h('dt', {}, 'Rechner'), h('dd', {}, x.agents)),
-        h('div', { class: 'row-between' }, p.enabled ? badge('success', 'aktiv') : badge('', 'pausiert'),
-          can('operator') ? h('button', { class: 'btn small', onclick: (e) => { e.preventDefault(); act(() => api('POST', `/api/plans/${p.id}/run`), 'Backups eingeplant'); } }, icon('play'), 'Jetzt ausführen') : null));
-    })) : card(null, h('div', { class: 'empty' }, 'Noch keine Pläne. ', can('admin') ? h('a', { href: '#/plans/new' }, 'Ersten Plan anlegen') : null)));
+    plans.length ? card(null, h('div', { class: 'plan-filters' }, search, kind, status, result), list)
+      : card(null, h('div', { class: 'empty' }, 'Noch keine Backup-Pläne. ', can('admin') ? h('a', { href: '#/plans/new' }, 'Ersten Plan anlegen') : null)));
+}
+
+// Only translate old host/name plans if the complete selection is unambiguous.
+// Preserve the old representation on save until the user actually changes targets.
+function initialTargets(p, agents) {
+  if (p.kind !== 'vm') return p.targets || [];
+  const out = [];
+  for (const t of p.targets || []) {
+    const host = agents.find((a) => 'agent:' + a.id === t);
+    if (!host) return null;
+    const prefix = 'vm:' + host.id + ':';
+    if (!p.paths?.length) out.push(prefix + '*');
+    for (const name of p.paths || []) {
+      const match = (host.vms || []).filter((v) => v.name.toLowerCase() === name.toLowerCase());
+      if (match.length !== 1) return null;
+      out.push(prefix + match[0].id);
+    }
+  }
+  return out.length ? out : null;
+}
+
+function machinePicker(agents, targets, legacy) {
+  const rows = [];
+  const groups = [...new Set(agents.map((a) => a.group).filter(Boolean))].sort();
+  const rules = [['all', 'Alle Maschinen mit Agent'], ...groups.map((g) => ['group:' + g, 'Gruppe ' + g])];
+  for (const host of agents) {
+    const add = (a, key, label, detail, inherited) => rows.push({ a, key, label, detail, inherited, group: host.group,
+      text: [label, host.hostname, host.group, ...(host.ips || [])].join(' ').toLowerCase() });
+    add(host, 'agent:' + host.id, host.hostname, host.ips?.[0] || osText(host.os), ['all', 'group:' + host.group]);
+    if (legacy || !host.vms?.length) continue;
+    const prefix = 'vm:' + host.id + ':';
+    rules.push([prefix + '*', 'Alle VMs auf ' + host.hostname]);
+    for (const v of host.vms) add({ vm: true }, prefix + v.id, v.name, 'Host ' + host.hostname, [prefix + '*']);
+  }
+  rows.sort((a, b) => a.label.localeCompare(b.label, 'de', { numeric: true }));
+  const ruleLabels = new Map(rules);
+  const known = new Set([...ruleLabels.keys(), ...rows.map((r) => r.key)]);
+  const inherited = (r) => r.inherited.find((t) => targets.has(t));
+  const selected = (r) => targets.has(r.key) || !!inherited(r);
+  const list = h('div', { class: 'target-list' });
+  const total = h('strong', { role: 'status' });
+  const controls = h('div', { class: 'row-between target-controls' });
+  const tags = h('div', { class: 'actions target-tags' });
+  const foot = h('div');
+  let kind = 'image', page = 0;
+  const reset = () => { page = 0; render(); };
+  const search = h('input', { type: 'search', placeholder: 'Name, IP oder Host suchen', 'aria-label': 'Maschinen suchen', oninput: reset });
+  const type = filterSelect('Alle Typen', [['pc', 'PC'], ['server', 'Server'], ['vm', 'VM']], reset);
+  const group = filterSelect('Alle Gruppen', groups.map((g) => [g, g]), reset);
+  const only = h('input', { type: 'checkbox', onchange: reset });
+  const rule = filterSelect('Automatische Auswahl hinzufügen', rules, () => {
+    if (rule.value) targets.add(rule.value);
+    rule.value = '';
+    reset();
+  });
+  const compatible = (r) => !r.a.vm || kind === 'image';
+  function render() {
+    const q = search.value.trim().toLowerCase();
+    const allowed = rows.filter(compatible);
+    const matches = allowed.filter((r) => (!q || r.text.includes(q)) && (!type.value || machineType(r.a) === type.value)
+      && (!group.value || group.value === r.group) && (!only.checked || selected(r)));
+    const n = allowed.filter(selected).length;
+    total.textContent = n + ' von ' + allowed.length + ' ausgewählt';
+    const size = 10;
+    page = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1));
+    const visible = matches.slice(page * size, (page + 1) * size);
+    const extra = [...targets].filter((t) => ruleLabels.has(t) || !known.has(t));
+    tags.replaceChildren(...extra.map((t) => planButton((ruleLabels.get(t) || 'Nicht verfügbar · ' + t) + ' ×', () => { targets.delete(t); reset(); })));
+    const choose = matches.filter((r) => !selected(r));
+    const remove = matches.filter((r) => targets.has(r.key) && !inherited(r));
+    controls.replaceChildren(total, h('div', { class: 'actions' },
+      planButton('Alle Treffer wählen (' + matches.length + ')', () => { choose.forEach((r) => targets.add(r.key)); render(); }, !choose.length),
+      planButton('Treffer abwählen', () => { remove.forEach((r) => targets.delete(r.key)); render(); }, !remove.length)));
+    list.replaceChildren(...visible.map((r) => {
+      const from = inherited(r);
+      const box = h('input', { type: 'checkbox', 'aria-label': r.label + ' · ' + r.detail, checked: selected(r), disabled: !!from, onchange: () => {
+        if (box.checked) targets.add(r.key); else targets.delete(r.key);
+        const index = visible.indexOf(r);
+        render();
+        const inputs = list.querySelectorAll('input');
+        inputs[Math.min(index, inputs.length - 1)]?.focus({ preventScroll: true });
+      } });
+      return h('label', { class: 'target-row' + (selected(r) ? ' selected' : '') }, box,
+        h('span', {}, h('b', {}, r.label), h('span', { class: 'muted small' }, r.detail)),
+        typeBadge(r.a), h('span', { class: 'small muted' }, from ? ruleLabels.get(from) : r.group || '–'));
+    }));
+    if (!visible.length) list.append(h('div', { class: 'empty' }, allowed.length ? 'Keine passenden Maschinen' : 'Keine Maschinen verfügbar'));
+    const nav = pager(page, size, matches.length, (next) => { page = next; render(); list.scrollIntoView({ block: 'nearest' }); });
+    foot.replaceChildren(...(nav ? [nav] : []));
+  }
+  const hint = h('p', { class: 'muted small' });
+  const setKind = (value) => {
+    kind = value;
+    for (const option of rule.options) option.hidden = kind === 'files' && option.value.startsWith('vm:');
+    hint.textContent = legacy ? 'Dieser ältere Plan wählt VMs über ihre Hosts und Namen aus.' : kind === 'image'
+      ? 'VMs werden über ihren Hyper-V-Host gesichert. Wähle den Host nur aus, wenn du auch ihn sichern möchtest.'
+      : 'Für einzelne Dateien und Ordner braucht die Maschine einen eigenen Agent.';
+    reset();
+  };
+  return { setKind, element: card('2. Maschinen auswählen', hint,
+    h('div', { class: 'plan-filters' }, search, type, group, h('label', { class: 'check' }, only, 'Nur Auswahl')),
+    controls, tags, list, foot,
+    fold('Gruppen und neue Maschinen automatisch einschließen',
+      h('p', { class: 'muted small' }, 'Gruppen und „Alle Maschinen mit Agent“ beziehen sich auf installierte Agents. VMs eines Hosts kannst du separat einschließen.'),
+      rule)) };
 }
 
 export async function pagePlanEdit(id) {
-  const [agents, plans, storages] = await Promise.all([api('GET', '/api/agents'), id === 'new' ? [] : api('GET', '/api/plans'), api('GET', '/api/storages')]);
+  const [agents, plans, storages] = await Promise.all([api('GET', '/api/plan-machines'), id === 'new' ? [] : api('GET', '/api/plans'), api('GET', '/api/storages')]);
   const p = id === 'new'
     ? { name: '', kind: 'image', schedule: '0 22 * * *', paths: [], excludes: [], keep_last: 0, keep_daily: 14, keep_weekly: 8, keep_monthly: 12, bandwidth_kbps: 0, use_snapshot: true, enabled: true, targets: [], storage_id: 0 }
     : plans.find((x) => x.plan.id === Number(id))?.plan;
   if (!p) throw new Error('Plan nicht gefunden');
   const def = storages.find((s) => s.is_default);
   const curStorage = p.storage_id || def?.id;
-  const groups = [...new Set(agents.map((a) => a.group).filter(Boolean))].sort();
-  const targets = new Set(p.targets || []);
+  const initial = initialTargets(p, agents);
+  const legacy = initial === null;
+  const targets = new Set(initial || p.targets);
+  const picker = machinePicker(agents, targets, legacy);
   const custom = !presets.some((x) => x[0] === p.schedule);
   const cronInput = h('input', { name: 'schedule', value: p.schedule, class: 'mono' });
   const cronWrap = field('Cron-Ausdruck (Minute Stunde Tag Monat Wochentag)', cronInput);
   if (!custom) cronWrap.classList.add('hidden');
-  const pathsArea = h('textarea', { name: 'paths' }, (p.paths || []).join('\n'));
-  const pathsWrap = field('', pathsArea);
-  const pathsLabel = pathsWrap.querySelector('span');
-  const setKind = (kind) => {
-    pathsWrap.classList.toggle('hidden', kind !== 'files' && kind !== 'vm');
-    if (pathsLabel) pathsLabel.textContent = kind === 'vm' ? 'VMs (Name, eine pro Zeile; leer = alle VMs des Hosts)' : 'Zu sichernde Ordner (einer pro Zeile)';
-    pathsArea.placeholder = kind === 'vm' ? 'dc01\nsql01' : 'C:\\Users\nD:\\Daten\n/home';
+  const pathsArea = h('textarea', { name: 'paths', placeholder: 'C:\\Users\nD:\\Daten\n/home' }, (legacy || p.kind === 'files' ? p.paths || [] : []).join('\n'));
+  const pathsWrap = field(legacy ? 'VM-Namen auf den gewählten Hosts (eine pro Zeile, leer für alle)' : 'Zu sichernde Ordner (einer pro Zeile)', pathsArea);
+  const kindInput = h('select', { name: 'kind', disabled: legacy, onchange: () => {
+    if (kindInput.value === 'files' && [...targets].some((t) => t.startsWith('vm:'))) {
+      kindInput.value = 'image';
+      toast('Wähle zuerst die VMs ohne eigenen Agent ab. Für sie ist ein Image erforderlich.', true);
+      return;
+    }
+    setKind();
+  } }, h('option', { value: 'image', selected: p.kind !== 'files' }, 'Image'),
+       h('option', { value: 'files', selected: p.kind === 'files' }, 'Dateien und Ordner'));
+  const setKind = () => {
+    pathsWrap.classList.toggle('hidden', !legacy && kindInput.value === 'image');
+    picker.setKind(kindInput.value);
   };
-  setKind(p.kind);
+  setKind();
   const storeSel = h('select', { name: 'storage_id' }, storages.map((s) => h('option', { value: s.id, selected: s.id === curStorage, disabled: !s.online },
     `${s.name} – ${s.path}${s.online ? ` (${bytes(s.free)} frei)` : ' (nicht erreichbar)'}`)));
 
   const form = h('form', { onsubmit: (e) => e.preventDefault() },
-    card('Allgemein',
+    card('1. Was soll gesichert werden?',
       h('div', { class: 'form-grid' },
         field('Name', h('input', { name: 'name', value: p.name, required: true, placeholder: 'z. B. Arbeitsplätze täglich' })),
-        field('Art', h('select', { name: 'kind', onchange: (e) => setKind(e.target.value) },
-          h('option', { value: 'image', selected: p.kind === 'image' }, 'Image – ganzer Rechner (bootfähig)'),
-          h('option', { value: 'files', selected: p.kind === 'files' }, 'Dateien und Ordner'),
-          h('option', { value: 'vm', selected: p.kind === 'vm' }, 'Hyper-V-VMs – laufende VMs des Hosts'))),
+        field('Art', kindInput)),
+      pathsWrap,
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'enabled', checked: p.enabled }), 'Plan aktiv')),
+    picker.element,
+    card('3. Zeitplan und Speicherort',
+      h('div', { class: 'form-grid' },
         field('Zeitplan', h('select', { onchange: (e) => { if (e.target.value !== 'custom') cronInput.value = e.target.value; cronWrap.classList.toggle('hidden', e.target.value !== 'custom'); } },
           presets.map(([c, t]) => h('option', { value: c, selected: !custom && c === p.schedule }, t)), h('option', { value: 'custom', selected: custom }, 'Eigener Cron-Ausdruck'))),
         field('Speicherort', storeSel, h('span', {}, 'Wo die Backups liegen. ', h('a', { href: '#/storages' }, 'Speicherorte verwalten')))),
-      cronWrap, pathsWrap,
-      field('Ausschlüsse (einer pro Zeile, relativ, * erlaubt)', h('textarea', { name: 'excludes', placeholder: 'Users/*/AppData/Local/Microsoft/Windows/INetCache/*\n*.tmp' }, (p.excludes || []).join('\n')),
-        'Auslagerungs-, Ruhezustands- und Temp-Dateien werden bei Image-Backups automatisch ausgelassen.')),
-    card('Aufbewahrung',
+      cronWrap),
+    card('4. Aufbewahrung',
       h('div', { class: 'form-grid four' },
         field('Letzte Backups', h('input', { type: 'number', min: 0, name: 'keep_last', value: p.keep_last })),
         field('Tägliche', h('input', { type: 'number', min: 0, name: 'keep_daily', value: p.keep_daily })),
         field('Wöchentliche', h('input', { type: 'number', min: 0, name: 'keep_weekly', value: p.keep_weekly })),
         field('Monatliche', h('input', { type: 'number', min: 0, name: 'keep_monthly', value: p.keep_monthly }))),
       h('small', { class: 'muted' }, 'Alle Werte 0 = nichts wird automatisch gelöscht.')),
-    card('Optionen',
-      h('div', { class: 'form-grid' }, field('Bandbreite pro Rechner (KB/s, 0 = unbegrenzt)', h('input', { type: 'number', min: 0, name: 'bandwidth_kbps', value: p.bandwidth_kbps }))),
+    fold('Erweiterte Optionen für Bandbreite, Snapshots und Ausschlüsse',
+      h('div', { class: 'form-grid' }, field('Bandbreite pro Maschine (KB/s, 0 = unbegrenzt)', h('input', { type: 'number', min: 0, name: 'bandwidth_kbps', value: p.bandwidth_kbps }))),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'use_snapshot', checked: p.use_snapshot }), 'Snapshot verwenden (VSS / LVM / btrfs) – Sicherung im laufenden Betrieb'),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'enabled', checked: p.enabled }), 'Plan aktiv')),
-    card('Rechner',
-      h('div', { class: 'checklist' },
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-target': 'all', checked: targets.has('all') }), h('b', {}, 'Alle Rechner')),
-        groups.map((g) => h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-target': 'group:' + g, checked: targets.has('group:' + g) }), 'Gruppe ', h('b', {}, g))),
-        agents.map((a) => h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-target': 'agent:' + a.id, checked: targets.has('agent:' + a.id) }), a.hostname,
-          h('span', { class: 'muted small' }, ' ' + osText(a.os) + (a.group ? ' · ' + a.group : '')))))),
+      field('Ausschlüsse (einer pro Zeile, relativ, * erlaubt)', h('textarea', { name: 'excludes', placeholder: 'Users/*/AppData/Local/Microsoft/Windows/INetCache/*\n*.tmp' }, (p.excludes || []).join('\n')),
+        'Auslagerungs-, Ruhezustands- und Temp-Dateien werden bei Image-Backups automatisch ausgelassen.')),
     h('div', { class: 'actions sticky-actions' },
-      can('admin') ? h('button', { class: 'btn primary', onclick: save }, icon('check'), 'Speichern') : null,
+      can('admin') ? h('button', { type: 'button', class: 'btn primary', onclick: save }, icon('check'), 'Speichern') : null,
       h('a', { href: '#/plans', class: 'btn' }, 'Zurück'),
       can('admin') && id !== 'new' ? h('button', { type: 'button', class: 'btn danger-o', onclick: () => confirmBox('Plan löschen', 'Der Plan wird gelöscht. Vorhandene Backups bleiben erhalten.', 'Löschen', async () => { await api('DELETE', '/api/plans/' + id); location.hash = '#/plans'; }, true) }, icon('trash'), 'Löschen') : null));
 
   async function doSave(move) {
     const f = formData(form);
-    const body = { ...f, storage_id: Number(f.storage_id) === def?.id && !p.storage_id ? 0 : Number(f.storage_id), schedule: cronInput.value.trim(), paths: f.paths.split('\n'), excludes: f.excludes.split('\n'), targets: [...form.querySelectorAll('[data-target]')].filter((c) => c.checked).map((c) => c.dataset.target) };
+    const unchangedVM = p.kind === 'vm' && !legacy && f.kind === 'image' && targets.size === initial.length && initial.every((t) => targets.has(t));
+    const body = { ...f, kind: unchangedVM || legacy ? 'vm' : f.kind,
+      storage_id: Number(f.storage_id) === def?.id && !p.storage_id ? 0 : Number(f.storage_id),
+      schedule: cronInput.value.trim(), paths: unchangedVM ? p.paths : legacy || f.kind === 'files' ? f.paths.split('\n') : [],
+      excludes: f.excludes.split('\n'), targets: unchangedVM ? p.targets : [...targets] };
     try {
       const r = await api(id === 'new' ? 'POST' : 'PUT', id === 'new' ? '/api/plans' : `/api/plans/${id}${move ? '?move=1' : ''}`, body);
       if (r.move_error) toast('Verschieben nicht gestartet: ' + r.move_error, true);
@@ -107,6 +278,7 @@ export async function pagePlanEdit(id) {
     } catch (e) { toast(e.message, true); }
   }
   function save() {
+    if (!form.reportValidity()) return;
     const changed = id !== 'new' && Number(storeSel.value) !== curStorage;
     if (!changed) return doSave(false);
     const to = storages.find((s) => s.id === Number(storeSel.value));
@@ -116,20 +288,21 @@ export async function pagePlanEdit(id) {
     [h('button', { class: 'btn', onclick: () => { closeModal(); doSave(false); } }, 'Nur neue Backups'),
       h('button', { class: 'btn primary', onclick: () => { closeModal(); doSave(true); } }, icon('upload'), 'Vorhandene verschieben')]);
   }
-  return h('div', {}, pageHead(id === 'new' ? 'Neuer Backup-Plan' : p.name, id === 'new' ? null : 'Plan bearbeiten'), form);
+  return h('div', { class: 'plan-editor' }, pageHead(id === 'new' ? 'Neuer Backup-Plan' : p.name, id === 'new' ? null : can('admin') ? 'Plan bearbeiten' : 'Plandetails'), form);
 }
 
 // ---------- Speicherorte ----------
 export async function pageStorages() {
   const list = await api('GET', '/api/storages');
   return h('div', {},
-    pageHead('Speicherorte', 'Wo die Backups liegen – je Backup-Plan wählbar',
+    pageHead('Speicherorte', 'Jeder Backup-Plan kann einen eigenen Speicherort verwenden.',
       can('admin') ? h('button', { class: 'btn primary', onclick: storageDialog }, icon('plus'), 'Speicherort hinzufügen') : null),
+    !list.length ? card('Noch keine Speicherorte', 'Füge ein Laufwerk oder eine Netzwerkfreigabe hinzu.') : null,
     h('div', { class: 'grid cards' }, list.map((s) => h('section', { class: 'card store-card' + (s.online ? '' : ' offline') },
       h('div', { class: 'row-between' }, h('div', { class: 'cell-main' }, h('div', { class: 'kpi-ic' }, icon(s.kind === 'smb' ? 'link' : 'hdd')), h('div', {}, h('h3', {}, s.name), h('div', { class: 'small muted mono' }, s.path))),
-        s.is_default ? badge('info', 'Standard') : null),
+        h('div', { class: 'actions' }, s.is_default ? badge('info', 'Standard') : null, s.online ? badge('ok', 'Online') : badge('bad', 'Offline'))),
       s.online ? h('div', {},
-        meter(s.total - s.free, s.total, `${bytes(s.free)} von ${bytes(s.total)} frei`),
+        s.total ? meter(s.total - s.free, s.total, `${bytes(s.free)} von ${bytes(s.total)} frei`) : h('p', { class: 'muted' }, 'Kapazität unbekannt'),
         h('dl', { class: 'kv small' },
           h('dt', {}, 'Belegt durch Bastion'), h('dd', {}, bytes(s.used), s.logical ? h('span', { class: 'muted' }, ` (Inhalt ${bytes(s.logical)}${s.used ? ', Faktor ' + (s.logical / s.used).toFixed(1).replace('.', ',') : ''})`) : null),
           h('dt', {}, 'Backups'), h('dd', {}, num(s.snapshots), s.unplanned ? h('span', { class: 'muted' }, ` (${num(s.unplanned)} ohne Plan)`) : null),
@@ -140,7 +313,7 @@ export async function pageStorages() {
         h('button', { class: 'btn small', onclick: () => renameDialog(s) }, 'Umbenennen'),
         s.online && list.some((o) => o.id !== s.id && o.unplanned > 0) ? h('button', { class: 'btn small', title: 'Backups, die zu keinem Plan gehören (von Hand gestartet oder Plan gelöscht)',
           onclick: () => confirmBox('Backups ohne Plan verschieben', `${num(list.filter((o) => o.id !== s.id).reduce((n, o) => n + o.unplanned, 0))} Backups ohne Plan werden nach „${s.name}“ verschoben und dort geprüft. Der alte Speicherort wird bei der nächsten Bereinigung freigegeben.`, 'Verschieben', () => api('POST', '/api/plans/0/move', { to: s.id })) }, 'Backups ohne Plan hierher') : null,
-        !s.is_default ? h('button', { class: 'btn small danger-o', disabled: s.snapshots > 0 || s.plans > 0, title: s.snapshots || s.plans ? 'Erst Pläne umstellen und Backups verschieben' : '', onclick: () => confirmBox('Speicherort entfernen', `„${s.name}“ wird aus Bastion entfernt. Die Dateien im Ordner bleiben unangetastet.`, 'Entfernen', () => api('DELETE', '/api/storages/' + s.id), true) }, icon('trash')) : null) : null))),
+        !s.is_default ? h('button', { class: 'btn small danger-o', disabled: s.snapshots > 0 || s.plans > 0, title: s.snapshots || s.plans ? 'Erst Pläne umstellen und Backups verschieben' : '', onclick: () => confirmBox('Speicherort entfernen', `„${s.name}“ wird aus Bastion entfernt. Die Dateien im Ordner bleiben unangetastet.`, 'Entfernen', () => api('DELETE', '/api/storages/' + s.id), true) }, icon('trash'), 'Entfernen') : null) : null))),
     h('div', { class: 'callout' }, icon('shield'), h('div', {}, 'Alle Speicherorte sind verschlüsselt (AES-256). Gleiche Daten werden innerhalb eines Speicherorts nur einmal abgelegt. Um vorhandene Backups umzuziehen, im Backup-Plan einen anderen Speicherort wählen.')));
 }
 
@@ -183,14 +356,14 @@ function storageDialog() {
 }
 
 // ---------- Aufträge ----------
-let jobFilter = 'active';
-export async function pageJobs() {
+export async function pageJobs(status = 'active') {
+  const jobFilter = status === 'all' ? '' : status;
   const jobs = await api('GET', '/api/jobs?limit=300' + (jobFilter ? '&status=' + jobFilter : ''));
-  const tab = (v, t) => h('button', { class: v === jobFilter ? 'active' : '', onclick: () => { jobFilter = v; window.dispatchEvent(new Event('bastion-refresh')); } }, t);
-  const matches = (j) => !jobFilter || (jobFilter === 'active' ? ['queued', 'running', 'waiting'].includes(j.status) || jobs.some((x) => x.id === j.id) : j.status === jobFilter);
+  const tab = (v, t) => h('button', { class: v === jobFilter ? 'active' : '', onclick: () => { location.hash = '#/jobs?status=' + (v || 'all'); } }, t);
+  const matches = (j) => !jobFilter || (jobFilter === 'active' ? ['queued', 'running', 'waiting'].includes(j.status) : j.status === jobFilter);
   return h('div', {},
     pageHead('Aufträge', 'Backups, Wiederherstellungen und Wartung – live aktualisiert'),
-    card(null, h('div', { class: 'tabs' }, tab('active', 'Aktiv'), tab('', 'Alle'), tab('failed', 'Fehlgeschlagen'), tab('success', 'Erfolgreich')),
+    card(null, h('div', { class: 'tabs job-tabs' }, tab('active', 'Aktiv'), tab('', 'Alle'), tab('failed', 'Fehlgeschlagen'), tab('success', 'Erfolgreich')),
       jobTable(jobs, { live: true, filter: matches, empty: jobFilter === 'active' ? 'Gerade läuft nichts' : 'Keine Aufträge' })));
 }
 
@@ -214,8 +387,8 @@ export async function pageJob(id) {
           j.snapshot_id ? h('div', {}, h('div', { class: 'kpi-l' }, 'Backup'), h('a', { href: '#/snapshots/' + j.snapshot_id }, 'öffnen')) : null),
         // a queued job says why it has not started (machine offline, limit, cleanup)
         j.status === 'queued' && j.message ? h('div', { class: 'callout warn' }, icon('alert'), h('span', {}, j.message)) : null,
-        active ? h('div', { class: 'big-progress' }, progress(j.percent), h('div', { class: 'row-between small muted' }, h('span', {}, j.status === 'queued' ? '' : j.message), h('b', {}, Math.round(j.percent) + ' %'))) : h('p', { class: 'msg' }, j.message),
-        j.type === 'restore_image' && j.status === 'waiting' && (j.message || '').includes('Code') ? h('div', { class: 'callout' }, icon('life'), 'Rechner vom Rettungsmedium starten und den Code eingeben – oder im Rettungssystem anmelden und das Backup auswählen.') : null));
+        active ? h('div', { class: 'big-progress' }, progress(j.percent), h('div', { class: 'row-between small muted' }, h('span', {}, j.status === 'queued' ? '' : j.message), h('b', {}, Math.round(j.percent) + ' %'))) : h('p', { class: j.status === 'failed' ? 'callout bad' : 'msg' }, j.message || (j.status === 'failed' ? 'Der Auftrag ist fehlgeschlagen. Weitere Hinweise stehen im Protokoll.' : '')),
+        j.type === 'restore_image' && j.status === 'waiting' && (j.message || '').includes('Code') ? h('div', { class: 'callout' }, icon('life'), 'Maschine vom Rettungsmedium starten und den Code eingeben – oder im Rettungssystem anmelden und das Backup auswählen.') : null));
     logBox.textContent = j.log || 'Noch keine Einträge';
   };
   render();

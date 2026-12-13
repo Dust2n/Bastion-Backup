@@ -104,9 +104,7 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 			if err != nil {
 				continue
 			}
-			for _, a := range s.reachablePlanAgents(pl) {
-				s.enqueue(a, p.id, proto.JobBackup, proto.BackupParams{PlanID: p.id}, "Zeitplan")
-			}
+			s.queuePlan(pl, "Zeitplan", true)
 		}
 	}
 	if crossed(last, cur, s.setting("gc_time", "03:30")) {
@@ -173,26 +171,11 @@ func (s *Server) pruneHistory() {
 // plan are always included; "no backup for n days" is still reported by
 // notifyStale and the monitoring endpoint.
 func (s *Server) reachablePlanAgents(p *plan) []string {
-	all := s.planAgents(p)
-	days := int64(s.settingInt("skip_offline_days", 30))
-	if days <= 0 {
-		return all
+	var agents []string
+	for _, run := range s.planRuns(p, true) {
+		agents = append(agents, run.agent)
 	}
-	named := map[string]bool{}
-	for _, t := range p.Targets {
-		if strings.HasPrefix(t, "agent:") {
-			named[strings.TrimPrefix(t, "agent:")] = true
-		}
-	}
-	out := all[:0]
-	for _, id := range all {
-		var seen int64
-		s.db.QueryRow(`SELECT last_seen FROM agents WHERE id=?`, id).Scan(&seen)
-		if named[id] || seen >= now()-days*86400 {
-			out = append(out, id)
-		}
-	}
-	return out
+	return agents
 }
 
 // expireQueuedBackups closes scheduled backups the machine never fetched
@@ -286,7 +269,7 @@ func crossed(a, b time.Time, hhmm string) bool {
 }
 
 // applyRetention marks snapshots the plan no longer keeps as deleted.
-func (s *Server) applyRetention(agentID string, planID int64) {
+func (s *Server) applyRetention(agentID string, planID int64, snapshotID string) {
 	if planID == 0 {
 		return
 	}
@@ -294,7 +277,7 @@ func (s *Server) applyRetention(agentID string, planID int64) {
 	if err != nil || p.KeepLast+p.KeepDaily+p.KeepWeekly+p.KeepMonthly == 0 {
 		return
 	}
-	rows, err := s.db.Query(`SELECT id,time,keep FROM snapshots WHERE agent_id=? AND plan_id=? AND deleted=0 ORDER BY time DESC`, agentID, planID)
+	rows, err := s.db.Query(`SELECT id,time,keep FROM snapshots WHERE agent_id=? AND plan_id=? AND kind=(SELECT kind FROM snapshots WHERE id=?) AND deleted=0 ORDER BY time DESC`, agentID, planID, snapshotID)
 	if err != nil {
 		return
 	}
