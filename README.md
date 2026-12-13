@@ -1,44 +1,97 @@
-# Bastion Backup
+<p align="center"><img src="docs/images/bastion.svg" width="72" height="72" alt=""></p>
+<h1 align="center">Bastion Backup</h1>
+<p align="center"><strong>Windows und Linux zentral sichern und wiederherstellen</strong></p>
+<p align="center">
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Stabile Version" src="https://img.shields.io/github/v/release/Dust2n/Bastion-Backup?label=Stabil"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Dust2n/Bastion-Backup/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Dust2n/Bastion-Backup/total?label=Downloads"></a>
+</p>
+<p align="center">
+  <a href="#downloads">Downloads</a> · <a href="#schnellstart">Schnellstart</a> · <a href="wiki.md">Handbuch</a> · <a href="README.en.md">English</a>
+</p>
 
-Selbst gehostete, zentral verwaltete Backup-Lösung für Windows- und Linux-Rechner.
+Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Backups, siehst fehlende Sicherungen und holst einzelne Dateien oder ganze Systeme zurück. Die Agents sichern laufende Rechner über VSS unter Windows und über LVM oder btrfs unter Linux.
 
-Ausführliches Handbuch (Betrieb, Notfall, Referenz): [wiki.md](wiki.md)
+**Einblick in die Vorabversion** · Anonymisierte Aufnahmen aus einer Testumgebung.
 
-- **Zentrale Weboberfläche:** Rechner, Backup-Pläne, Zeitpläne, Aufträge, Wiederherstellung, Agent-Verteilung
-- **Kleiner Agent:** ein Programm (ca. 10 MB), läuft als Windows-Dienst bzw. systemd-Dienst
-- **Backups im laufenden Betrieb:** über Snapshots (Windows: VSS mit Writern, anwendungskonsistent; Linux: LVM oder btrfs)
-- **Restore-Prüfung:** Backups werden regelmäßig vollständig gelesen und auf Startfähigkeit geprüft
-- **Server-Sicherung:** Datenbank und Schlüssel täglich verschlüsselt in jeden Speicherort; neuer Server per `bastion-server restore`
-- **Vollwertige Image-Backups:** bootfähig; das Wiederherstellen auf **kleinere Festplatten** klappt, sobald die belegten Daten passen
-- **Image-Wiederherstellung per Klick:**
-  1. Der Rechner startet selbst in eine schlanke Rettungsumgebung (WinPE / Linux).
-  2. Dort spielt er das Image ein.
-  3. Danach startet er neu.
-  - Alternativ per USB-Stick, ISO oder PXE mit einem Code aus der Weboberfläche.
-- **Datei-Wiederherstellung:**
-  - im laufenden Betrieb; geöffnete Dateien werden beim Neustart ersetzt
-  - Download einzelner Dateien oder ganzer Ordner als ZIP
-- **Zentrale Agent-Verteilung:**
-  - Active-Directory-Suche oder IP-Scan
-  - Push per SMB (wie PsExec), WinRM oder SSH
-  - Installations-Tokens für GPO und Intune
-  - signierte Agent-Updates aus der Weboberfläche
-- **Speicher:**
-  - Deduplizierung über alle Rechner hinweg (gleiche Windows-Dateien werden nur einmal gespeichert)
-  - zstd-Kompression
-  - AES-256-GCM-Verschlüsselung
-  - Aufbewahrungsregeln, Bereinigung, Integritätsprüfung
-- **Benachrichtigungen per E-Mail:** bei Fehlern und bei Rechnern ohne aktuelles Backup
+[![Dashboard mit erreichbaren Agents, fehlenden Sicherungen und Backup-Verlauf](docs/images/dashboard.png)](docs/images/dashboard.png)
 
-## Aufbau
+| [Maschinen und VMs](docs/images/machines.png) | [Aufträge und Ergebnisse](docs/images/jobs.png) | [Starttest und Zeitplan](docs/images/restore.png) |
+|---|---|---|
+| [![Maschinen](docs/images/machines.png)](docs/images/machines.png) | [![Aufträge](docs/images/jobs.png)](docs/images/jobs.png) | [![Wiederherstellungstest](docs/images/restore.png)](docs/images/restore.png) |
 
+## Downloads
+
+**[Stabile Version 0.4.1](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.4.1)** · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/SHA256SUMS.txt)
+
+<p>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-server_0.4.1_amd64.deb"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-server_0.4.1_arm64.deb"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/BastionServer-Setup-0.4.1.exe"><img alt="Windows x64 Setup" src="https://img.shields.io/badge/Windows-x64%20Setup-087768?style=for-the-badge"></a>
+</p>
+
+ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-0.4.1-linux-amd64.zip) · [Linux ARM64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-0.4.1-linux-arm64.zip) · [Windows x64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-0.4.1-windows-amd64.zip)
+
+**[Vorabversion für Testumgebungen 0.4.1+hv14.vm4.boot2](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.4.1%2Bhv14.vm4.boot2)** · [AMD64 .deb](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1%2Bhv14.vm4.boot2/bastion-server_0.4.1%2Bhv14.vm4.boot2_amd64.deb) · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1%2Bhv14.vm4.boot2/SHA256SUMS.txt)
+
+## Welche Version brauche ich?
+
+| Plattform oder Funktion | Stabil 0.4.1 | Vorabversion |
+|---|---|---|
+| Windows und Linux | Dateien und Systemabbilder | Zusätzlich geplante Starttests für Abbilder |
+| Hyper-V und Proxmox VE | Agent im Gast | Zusätzlich VM-Backups über den Host und Wiederherstellung als VM |
+| Hyper-V-Cluster mit S2D | Agent im Gast | Wiederherstellung als hochverfügbare VM auf CSV |
+| Weboberfläche | HTTPS mit Zertifikatsdateien | Zusätzlich Import eines Domänenzertifikats als PFX oder P12 |
+
+Die **Datenprüfung** liest und entschlüsselt alle Blöcke einer Sicherung und vergleicht ihre Prüfsummen. Der **Starttest** stellt eine temporäre VM her, startet das wiederhergestellte System ohne Netzwerkkarten und wartet auf eine Antwort des Gastbetriebssystems. Für Systemabbilder braucht das Rettungsmedium vorher ein Netz mit DHCP und Zugriff auf Bastion.
+
+[Alle Kombinationen aus Quelle und Ziel](https://github.com/Dust2n/Bastion-Backup/blob/75a2db1a9b9339a840084fb9118feb9e12a13296/docs/WIEDERHERSTELLUNG.md)
+
+## Schnellstart
+
+**Debian oder Ubuntu** · Lade das stabile DEB-Paket für deine Architektur und die zugehörige Datei `SHA256SUMS.txt` in dasselbe Verzeichnis. Führe dort die folgenden Befehle aus.
+
+```bash
+pkg="bastion-server_0.4.1_$(dpkg --print-architecture).deb"
+awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
+  sudo apt install "./$pkg"
 ```
- Rechner (Agent) ──HTTPS (Zertifikat gepinnt)──►  Bastion-Server ──► Repository (Chunks, dedupliziert, verschlüsselt)
-   Windows: VSS + BackupRead                        Web-UI, API, Zeitplanung      SQLite-Datenbank
-   Linux:   LVM/btrfs-Snapshot                      Rollout, PXE (optional)
+
+**Windows x64** · Starte den Installer als Administrator. Wähle das Datenverzeichnis und den HTTPS-Port. Die Voreinstellungen sind `C:\ProgramData\BastionServer` und `8443`.
+
+### Das erste Backup
+
+1. Öffne `https://<server>:8443` und melde dich als `admin` an. Das Startpasswort findest du in `initial-admin-password.txt` im Datenverzeichnis, unter Debian standardmäßig in `/var/lib/bastion-server/`. Ändere das Passwort nach der Anmeldung.
+2. Trage unter **Einstellungen** die Server-Adresse für die Agents ein. Richte die [Server-Sicherung](wiki.md#11-server-sicherung-und-notfall-wiederherstellung-des-servers) ein und bewahre deren Passwort getrennt vom Server auf.
+3. Lege einen [Speicherort](wiki.md#5-speicherorte) auf einem zweiten Gerät an. Installiere über **Agent-Verteilung** den ersten Agent und weise ihm einen [Backup-Plan](wiki.md#6-backup-pläne) zu.
+4. Starte die Sicherung. Stelle danach eine Datei in einem separaten Ordner wieder her und vergleiche sie mit dem Original.
+
+## Wie Bastion arbeitet
+
+```mermaid
+flowchart LR
+  A["Windows · VSS"] -->|HTTPS| B["Bastion-Server"]
+  C["Linux · LVM / btrfs"] -->|HTTPS| B
+  D["Weboberfläche"] -->|HTTPS| B
+  B --> E["Verschlüsselte Backups"]
+  B --> F["SQLite · Pläne und Verlauf"]
 ```
 
-Die Agents bauen die Verbindung selbst auf (Long-Polling). Am Client müssen keine Ports geöffnet werden.
+Die Agents bauen die Verbindung zum Server auf. Pro Speicherort legt Bastion identische Datenblöcke nur einmal ab, komprimiert sie mit zstd und verschlüsselt sie mit AES-256-GCM. Für die Wiederherstellung kannst du eine einzelne Datei herunterladen oder ein ganzes System über WinPE oder Linux zurückspielen.
+
+## Roadmap der Vorabversion
+
+Der Starttest eines Linux-Systemabbilds auf Proxmox VE hat im Labor funktioniert. Zwei Praxistests stehen noch aus.
+
+- [ ] Ein Windows-Systemabbild starten und die Rückmeldung des Gastbetriebssystems prüfen.
+- [ ] Einen automatischen Starttest auf Hyper-V einschließlich Heartbeat und Entfernen der Testkopie prüfen.
+
+## Dokumentation
+
+[Handbuch](wiki.md) · [Wiederherstellung](wiki.md#8-wiederherstellung) · [Rettungsmedien](wiki.md#9-rettungssystem-winpe--linux--pxe) · [Grenzen](wiki.md#19-grenzen) · [Fehlerbehebung](wiki.md#18-fehlerbehebung)
+
+<details>
+<summary><strong>Technische Referenz zu Installation, Agent-Verteilung, Wiederherstellung und Entwicklung</strong></summary>
 
 ### Warum ein dateibasiertes Image?
 Ein Sektor-Image lässt sich nicht auf eine kleinere Festplatte schreiben. Bastion sichert stattdessen jedes Volume aus dem Snapshot **mit allen Metadaten**:
@@ -49,13 +102,13 @@ Dazu kommt das Partitionslayout. Bei der Wiederherstellung partitioniert Bastion
 - Windows: `bcdboot` und Laufwerksbuchstaben in `MountedDevices`
 - Linux: `grub-install`, initramfs, gleiche Dateisystem-UUIDs
 
-## Installation
+## Installation aus dem Quellcode und Betrieb
 
-### 1. Bauen
+### 1. Aus dem Quellcode bauen
 Benötigt Go ≥ 1.26.11 (Go ab 1.21 lädt diese Version bei Bedarf selbst nach).
 
 ```powershell
-.\build.ps1 -Version 0.1.0
+.\build.ps1 -Version 0.4.1
 ```
 
 Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)` und `VERSION`.
@@ -66,7 +119,7 @@ Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)` u
 # Windows (als Administrator)
 .\bastion-server.exe -install-service -data C:\BastionData -listen :8443
 # Agent-Programme für Verteilung und Updates bereitstellen:
-.\build.ps1 -Version 0.1.0 -Publish C:\BastionData
+.\build.ps1 -Version 0.4.1 -Publish C:\BastionData
 ```
 
 ```bash
@@ -77,7 +130,7 @@ sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :84
 **Debian/Ubuntu (Paket aus dem Release, amd64 oder arm64):**
 
 ```bash
-sudo apt install ./bastion-server_0.1.0_amd64.deb
+sudo apt install ./bastion-server_0.4.1_amd64.deb
 ```
 
 Das Paket installiert den Server nach `/opt/bastion-server`, legt `/var/lib/bastion-server` an (nur root), stellt die Agent-Programme bereit, startet den systemd-Dienst `bastion-server` und zeigt die Zugangsdaten für die erste Anmeldung an. Port, Datenverzeichnis und weitere Optionen stehen in `/etc/default/bastion-server` (danach `sudo systemctl restart bastion-server`). Update: das neue Paket genauso installieren. `apt remove`/`purge` lässt das Datenverzeichnis stehen.
@@ -241,3 +294,5 @@ go vet ./...
 | `internal/agent` | Agent-Dienst, Backup, Wiederherstellung, Image-Staging |
 | `internal/rescue` | Programm in der Rettungsumgebung |
 | `internal/server` | API, Weboberfläche, Zeitplanung, Rollout, PXE |
+
+</details>
