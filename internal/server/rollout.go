@@ -502,6 +502,10 @@ func (s *Server) runRollout(id int64) {
 		}
 	}
 	tok := s.createToken("rollout:"+target, grp, planID, 1, 1)
+	if tok == "" {
+		s.rolloutStatus(id, "failed", "Installationscode konnte nicht gespeichert werden")
+		return
+	}
 	s.db.Exec(`UPDATE rollouts SET method=?,token_hash=? WHERE id=?`, method, sha(tok), id)
 	s.rolloutStatus(id, "running", "verbinde ("+method+")")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)

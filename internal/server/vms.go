@@ -198,7 +198,7 @@ func (s *Server) handleVM(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	// the VM plans of the host
 	plans := []map[string]any{}
-	for _, p := range s.vmPlansOf(agentID) {
+	for _, p := range s.vmPlansOf(*row) {
 		plans = append(plans, map[string]any{"id": p.ID, "name": p.Name, "paths": p.Paths})
 	}
 	writeJSON(w, map[string]any{
@@ -211,17 +211,22 @@ func (s *Server) handleVM(w http.ResponseWriter, r *http.Request, u *user) {
 	})
 }
 
-// vmPlans returns the VM plans that include the host.
-func (s *Server) vmPlansOf(agentID string) []*plan {
-	var ids []int64
-	rows, err := s.db.Query(`SELECT id FROM plans WHERE kind=? ORDER BY lower(name)`, proto.KindVM)
+// Match guest identity even if the host itself is not a target of the plan.
+func (s *Server) vmPlansOf(v vmRow) []*plan {
+	var grp string
+	if v.Gone != 0 || s.db.QueryRow(`SELECT grp FROM agents WHERE id=? AND removed=0`, v.AgentID).Scan(&grp) != nil {
+		return nil
+	}
+	rows, err := s.db.Query(`SELECT id FROM plans WHERE kind IN ('vm','image') ORDER BY lower(name)`)
 	if err != nil {
 		return nil
 	}
+	var ids []int64
 	for rows.Next() {
 		var id int64
-		rows.Scan(&id)
-		ids = append(ids, id)
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
 	}
 	rows.Close()
 	var out []*plan
@@ -230,12 +235,14 @@ func (s *Server) vmPlansOf(agentID string) []*plan {
 		if err != nil {
 			continue
 		}
-		for _, a := range s.planAgents(p) {
-			if a == agentID {
-				out = append(out, p)
-				break
-			}
+		x := p.selection()
+		if !x.hasVM(p, v, grp) {
+			continue
 		}
+		if p.Kind == "image" {
+			p.Paths = []string{v.Name}
+		}
+		out = append(out, p)
 	}
 	return out
 }

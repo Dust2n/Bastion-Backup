@@ -1,7 +1,6 @@
 package server
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -26,7 +25,7 @@ type plan struct {
 	UseSnapshot   bool     `json:"use_snapshot"`
 	Enabled       bool     `json:"enabled"`
 	StorageID     int64    `json:"storage_id"` // 0 = standard storage
-	Targets       []string `json:"targets"`    // agent:<id> or group:<name>
+	Targets       []string `json:"targets"`    // all, agent:<id>, group:<name>, vm:<host>:<id or *>
 }
 
 const planCols = `id,name,kind,schedule,paths,excludes,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot,enabled,storage_id`
@@ -62,44 +61,28 @@ func (s *Server) getPlan(id int64) (*plan, error) {
 	return p, nil
 }
 
-// planAgents resolves the targets of a plan to agent IDs.
+// Host membership excludes plans that only back up individual guests.
 func (s *Server) planAgents(p *plan) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, t := range p.Targets {
-		var rows *sql.Rows
-		switch {
-		case strings.HasPrefix(t, "agent:"):
-			rows, _ = s.db.Query(`SELECT id FROM agents WHERE id=? AND removed=0`, strings.TrimPrefix(t, "agent:"))
-		case strings.HasPrefix(t, "group:"):
-			rows, _ = s.db.Query(`SELECT id FROM agents WHERE grp=? AND removed=0`, strings.TrimPrefix(t, "group:"))
-		case t == "all":
-			rows, _ = s.db.Query(`SELECT id FROM agents WHERE removed=0`)
-		default:
-			continue
+	var agents []string
+	for _, run := range s.planRuns(p, false) {
+		if !run.guests {
+			agents = append(agents, run.agent)
 		}
-		if rows == nil {
-			continue // database error: skip this target
-		}
-		for rows.Next() {
-			var id string
-			rows.Scan(&id)
-			if !seen[id] {
-				seen[id] = true
-				out = append(out, id)
-			}
-		}
-		rows.Close()
 	}
-	return out
+	return agents
 }
 
 // enqueue creates a job. Backups are not queued twice for the same plan.
 func (s *Server) enqueue(agentID string, planID int64, typ string, params any, by string) (int64, error) {
 	if typ == proto.JobBackup {
 		var n int
-		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND plan_id=? AND type='backup' AND status IN ('queued','running')`,
-			agentID, planID).Scan(&n)
+		bp, _ := params.(proto.BackupParams)
+		err := s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND plan_id=? AND type='backup' AND status IN ('queued','running')
+   AND (plan_id=0 OR (COALESCE(NULLIF(json_extract(params,'$.kind'),''),(SELECT kind FROM plans WHERE id=jobs.plan_id),'')='vm')=?)`,
+			agentID, planID, bp.Kind == proto.KindVM).Scan(&n)
+		if err != nil {
+			return 0, err
+		}
 		if n > 0 {
 			return 0, fmt.Errorf("für diesen Plan ist bereits ein Backup geplant oder aktiv")
 		}
@@ -250,7 +233,20 @@ func (s *Server) backupParams(planID int64, stored, agentID string) (*proto.Back
 		if err != nil {
 			return nil, fmt.Errorf("Plan %d existiert nicht mehr", planID)
 		}
-		bp = proto.BackupParams{PlanID: p.ID, Kind: p.Kind, Paths: p.Paths, Excludes: p.Excludes,
+		kind, paths := p.Kind, p.Paths
+		if bp.Kind == proto.KindVM && p.Kind != proto.KindVM {
+			paths, err = s.guestNames(p, agentID)
+			if err != nil {
+				return nil, err
+			}
+			kind = proto.KindVM
+		} else if p.Kind == "image" {
+			var grp string
+			if s.db.QueryRow(`SELECT grp FROM agents WHERE id=?`, agentID).Scan(&grp) != nil || !p.selection().includes(agentID, grp) {
+				return nil, fmt.Errorf("Host ist kein Image-Ziel dieses Plans")
+			}
+		}
+		bp = proto.BackupParams{PlanID: p.ID, Kind: kind, Paths: paths, Excludes: p.Excludes,
 			BandwidthKBps: p.BandwidthKBps, UseSnapshot: p.UseSnapshot}
 	}
 	if bp.Kind == "" {

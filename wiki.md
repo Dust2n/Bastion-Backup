@@ -38,7 +38,7 @@ Bastion ist eine selbst gehostete, zentral verwaltete Backup-Lösung für Window
 | Image-Backups | bootfähig, Wiederherstellung auch auf **kleinere** oder größere Festplatten |
 | Image-Restore per Klick | Rechner startet selbst in WinPE/Linux im RAM, spielt das Image ein, startet neu |
 | Datei-Restore | an den Originalort, anderswohin, oder Download im Browser |
-| Agent-Verteilung | AD-Suche, IP-Scan, Push per SMB/WinRM/SSH, Vorab-Prüfung, automatische Wiederholung |
+| Agent-Verteilung | PowerShell, AD-Suche, IP-Scan, Push per SMB/WinRM/SSH, Vorab-Prüfung, automatische Wiederholung |
 | Speicher | Deduplizierung, zstd, AES-256-GCM, mehrere Speicherorte (lokal, SMB) |
 | Restore-Prüfung | liest Backups vollständig und prüft Startfähigkeit, auch automatisch |
 | Server-Sicherung | Datenbank + Schlüssel verschlüsselt in jeden Speicherort, Wiederherstellung per Befehl |
@@ -146,9 +146,20 @@ Danach:
 
 ## 4. Agents verteilen
 
-Seite **Agent-Verteilung**.
+Öffne als Administrator **Maschinen → Maschine hinzufügen** oder direkt **Agent-Verteilung**.
 
-### Automatisch (Push)
+### Eine Windows-Maschine per PowerShell hinzufügen
+
+1. Im Reiter **PowerShell** bei Bedarf **Gruppe und Backup-Plan** öffnen und die Zuordnung wählen.
+2. **Befehl erstellen** und anschließend **Befehl kopieren** wählen. Falls der Browser die Zwischenablage blockiert, den markierten Befehl mit Strg+C kopieren.
+3. Auf der neuen Windows-Maschine (x64) PowerShell **als Administrator** starten. Den Befehl einfügen und Enter drücken.
+4. Bastion bestätigt die Registrierung auf der geöffneten Seite. Unter **Maschinen** prüfen, ob der Agent online ist.
+
+Die Maschine muss die angezeigte HTTPS-Adresse erreichen. Der Befehl verwendet `curl.exe` mit `--pinnedpubkey`, prüft zusätzlich die SHA-256-Prüfsumme und installiert den Agent als Windows-Dienst.
+
+Der Befehl enthält einen vertraulichen Einmalcode, der nach 24 Stunden abläuft. Er lässt sich nach dem Verlassen der Seite nicht erneut anzeigen. Unter **Aktive Installationscodes verwalten** kannst du einen ungenutzten Code widerrufen und anschließend einen neuen erstellen.
+
+### Zentral installieren
 1. **Zugangsdaten** anlegen: Windows (Domänen-Admin oder lokaler Admin) bzw. Linux (SSH mit Passwort oder Schlüssel).
 2. **Rechner finden:** Active Directory (Domänencontroller, optional OU als Basis-DN) oder IP-Bereich (bis /20).
    - Die AD-Suche meldet sich mit einem Domänenkonto an. Das Passwort geht nur über eine verschlüsselte Verbindung (StartTLS) an einen Domänencontroller, dessen Zertifikat geprüft ist: entweder kennt Windows bzw. das Betriebssystem des Servers die ausstellende CA, oder der SHA-256-Fingerabdruck des Zertifikats steht in den Einstellungen unter **„AD: vertraute Zertifikate“**.
@@ -162,7 +173,7 @@ Seite **Agent-Verteilung**.
    - SSH: Anmeldung, Agent-Programm für die Architektur, sudo, Verbindung zum Server
    
    Danach lassen sich direkt nur die bereiten Rechner installieren.
-5. **„Agent installieren“.**
+5. **Alle installieren** oder nur die bereiten Maschinen installieren. Über **Direkt installieren** lässt sich die Vorabprüfung überspringen.
 
 | Methode | Voraussetzung |
 |---|---|
@@ -187,13 +198,13 @@ reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v LocalA
 Schlägt die Anmeldung des Agents fehl, diagnostiziert der Installer selbst: DNS, TCP-Verbindung zum Server, TLS/Proxy, Zertifikats-Fingerabdruck.
 
 ### Manuell, GPO, Intune
-Unter „Manuell, per GPO oder Intune“ ein Token erzeugen. Die Seite zeigt fertige Befehle, z. B.:
+Unter **Weitere Methoden** eine Bezeichnung, die Zahl der Verwendungen und die Gültigkeit wählen. **Installationscode erstellen** zeigt den Code und Befehle für Linux, Windows, GPO und Intune. Für eine vorhandene Agent-Datei unter Windows sieht der Befehl beispielsweise so aus.
 ```
 bastion-agent.exe install --server https://backup01:8443 --token XXXX-XXXX-XXXX --fingerprint <sha256>
 ```
 
 ### Deinstallation
-- Weboberfläche: Rechner → ⋯ → „Agent deinstallieren“
+- In der Weboberfläche **Maschinen → Maschine auswählen → Mehr → Agent deinstallieren** öffnen
 - Am Rechner: **Einstellungen → Apps → Installierte Apps → Bastion Backup Agent → Deinstallieren** oder `bastion-agent uninstall`
 
 Der Agent meldet sich dabei beim Server ab. Der Rechner erscheint dann als **„deinstalliert“** (Filter in der Rechnerliste), nimmt an keinen Plänen mehr teil, seine Backups bleiben erhalten. Wird der Agent erneut verteilt, ist der Rechner mit seiner Historie wieder aktiv.
@@ -238,18 +249,26 @@ Inhalt eines Speicherorts:
 
 ## 6. Backup-Pläne
 
-Seite **Backup-Pläne → Neuer Plan**.
+Unter **Backup-Pläne** nach Plan, Maschine oder Speicherort suchen. Mit **Neuer Plan** einen Plan erstellen.
+
+1. Für ganze PCs, Server und Hyper-V-VMs **Image** wählen. Eine VM kann mit anderen Maschinen im selben Plan stehen. Den Host selbst nur auswählen, wenn auch sein eigenes Image gesichert werden soll.
+2. Unter **Maschinen auswählen** nach Name, IP-Adresse oder Host suchen und nach Typ und Gruppe filtern. Bei gleichnamigen VMs auf den angezeigten Host achten.
+3. **Alle Treffer wählen** übernimmt die aktuellen Treffer über alle Seiten hinweg. Mit **Nur Auswahl** die gewählten Ziele prüfen. Vorher die Suchfilter leeren, um alle gewählten Ziele zu sehen.
+4. Über **Gruppen und neue Maschinen automatisch einschließen** bei Bedarf eine Regel ergänzen. Gruppen und alle Agents erfassen Maschinen mit installiertem Agent. Für alle aktuellen und künftigen VMs eines Hosts die entsprechende VM-Regel wählen.
+5. Zeitplan, Speicherort und Aufbewahrung festlegen und speichern.
+
+Bastion fasst die ausgewählten VMs je Hyper-V-Host in einem Auftrag zusammen. Ein zusätzlich gewähltes Host-Image erhält einen eigenen Auftrag mit getrennter Aufbewahrung. Die VM-Sicherung verwendet weiterhin Hyper-V-Checkpoints. Ältere Pläne mit dynamischer Namensauswahl behalten ihre Host- und Namensregeln.
 
 | Feld | Hinweis |
 |---|---|
-| Art | **Image** (ganzer Rechner, bootfähig) oder **Dateien/Ordner** |
+| Art | **Image** für PCs, Server und Hyper-V-VMs oder **Dateien und Ordner** für Maschinen mit eigenem Agent |
 | Zeitplan | Voreinstellung oder Cron (`0 22 * * *` = täglich 22:00) |
 | Aufbewahrung | letzte / tägliche / wöchentliche / monatliche |
 | Speicherort | Ziel der Backups |
 | Bandbreite | KB/s je Rechner, 0 = unbegrenzt |
 | Ausschlüsse | Muster; bei Images werden Auslagerungsdatei, Ruhezustand, Temp, Update-Cache automatisch ausgelassen. Beim Backup-Server selbst kommen die lokalen Speicherorte und der Index-Cache automatisch dazu |
 | Snapshot | für Datei-Backups abschaltbar; Images immer mit Snapshot |
-| Ziele | einzelne Rechner, Gruppen oder alle |
+| Ziele | Einzelne Maschinen, Gruppen, alle Agents oder alle VMs eines Hosts |
 
 - Ist ein Rechner zur Backup-Zeit aus, versucht der Server **Wake-on-LAN**; sonst läuft das Backup, sobald er online ist.
 - „Gleichzeitige Backups“ (Einstellungen) begrenzt die Last auf dem Server.
@@ -418,7 +437,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 | Backup-Pläne | Pläne anlegen, ändern, sofort ausführen |
 | Speicherorte | Ziele, Belegung, Verschieben |
 | Aufträge | alle Aufträge mit Live-Fortschritt, Tempo, Restzeit, Protokoll, Abbrechen |
-| Agent-Verteilung | Suche, Vorab-Prüfung, Installation, Verlauf, Tokens, Agent-Programme |
+| Agent-Verteilung | PowerShell, zentrale Installation, weitere Methoden, Verlauf, Installationscodes |
 | Rettungssysteme | Status und Befehle für WinPE/Linux/PXE, ISO-Download |
 | Einstellungen | Server-Sicherung, Allgemein, E-Mail, PXE, Benutzer, Wartung, Audit-Protokoll |
 
