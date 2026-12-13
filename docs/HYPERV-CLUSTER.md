@@ -1,5 +1,7 @@
 # Systemabbild als Hyper-V-Clusterrolle wiederherstellen
 
+> Seit 0.4.1+hv14 geht ein Image auch auf einen einzelnen Hyper-V-Host und auf Proxmox VE, Übersicht in [WIEDERHERSTELLUNG.md](WIEDERHERSTELLUNG.md). Dieses Dokument beschreibt den Clusterfall.
+
 ## Vorbereitung
 
 Server, Windows-Agent auf jedem gewünschten Zielknoten und Rettungsmedien aus demselben Stand bauen. Das neue WinPE-ISO startet ohne Tastendruck. Ältere Rettungsmedien erkennen das VM-Ticket nicht. Die vorhandenen Dateinamen im Datenverzeichnis des Servers bleiben erhalten.

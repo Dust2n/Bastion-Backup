@@ -125,7 +125,9 @@ func (h *Host) Info(ctx context.Context) (hyperv.TargetInfo, error) {
 	if err != nil {
 		return hyperv.TargetInfo{}, err
 	}
-	return hyperv.TargetInfo{Kind: "proxmox", Storages: st, Bridges: h.bridges()}, nil
+	// an image becomes a VM through the rescue CD, which needs an ISO storage
+	_, isoErr := h.isoStorage(ctx)
+	return hyperv.TargetInfo{Kind: "proxmox", Storages: st, Bridges: h.bridges(), ImageVM: isoErr == nil}, nil
 }
 
 var invalidName = regexp.MustCompile(`[^A-Za-z0-9.-]+`)
@@ -210,6 +212,7 @@ type build struct {
 	vols    map[string]string // original disk path -> slot (sata0, scsi1, …)
 	slots   map[string]string // original disk path -> planned slot
 	created bool
+	isoPath string // rescue CD of an image VM
 }
 
 // native reports that the VM comes from Proxmox and keeps its hardware.
@@ -254,8 +257,11 @@ func (b *build) create(ctx context.Context) error {
 	// drivers for it), unless the guest system was chosen differently
 	same := b.native()
 	desc := fmt.Sprintf("Aus einem Bastion-Backup wiederhergestellt: Hyper-V-VM %s (Generation %d).", b.vm.Name, max(1, b.vm.Generation))
-	if b.vm.Source == "proxmox" {
+	switch {
+	case b.vm.Source == "proxmox":
 		desc = fmt.Sprintf("Aus einem Bastion-Backup wiederhergestellt: Proxmox-VM %s (ID %s).", b.vm.Name, b.vm.Path)
+	case b.opt.RecoverySwitch != "":
+		desc = fmt.Sprintf("Aus einem Bastion-Systemabbild wiederhergestellt (%s).", map[bool]string{true: "UEFI", false: "BIOS"}[b.vm.Generation == 2])
 	}
 	if same && b.vm.OSType != "" {
 		ostype = b.vm.OSType
@@ -271,6 +277,14 @@ func (b *build) create(ctx context.Context) error {
 	} else if b.os == "linux" {
 		args = append(args, "--scsihw", "virtio-scsi-single")
 	}
+	// qm create defaults to kvm64, on which Windows 11 24H2, Server 2025 and
+	// their WinPE hang at boot (they need x86-64-v2); the web interface
+	// suggests x86-64-v2-AES for new VMs
+	cpu := "x86-64-v2-AES"
+	if same && b.vm.CPU != "" {
+		cpu = b.vm.CPU
+	}
+	args = append(args, "--cpu", cpu)
 	if same && b.vm.Agent != "" {
 		args = append(args, "--agent", b.vm.Agent)
 	}
@@ -372,6 +386,31 @@ func (b *build) Disk(ctx context.Context, d hyperv.Disk, size int64) (hyperv.Dis
 	if !ok {
 		return nil, fmt.Errorf("Platte %s steht nicht in den VM-Einstellungen des Backups", d.Path)
 	}
+	t := storageTypes[b.st.Type]
+	name, err := b.alloc(ctx, size)
+	if err != nil {
+		return nil, err
+	}
+	opts := name
+	if o := b.diskOptions(d); o != "" {
+		opts += "," + o
+	} else if b.os == "windows" || b.st.Type == "lvmthin" || b.st.Type == "zfspool" {
+		opts += ",discard=on"
+	}
+	if _, err := b.qm(ctx, "set", strconv.Itoa(b.id), "--"+slot, opts); err != nil {
+		return nil, err
+	}
+	b.vols[d.Path] = slot
+	f, _, err := b.open(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	b.logf("Platte %s (%d GiB) als %s angelegt", name, size>>30, slot)
+	return &disk{f: f, zero: t.zeroInit}, nil
+}
+
+// alloc creates a raw volume of size bytes for the VM on its storage.
+func (b *build) alloc(ctx context.Context, size int64) (string, error) {
 	kib := (size + 1023) >> 10
 	t := storageTypes[b.st.Type]
 	// a free volume name: vm-<id>-disk-<n>
@@ -394,25 +433,20 @@ func (b *build) Disk(ctx context.Context, d hyperv.Disk, size int64) (hyperv.Dis
 			break
 		}
 		if !strings.Contains(err.Error(), "exist") {
-			return nil, err
+			return "", err
 		}
 	}
 	if name == "" {
-		return nil, errors.New("kein freier Name für die Platte gefunden")
+		return "", errors.New("kein freier Name für die Platte gefunden")
 	}
-	opts := name
-	if o := b.diskOptions(d); o != "" {
-		opts += "," + o
-	} else if b.os == "windows" || b.st.Type == "lvmthin" || b.st.Type == "zfspool" {
-		opts += ",discard=on"
-	}
-	if _, err := b.qm(ctx, "set", strconv.Itoa(b.id), "--"+slot, opts); err != nil {
-		return nil, err
-	}
-	b.vols[d.Path] = slot
+	return name, nil
+}
+
+// open opens the raw content of a volume for writing.
+func (b *build) open(ctx context.Context, name string) (*os.File, string, error) {
 	out, err := b.h.Run(ctx, "pvesm", "path", name)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	path := strings.TrimSpace(out)
 	var f *os.File
@@ -423,10 +457,9 @@ func (b *build) Disk(ctx context.Context, d hyperv.Disk, size int64) (hyperv.Dis
 		time.Sleep(200 * time.Millisecond)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("Platte %s öffnen: %w", path, err)
+		return nil, "", fmt.Errorf("Platte %s öffnen: %w", path, err)
 	}
-	b.logf("Platte %s (%d GiB) als %s angelegt", name, size>>30, slot)
-	return &disk{f: f, zero: t.zeroInit}, nil
+	return f, path, nil
 }
 
 type disk struct {
@@ -445,6 +478,11 @@ func (d *disk) Close() error {
 }
 
 func (b *build) Finish(ctx context.Context) (string, error) {
+	if b.opt.RecoverySwitch != "" {
+		if err := b.finishGuest(ctx); err != nil {
+			return "", err
+		}
+	}
 	boot := ""
 	for _, d := range hyperv.SortDisks(b.vm.Disks) {
 		if s, ok := b.vols[d.Path]; ok {
@@ -471,6 +509,9 @@ func (b *build) Finish(ctx context.Context) (string, error) {
 
 // Abort destroys the VM with all its volumes.
 func (b *build) Abort(ctx context.Context) {
+	if b.isoPath != "" {
+		defer os.Remove(b.isoPath)
+	}
 	if !b.created {
 		return
 	}

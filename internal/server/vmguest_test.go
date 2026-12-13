@@ -74,3 +74,40 @@ func TestImageVMJob(t *testing.T) {
 		t.Fatalf("Host-Ergebnis fehlt: %s", status)
 	}
 }
+
+// An image can also become a VM on a single Hyper-V host and on Proxmox VE.
+func TestImageVMTargets(t *testing.T) {
+	s := testServer(t)
+	addUser(s, "restoreadmin", "ein-langes-passwort")
+	tok, _ := rescueLogin(t, s, "restoreadmin", "ein-langes-passwort")
+	admin := map[string]string{"Authorization": "Bearer session:" + tok, "X-Bastion": "1"}
+	for id, target := range map[string]hyperv.TargetInfo{
+		"hv":  {Kind: "hyperv", ImageVM: true, Switches: []string{"rescue"}},
+		"pve": {Kind: "proxmox", ImageVM: true, Bridges: []string{"vmbr0", "vmbr9"}, Storages: []hyperv.Storage{{Name: "local-lvm", Type: "lvmthin"}}},
+		"old": {Kind: "proxmox", Bridges: []string{"vmbr9"}},
+	} {
+		if _, err := s.db.Exec("INSERT INTO agents(id,hostname,last_seen,vm_target,secret_hash) VALUES(?,?,?,?,?)",
+			id, id, now(), jsonStr(target), sha("secret")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := repo.Snapshot{ID: "img", Hostname: "web01", Kind: "image", OS: "linux",
+		Volumes: []repo.Volume{{Key: "/"}, {Key: "/boot/efi"}}, Layout: &layout.Machine{Firmware: "uefi", Disks: []layout.Disk{
+			{Style: "gpt", System: true, Size: 20 << 30, Partitions: []layout.Partition{
+				{Role: layout.RoleESP, Volume: "/boot/efi", Size: 512 << 20, FS: "vfat"}, {Role: layout.RoleSystem, Volume: "/", Size: 19 << 30, FS: "ext4"}}}}}}
+	if _, err := s.db.Exec("INSERT INTO snapshots(id,agent_id,data) VALUES('img','src',?)", jsonStr(snap)); err != nil {
+		t.Fatal(err)
+	}
+	url := "/api/snapshots/img/restore-vm"
+	for req, code := range map[string]int{
+		`{"agent_id":"hv","recovery_switch":"rescue","cpus":2,"memory_mib":4096}`:                         200,
+		`{"agent_id":"pve","recovery_switch":"vmbr9","storage":"local-lvm","cpus":2,"memory_mib":4096}`:   200,
+		`{"agent_id":"pve","recovery_switch":"rescue","storage":"local-lvm","cpus":2,"memory_mib":4096}`:  400, // a Hyper-V switch
+		`{"agent_id":"old","recovery_switch":"vmbr9","storage":"local-lvm","cpus":2,"memory_mib":4096}`:   400, // agent without image support
+		`{"agent_id":"pve","recovery_switch":"vmbr9","csv":"x","cluster":"x","cpus":2,"memory_mib":4096}`: 400,
+	} {
+		if w := do(s, "POST", url, req, admin); w.Code != code {
+			t.Errorf("%s: %d %s", req, w.Code, w.Body)
+		}
+	}
+}

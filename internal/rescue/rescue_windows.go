@@ -364,7 +364,13 @@ func checkEmptyGuestDisk(d TargetDisk) error {
 	return nil
 }
 
-func prepareGuest(m Mounted, disk layout.Disk) error {
+// prepareGuest makes the boot drivers of the new VM's disk controller start
+// with Windows: VMBus and storvsc on Hyper-V, AHCI (SATA) on Proxmox.
+func prepareGuest(m Mounted, disk layout.Disk, hypervisor string) error {
+	drivers := []string{"vmbus", "storvsc"}
+	if hypervisor == "proxmox" {
+		drivers = []string{"storahci"}
+	}
 	var root string
 	for _, p := range disk.Partitions {
 		if p.Role == layout.RoleSystem {
@@ -391,9 +397,9 @@ func prepareGuest(m Mounted, disk layout.Disk) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"vmbus", "storvsc"} {
+	for _, name := range drivers {
 		if _, err := os.Stat(filepath.Join(root, "Windows", "System32", "drivers", name+".sys")); err != nil {
-			return fmt.Errorf("Hyper-V-Treiber fehlt: %w", err)
+			return fmt.Errorf("Treiber %s fehlt im Image: %w", name, err)
 		}
 		k, err := registry.OpenKey(hive, fmt.Sprintf(`ControlSet%03d\Services\%s`, n, name), registry.SET_VALUE|registry.ENUMERATE_SUB_KEYS)
 		if err != nil {

@@ -543,8 +543,8 @@ export async function restoreVMDialog(snap, vmName, image = null) {
   try { targets = await api('GET', '/api/vm-targets'); }
   catch (err) { toast(err.message, true); return; }
   if (image) {
-    targets = targets.filter((x) => x.online && x.target.image_vm && x.target.csvs?.length);
-    if (!targets.length) return toast('Kein aktiver Clusterknoten mit Bastion-Agent und verfügbarem CSV.', true);
+    targets = targets.filter((x) => x.online && x.target.image_vm);
+    if (!targets.length) return toast('Kein aktiver Hyper-V- oder Proxmox-Host mit Bastion-Agent (Proxmox braucht einen ISO-Speicher).', true);
   }
   let media = !targets.length;
   const opts = h('div', {});
@@ -577,19 +577,29 @@ export async function restoreVMDialog(snap, vmName, image = null) {
       return;
     }
     const t = targets.find((x) => x.agent_id === agentSel.value).target;
+    const hardware = () => h('div', { class: 'grid two' },
+      field('Virtuelle CPUs', h('input', { name: 'cpus', type: 'number', min: 1, max: 64, value: 4 })),
+      field('Arbeitsspeicher (MiB)', h('input', { name: 'memory_mib', type: 'number', min: 2048, max: 1048576, value: 8192 })));
+    const imageWarn = () => h('div', { class: 'callout warn' }, 'Der Klon erhält eine neue Netzwerkkarte. Bastion-Agent neu anmelden. Bei BitLocker den Wiederherstellungsschlüssel bereithalten.');
     if (t.kind === 'proxmox') {
+      const bridges = () => (t.bridges || []).map((b) => h('option', { value: b }, b));
       opts.replaceChildren(
         field('Speicher für die Platten', h('select', { name: 'storage' }, (t.storages || []).map((st) => h('option', { value: st.name }, `${st.name} (${st.type}, ${bytes(st.free)} frei)`)))),
-        field('Netzwerk', h('select', { name: 'network' }, none(), (t.bridges || []).map((b) => h('option', { value: b }, b)))),
+        image && hardware(),
+        image && field('Temporäres Wiederherstellungsnetz', h('select', { name: 'recovery_switch' },
+          h('option', { value: '' }, 'Bridge wählen …'), bridges()), 'Bridge mit DHCP und Zugriff auf den Bastion-Server. Das Rettungssystem startet von einer CD auf dem ISO-Speicher; CD, Ticketplatte und Netzwerkkarte werden vor dem ersten Systemstart entfernt.'),
+        field(image ? 'Netzwerk nach Wiederherstellung' : 'Netzwerk', h('select', { name: 'network' }, none(), bridges())),
         h('div', { class: 'grid two' },
           field('VM-ID', h('input', { name: 'vmid', type: 'number', min: 100, placeholder: 'nächste freie' })),
-          field('Gastsystem', h('select', { name: 'os_type' }, h('option', { value: '' }, 'automatisch'), h('option', { value: 'windows' }, 'Windows'), h('option', { value: 'linux' }, 'Linux')),
-            'VMs aus Proxmox behalten ihre Hardware. VMs aus Hyper-V: Windows bekommt SATA-Platten und e1000-Netzwerkkarten, weil ihm die VirtIO-Treiber fehlen.')));
+          !image && field('Gastsystem', h('select', { name: 'os_type' }, h('option', { value: '' }, 'automatisch'), h('option', { value: 'windows' }, 'Windows'), h('option', { value: 'linux' }, 'Linux')),
+            'VMs aus Proxmox behalten ihre Hardware. VMs aus Hyper-V: Windows bekommt SATA-Platten und e1000-Netzwerkkarten, weil ihm die VirtIO-Treiber fehlen.')),
+        image && h('p', { class: 'small muted' }, 'Windows bekommt SATA-Platten und eine e1000-Netzwerkkarte, Linux VirtIO.'),
+        image && imageWarn());
     } else {
       const switches = () => (t.switches || []).map((sw) => h('option', { value: sw }, sw));
       const storage = h('div', {});
       const csv = h('select', { name: 'csv' },
-        !image && h('option', { value: '' }, 'Nur auf diesem Host'),
+        h('option', { value: '' }, 'Nur auf diesem Host'),
         (t.csvs || []).map((v) => h('option', { value: v.id }, v.path + ' · ' + bytes(v.free) + ' frei')));
       const updateStorage = () => storage.replaceChildren(csv.value
         ? h('input', { type: 'hidden', name: 'cluster', value: t.cluster })
@@ -600,13 +610,11 @@ export async function restoreVMDialog(snap, vmName, image = null) {
         t.cluster_error && h('div', { class: 'callout warn' }, t.cluster_error),
         t.csvs?.length ? field('Cluster-Speicher (CSV)', csv, 'Auf einem CSV wird die VM als hochverfügbare Clusterrolle registriert.') : null,
         storage,
-        image && h('div', { class: 'grid two' },
-          field('Virtuelle CPUs', h('input', { name: 'cpus', type: 'number', min: 1, max: 64, value: 4 })),
-          field('Arbeitsspeicher (MiB)', h('input', { name: 'memory_mib', type: 'number', min: 2048, max: 1048576, value: 8192 }))),
+        image && hardware(),
         image && field('Temporäres Wiederherstellungsnetz', h('select', { name: 'recovery_switch' },
           h('option', { value: '' }, 'Switch wählen …'), switches()), 'Isoliertes Netz mit DHCP und Zugriff auf den Bastion-Server wählen. Der Adapter wird vor dem ersten Systemstart entfernt.'),
         field('Netzwerk nach Wiederherstellung', h('select', { name: 'network' }, none(), switches())),
-        image && h('div', { class: 'callout warn' }, 'Der Klon erhält eine neue Netzwerkkarte. Bastion-Agent neu anmelden. Bei BitLocker den Wiederherstellungsschlüssel bereithalten.')));
+        image && imageWarn()));
     }
   };
   common.append(
@@ -626,7 +634,7 @@ export async function restoreVMDialog(snap, vmName, image = null) {
   agentSel.onchange = render;
   render();
   restoreSteps('Wiederherstellen', form, (f) => {
-    if (image && (!f.recovery_switch || !f.csv)) return toast('Wiederherstellungsnetz und CSV auswählen', true);
+    if (image && !f.recovery_switch) return toast('Temporäres Wiederherstellungsnetz auswählen', true);
     if (image && !form.reportValidity()) return;
     if (!media && !f.name.trim()) return toast('Bitte einen Namen angeben', true);
     return {
@@ -680,7 +688,7 @@ export async function restoreImageDialog(snap, agent, detail) {
     h('div', { class: 'choices' },
       h('button', { type: 'button', class: 'choice', style: 'grid-column: 1 / -1', disabled: !detail.image_disks?.length,
         onclick: () => restoreVMDialog({ ...snap, hostname: agent.hostname }, agent.hostname, detail) },
-        icon('vm'), h('b', {}, 'Als neue VM'), h('span', { class: 'small muted' }, detail.image_error || 'Hyper-V-Cluster mit gemeinsamem Speicher (S2D)')),
+        icon('vm'), h('b', {}, 'Als neue VM'), h('span', { class: 'small muted' }, detail.image_error || 'Hyper-V, Hyper-V-Cluster (S2D/CSV) oder Proxmox VE')),
       opt('live', 'play', 'Im laufenden Betrieb', 'Maschine startet von selbst in die Wiederherstellung – kein USB-Stick nötig'),
       opt('media', 'life', 'USB / ISO / PXE', 'Maschine startet nicht mehr oder hat eine neue Festplatte')),
     liveOpts,

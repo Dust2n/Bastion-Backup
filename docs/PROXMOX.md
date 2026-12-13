@@ -23,7 +23,10 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
 - **Wiederherstellen** („Als neue VM“ auf einem Proxmox-Ziel): Eine VM aus
   Proxmox bekommt ihre Hardware zurück – ostype, Bus und Slot jeder Platte samt
   Optionen (discard, ssd, iothread, …), SCSI-Controller, NIC-Modell und VLAN,
-  Ballooning, Gast-Agent-Einstellung, BIOS/OVMF mit Secure-Boot-Schlüsseln.
+  Ballooning, Gast-Agent-Einstellung, CPU-Modell, BIOS/OVMF mit
+  Secure-Boot-Schlüsseln. Alle anderen VMs bekommen das CPU-Modell
+  `x86-64-v2-AES` (Vorgabe der Proxmox-Oberfläche): Mit dem `qm`-Standard
+  `kvm64` bleiben Windows 11 24H2, Server 2025 und ihr WinPE beim Start hängen.
   Netzwerkkarten bleiben ohne Auswahl getrennt (`link_down=1`). VMs aus Hyper-V
   bekommen wie bisher SATA/e1000 (Windows) bzw. VirtIO (Linux).
 

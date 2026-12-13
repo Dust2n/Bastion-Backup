@@ -161,7 +161,10 @@ type GuestState struct {
 // RestoreTicket is written to disk before booting the rescue environment,
 // or fetched with a code from USB/PXE media.
 type RestoreTicket struct {
-	ImageVM     bool   `json:"image_vm,omitempty"`
+	ImageVM bool `json:"image_vm,omitempty"`
+	// Hypervisor of a new VM (ImageVM): "hyperv" or "proxmox". The rescue
+	// system prepares the drivers of the restored system for it.
+	Hypervisor  string `json:"hypervisor,omitempty"`
 	Server      string `json:"server"`
 	Fingerprint string `json:"fingerprint"`
 	Token       string `json:"token"`

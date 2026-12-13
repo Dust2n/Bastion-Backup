@@ -121,7 +121,7 @@ func (h *Host) List(ctx context.Context) ([]hyperv.VM, error) {
 }
 
 func vmFromConfig(id, status string, c map[string]string) hyperv.VM {
-	vm := hyperv.VM{Name: c["name"], Source: "proxmox", OSType: c["ostype"], SCSIHW: c["scsihw"], Machine: c["machine"], Agent: c["agent"],
+	vm := hyperv.VM{Name: c["name"], Source: "proxmox", OSType: c["ostype"], SCSIHW: c["scsihw"], Machine: c["machine"], CPU: c["cpu"], Agent: c["agent"],
 		State: map[string]string{"running": "Running", "stopped": "Off", "paused": "Paused"}[status], Generation: 1, Path: id}
 	if vm.State == "" {
 		vm.State = status
@@ -199,20 +199,15 @@ func vmFromConfig(id, status string, c map[string]string) hyperv.VM {
 		}
 		return slotLess(slots[i], slots[j])
 	})
-	loc := 0
+	// all on one SCSI controller in this order, whatever the bus (Slot
+	// keeps it): on Hyper-V generation 1 the boot disk then goes to IDE
 	for _, s := range slots {
 		vol, kv, rest := opts(c[s])
 		if kv["media"] == "cdrom" || vol == "none" || !strings.Contains(vol, ":") || kv["backup"] == "0" {
 			continue
 		}
-		d := hyperv.Disk{Path: vol, Slot: s, Options: strings.Join(rest, ","), Size: parseSize(kv["size"]), Controller: "SCSI", Location: loc}
-		if strings.HasPrefix(s, "ide") {
-			n, _ := strconv.Atoi(s[3:])
-			d.Controller, d.ControllerNumber, d.Location = "IDE", n/2, n%2
-		} else {
-			loc++
-		}
-		vm.Disks = append(vm.Disks, d)
+		vm.Disks = append(vm.Disks, hyperv.Disk{Path: vol, Slot: s, Options: strings.Join(rest, ","), Size: parseSize(kv["size"]),
+			Controller: "SCSI", Location: len(vm.Disks)})
 	}
 	return vm
 }

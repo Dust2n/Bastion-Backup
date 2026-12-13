@@ -283,7 +283,8 @@ func (s *Server) handleVMTargets(w http.ResponseWriter, r *http.Request, u *user
 	writeJSON(w, s.vmTargets())
 }
 
-// handleRestoreVM restores VM backups to a host and system images to a cluster.
+// handleRestoreVM restores VM backups and system images as a new VM on a
+// Hyper-V host, a Hyper-V cluster (CSV) or a Proxmox VE host.
 func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user) {
 	snap, err := s.loadSnapshot(r.PathValue("id"))
 	if err != nil {
@@ -313,7 +314,7 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 		}
 		vol = &repo.Volume{}
 	} else if snap.Kind != proto.KindVM || vol == nil {
-		httpErr(w, 400, "Ein Systemabbild oder eine gesicherte Hyper-V-VM ist erforderlich")
+		httpErr(w, 400, "Ein Systemabbild oder eine gesicherte VM ist erforderlich")
 		return
 	}
 	var t *vmTargetRow
@@ -342,7 +343,7 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 		}
 		return false
 	}
-	if image || req.Cluster != "" || req.CSV != "" {
+	if req.Cluster != "" || req.CSV != "" {
 		if t.Target.Kind != "hyperv" || !t.Online || req.Cluster == "" || req.Cluster != t.Target.Cluster || req.Path != "" {
 			httpErr(w, 400, "Aktiven Hyper-V-Clusterknoten und CSV wählen")
 			return
@@ -357,9 +358,15 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 		}
 	}
 	if image {
-		if !t.Target.ImageVM || req.RecoverySwitch == "" || req.Volume != "" || req.KeepMAC || !contains(t.Target.Switches, req.RecoverySwitch) ||
+		// the rescue system boots in the new VM on a temporary network:
+		// a Hyper-V switch or a Proxmox bridge with DHCP and access to the server
+		nets := t.Target.Switches
+		if t.Target.Kind == "proxmox" {
+			nets = t.Target.Bridges
+		}
+		if !t.Online || !t.Target.ImageVM || req.RecoverySwitch == "" || req.Volume != "" || req.KeepMAC || !contains(nets, req.RecoverySwitch) ||
 			req.CPUs < 1 || req.CPUs > 64 || req.MemoryMiB < 2048 || req.MemoryMiB > 1048576 {
-			httpErr(w, 400, "Image-VM benötigt Wiederherstellungs-Switch, 1–64 CPUs und 2048–1048576 MiB RAM")
+			httpErr(w, 400, "Image-VM benötigt ein Wiederherstellungsnetz des Zielhosts, 1–64 CPUs und 2048–1048576 MiB RAM")
 			return
 		}
 	} else if req.RecoverySwitch != "" {
