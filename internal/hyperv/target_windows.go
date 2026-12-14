@@ -78,10 +78,8 @@ if (-not $path) { $path = (Get-VMHost).VirtualMachinePath }
 		return nil, fmt.Errorf("Virtueller Switch %s nicht gefunden", opt.Network)
 	}
 	if opt.TestOnly {
-		var need int64
-		for _, d := range vm.Disks {
-			need += d.Size
-		}
+		// dynamic VHDX: only the data of an image takes space
+		need := TestSpace(vm.Disks, true)
 		if need <= 0 {
 			return nil, fmt.Errorf("Plattengröße fehlt")
 		}

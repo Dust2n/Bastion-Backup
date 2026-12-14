@@ -99,3 +99,21 @@ func TestLinuxMultiplePartitions(t *testing.T) {
 		t.Fatal("plan exceeds disk")
 	}
 }
+
+func TestDataSize(t *testing.T) {
+	d := Disk{Size: 100 * GiB, Partitions: []Partition{
+		{Role: RoleESP, Volume: "esp", Used: 50 * MiB},
+		{Role: "msr", Used: 16 * MiB}, // not in the backup
+		{Volume: "C", Used: 10 * GiB},
+		{Children: []Partition{{Volume: "vg/root", Used: 2 * GiB}, {Label: "swap", Used: GiB}}},
+	}}
+	want := 50*MiB + 12*GiB
+	want += want/10 + 512*MiB
+	if got := DataSize(d); got != want {
+		t.Fatalf("DataSize = %d, erwartet %d", got, want)
+	}
+	d.Size = 5 * GiB
+	if got := DataSize(d); got != 5*GiB {
+		t.Fatalf("nicht auf die Plattengröße begrenzt: %d", got)
+	}
+}

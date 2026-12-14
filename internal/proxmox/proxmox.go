@@ -178,7 +178,9 @@ func (h *Host) Create(ctx context.Context, vm hyperv.VM, opt hyperv.RestoreOptio
 	}
 	switch {
 	case opt.TestOnly:
-		if err := h.testCapacity(vm.MemoryStartup, need, st.Free); err != nil {
+		// the test VM is removed again: on thin storage only its data counts
+		space := hyperv.TestSpace(vm.Disks, storageTypes[st.Type].zeroInit)
+		if err := h.testCapacity(vm.MemoryStartup, space, st.Free); err != nil {
 			return nil, err
 		}
 	case opt.RecoverySwitch != "":
