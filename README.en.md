@@ -12,7 +12,7 @@
 
 Run Bastion on your own server. Schedule backups, spot missing recovery points and restore individual files or entire machines from one web interface. Agents can take snapshots of running systems using VSS on Windows or LVM and btrfs on Linux.
 
-**Preview** · Anonymized screenshots from a test installation.
+**Screenshots** · Anonymized screenshots from a test installation.
 
 [![Dashboard showing agent availability, missing backups and backup history](docs/images/dashboard.png)](docs/images/dashboard.png)
 
@@ -22,42 +22,44 @@ Run Bastion on your own server. Schedule backups, spot missing recovery points a
 
 ## Downloads
 
-**[Stable release 0.4.1](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.4.1)** · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/SHA256SUMS.txt)
+**[Stable release 0.5.0](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.5.0)** · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/SHA256SUMS.txt)
 
 <p>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-server_0.4.1_amd64.deb"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-server_0.4.1_arm64.deb"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/BastionServer-Setup-0.4.1.exe"><img alt="Windows x64 Setup" src="https://img.shields.io/badge/Windows-x64%20Setup-087768?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-server_0.5.0_amd64.deb"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-server_0.5.0_arm64.deb"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-windows-amd64.zip"><img alt="Windows x64 ZIP" src="https://img.shields.io/badge/Windows-x64%20ZIP-087768?style=for-the-badge"></a>
 </p>
 
-ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-0.4.1-linux-amd64.zip) · [Linux ARM64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-0.4.1-linux-arm64.zip) · [Windows x64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1/bastion-0.4.1-windows-amd64.zip)
+ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-linux-amd64.zip) · [Linux ARM64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-linux-arm64.zip) · [Windows x64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-windows-amd64.zip)
 
-**[Pre-release for testing 0.4.1+hv14.vm4.boot2](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.4.1%2Bhv14.vm4.boot2)** · [AMD64 .deb](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1%2Bhv14.vm4.boot2/bastion-server_0.4.1%2Bhv14.vm4.boot2_amd64.deb) · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.4.1%2Bhv14.vm4.boot2/SHA256SUMS.txt)
+## What Bastion protects
 
-## Which version do I need?
-
-| Platform or feature | Stable 0.4.1 | Pre-release |
-|---|---|---|
-| Windows and Linux | Files and system images | Adds scheduled boot tests for images |
-| Hyper-V and Proxmox VE | Agent inside the guest | Adds host-level VM backups and restore to a new VM |
-| Hyper-V clusters with S2D | Agent inside the guest | Restore to a highly available VM on a cluster shared volume |
-| Web interface | HTTPS with certificate files | Adds PFX and P12 import for a domain certificate |
+| Platform | Bastion 0.5.0 |
+|---|---|
+| Windows and Linux | Files and system images, scheduled verification and boot tests for images |
+| Hyper-V and Proxmox VE | Agent inside the guest or host-level VM backups, restore to a new VM |
+| Hyper-V clusters with S2D | Restore to a highly available VM on a cluster shared volume |
+| Web interface | HTTPS with certificate files or PFX/P12 import for a domain certificate |
 
 **Verification** reads and decrypts every backup block and checks its checksum. A **boot test** restores a temporary VM, starts the restored OS without network adapters and waits for a guest response. For system images, the rescue environment first needs DHCP and access to Bastion.
 
-[Restore compatibility matrix (German)](https://github.com/Dust2n/Bastion-Backup/blob/75a2db1a9b9339a840084fb9118feb9e12a13296/docs/WIEDERHERSTELLUNG.md)
+[Restore compatibility matrix (German)](https://github.com/Dust2n/Bastion-Backup/blob/main/docs/WIEDERHERSTELLUNG.md)
 
 ## Quick start
 
 **Debian or Ubuntu** · Download the stable DEB for your architecture and its `SHA256SUMS.txt` into the same directory. Run these commands there.
 
 ```bash
-pkg="bastion-server_0.4.1_$(dpkg --print-architecture).deb"
+pkg="bastion-server_0.5.0_$(dpkg --print-architecture).deb"
 awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
   sudo apt install "./$pkg"
 ```
 
-**Windows x64** · Run the installer as an administrator. The default data directory is `C:\ProgramData\BastionServer` and the default HTTPS port is `8443`.
+**Windows x64** · Extract the ZIP file, for example to `C:\Program Files\Bastion`. Open PowerShell there as an administrator and install the service. Version 0.5.0 has no Windows installer.
+
+```powershell
+.\bastion-server.exe -install-service -data C:\ProgramData\BastionServer -listen :8443
+```
 
 ### Your first backup
 
@@ -79,7 +81,7 @@ flowchart LR
 
 Agents initiate connections to the server. Bastion deduplicates blocks within each storage location, compresses them with zstd and encrypts them with AES-256-GCM. Download a single file or restore an entire system using WinPE or Linux rescue media.
 
-## Pre-release roadmap
+## Pending live checks
 
 A Linux image passed the boot test on Proxmox VE in the lab. Two live checks are still pending.
 
