@@ -97,7 +97,7 @@ func (f *pveFake) open(p string) (*os.File, error) {
 
 func newPVE(t *testing.T) (*pveFake, *Host) {
 	f := &pveFake{dir: t.TempDir(), status: map[string]string{"101": "running", "102": "stopped"}}
-	return f, &Host{Run: f.run, OpenRead: f.open, SysNet: t.TempDir()}
+	return f, &Host{Run: f.run, OpenRead: f.open, SysNet: t.TempDir(), MemInfo: memInfo(t, 64<<30)}
 }
 
 func (f *pveFake) has(t *testing.T, want string) {

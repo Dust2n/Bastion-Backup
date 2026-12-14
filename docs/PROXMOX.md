@@ -29,6 +29,15 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
   `kvm64` bleiben Windows 11 24H2, Server 2025 und ihr WinPE beim Start hängen.
   Netzwerkkarten bleiben ohne Auswahl getrennt (`link_down=1`). VMs aus Hyper-V
   bekommen wie bisher SATA/e1000 (Windows) bzw. VirtIO (Linux).
+- **Arbeitsspeicher-Prüfung:** Bevor eine VM startet, prüft der Agent den freien
+  Speicher des Hosts (`MemAvailable` + freier Swap aus `/proc/meminfo`, 1 GiB
+  bleibt für den Host). Ein Systemabbild als VM (Start des Rettungssystems) und
+  ein Wiederherstellungstest brechen dann vor dem Anlegen der VM ab, mit dem
+  höchsten passenden Wert in der Meldung. Eine VM-Wiederherstellung mit „Starten“
+  legt die VM trotzdem an und lässt sie aus.
+- **Startfehler:** `qm start` meldet nur „QEMU exited with code 1“. Der Agent
+  hängt die letzten Zeilen des Proxmox-Tasklogs an (`pvenode task log`), z. B.
+  `kvm: cannot set up guest memory 'pc.ram': Cannot allocate memory`.
 
 ## Getestet (13.12.2026, 0.4.1+hv13.pve1)
 

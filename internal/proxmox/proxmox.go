@@ -60,6 +60,8 @@ type Host struct {
 	OpenRead func(path string) (*os.File, error)
 	// SysNet is /sys/class/net (tests replace it).
 	SysNet string
+	// MemInfo is /proc/meminfo; empty = /proc/meminfo (tests replace it).
+	MemInfo string
 }
 
 // New returns the local Proxmox VE host, or nil if this is none.
@@ -174,9 +176,20 @@ func (h *Host) Create(ctx context.Context, vm hyperv.VM, opt hyperv.RestoreOptio
 	for _, d := range vm.Disks {
 		need += d.Size
 	}
-	if opt.TestOnly {
-		if err := testCapacity(vm.MemoryStartup, need, st.Free); err != nil {
+	switch {
+	case opt.TestOnly:
+		if err := h.testCapacity(vm.MemoryStartup, need, st.Free); err != nil {
 			return nil, err
+		}
+	case opt.RecoverySwitch != "":
+		// an image VM boots the rescue system during the restore
+		if err := h.checkMemory(vmMemory(vm.MemoryStartup)); err != nil {
+			return nil, err
+		}
+	case opt.Start:
+		// the data is restored anyway, Finish leaves the VM off
+		if err := h.checkMemory(vmMemory(vm.MemoryStartup)); err != nil && logf != nil {
+			logf("Warnung: %v", err)
 		}
 	}
 	if !storageTypes[st.Type].zeroInit && need > st.Free {
@@ -255,10 +268,7 @@ func (b *build) qm(ctx context.Context, args ...string) (string, error) {
 
 // create makes the empty VM: firmware, CPU, memory, network cards.
 func (b *build) create(ctx context.Context) error {
-	mem := b.vm.MemoryStartup >> 20
-	if mem < 256 {
-		mem = 1024
-	}
+	mem := vmMemory(b.vm.MemoryStartup) >> 20
 	ostype := "l26"
 	if b.os == "windows" {
 		ostype = "win11"
@@ -514,7 +524,11 @@ func (b *build) Finish(ctx context.Context) (string, error) {
 	}
 	desc := fmt.Sprintf("VM %d (%s) auf Proxmox angelegt", b.id, vmName(b.opt.Name))
 	if b.opt.Start {
-		if _, err := b.qm(ctx, "start", id); err != nil {
+		if err := b.h.checkMemory(vmMemory(b.vm.MemoryStartup)); err != nil {
+			b.logf("VM %d bleibt aus: %v", b.id, err)
+			return desc + ", aber nicht gestartet (zu wenig Arbeitsspeicher auf dem Host)", nil
+		}
+		if err := b.start(ctx); err != nil {
 			return "", err
 		}
 		desc += " und gestartet"
