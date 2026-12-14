@@ -280,12 +280,66 @@ export async function pageVM(agentID, vmID) {
     card('Aufträge (VM-Backups des Hosts)', jobTable(d.jobs, { live: true, filter: (j) => j.agent_id === agentID })));
 }
 
+// ---------- Laufwerksauswahl für Image-Backups ----------
+// Volume keys compare like on the agent: "f:\" is "F:", "/data/" is "/data".
+export const normVolume = (k) => /^[a-z]:[\\/]?\*?$/i.test(k.trim()) ? k.trim()[0].toUpperCase() + ':' : k.trim().replace(/(.)\/+$/, '$1');
+
+// volumePicker shows the volumes the agents reported, checked = backed up.
+// skip holds the normalized keys left out; hosts() returns the agents the
+// selection applies to. Volumes needed to start the system cannot be
+// deselected, the agent backs them up anyway.
+export function volumePicker(skip, hosts, onChange) {
+  const list = h('div', { class: 'target-list' });
+  const note = h('div');
+  function render() {
+    const byKey = new Map();
+    for (const a of hosts()) {
+      for (const v of a.volumes || []) {
+        const k = normVolume(v.key);
+        const e = byKey.get(k) || { key: v.key, v, hosts: [], required: false, system: false };
+        e.hosts.push(a.hostname);
+        e.required ||= !!v.required;
+        e.system ||= !!v.system_disk;
+        byKey.set(k, e);
+      }
+    }
+    const all = [...byKey.entries()].sort((x, y) => (y[1].required - x[1].required) || x[0].localeCompare(y[0], 'de', { numeric: true }));
+    const multi = hosts().length > 1;
+    list.replaceChildren(...all.map(([k, e]) => {
+      const box = h('input', { type: 'checkbox', 'aria-label': 'Volume ' + e.key + ' sichern', checked: e.required || !skip.has(k), disabled: e.required, onchange: () => {
+        if (box.checked) skip.delete(k); else skip.add(k);
+        render(); onChange?.();
+      } });
+      const v = e.v;
+      const where = multi ? e.hosts.join(', ') : `Datenträger ${v.disk}${v.disk_model ? ' · ' + v.disk_model : ''}`;
+      return h('label', { class: 'target-row' + (box.checked ? ' selected' : '') }, box,
+        h('span', {}, h('b', {}, e.key), h('span', { class: 'muted small' }, [v.label, (v.fs || '').toUpperCase(), v.used ? 'belegt ' + bytes(v.used) : ''].filter(Boolean).join(' · '))),
+        h('span', { class: 'small' }, bytes(v.size)),
+        h('span', { class: 'small muted' }, e.required ? 'zum Starten nötig' : where));
+    }));
+    if (!all.length) list.append(h('div', { class: 'empty' }, hosts().length ? 'Die gewählten Maschinen haben noch kein Datenträger-Layout gemeldet.' : 'Wähle zuerst Maschinen aus.'));
+    const orphan = [...skip].filter((k) => !byKey.has(k));
+    const dataOff = all.filter(([k, e]) => !e.required && skip.has(k) && e.system);
+    note.replaceChildren(
+      orphan.length ? h('div', { class: 'actions' }, h('span', { class: 'muted small' }, 'Ausgelassen, auf keiner gewählten Maschine vorhanden:'),
+        ...orphan.map((k) => h('button', { type: 'button', class: 'btn small', onclick: () => { skip.delete(k); render(); onChange?.(); } }, k + ' ×'))) : null,
+      dataOff.length ? h('p', { class: 'muted small' }, `${dataOff.map(([, e]) => e.key).join(', ')} liegt auf dem Systemdatenträger; bei einer Wiederherstellung wird die Partition nicht neu angelegt.`) : null);
+  }
+  render();
+  return { render, element: h('div', {}, list, note) };
+}
+
 export function backupNow(a, plans) {
   const mine = plans.filter(({ plan }) => plan.kind !== 'vm' && (plan.targets || []).some((t) => t === 'all' || t === 'agent:' + a.id || t === 'group:' + a.group));
-  const sel = h('select', { name: 'plan' }, mine.map((p) => h('option', { value: p.plan.id }, p.plan.name)), h('option', { value: 0 }, 'Einmaliges Image-Backup (Standard-Speicherort)'));
-  modal(`Backup von ${a.hostname}`, h('div', {}, field('Plan', sel),
+  const skip = new Set();
+  const vols = volumePicker(skip, () => [a]);
+  const volWrap = h('div', {}, h('p', { class: 'muted small' }, 'Laufwerke dieses Backups (nur für das einmalige Image):'), vols.element);
+  const sel = h('select', { name: 'plan', onchange: () => volWrap.classList.toggle('hidden', sel.value !== '0') },
+    mine.map((p) => h('option', { value: p.plan.id }, p.plan.name)), h('option', { value: 0 }, 'Einmaliges Image-Backup (Standard-Speicherort)'));
+  volWrap.classList.toggle('hidden', sel.value !== '0');
+  modal(`Backup von ${a.hostname}`, h('div', {}, field('Plan', sel), (a.volumes || []).length ? volWrap : null,
     !a.online ? h('div', { class: 'callout warn' }, icon('alert'), 'Die Maschine ist offline. Das Backup startet, sobald er erreichbar ist (Wake-on-LAN wird versucht).') : null),
-    h('button', { class: 'btn primary', onclick: () => { closeModal(); act(() => api('POST', `/api/agents/${a.id}/backup`, { plan_id: Number(sel.value) }), 'Backup eingeplant'); } }, icon('play'), 'Starten'));
+    h('button', { class: 'btn primary', onclick: () => { closeModal(); act(() => api('POST', `/api/agents/${a.id}/backup`, { plan_id: Number(sel.value), skip_volumes: sel.value === '0' ? [...skip] : [] }), 'Backup eingeplant'); } }, icon('play'), 'Starten'));
 }
 
 function diskBars(lay) {

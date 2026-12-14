@@ -68,6 +68,16 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 		if err != nil {
 			return proto.JobResult{Message: err.Error()}
 		}
+		skip, excludes := imageSkips(p)
+		p.Excludes = excludes
+		skipped, kept := m.SkipVolumes(skip)
+		for _, k := range skipped {
+			rep.Log("Ohne Volume %s (im Plan abgewählt)", k)
+		}
+		for _, k := range kept {
+			rep.Log("Volume %s wird trotzdem gesichert: ohne es startet das wiederhergestellte System nicht", k)
+			snap.Warnings = append(snap.Warnings, fmt.Sprintf("%s ist zum Starten nötig und wurde trotz Abwahl gesichert", k))
+		}
 		snap.Layout = m
 		specs = platform.ImageVolumes(m)
 		if len(specs) == 0 {
@@ -150,6 +160,21 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 		msg += fmt.Sprintf(", %d Dateien nicht lesbar", errs)
 	}
 	return proto.JobResult{Success: true, Message: msg, SnapshotID: snap.ID}
+}
+
+// imageSkips splits the plan's excludes: a pattern that names a whole
+// drive ("F:", "F:\*") cannot match inside a volume and means the volume
+// itself, like an entry in SkipVolumes.
+func imageSkips(p proto.BackupParams) (skip, excludes []string) {
+	skip = append(skip, p.SkipVolumes...)
+	for _, e := range p.Excludes {
+		if d, ok := layout.DriveExclude(e); ok && runtime.GOOS == "windows" {
+			skip = append(skip, d)
+			continue
+		}
+		excludes = append(excludes, e)
+	}
+	return skip, excludes
 }
 
 func (r *backupRun) volume(ctx context.Context, spec platform.VolumeSpec, p proto.BackupParams, parent *repo.Volume) (*repo.Volume, string, error) {
@@ -254,7 +279,7 @@ func (r *backupRun) volume(ctx context.Context, spec platform.VolumeSpec, p prot
 			ch := chunker.New(nil)
 			for it := range jobs {
 				if wctx.Err() == nil {
-					it.err = r.content(ch, it.n, it.open)
+					it.err = r.content(wctx, ch, it.n, it.open)
 				} else {
 					it.err = wctx.Err()
 				}
@@ -380,7 +405,7 @@ func unchanged(old, n *repo.Node) bool {
 // readWorkers files are read at the same time.
 const readWorkers = 8
 
-func (r *backupRun) content(ch *chunker.Chunker, n *repo.Node, open func() (io.ReadCloser, error)) error {
+func (r *backupRun) content(ctx context.Context, ch *chunker.Chunker, n *repo.Node, open func() (io.ReadCloser, error)) error {
 	rc, err := open()
 	if err != nil {
 		return err
@@ -400,6 +425,11 @@ func (r *backupRun) content(ch *chunker.Chunker, n *repo.Node, open func() (io.R
 	}
 	ch.Reset(io.MultiReader(bytes.NewReader(head), rc))
 	for {
+		// a large file must not hold up a cancel until it is read
+		if err := ctx.Err(); err != nil {
+			n.Chunks = nil
+			return err
+		}
 		b, err := ch.Next()
 		if err == io.EOF {
 			return nil

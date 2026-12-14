@@ -3,7 +3,7 @@ import {
   h, api, icon, bytes, num, dt, dur, badge, jobText, osText, can, toast, act, progress, meter, barChart, table, modal, closeModal,
   confirmBox, formData, field, pageHead, card, fold, onPage,
 } from './lib.js';
-import { jobTable, jobStatus, machineType, typeBadge } from './pages-machines.js';
+import { jobTable, jobStatus, machineType, typeBadge, volumePicker, normVolume } from './pages-machines.js';
 
 // ---------- Pläne ----------
 const presets = [
@@ -110,7 +110,7 @@ function initialTargets(p, agents) {
   return out.length ? out : null;
 }
 
-function machinePicker(agents, targets, legacy) {
+function machinePicker(agents, targets, legacy, onChange) {
   const rows = [];
   const groups = [...new Set(agents.map((a) => a.group).filter(Boolean))].sort();
   const rules = [
@@ -180,6 +180,7 @@ function machinePicker(agents, targets, legacy) {
     if (!visible.length) list.append(h('div', { class: 'empty' }, allowed.length ? 'Keine passenden Maschinen' : 'Keine Maschinen verfügbar'));
     const nav = pager(page, size, matches.length, (next) => { page = next; render(); list.scrollIntoView({ block: 'nearest' }); });
     foot.replaceChildren(...(nav ? [nav] : []));
+    onChange?.();
   }
   const hint = h('p', { class: 'muted small' });
   const setKind = (value) => {
@@ -209,7 +210,17 @@ export async function pagePlanEdit(id) {
   const initial = initialTargets(p, agents);
   const legacy = initial === null;
   const targets = new Set(initial || p.targets);
-  const picker = machinePicker(agents, targets, legacy);
+  // Drive-letter excludes ("F:") from older plans become volume choices.
+  const driveRe = /^[a-z]:[\\/]?\*?$/i;
+  const skip = new Set([...(p.skip_volumes || []), ...(p.excludes || []).filter((x) => driveRe.test(x.trim()))].map(normVolume));
+  const excludes = (p.excludes || []).filter((x) => !driveRe.test(x.trim()));
+  const covered = () => agents.filter((a) => targets.has('all') || targets.has('agent:' + a.id) || (a.group && targets.has('group:' + a.group)));
+  let vols = null;
+  const picker = machinePicker(agents, targets, legacy, () => vols?.render());
+  vols = volumePicker(skip, covered);
+  const volCard = card('Laufwerke',
+    h('p', { class: 'muted small' }, 'Die Laufwerke, die die Agents der gewählten Maschinen gemeldet haben. Abgewählte Laufwerke werden nicht ins Image übernommen. System- und Startpartitionen werden immer gesichert, damit das Image startfähig bleibt.'),
+    vols.element);
   const custom = !presets.some((x) => x[0] === p.schedule);
   const cronInput = h('input', { name: 'schedule', value: p.schedule, class: 'mono' });
   const cronWrap = field('Cron-Ausdruck (Minute Stunde Tag Monat Wochentag)', cronInput);
@@ -227,6 +238,7 @@ export async function pagePlanEdit(id) {
        h('option', { value: 'files', selected: p.kind === 'files' }, 'Dateien und Ordner'));
   const setKind = () => {
     pathsWrap.classList.toggle('hidden', !legacy && kindInput.value === 'image');
+    volCard.classList.toggle('hidden', legacy || kindInput.value !== 'image');
     picker.setKind(kindInput.value);
   };
   setKind();
@@ -241,6 +253,7 @@ export async function pagePlanEdit(id) {
       pathsWrap,
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'enabled', checked: p.enabled }), 'Plan aktiv')),
     picker.element,
+    volCard,
     card('3. Zeitplan und Speicherort',
       h('div', { class: 'form-grid' },
         field('Zeitplan', h('select', { onchange: (e) => { if (e.target.value !== 'custom') cronInput.value = e.target.value; cronWrap.classList.toggle('hidden', e.target.value !== 'custom'); } },
@@ -257,8 +270,8 @@ export async function pagePlanEdit(id) {
     fold('Erweiterte Optionen für Bandbreite, Snapshots und Ausschlüsse',
       h('div', { class: 'form-grid' }, field('Bandbreite pro Maschine (KB/s, 0 = unbegrenzt)', h('input', { type: 'number', min: 0, name: 'bandwidth_kbps', value: p.bandwidth_kbps }))),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'use_snapshot', checked: p.use_snapshot }), 'Snapshot verwenden (VSS / LVM / btrfs) – Sicherung im laufenden Betrieb'),
-      field('Ausschlüsse (einer pro Zeile, relativ, * erlaubt)', h('textarea', { name: 'excludes', placeholder: 'Users/*/AppData/Local/Microsoft/Windows/INetCache/*\n*.tmp' }, (p.excludes || []).join('\n')),
-        'Auslagerungs-, Ruhezustands- und Temp-Dateien werden bei Image-Backups automatisch ausgelassen.')),
+      field('Ausschlüsse (einer pro Zeile, relativ, * erlaubt)', h('textarea', { name: 'excludes', placeholder: 'Users/*/AppData/Local/Microsoft/Windows/INetCache/*\n*.tmp' }, excludes.join('\n')),
+        'Gilt innerhalb jedes Laufwerks. Ganze Laufwerke wählst du oben unter „Laufwerke“ ab. Auslagerungs-, Ruhezustands- und Temp-Dateien werden bei Image-Backups automatisch ausgelassen.')),
     h('div', { class: 'actions sticky-actions' },
       can('admin') ? h('button', { type: 'button', class: 'btn primary', onclick: save }, icon('check'), 'Speichern') : null,
       h('a', { href: '#/plans', class: 'btn' }, 'Zurück'),
@@ -270,7 +283,7 @@ export async function pagePlanEdit(id) {
     const body = { ...f, kind: unchangedVM || legacy ? 'vm' : f.kind,
       storage_id: Number(f.storage_id) === def?.id && !p.storage_id ? 0 : Number(f.storage_id),
       schedule: cronInput.value.trim(), paths: unchangedVM ? p.paths : legacy || f.kind === 'files' ? f.paths.split('\n') : [],
-      excludes: f.excludes.split('\n'), targets: unchangedVM ? p.targets : [...targets] };
+      excludes: f.excludes.split('\n'), skip_volumes: f.kind === 'image' ? [...skip] : [], targets: unchangedVM ? p.targets : [...targets] };
     try {
       const r = await api(id === 'new' ? 'POST' : 'PUT', id === 'new' ? '/api/plans' : `/api/plans/${id}${move ? '?move=1' : ''}`, body);
       if (r.move_error) toast('Verschieben nicht gestartet: ' + r.move_error, true);

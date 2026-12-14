@@ -79,6 +79,9 @@ type BackupParams struct {
 	Kind     string   `json:"kind"`            // image | files | vm
 	Paths    []string `json:"paths,omitempty"` // kind=files: folders; kind=vm: VM names (empty = all)
 	Excludes []string `json:"excludes,omitempty"`
+	// SkipVolumes: kind=image: volumes (C:, /home) left out of the image.
+	// Volumes the system needs to start are backed up anyway.
+	SkipVolumes []string `json:"skip_volumes,omitempty"`
 	// ExcludePaths are absolute paths on the machine that are left out
 	// with everything below them. The server sets it for the agent on its
 	// own machine, so it does not back up its repositories into themselves.
