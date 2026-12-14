@@ -22,19 +22,19 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 
 ## Downloads
 
-**[Stabile Version 0.5.0](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.5.0)** · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/SHA256SUMS.txt)
+**[Stabile Version 0.5.1](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.5.1)** · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/SHA256SUMS.txt)
 
 <p>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-server_0.5.0_amd64.deb"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-server_0.5.0_arm64.deb"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-windows-amd64.zip"><img alt="Windows x64 ZIP" src="https://img.shields.io/badge/Windows-x64%20ZIP-087768?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-server_0.5.1_amd64.deb"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-server_0.5.1_arm64.deb"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-windows-amd64.zip"><img alt="Windows x64 ZIP" src="https://img.shields.io/badge/Windows-x64%20ZIP-087768?style=for-the-badge"></a>
 </p>
 
-ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-linux-amd64.zip) · [Linux ARM64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-linux-arm64.zip) · [Windows x64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-windows-amd64.zip)
+ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-linux-amd64.zip) · [Linux ARM64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-linux-arm64.zip) · [Windows x64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-windows-amd64.zip)
 
 ## Was Bastion sichert
 
-| Plattform | Bastion 0.5.0 |
+| Plattform | Bastion 0.5.1 |
 |---|---|
 | Windows und Linux | Dateien und Systemabbilder, geplante Datenprüfung und Starttests für Abbilder |
 | Hyper-V und Proxmox VE | Agent im Gast oder VM-Backups über den Host, Wiederherstellung als neue VM |
@@ -50,12 +50,12 @@ Die **Datenprüfung** liest und entschlüsselt alle Blöcke einer Sicherung und 
 **Debian oder Ubuntu** · Lade das stabile DEB-Paket für deine Architektur und die zugehörige Datei `SHA256SUMS.txt` in dasselbe Verzeichnis. Führe dort die folgenden Befehle aus.
 
 ```bash
-pkg="bastion-server_0.5.0_$(dpkg --print-architecture).deb"
+pkg="bastion-server_0.5.1_$(dpkg --print-architecture).deb"
 awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
   sudo apt install "./$pkg"
 ```
 
-**Windows x64** · Entpacke die ZIP-Datei, zum Beispiel nach `C:\Program Files\Bastion`. Öffne dort PowerShell als Administrator und richte den Dienst ein. Für 0.5.0 gibt es keinen Windows-Installer.
+**Windows x64** · Entpacke die ZIP-Datei, zum Beispiel nach `C:\Program Files\Bastion`. Öffne dort PowerShell als Administrator und richte den Dienst ein. Für 0.5.1 gibt es keinen Windows-Installer.
 
 ```powershell
 .\bastion-server.exe -install-service -data C:\ProgramData\BastionServer -listen :8443
@@ -115,7 +115,7 @@ Dazu kommt das Partitionslayout. Bei der Wiederherstellung partitioniert Bastion
 Benötigt Go ≥ 1.26.12 (Go ab 1.21 lädt diese Version bei Bedarf selbst nach).
 
 ```powershell
-.\build.ps1 -Version 0.5.0
+.\build.ps1 -Version 0.5.1
 ```
 
 Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)` und `VERSION`.
@@ -126,7 +126,7 @@ Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)` u
 # Windows (als Administrator)
 .\bastion-server.exe -install-service -data C:\BastionData -listen :8443
 # Agent-Programme für Verteilung und Updates bereitstellen:
-.\build.ps1 -Version 0.5.0 -Publish C:\BastionData
+.\build.ps1 -Version 0.5.1 -Publish C:\BastionData
 ```
 
 ```bash
@@ -137,7 +137,7 @@ sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :84
 **Debian/Ubuntu (Paket aus dem Release, amd64 oder arm64):**
 
 ```bash
-sudo apt install ./bastion-server_0.5.0_amd64.deb
+sudo apt install ./bastion-server_0.5.1_amd64.deb
 ```
 
 Das Paket installiert den Server nach `/opt/bastion-server`, legt `/var/lib/bastion-server` an (nur root), stellt die Agent-Programme bereit, startet den systemd-Dienst `bastion-server` und zeigt die Zugangsdaten für die erste Anmeldung an. Port, Datenverzeichnis und weitere Optionen stehen in `/etc/default/bastion-server` (danach `sudo systemctl restart bastion-server`). Update: das neue Paket genauso installieren. `apt remove`/`purge` lässt das Datenverzeichnis stehen.

@@ -22,19 +22,19 @@ Run Bastion on your own server. Schedule backups, spot missing recovery points a
 
 ## Downloads
 
-**[Stable release 0.5.0](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.5.0)** · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/SHA256SUMS.txt)
+**[Stable release 0.5.1](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.5.1)** · [SHA-256](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/SHA256SUMS.txt)
 
 <p>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-server_0.5.0_amd64.deb"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-server_0.5.0_arm64.deb"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-windows-amd64.zip"><img alt="Windows x64 ZIP" src="https://img.shields.io/badge/Windows-x64%20ZIP-087768?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-server_0.5.1_amd64.deb"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-server_0.5.1_arm64.deb"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-windows-amd64.zip"><img alt="Windows x64 ZIP" src="https://img.shields.io/badge/Windows-x64%20ZIP-087768?style=for-the-badge"></a>
 </p>
 
-ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-linux-amd64.zip) · [Linux ARM64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-linux-arm64.zip) · [Windows x64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.0/bastion-0.5.0-windows-amd64.zip)
+ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-linux-amd64.zip) · [Linux ARM64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-linux-arm64.zip) · [Windows x64](https://github.com/Dust2n/Bastion-Backup/releases/download/v0.5.1/bastion-0.5.1-windows-amd64.zip)
 
 ## What Bastion protects
 
-| Platform | Bastion 0.5.0 |
+| Platform | Bastion 0.5.1 |
 |---|---|
 | Windows and Linux | Files and system images, scheduled verification and boot tests for images |
 | Hyper-V and Proxmox VE | Agent inside the guest or host-level VM backups, restore to a new VM |
@@ -50,12 +50,12 @@ ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/
 **Debian or Ubuntu** · Download the stable DEB for your architecture and its `SHA256SUMS.txt` into the same directory. Run these commands there.
 
 ```bash
-pkg="bastion-server_0.5.0_$(dpkg --print-architecture).deb"
+pkg="bastion-server_0.5.1_$(dpkg --print-architecture).deb"
 awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
   sudo apt install "./$pkg"
 ```
 
-**Windows x64** · Extract the ZIP file, for example to `C:\Program Files\Bastion`. Open PowerShell there as an administrator and install the service. Version 0.5.0 has no Windows installer.
+**Windows x64** · Extract the ZIP file, for example to `C:\Program Files\Bastion`. Open PowerShell there as an administrator and install the service. Version 0.5.1 has no Windows installer.
 
 ```powershell
 .\bastion-server.exe -install-service -data C:\ProgramData\BastionServer -listen :8443
