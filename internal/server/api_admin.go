@@ -511,6 +511,9 @@ func (s *Server) updateJob(agentID, by string) (int64, error) {
 }
 
 func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request, u *user) {
+	// agent files copied into data/agents since the last scan would
+	// otherwise go out with the old checksum ("Prüfsumme des Updates falsch")
+	s.scanAgentBinaries()
 	ids := []string{r.PathValue("id")}
 	if ids[0] == "all" {
 		ids = nil

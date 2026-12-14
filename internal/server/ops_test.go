@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -357,5 +359,31 @@ func TestAfterVersionChange(t *testing.T) {
 	s.afterVersionChange()
 	if updates() != 0 {
 		t.Fatal("Agents ohne Einstellung aktualisiert")
+	}
+}
+
+// Agent files replaced without a rescan: the update uses the new checksum.
+func TestAgentUpdateRescans(t *testing.T) {
+	s := testServer(t)
+	s.db.Exec(`INSERT INTO agents(id,hostname,os,arch,version,secret_hash,enrolled) VALUES('a1','pc','linux','amd64','0.0.1','x',?)`, now())
+	writeFile(t, s.path("agents", "linux-amd64", "bastion-agent"), "alt")
+	writeFile(t, s.path("agents", "linux-amd64", "VERSION"), "1.0.0")
+	s.scanAgentBinaries()
+	writeFile(t, s.path("agents", "linux-amd64", "bastion-agent"), "neu")
+	writeFile(t, s.path("agents", "linux-amd64", "VERSION"), "1.0.1")
+	r := httptest.NewRequest("POST", "/api/agents/a1/update", nil)
+	r.SetPathValue("id", "a1")
+	w := httptest.NewRecorder()
+	s.handleAgentUpdate(w, r, &user{Name: "admin"})
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var params string
+	s.db.QueryRow(`SELECT params FROM jobs WHERE type='update'`).Scan(&params)
+	var p proto.UpdateParams
+	json.Unmarshal([]byte(params), &p)
+	sum := sha256.Sum256([]byte("neu"))
+	if p.Version != "1.0.1" || p.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("Update mit altem Stand: %+v", p)
 	}
 }
