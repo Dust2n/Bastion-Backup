@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -136,6 +137,9 @@ func (u *Uploader) Add(data []byte) (repo.ID, error) {
 	}
 	err := u.err
 	u.mu.Unlock()
+	if err == nil {
+		err = u.ctx.Err()
+	}
 	if err != nil {
 		return id, err
 	}
@@ -166,10 +170,9 @@ func (u *Uploader) batcher() {
 		var resp proto.MissingResponse
 		var err error
 		for attempt := 0; attempt < 5; attempt++ {
-			if _, err = u.c.JSON(u.ctx, "POST", "/api/agent/chunks/missing", proto.MissingRequest{IDs: ids}, &resp); err == nil {
+			if _, err = u.c.JSON(u.ctx, "POST", "/api/agent/chunks/missing", proto.MissingRequest{IDs: ids}, &resp); err == nil || !u.retry(err, attempt) {
 				break
 			}
-			time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 		}
 		if err != nil {
 			u.fail(err)
@@ -216,9 +219,28 @@ func (u *Uploader) batcher() {
 	}
 }
 
+// retry reports whether a failed request is worth repeating and waits
+// before the next attempt. A canceled job, a client error and a full
+// storage (507) end the upload at once.
+func (u *Uploader) retry(err error, attempt int) bool {
+	if u.ctx.Err() != nil {
+		return false
+	}
+	var he *client.HTTPError
+	if errors.As(err, &he) && ((he.Status < 500 && he.Status != 429) || he.Status == http.StatusInsufficientStorage) {
+		return false
+	}
+	select {
+	case <-time.After(time.Duration(attempt+1) * 2 * time.Second):
+		return true
+	case <-u.ctx.Done():
+		return false
+	}
+}
+
 func (u *Uploader) worker() {
 	for it := range u.upload {
-		if u.Err() != nil {
+		if u.Err() != nil || u.ctx.Err() != nil {
 			continue
 		}
 		z := repo.Compress(it.data)
@@ -235,11 +257,9 @@ func (u *Uploader) worker() {
 				break
 			}
 			err = e
-			var he *client.HTTPError
-			if errors.As(e, &he) && he.Status < 500 && he.Status != 429 {
+			if !u.retry(e, attempt) {
 				break
 			}
-			time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 		}
 		if err != nil {
 			u.fail(err)

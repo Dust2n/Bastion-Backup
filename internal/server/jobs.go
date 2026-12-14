@@ -17,6 +17,7 @@ type plan struct {
 	Schedule      string   `json:"schedule"`
 	Paths         []string `json:"paths"`
 	Excludes      []string `json:"excludes"`
+	SkipVolumes   []string `json:"skip_volumes"` // image: volumes left out (C:, /home)
 	KeepLast      int      `json:"keep_last"`
 	KeepDaily     int      `json:"keep_daily"`
 	KeepWeekly    int      `json:"keep_weekly"`
@@ -28,18 +29,19 @@ type plan struct {
 	Targets       []string `json:"targets"`    // all, agent:<id>, group:<name>, vm:<host>:<id or *>
 }
 
-const planCols = `id,name,kind,schedule,paths,excludes,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot,enabled,storage_id`
+const planCols = `id,name,kind,schedule,paths,excludes,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot,enabled,storage_id,skip_volumes`
 
 func scanPlan(sc interface{ Scan(...any) error }) (*plan, error) {
 	var p plan
-	var paths, excl string
+	var paths, excl, skip string
 	err := sc.Scan(&p.ID, &p.Name, &p.Kind, &p.Schedule, &paths, &excl, &p.KeepLast, &p.KeepDaily, &p.KeepWeekly,
-		&p.KeepMonthly, &p.BandwidthKBps, &p.UseSnapshot, &p.Enabled, &p.StorageID)
+		&p.KeepMonthly, &p.BandwidthKBps, &p.UseSnapshot, &p.Enabled, &p.StorageID, &skip)
 	if err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(paths), &p.Paths)
 	json.Unmarshal([]byte(excl), &p.Excludes)
+	json.Unmarshal([]byte(skip), &p.SkipVolumes)
 	return &p, nil
 }
 
@@ -207,7 +209,8 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 				continue
 			}
 			storage = s.planStorage(c.planID)
-			if _, err := s.storeByID(storage); err != nil {
+			st, err := s.storeByID(storage)
+			if err != nil {
 				s.db.Exec(`UPDATE jobs SET status='failed',message=?,finished=? WHERE id=?`, "Speicherort nicht verfügbar: "+err.Error(), now(), c.id)
 				s.publishJob(c.id)
 				continue
@@ -217,6 +220,15 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 				s.db.Exec(`UPDATE jobs SET status='failed',message=?,finished=? WHERE id=?`, err.Error(), now(), c.id)
 				s.publishJob(c.id)
 				continue
+			}
+			warn, err := s.checkSpace(st, agentID, bp)
+			if err != nil {
+				s.db.Exec(`UPDATE jobs SET status='failed',message=?,finished=? WHERE id=?`, err.Error(), now(), c.id)
+				s.publishJob(c.id)
+				continue
+			}
+			if warn != "" {
+				s.appendLog(c.id, []string{warn})
 			}
 			params = jsonStr(bp)
 		}
@@ -281,6 +293,9 @@ func (s *Server) backupParams(planID int64, stored, agentID string) (*proto.Back
 		}
 		bp = proto.BackupParams{PlanID: p.ID, Kind: kind, Paths: paths, Excludes: p.Excludes,
 			BandwidthKBps: p.BandwidthKBps, UseSnapshot: p.UseSnapshot}
+		if kind == "image" {
+			bp.SkipVolumes = p.SkipVolumes
+		}
 	}
 	if bp.Kind == "" {
 		bp.Kind = "image"

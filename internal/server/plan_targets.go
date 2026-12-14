@@ -11,7 +11,7 @@ import (
 
 // The picker needs only current inventory, never backup history or snapshot data.
 func (s *Server) planInventory() ([]agentRow, error) {
-	rows, err := s.db.Query(`SELECT id,hostname,COALESCE(os,''),os_version,ips,grp,machine_type,COALESCE(vm_target,'')<>'' FROM agents WHERE removed=0 ORDER BY lower(hostname)`)
+	rows, err := s.db.Query(`SELECT id,hostname,COALESCE(os,''),os_version,ips,grp,machine_type,COALESCE(vm_target,'')<>'',COALESCE(layout,'') FROM agents WHERE removed=0 ORDER BY lower(hostname)`)
 	if err != nil {
 		return nil, err
 	}
@@ -20,11 +20,12 @@ func (s *Server) planInventory() ([]agentRow, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var a agentRow
-		var ips string
-		if err := rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &ips, &a.Group, &a.MachineType, &a.Hypervisor); err != nil {
+		var ips, lay string
+		if err := rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &ips, &a.Group, &a.MachineType, &a.Hypervisor, &lay); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(ips), &a.IPs)
+		a.Volumes = layoutVolumes(lay)
 		byID[a.ID] = len(out)
 		out = append(out, a)
 	}

@@ -411,6 +411,11 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request, p *princ
 		httpErr(w, 503, "Speicherort nicht verfügbar: %v", err)
 		return
 	}
+	if free, reserve, ok := storeSpace(st); ok && free-int64(len(body)) < reserve && !st.Has(id) {
+		// 507 ends the backup on the agent (no retry): the reserve stays free
+		httpErr(w, http.StatusInsufficientStorage, "%v", errStorageFull(free, reserve))
+		return
+	}
 	if err := st.PutCompressed(id, body); err != nil {
 		httpErr(w, 400, "%v", err)
 		return

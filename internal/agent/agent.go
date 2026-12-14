@@ -158,13 +158,14 @@ func (a *Agent) Run(ctx context.Context) error {
 
 // reporter sends progress every few seconds and receives cancel requests.
 type reporter struct {
-	a      *Agent
-	job    int64
-	mu     sync.Mutex
-	p      proto.Progress
-	logs   []string
-	newLog []string
-	cancel func()
+	a        *Agent
+	job      int64
+	mu       sync.Mutex
+	p        proto.Progress
+	logs     []string
+	newLog   []string
+	cancel   func()
+	canceled bool // cancel request already logged
 }
 
 func (r *reporter) Set(f func(p *proto.Progress)) {
@@ -192,7 +193,13 @@ func (r *reporter) send(ctx context.Context) {
 	r.mu.Unlock()
 	var reply proto.ProgressReply
 	if _, err := r.a.c.JSON(ctx, "POST", fmt.Sprintf("/api/agent/jobs/%d/progress", r.job), p, &reply); err == nil && reply.Cancel {
-		r.Log("Abbruch durch Administrator")
+		r.mu.Lock()
+		first := !r.canceled
+		r.canceled = true
+		r.mu.Unlock()
+		if first {
+			r.Log("Abbruch durch Administrator")
+		}
 		r.cancel()
 	}
 }

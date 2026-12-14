@@ -217,6 +217,18 @@ type agentRow struct {
 	Update      bool     `json:"update_available"`
 	Removed     int64    `json:"removed,omitempty"`
 	VMs         []vmRow  `json:"vms,omitempty"` // Hyper-V host
+	// Volumes the agent reported in its disk layout, for the volume
+	// selection of image backups.
+	Volumes []layout.VolumeInfo `json:"volumes,omitempty"`
+}
+
+// layoutVolumes lists the volumes of a stored layout.
+func layoutVolumes(stored string) []layout.VolumeInfo {
+	var m layout.Machine
+	if stored == "" || json.Unmarshal([]byte(stored), &m) != nil {
+		return nil
+	}
+	return m.Volumes()
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
@@ -224,7 +236,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 		COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT COUNT(*) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT status FROM jobs WHERE agent_id=a.id AND type='backup' AND status NOT IN ('queued','running') ORDER BY id DESC LIMIT 1),''),
-		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed,a.machine_type,COALESCE(a.vm_target,'')<>''
+		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,'')
 		FROM agents a ORDER BY a.removed>0, lower(a.hostname)`)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
@@ -236,9 +248,10 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 	out := []agentRow{}
 	for rows.Next() {
 		var a agentRow
-		var ips string
-		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor)
+		var ips, lay string
+		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor, &lay)
 		json.Unmarshal([]byte(ips), &a.IPs)
+		a.Volumes = layoutVolumes(lay)
 		a.Online = now()-a.LastSeen < 120 && a.Removed == 0
 		a.Plans = planNames[a.ID]
 		a.VMs = vms[a.ID]
@@ -425,6 +438,8 @@ func (s *Server) handleAgentBackup(w http.ResponseWriter, r *http.Request, u *us
 		// a plan: the retention of the plans does not see the backup
 		VMs       []string `json:"vms"`
 		GuestPlan bool     `json:"guest_plan"`
+		// SkipVolumes leaves volumes out of a one-time image backup.
+		SkipVolumes []string `json:"skip_volumes"`
 	}
 	if err := readJSON(r, &req); err != nil && r.ContentLength != 0 {
 		httpErr(w, 400, "Ungültige Backup-Anfrage")
@@ -437,6 +452,13 @@ func (s *Server) handleAgentBackup(w http.ResponseWriter, r *http.Request, u *us
 
 	id := r.PathValue("id")
 	params := proto.BackupParams{PlanID: req.PlanID, Kind: "image", UseSnapshot: true}
+	if req.PlanID == 0 {
+		for _, v := range req.SkipVolumes {
+			if v = strings.TrimSpace(v); v != "" {
+				params.SkipVolumes = append(params.SkipVolumes, v)
+			}
+		}
+	}
 	if len(req.VMs) > 0 {
 		req.PlanID = 0
 		params = proto.BackupParams{Kind: proto.KindVM, Paths: req.VMs}
@@ -608,13 +630,15 @@ func (s *Server) handlePlanSave(w http.ResponseWriter, r *http.Request, u *user)
 		}
 		return out
 	}
-	p.Paths, p.Excludes = clean(p.Paths), clean(p.Excludes)
+	p.Paths, p.Excludes, p.SkipVolumes = clean(p.Paths), clean(p.Excludes), clean(p.SkipVolumes)
 	if p.Kind == "files" && len(p.Paths) == 0 {
 		httpErr(w, 400, "Für Datei-Backups mindestens einen Pfad angeben")
 		return
 	}
 	if p.Kind == "image" {
 		p.Paths = nil
+	} else {
+		p.SkipVolumes = []string{}
 	}
 	if p.StorageID != 0 {
 		if _, err := s.storeByID(p.StorageID); err != nil {
@@ -634,18 +658,18 @@ func (s *Server) handlePlanSave(w http.ResponseWriter, r *http.Request, u *user)
 	}
 	defer tx.Rollback()
 	if id == 0 {
-		res, err := tx.Exec(`INSERT INTO plans(name,kind,schedule,paths,excludes,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot,enabled,storage_id,created)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.Name, p.Kind, p.Schedule, jsonStr(p.Paths), jsonStr(p.Excludes), p.KeepLast, p.KeepDaily,
-			p.KeepWeekly, p.KeepMonthly, p.BandwidthKBps, p.UseSnapshot, p.Enabled, p.StorageID, now())
+		res, err := tx.Exec(`INSERT INTO plans(name,kind,schedule,paths,excludes,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot,enabled,storage_id,skip_volumes,created)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, p.Name, p.Kind, p.Schedule, jsonStr(p.Paths), jsonStr(p.Excludes), p.KeepLast, p.KeepDaily,
+			p.KeepWeekly, p.KeepMonthly, p.BandwidthKBps, p.UseSnapshot, p.Enabled, p.StorageID, jsonStr(p.SkipVolumes), now())
 		if err != nil {
 			httpErr(w, 500, "%v", err)
 			return
 		}
 		id, _ = res.LastInsertId()
 	} else {
-		res, err := tx.Exec(`UPDATE plans SET name=?,kind=?,schedule=?,paths=?,excludes=?,keep_last=?,keep_daily=?,keep_weekly=?,keep_monthly=?,bandwidth_kbps=?,use_snapshot=?,enabled=?,storage_id=? WHERE id=?`,
+		res, err := tx.Exec(`UPDATE plans SET name=?,kind=?,schedule=?,paths=?,excludes=?,keep_last=?,keep_daily=?,keep_weekly=?,keep_monthly=?,bandwidth_kbps=?,use_snapshot=?,enabled=?,storage_id=?,skip_volumes=? WHERE id=?`,
 			p.Name, p.Kind, p.Schedule, jsonStr(p.Paths), jsonStr(p.Excludes), p.KeepLast, p.KeepDaily, p.KeepWeekly, p.KeepMonthly,
-			p.BandwidthKBps, p.UseSnapshot, p.Enabled, p.StorageID, id)
+			p.BandwidthKBps, p.UseSnapshot, p.Enabled, p.StorageID, jsonStr(p.SkipVolumes), id)
 		if err != nil {
 			httpErr(w, 500, "%v", err)
 			return
