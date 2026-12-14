@@ -83,10 +83,15 @@ Die Agents bauen die Verbindung zum Server auf. Pro Speicherort legt Bastion ide
 
 ## Offene Praxistests
 
-Der Starttest eines Linux-Systemabbilds auf Proxmox VE hat im Labor funktioniert. Zwei Praxistests stehen noch aus.
+Im Labor bestanden:
 
-- [ ] Ein Windows-Systemabbild starten und die Rückmeldung des Gastbetriebssystems prüfen.
-- [ ] Einen automatischen Starttest auf Hyper-V einschließlich Heartbeat und Entfernen der Testkopie prüfen.
+- [x] Starttest eines Linux-Systemabbilds auf Proxmox VE.
+- [x] Automatischer Starttest eines Windows-Systemabbilds auf Hyper-V, mit Rückmeldung des Gastbetriebssystems über den Heartbeat und Entfernen der Testkopie.
+- [x] Bare-Metal-Wiederherstellung eines Windows-Server-2025-Abbilds mit dem WinPE-Rettungsmedium auf eine kleinere Platte (UEFI, Secure Boot, SATA statt VirtIO, andere Netzwerkkarte). Ab 0.5.1 kommen dabei auch Registry-Änderungen kurz vor dem Backup mit.
+
+Noch offen:
+
+- [ ] Starttest eines Windows-Systemabbilds auf Proxmox VE.
 
 ## Dokumentation
 
