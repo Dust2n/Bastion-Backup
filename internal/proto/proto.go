@@ -109,6 +109,20 @@ type RestoreVMParams struct {
 	hyperv.RestoreOptions
 }
 
+// SpaceRequest: right before a backup reads data, the agent reports how
+// much it is going to read, measured on the machine at that moment.
+type SpaceRequest struct {
+	Need int64 `json:"need"` // used bytes of the volumes to read
+	Full bool  `json:"full"` // no previous backup: everything is new
+}
+
+// SpaceReply: Error ends the backup before it starts, Warning goes into
+// the job log.
+type SpaceReply struct {
+	Error   string `json:"error,omitempty"`
+	Warning string `json:"warning,omitempty"`
+}
+
 // ProgressReply tells the agent to cancel the running job.
 type ProgressReply struct {
 	Cancel bool `json:"cancel"`
