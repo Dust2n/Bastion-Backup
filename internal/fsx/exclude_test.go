@@ -35,3 +35,23 @@ func TestExcludeBelow(t *testing.T) {
 		}
 	}
 }
+
+func TestAlwaysReadWindows(t *testing.T) {
+	for rel, want := range map[string]bool{
+		"Windows/System32/config/SOFTWARE":                          true,
+		"Windows/System32/config/SOFTWARE.LOG2":                     true,
+		"Windows/System32/config/TxR/{x}.TxR.0.regtrans-ms":         true,
+		"Users/Max/NTUSER.DAT":                                      true,
+		"Users/Max/ntuser.dat.LOG1":                                 true,
+		"Users/Max/AppData/Local/Microsoft/Windows/UsrClass.dat":    true,
+		"Windows/AppCompat/Programs/Amcache.hve":                    true,
+		"Windows/ServiceProfiles/LocalService/NTUSER.DAT{a}.TM.blf": true,
+		"Windows/System32/drivers/etc/hosts":                        false,
+		"Users/Max/Documents/report.log":                            false,
+		"Program Files/Bastion/bastion-agent.exe":                   false,
+	} {
+		if got := AlwaysReadWindows(rel); got != want {
+			t.Errorf("AlwaysReadWindows(%q) = %v, erwartet %v", rel, got, want)
+		}
+	}
+}

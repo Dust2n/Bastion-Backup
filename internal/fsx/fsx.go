@@ -34,6 +34,26 @@ var DefaultWindowsExcludes = []string{
 	"ProgramData/Bastion/cache/*", "BastionRecovery",
 }
 
+// AlwaysReadWindows reports files an incremental backup must read again
+// even when size and times are unchanged: Windows writes registry hives and
+// their transaction logs without updating LastWriteTime or ChangeTime. A
+// hive taken over from the previous backup next to fresh logs (or the
+// other way round) no longer fits together; Windows then stops at boot
+// with BAD_SYSTEM_CONFIG_INFO or silently loses registry changes.
+func AlwaysReadWindows(rel string) bool {
+	rel = strings.ToLower(strings.ReplaceAll(rel, "\\", "/"))
+	if strings.HasPrefix(rel, "windows/system32/config/") {
+		return true
+	}
+	name := path.Base(rel)
+	for _, p := range []string{"ntuser.dat*", "usrclass.dat*", "*.log1", "*.log2", "*.blf", "*.regtrans-ms", "*.hve"} {
+		if ok, _ := path.Match(p, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
 var DefaultLinuxExcludes = []string{
 	"tmp/*", "var/tmp/*", "var/cache/apt/archives/*.deb", "swapfile", "swap.img",
 	".bastion-snap*", "lost+found/*",

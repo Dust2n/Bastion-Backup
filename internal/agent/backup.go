@@ -318,6 +318,7 @@ func (r *backupRun) volume(ctx context.Context, spec platform.VolumeSpec, p prot
 
 	r.rep.Log("Sichere %s", spec.Key)
 	walkDone := make(chan error, 1)
+	windows := runtime.GOOS == "windows"
 	go func() {
 		defer close(ordered)
 		defer close(jobs)
@@ -328,7 +329,7 @@ func (r *backupRun) volume(ctx context.Context, spec platform.VolumeSpec, p prot
 			it := &item{n: e.Node, done: make(chan struct{})}
 			needRead := false
 			if e.Open != nil {
-				if old := prev[it.n.Path]; old != nil && unchanged(old, it.n) {
+				if old := prev[it.n.Path]; old != nil && unchanged(old, it.n) && !(windows && fsx.AlwaysReadWindows(it.n.Path)) {
 					it.n.Chunks, it.n.Inline, it.n.StreamSize = old.Chunks, old.Inline, old.StreamSize
 					r.up.MarkKnown(it.n.Chunks)
 				} else {
