@@ -29,6 +29,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/agent/jobs/{id}/progress", s.agentOrRestore(s.handleProgress))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/result", s.agentOrRestore(s.handleResult))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/stale", s.agentOnly(s.handleStale))
+	mux.HandleFunc("POST /api/agent/jobs/{id}/space", s.agentOnly(s.handleSpace))
 	mux.HandleFunc("POST /api/agent/chunks/missing", s.agentOnly(s.handleMissing))
 	mux.HandleFunc("PUT /api/agent/chunks/{id}", s.agentOnly(s.handlePutChunk))
 	mux.HandleFunc("GET /api/agent/chunks/{id}", s.agentOrRestore(s.handleGetChunk))

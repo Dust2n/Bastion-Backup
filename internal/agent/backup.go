@@ -110,6 +110,9 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 	for _, s := range specs {
 		r.total += s.Used
 	}
+	if msg := a.checkSpace(ctx, rep, r.total, p.Parent == ""); msg != "" {
+		return proto.JobResult{Message: msg}
+	}
 	r.up = transfer.NewUploader(ctx, a.c, transfer.NewLimiter(int64(p.BandwidthKBps)*1024))
 
 	var failed error
@@ -160,6 +163,22 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 		msg += fmt.Sprintf(", %d Dateien nicht lesbar", errs)
 	}
 	return proto.JobResult{Success: true, Message: msg, SnapshotID: snap.ID}
+}
+
+// checkSpace asks the server right before reading whether the storage
+// can take need bytes (the used space measured just now). It returns a
+// message when the backup must not start. A server without the check
+// (older version) or a failed request lets the backup go on: the reserve
+// on the server still stops it before the disk is full.
+func (a *Agent) checkSpace(ctx context.Context, rep *reporter, need int64, full bool) string {
+	var reply proto.SpaceReply
+	if _, err := a.c.JSON(ctx, "POST", fmt.Sprintf("/api/agent/jobs/%d/space", rep.job), proto.SpaceRequest{Need: need, Full: full}, &reply); err != nil {
+		return ""
+	}
+	if reply.Warning != "" {
+		rep.Log("%s", reply.Warning)
+	}
+	return reply.Error
 }
 
 // imageSkips splits the plan's excludes: a pattern that names a whole

@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,34 +21,55 @@ func fakeDisk(t *testing.T, free, total int64) {
 	t.Cleanup(func() { storeFree = old })
 }
 
-func TestCheckSpace(t *testing.T) {
-	s := testServer(t)
-	lay := jsonStr(layout.Machine{OS: "windows", Disks: []layout.Disk{
-		{Number: 0, System: true, Partitions: []layout.Partition{{Role: layout.RoleSystem, Mount: "C:", Volume: "C:", Used: 100 * layout.GiB}}},
-		{Number: 1, Partitions: []layout.Partition{{Role: layout.RoleData, Mount: "F:", Volume: "F:", Used: 300 * layout.GiB}}},
-	}})
-	s.db.Exec(`INSERT INTO agents(id,hostname,os,layout) VALUES('pc','pc','windows',?)`, lay)
-	st, _ := s.storeByID(0)
-	full := &proto.BackupParams{Kind: "image"}
-	noF := &proto.BackupParams{Kind: "image", SkipVolumes: []string{"F:"}}
+func TestSpaceVerdict(t *testing.T) {
+	const G = layout.GiB
 	for _, c := range []struct {
-		name       string
-		free       int64
-		bp         *proto.BackupParams
-		fail, warn bool
+		name             string
+		free, need       int64
+		full, fail, warn bool
 	}{
-		{"genug", 500 * layout.GiB, full, false, false},
-		{"knapp", 300 * layout.GiB, full, false, true},
-		{"zu wenig", 150 * layout.GiB, full, true, false},
-		{"F: abgewählt", 150 * layout.GiB, noF, false, false},
-		{"inkrementell", 50 * layout.GiB, &proto.BackupParams{Kind: "image", Parent: "x"}, false, false},
-		{"Reserve erreicht", 4 * layout.GiB, &proto.BackupParams{Kind: "files"}, true, false},
+		{"genug", 500 * G, 400 * G, true, false, false},
+		{"knapp", 300 * G, 400 * G, true, false, true},
+		{"zu wenig", 150 * G, 400 * G, true, true, false},
+		{"inkrementell", 50 * G, 400 * G, false, false, false},
+		{"Reserve erreicht", 4 * G, 0, false, true, false},
 	} {
-		fakeDisk(t, c.free, 1000*layout.GiB) // reserve 20 GiB
-		warn, err := s.checkSpace(st, "pc", c.bp)
-		if (err != nil) != c.fail || (warn != "") != c.warn {
-			t.Errorf("%s: warn=%q err=%v", c.name, warn, err)
+		v := spaceVerdict(c.free, 20*G, c.need, c.full)
+		if (v.Error != "") != c.fail || (v.Warning != "") != c.warn {
+			t.Errorf("%s: %+v", c.name, v)
 		}
+	}
+}
+
+// The agent asks right before reading, with the size it measured then.
+func TestSpaceEndpoint(t *testing.T) {
+	s := testServer(t)
+	s.db.Exec(`INSERT INTO agents(id,hostname,secret_hash,enrolled) VALUES('a1','pc1',?,?)`, sha("geheim"), now())
+	res, _ := s.db.Exec(`INSERT INTO jobs(agent_id,type,status,created,started,updated) VALUES('a1','backup','running',?,?,?)`, now(), now(), now())
+	id, _ := res.LastInsertId()
+	ask := func(req proto.SpaceRequest) (int, proto.SpaceReply) {
+		r := httptest.NewRequest("POST", fmt.Sprintf("/api/agent/jobs/%d/space", id), strings.NewReader(jsonStr(req)))
+		r.Header.Set("Authorization", "Bearer agent:a1:geheim")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		var v proto.SpaceReply
+		json.Unmarshal(w.Body.Bytes(), &v)
+		return w.Code, v
+	}
+	fakeDisk(t, 300*layout.GiB, 1000*layout.GiB)
+	if code, v := ask(proto.SpaceRequest{Need: 200 * layout.GiB, Full: true}); code != 200 || v.Error != "" || v.Warning != "" {
+		t.Errorf("passt: %d %+v", code, v)
+	}
+	if code, v := ask(proto.SpaceRequest{Need: 700 * layout.GiB, Full: true}); code != 200 || v.Error == "" {
+		t.Errorf("passt nicht: %d %+v", code, v)
+	}
+	st, _ := s.storeByID(0)
+	if checkReserve(st) != nil {
+		t.Error("Reserve bei 300 GiB frei")
+	}
+	fakeDisk(t, 10*layout.GiB, 1000*layout.GiB)
+	if checkReserve(st) == nil {
+		t.Error("Reserve nicht erkannt")
 	}
 }
 

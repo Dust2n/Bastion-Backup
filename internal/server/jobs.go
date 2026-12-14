@@ -221,14 +221,12 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 				s.publishJob(c.id)
 				continue
 			}
-			warn, err := s.checkSpace(st, agentID, bp)
-			if err != nil {
+			// the size check itself runs on the agent right before it
+			// reads, with the machine's current figures (handleSpace)
+			if err := checkReserve(st); err != nil {
 				s.db.Exec(`UPDATE jobs SET status='failed',message=?,finished=? WHERE id=?`, err.Error(), now(), c.id)
 				s.publishJob(c.id)
 				continue
-			}
-			if warn != "" {
-				s.appendLog(c.id, []string{warn})
 			}
 			params = jsonStr(bp)
 		}

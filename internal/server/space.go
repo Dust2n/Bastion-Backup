@@ -1,9 +1,8 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
-	"time"
+	"net/http"
 
 	"bastion/internal/layout"
 	"bastion/internal/proto"
@@ -39,51 +38,56 @@ func errStorageFull(free, reserve int64) error {
 		layout.Human(free), layout.Human(reserve))
 }
 
-// imageEstimate is the data an image backup of the agent reads: the used
-// space of the volumes in its last reported layout, without the volumes
-// the backup leaves out. 0 when unknown.
-func (s *Server) imageEstimate(agentID string, skip []string) int64 {
-	var stored string
-	if s.db.QueryRow(`SELECT COALESCE(layout,'') FROM agents WHERE id=?`, agentID).Scan(&stored) != nil || stored == "" {
-		return 0
+// checkReserve runs before a backup job is handed to the agent: a
+// storage already at its reserve takes no backup.
+func checkReserve(st *repo.Store) error {
+	if free, reserve, ok := storeSpace(st); ok && free <= reserve {
+		return errStorageFull(free, reserve)
 	}
-	var m layout.Machine
-	if json.Unmarshal([]byte(stored), &m) != nil {
-		return 0
-	}
-	m.SkipVolumes(skip)
-	var used int64
-	for _, v := range m.Volumes() {
-		used += v.Used
-	}
-	return used
+	return nil
 }
 
-// checkSpace runs before a backup job starts. It fails the job when the
-// storage is already at its reserve, or when even at a compression of 2:1
-// the first full image could not fit. When the space is merely tight it
-// returns a warning for the job log.
-func (s *Server) checkSpace(st *repo.Store, agentID string, bp *proto.BackupParams) (warn string, err error) {
+// spaceVerdict judges a backup that reads need bytes. Only a full backup
+// (no previous one) is estimated: an incremental one adds only changes.
+// It fails when even at a compression of 2:1 the data could not fit and
+// warns when the space is merely tight.
+func spaceVerdict(free, reserve, need int64, full bool) proto.SpaceReply {
+	if free <= reserve {
+		return proto.SpaceReply{Error: errStorageFull(free, reserve).Error()}
+	}
+	room := free - reserve
+	if !full || need <= room {
+		return proto.SpaceReply{}
+	}
+	if room < need/2 {
+		return proto.SpaceReply{Error: fmt.Sprintf("Zu wenig Platz für das erste Backup: zu sichern sind %s, am Speicherort sind nur %s nutzbar (%s frei, %s Reserve). Speicherort vergrößern oder Laufwerke im Plan abwählen",
+			layout.Human(need), layout.Human(room), layout.Human(free), layout.Human(reserve))}
+	}
+	return proto.SpaceReply{Warning: fmt.Sprintf("Platz knapp: zu sichern sind %s, nutzbar %s. Reicht die Kompression nicht, bricht das Backup an der Reserve von %s ab",
+		layout.Human(need), layout.Human(room), layout.Human(reserve))}
+}
+
+// handleSpace answers the agent's check right before a backup reads data.
+func (s *Server) handleSpace(w http.ResponseWriter, r *http.Request, p *principal) {
+	_, status, _, err := s.jobFor(r, p)
+	if err != nil {
+		httpErr(w, 403, "%v", err)
+		return
+	}
+	var req proto.SpaceRequest
+	if err := readJSON(r, &req); err != nil || req.Need < 0 || status != "running" {
+		httpErr(w, 400, "ungültige Anfrage")
+		return
+	}
+	st, _, err := s.storeFor(p)
+	if err != nil {
+		httpErr(w, 503, "Speicherort nicht verfügbar: %v", err)
+		return
+	}
 	free, reserve, ok := storeSpace(st)
 	if !ok {
-		return "", nil
+		writeJSON(w, proto.SpaceReply{})
+		return
 	}
-	if free <= reserve {
-		return "", errStorageFull(free, reserve)
-	}
-	if bp.Kind != "image" || bp.Parent != "" {
-		return "", nil // incremental: only the changes are new
-	}
-	need := s.imageEstimate(agentID, bp.SkipVolumes)
-	room := free - reserve
-	switch {
-	case need == 0 || room >= need:
-		return "", nil
-	case room < need/2:
-		return "", fmt.Errorf("Zu wenig Platz für das erste Image: belegt sind %s, am Speicherort sind nur %s nutzbar (%s frei, %s Reserve). Speicherort vergrößern oder Laufwerke im Plan abwählen",
-			layout.Human(need), layout.Human(room), layout.Human(free), layout.Human(reserve))
-	default:
-		return fmt.Sprintf("%s Platz knapp: belegt sind %s, nutzbar %s. Reicht die Kompression nicht, bricht das Backup an der Reserve von %s ab",
-			time.Now().Format("15:04:05"), layout.Human(need), layout.Human(room), layout.Human(reserve)), nil
-	}
+	writeJSON(w, spaceVerdict(free, reserve, req.Need, req.Full))
 }
