@@ -74,6 +74,9 @@ type Disk struct {
 	ControllerNumber int    `json:"controller_number"`
 	Location         int    `json:"location"`
 	Size             int64  `json:"size,omitempty"` // virtual size, filled in by Open
+	// Data is what a restore writes on a thin volume or dynamic VHDX
+	// (estimated from an image); 0 = the whole disk.
+	Data int64 `json:"data,omitempty"`
 	// Slot is the Proxmox bus slot (scsi0, sata1, virtio0, …) and Options
 	// its settings without the volume (discard=on,ssd=1); Proxmox only.
 	Slot    string `json:"slot,omitempty"`
@@ -97,4 +100,18 @@ type DiskReader interface {
 	io.ReaderAt
 	io.Closer
 	Size() int64
+}
+
+// TestSpace is the space the disks of a test VM take: their data on thin
+// storage (where known), otherwise their full size.
+func TestSpace(disks []Disk, thin bool) int64 {
+	var n int64
+	for _, d := range disks {
+		if thin && d.Data > 0 && d.Data < d.Size {
+			n += d.Data
+		} else {
+			n += d.Size
+		}
+	}
+	return n
 }

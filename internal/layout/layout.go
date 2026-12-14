@@ -269,6 +269,30 @@ func WithBackupSizes(d Disk, bytes map[string]int64) Disk {
 	return d
 }
 
+// DataSize estimates the bytes a restore of d writes: the used space of the
+// backed-up volumes (from WithBackupSizes) with 10 % and 512 MiB for file
+// system metadata and partition tables, at most the size of the disk. On
+// thin storage and dynamic VHDX only these blocks take space.
+func DataSize(d Disk) int64 {
+	var n int64
+	for _, p := range d.Partitions {
+		if len(p.Children) > 0 {
+			for _, c := range p.Children {
+				if c.Volume != "" {
+					n += c.Used
+				}
+			}
+		} else if p.Volume != "" {
+			n += p.Used
+		}
+	}
+	n += n/10 + 512*MiB
+	if d.Size > 0 && n > d.Size {
+		n = d.Size
+	}
+	return n
+}
+
 // Required returns the minimum target disk size for src.
 func Required(src Disk) int64 {
 	var n int64 = 3 * MiB

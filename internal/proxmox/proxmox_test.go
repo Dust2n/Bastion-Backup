@@ -415,3 +415,25 @@ func TestTaskLogReason(t *testing.T) {
 		t.Errorf("nicht gekürzt: %d Zeichen", len([]rune(got)))
 	}
 }
+
+func TestTestVMSpaceOnThinStorage(t *testing.T) {
+	// a 200 GiB disk with 20 GiB of data: fits the 88 GiB of local-lvm (thin),
+	// not the 10 GiB of local-thick; without a data estimate the full size counts
+	ctx := context.Background()
+	vm := hyperv.VM{Name: "btest-x", Generation: 2, CPUs: 2, MemoryStartup: 2 << 30,
+		Disks: []hyperv.Disk{{Path: "Disk-00.vhdx", Controller: "SCSI", Size: 200 << 30, Data: 20 << 30}}}
+	_, h := newFake(t)
+	if _, err := h.Create(ctx, vm, hyperv.RestoreOptions{Name: "btest-x", Storage: "local-lvm", TestOnly: true}, t.Logf); err != nil {
+		t.Fatalf("Thin-Speicher: %v", err)
+	}
+	_, h = newFake(t)
+	vm.Disks[0].Data = 0
+	if _, err := h.Create(ctx, vm, hyperv.RestoreOptions{Name: "btest-x", Storage: "local-lvm", TestOnly: true}, t.Logf); err == nil || !strings.Contains(err.Error(), "nicht genug Platz") {
+		t.Fatalf("ohne Datenmenge: %v", err)
+	}
+	_, h = newFake(t)
+	vm.Disks[0].Size, vm.Disks[0].Data = 12<<30, 1<<30
+	if _, err := h.Create(ctx, vm, hyperv.RestoreOptions{Name: "btest-x", Storage: "local-thick", TestOnly: true}, t.Logf); err == nil {
+		t.Fatal("Thick-LVM mit voller Größe angenommen")
+	}
+}

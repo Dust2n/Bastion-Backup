@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bastion/internal/hyperv"
+	"bastion/internal/layout"
 	"bastion/internal/proto"
 	"bastion/internal/repo"
 )
@@ -47,7 +48,7 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 		vm.SecureBootTemplate = "MicrosoftWindows"
 	}
 	for i, d := range disks {
-		disk := hyperv.Disk{Path: fmt.Sprintf("Disk-%02d.vhdx", i), Size: d.Size, Controller: "SCSI", Location: i}
+		disk := hyperv.Disk{Path: fmt.Sprintf("Disk-%02d.vhdx", i), Size: d.Size, Data: layout.DataSize(d), Controller: "SCSI", Location: i}
 		if i == 0 && vm.Generation == 1 {
 			disk.Controller = "IDE"
 		}

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"bastion/internal/layout"
 )
 
 // Test guests have no NIC, including during early boot. Check qm's actual
@@ -95,7 +97,7 @@ func (b *build) RemoveTest(ctx context.Context) error {
 
 func (h *Host) testCapacity(ram, need, free int64) error {
 	if need <= 0 || free < need+(1<<30) {
-		return errors.New("nicht genug Platz für alle Testplatten und 1 GiB Reserve")
+		return fmt.Errorf("nicht genug Platz für die Testplatten: %s nötig mit 1 GiB Reserve, %s frei", layout.Human(need+(1<<30)), layout.Human(free))
 	}
 	if err := h.checkMemory(max(ram, 1<<30)); err != nil {
 		return fmt.Errorf("Test-VM: %w", err)
