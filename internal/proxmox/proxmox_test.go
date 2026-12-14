@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bastion/internal/hyperv"
 )
@@ -21,6 +22,8 @@ type fake struct {
 	failOn  string // command prefix that fails
 	created bool
 	ticket  string // bastion-vm.json on the ticket disk when it was unmounted
+	tasks   string // output of pvenode task list
+	taskLog string // output of pvenode task log
 }
 
 func (f *fake) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -60,6 +63,10 @@ func (f *fake) run(ctx context.Context, name string, args ...string) (string, er
 		b, _ := os.ReadFile(filepath.Join(args[0], "bastion-vm.json"))
 		f.ticket = string(b)
 		os.Remove(filepath.Join(args[0], "bastion-vm.json"))
+	case strings.HasPrefix(c, "pvenode task list "):
+		return f.tasks, nil
+	case strings.HasPrefix(c, "pvenode task log "):
+		return f.taskLog, nil
 	case strings.HasPrefix(c, "pvesm path "):
 		return filepath.Join(f.dir, strings.SplitN(args[1], ":", 2)[1]) + "\n", nil
 	}
@@ -75,7 +82,18 @@ func newFake(t *testing.T) (*fake, *Host) {
 	}
 	os.MkdirAll(filepath.Join(net, "vmbr0", "bridge"), 0o755)
 	os.MkdirAll(filepath.Join(net, "vmbr1", "bridge"), 0o755)
-	return f, &Host{Run: f.run, Open: func(p string) (*os.File, error) { return os.OpenFile(p, os.O_WRONLY, 0) }, SysNet: net}
+	return f, &Host{Run: f.run, Open: func(p string) (*os.File, error) { return os.OpenFile(p, os.O_WRONLY, 0) }, SysNet: net,
+		MemInfo: memInfo(t, 64<<30)}
+}
+
+// memInfo writes a /proc/meminfo with avail bytes available and no swap.
+func memInfo(t *testing.T, avail int64) string {
+	p := filepath.Join(t.TempDir(), "meminfo")
+	s := fmt.Sprintf("MemTotal:       %d kB\nMemFree:        1024 kB\nMemAvailable:   %d kB\nSwapTotal:      0 kB\nSwapFree:       0 kB\n", (avail+(1<<30))>>10, avail>>10)
+	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func (f *fake) has(t *testing.T, want string) {
@@ -313,5 +331,87 @@ func TestBootProbeSafety(t *testing.T) {
 	f.has(t, "qm destroy 382")
 	if b.RemoveTest(ctx) == nil {
 		t.Fatal("removed twice")
+	}
+}
+
+func TestImageVMNeedsMemory(t *testing.T) {
+	// as on a nested Proxmox with 8 GB: 6 GiB free, the image VM wants 8 GiB
+	f, h := newFake(t)
+	h.MemInfo = memInfo(t, 6<<30)
+	vm := hyperv.VM{Name: "W01-restore", Generation: 2, CPUs: 4, MemoryStartup: 8 << 30,
+		Disks: []hyperv.Disk{{Path: "Disk-00.vhdx", Controller: "SCSI", Size: 4 << 20}}}
+	opt := hyperv.RestoreOptions{Name: "W01-restore", Storage: "local-lvm", RecoverySwitch: "vmbr1", OSType: "windows", CPUs: 4, MemoryMiB: 8192}
+	_, err := h.Create(context.Background(), vm, opt, t.Logf)
+	if err == nil || !strings.Contains(err.Error(), "zu wenig Arbeitsspeicher") || !strings.Contains(err.Error(), "höchstens 5 GiB") {
+		t.Fatalf("Fehler %v", err)
+	}
+	f.hasNot(t, "qm create")
+
+	// 4 GiB fit
+	vm.MemoryStartup = 4 << 30
+	if _, err := h.Create(context.Background(), vm, opt, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	f.has(t, "--memory 4096")
+}
+
+func TestRestoreStartWithoutMemoryLeavesVMOff(t *testing.T) {
+	ctx := context.Background()
+	f, h := newFake(t)
+	h.MemInfo = memInfo(t, 2<<30)
+	b, err := h.Create(ctx, guest, hyperv.RestoreOptions{Name: "x", Storage: "local-lvm", Start: true}, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := b.Disk(ctx, guest.Disks[1], 1<<20)
+	w.Close()
+	desc, err := b.Finish(ctx)
+	if err != nil || !strings.Contains(desc, "nicht gestartet") {
+		t.Fatalf("%q, %v", desc, err)
+	}
+	f.hasNot(t, "qm start")
+}
+
+func TestStartErrorHasTaskLog(t *testing.T) {
+	f, h := newFake(t)
+	f.failOn = "qm start"
+	f.tasks = fmt.Sprintf(`[{"upid":"UPID:pve:00000C3D:0000AE5C:6B201F5F:qmstart:382:root@pam:","status":"start failed: QEMU exited with code 1","starttime":%d,"type":"qmstart","id":"382"}]`, time.Now().Unix())
+	f.taskLog = "kvm: cannot set up guest memory 'pc.ram': Cannot allocate memory\n\nTASK ERROR: start failed: QEMU exited with code 1\n"
+	vm := hyperv.VM{Name: "W01-restore", Generation: 2, CPUs: 2, MemoryStartup: 2 << 30,
+		Disks: []hyperv.Disk{{Path: "Disk-00.vhdx", Controller: "SCSI", Size: 4 << 20}}}
+	opt := hyperv.RestoreOptions{Name: "W01-restore", Storage: "local-lvm", RecoverySwitch: "vmbr1", OSType: "windows", CPUs: 2, MemoryMiB: 2048}
+	b, err := h.Create(context.Background(), vm, opt, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = b.(*build).BootRescue(context.Background(), strings.NewReader("ISO"), []byte(`{}`))
+	if err == nil || !strings.Contains(err.Error(), "Proxmox-Tasklog: kvm: cannot set up guest memory 'pc.ram': Cannot allocate memory") ||
+		strings.Contains(err.Error(), "TASK ERROR") {
+		t.Fatalf("Fehler %v", err)
+	}
+	f.has(t, "pvenode task list --vmid 382 --typefilter qmstart --limit 1 --output-format json")
+
+	// an older failed start does not explain this one
+	f.calls = nil
+	f.tasks = `[{"upid":"UPID:pve:1:2:3:qmstart:382:root@pam:","status":"start failed","starttime":1000}]`
+	err = b.(*build).start(context.Background())
+	if err == nil || strings.Contains(err.Error(), "Tasklog") {
+		t.Fatalf("Fehler %v", err)
+	}
+	f.hasNot(t, "pvenode task log")
+}
+
+func TestTaskLogReason(t *testing.T) {
+	for log, want := range map[string]string{
+		"a\nb\nc\nd\nTASK ERROR: x\n": "b; c; d",
+		"TASK ERROR: nur das\n":       "",
+		"TASK OK\n":                   "",
+	} {
+		if got := taskLogReason(log); got != want {
+			t.Errorf("taskLogReason(%q) = %q, erwartet %q", log, got, want)
+		}
+	}
+	if got := taskLogReason(strings.Repeat("ä", 500)); len([]rune(got)) != 402 {
+		t.Errorf("nicht gekürzt: %d Zeichen", len([]rune(got)))
 	}
 }

@@ -41,7 +41,7 @@ func (b *build) CheckBoot(ctx context.Context) error {
 	if err := b.checkTest(ctx, true); err != nil {
 		return err
 	}
-	if _, err := b.qm(ctx, "start", id); err != nil {
+	if err := b.start(ctx); err != nil {
 		return err
 	}
 	b.logf("Test-VM %s ohne Netzwerkkarten gestartet, warte auf QEMU-Gastagent", id)
@@ -93,22 +93,12 @@ func (b *build) RemoveTest(ctx context.Context) error {
 	return nil
 }
 
-func testCapacity(ram, need, free int64) error {
+func (h *Host) testCapacity(ram, need, free int64) error {
 	if need <= 0 || free < need+(1<<30) {
 		return errors.New("nicht genug Platz für alle Testplatten und 1 GiB Reserve")
 	}
-	info, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return err
+	if err := h.checkMemory(max(ram, 1<<30)); err != nil {
+		return fmt.Errorf("Test-VM: %w", err)
 	}
-	for _, line := range strings.Split(string(info), "\n") {
-		var kb int64
-		if _, err := fmt.Sscanf(line, "MemAvailable: %d kB", &kb); err == nil {
-			if kb*1024 < max(ram, 1<<30)+(1<<30) {
-				return errors.New("nicht genug Arbeitsspeicher für Test-VM und 1 GiB Reserve")
-			}
-			return nil
-		}
-	}
-	return errors.New("freier Arbeitsspeicher nicht ermittelbar")
+	return nil
 }

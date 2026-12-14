@@ -160,7 +160,7 @@ func (b *build) BootRescue(ctx context.Context, iso io.Reader, ticket []byte) er
 	if _, err := b.qm(ctx, "set", id, "--net0", model+",bridge="+sw, "--ide2", vol+",media=cdrom", "--boot", "order=ide2"); err != nil {
 		return err
 	}
-	if _, err := b.qm(ctx, "start", id); err != nil {
+	if err := b.start(ctx); err != nil {
 		return err
 	}
 	b.logf("VM %d startet das Rettungssystem im Netzwerk %s", b.id, sw)
