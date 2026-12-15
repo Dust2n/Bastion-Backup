@@ -602,6 +602,8 @@ func (s *session) writeVolumes(ctx context.Context, snap *repo.Snapshot, mounted
 		if err != nil {
 			return fmt.Errorf("%s: %w", v.Key, err)
 		}
+		s.progress(pct(base+st.Bytes, total), fmt.Sprintf("%s: %d Dateien, %s · Schreiben %s, davon Warten auf Daten %s · Abschluss %s",
+			v.Key, st.Files, layout.Human(st.Bytes), st.Write.Round(time.Second), st.Wait.Round(time.Second), st.Finish.Round(time.Second)))
 		for i, e := range st.Errors {
 			if i < 20 {
 				say("  Fehler: %s", e)
