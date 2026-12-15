@@ -41,6 +41,13 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 	if target == nil {
 		return proto.JobResult{Message: "Dieser Rechner ist weder ein Hyper-V- noch ein Proxmox-Host"}
 	}
+	// the restore record is attached once the job (and its cleanup) succeeded
+	var report *proto.RestoreReport
+	defer func() {
+		if result.Success && report != nil {
+			result.Report = report
+		}
+	}()
 	snap, err := a.c.Snapshot(ctx, p.SnapshotID)
 	if err != nil {
 		return proto.JobResult{Message: err.Error()}
@@ -60,10 +67,15 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 		return proto.JobResult{Message: "Starttest erfordert ein VM-Backup"}
 	}
 	if snap.Kind == "image" {
-		desc, err := a.restoreImageVM(ctx, rep, target, snap, p.RestoreOptions)
+		desc, guest, err := a.restoreImageVM(ctx, rep, target, snap, p.RestoreOptions)
 		if err != nil {
 			return proto.JobResult{Message: err.Error()}
 		}
+		kind := "hyperv"
+		if info, err := target.Info(ctx); err == nil {
+			kind = info.Kind
+		}
+		report = imageVMReport(guest, kind, p.Name, snap.Hostname)
 		return proto.JobResult{Success: true, Message: desc}
 	}
 	var vol *repo.Volume
@@ -167,6 +179,15 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 	if err != nil {
 		return proto.JobResult{Message: err.Error()}
 	}
+	kind := "hyperv"
+	if info, err := target.Info(ctx); err == nil {
+		kind = info.Kind
+	}
+	created := meta.VM
+	created.Name = p.Name
+	report = &proto.RestoreReport{Software: "Bastion-Agent " + proto.Version, Target: desc, Items: []string{"VM " + meta.VM.Name},
+		Bytes: dw.written, Hardware: vmHW(created, kind), Host: hostRecord(kind),
+		Source: vmSource(meta.VM, meta.Host, snap)}
 	if p.TestOnly {
 		probe, available := build.(hyperv.BootProbe)
 		if !available {

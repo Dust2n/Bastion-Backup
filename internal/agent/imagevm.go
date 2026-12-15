@@ -23,17 +23,19 @@ type guestWatch interface {
 	GuestStopped(context.Context) (bool, error)
 }
 
-func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv.Target, snap *repo.Snapshot, opt hyperv.RestoreOptions) (desc string, err error) {
+// restoreImageVM returns the description of the new VM and the restore
+// record of the rescue system that wrote it (nil from older media).
+func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv.Target, snap *repo.Snapshot, opt hyperv.RestoreOptions) (desc string, record *proto.RestoreReport, err error) {
 	disks, err := snap.ImageDisks()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if opt.RecoverySwitch == "" || opt.CPUs < 1 || opt.MemoryMiB < 2048 {
-		return "", fmt.Errorf("unvollständiges Image-Ziel")
+		return "", nil, fmt.Errorf("unvollständiges Image-Ziel")
 	}
 	info, err := target.Info(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	vm := hyperv.VM{Name: opt.Name, CPUs: opt.CPUs, MemoryStartup: int64(opt.MemoryMiB) << 20, Generation: 1}
 	if snap.Layout.Firmware == "uefi" {
@@ -65,12 +67,12 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 	rep.Log("Lade Rettungsmedium %s", media)
 	resp, err := a.c.Do(ctx, "GET", "/api/agent/download/rescue/bastion-rescue-"+media+".iso", nil, "")
 	if err != nil {
-		return "", fmt.Errorf("Rettungs-ISO %s: %w", media, err)
+		return "", nil, fmt.Errorf("Rettungs-ISO %s: %w", media, err)
 	}
 	defer resp.Body.Close()
 	build, err := target.Create(ctx, vm, opt, rep.Log)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	probe, supported := build.(hyperv.BootProbe)
 	complete := false
@@ -93,27 +95,27 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 		}
 	}()
 	if opt.TestOnly && !supported {
-		return "", fmt.Errorf("Kein Starttest auf diesem Ziel möglich")
+		return "", nil, fmt.Errorf("Kein Starttest auf diesem Ziel möglich")
 	}
 	guest, ok := build.(imageBuild)
 	if !ok {
-		return "", fmt.Errorf("Ziel unterstützt keinen Image-Restore")
+		return "", nil, fmt.Errorf("Ziel unterstützt keinen Image-Restore")
 	}
 	path := fmt.Sprintf("/api/agent/jobs/%d/guest", rep.job)
 	var ticket proto.RestoreTicket
 	if _, err := a.c.JSON(ctx, "POST", path, nil, &ticket); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if ticket.SnapshotID != snap.ID || ticket.JobID != rep.job || !ticket.ImageVM || ticket.Token == "" {
-		return "", fmt.Errorf("ungültiges VM-Ticket")
+		return "", nil, fmt.Errorf("ungültiges VM-Ticket")
 	}
 	ticket.Server, ticket.Fingerprint, ticket.Hypervisor = a.cfg.Server, a.cfg.Fingerprint, info.Kind
 	data, err := json.Marshal(ticket)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := guest.BootRescue(ctx, resp.Body, data); err != nil {
-		return "", fmt.Errorf("Rettungsstart: %w", err)
+		return "", nil, fmt.Errorf("Rettungsstart: %w", err)
 	}
 	rep.Set(func(p *proto.Progress) { p.Message = "Warte auf das Rettungssystem" })
 	rep.Log("Warte auf das Rettungssystem im Netzwerk %s", opt.RecoverySwitch)
@@ -126,7 +128,7 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 	for tick := 1; ; tick++ {
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return "", nil, ctx.Err()
 		case <-ticker.C:
 		}
 		var state proto.GuestState
@@ -135,8 +137,9 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 		stop()
 		if err == nil && state.Result != nil {
 			if !state.Result.Success {
-				return "", fmt.Errorf("Rettungssystem: %s", state.Result.Message)
+				return "", nil, fmt.Errorf("Rettungssystem: %s", state.Result.Message)
 			}
+			record = state.Result.Report
 			break
 		}
 		// every 20 s: is the VM still running? The rescue system reports its
@@ -149,7 +152,7 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 				stopped = 0
 			}
 			if stopped >= 2 {
-				return "", fmt.Errorf("die VM ist aus, ohne dass das Rettungssystem ein Ergebnis gemeldet hat (zu wenig Arbeitsspeicher auf dem Host? Konsole der VM prüfen)")
+				return "", nil, fmt.Errorf("die VM ist aus, ohne dass das Rettungssystem ein Ergebnis gemeldet hat (zu wenig Arbeitsspeicher auf dem Host? Konsole der VM prüfen)")
 			}
 		}
 		pr := state.Progress
@@ -159,7 +162,7 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 			rep.Set(func(p *proto.Progress) { *p = pr })
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("keine Rückmeldung vom Rettungssystem, ISO, DHCP und Serverzugriff prüfen")
+			return "", nil, fmt.Errorf("keine Rückmeldung vom Rettungssystem, ISO, DHCP und Serverzugriff prüfen")
 		}
 	}
 	rep.Set(func(p *proto.Progress) {
@@ -175,10 +178,10 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 		rep.Log("%s · Rettungsnetz entfernt", desc)
 		r := confirmBoot(ctx, rep, probe, snap.Hostname)
 		if !r.Success {
-			return "", fmt.Errorf("%s", r.Message)
+			return "", nil, fmt.Errorf("%s", r.Message)
 		}
-		return r.Message, nil
+		return r.Message, record, nil
 	}
 	complete = err == nil
-	return desc, err
+	return desc, record, err
 }

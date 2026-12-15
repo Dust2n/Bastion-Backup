@@ -387,6 +387,7 @@ export async function pageAgent(id) {
         h('a', { href: '#/agents/' + d.replaces.id }, 'der bisherige Eintrag'),
         `, ${d.replaces.snapshots} Backups). Den Verlauf nur übernehmen, wenn es wirklich dieselbe Maschine ist. `),
       h('button', { class: 'btn small', onclick: () => confirmBox('Verlauf übernehmen', `Backups, Aufträge, Pläne und Gruppe des bisherigen Eintrags von ${d.replaces.hostname} gehen auf diesen Agent über; der bisherige Eintrag wird entfernt.`, 'Übernehmen', () => api('POST', `/api/agents/${id}/merge`)) }, 'Verlauf übernehmen')) : null,
+    ...cloneCallouts(d.clones),
     a.removed ? h('div', { class: 'callout warn' }, icon('alert'), `Der Agent wurde ${dt(a.removed)} auf der Maschine deinstalliert. Die Backups bleiben erhalten und können weiter durchsucht und wiederhergestellt werden. Für neue Backups den Agent erneut verteilen.`) : null,
     (d.vms || []).length ? card(`Virtuelle Maschinen (${d.vms.length})`, vmTable(d.vms, { ...a, plans: d.plans || [] }, plans)) : null,
     can('admin') ? await machineTests(id, a.hostname, d.test_scopes, a.removed) : null,
@@ -761,4 +762,25 @@ export async function restoreImageDialog(snap, agent, detail) {
         h('button', { class: 'btn primary', onclick: () => { closeModal(); location.hash = '#/jobs/' + r.job_id; } }, 'Zum Auftrag'));
     } else location.hash = '#/jobs/' + r.job_id;
   }, true);
+}
+
+// Clone detection (server: clones.go): this agent was split off a machine
+// whose identity it carried, other machines were split off it, or a second
+// machine with an older agent polls with its identity.
+function cloneCallouts(c) {
+  if (!c) return [];
+  const out = [];
+  if (c.clone_of) out.push(h('div', { class: 'callout' }, icon('alert'),
+    h('span', {}, 'Dieser Rechner meldete sich mit der Agent-Identität von ',
+      h('a', { href: '#/agents/' + c.clone_of.id }, c.clone_of.hostname),
+      ', während dieser weiterlief (wiederhergestelltes Image oder kopierte VM). Er wurde deshalb als eigener Agent angemeldet; Backups und Pläne des Originals bleiben dort.')));
+  for (const k of c.clones || []) out.push(h('div', { class: 'callout' }, icon('alert'),
+    h('span', {}, `${dt(k.enrolled)} meldete sich ein zweiter Rechner mit der Identität dieses Agents${k.hardware ? ' (' + k.hardware + ')' : ''}. Er läuft jetzt als eigener Agent `,
+      h('a', { href: '#/agents/' + k.id }, k.hostname), '. Aufträge dieses Agents gehen weiter nur an diesen Rechner.')));
+  if (c.unsplit) {
+    const i = c.unsplit.info || {};
+    out.push(h('div', { class: 'callout warn' }, icon('alert'),
+      `${dt(c.unsplit.seen)}: ein zweiter Rechner (${(i.ips || []).join(', ') || 'IP unbekannt'}, Agent ${i.version || '?'}) verwendet die Identität dieses Agents. Er erhält keine Aufträge, sondern zuerst ein Agent-Update; danach wird er als eigener Agent angemeldet.`));
+  }
+  return out;
 }

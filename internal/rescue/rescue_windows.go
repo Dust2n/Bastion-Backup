@@ -391,9 +391,6 @@ func prepareGuest(m Mounted, disk layout.Disk, hypervisor string) error {
 	if root == "" {
 		return fmt.Errorf("Systemlaufwerk fehlt")
 	}
-	if err := os.Remove(filepath.Join(root, "ProgramData", "Bastion", "agent.json")); err != nil && !os.IsNotExist(err) {
-		return err
-	}
 	hive, unload, err := loadHive(filepath.Join(root, "Windows", "System32", "config", "SYSTEM"))
 	if err != nil {
 		return err

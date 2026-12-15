@@ -3,9 +3,10 @@ import { $, h, api, icon, state, formData, closeModal, modalOpen, connectEvents,
 import { pageDashboard, pageAgents, pageAgent, pageVM, pageSnapshot } from './pages-machines.js';
 import { pagePlans, pagePlanEdit, pageStorages, pageJobs, pageJob } from './pages-backup.js';
 import { pageRollout, pageRescue, pageSettings } from './pages-admin.js';
+import { pageRestores } from './restores.js';
 
 const nav = [
-  ['Übersicht', [['', 'home', 'Dashboard'], ['agents', 'monitor', 'Maschinen'], ['jobs', 'list', 'Aufträge']]],
+  ['Übersicht', [['', 'home', 'Dashboard'], ['agents', 'monitor', 'Maschinen'], ['jobs', 'list', 'Aufträge'], ['restores', 'restore', 'Wiederherstellungen']]],
   ['Sicherung', [['plans', 'calendar', 'Backup-Pläne'], ['storages', 'db', 'Speicherorte']]],
   ['Verwaltung', [['rollout', 'send', 'Agent-Verteilung'], ['rescue', 'life', 'Rettungssysteme'], ['settings', 'gear', 'Einstellungen']]],
 ];
@@ -13,7 +14,7 @@ const nav = [
 const routes = [
   [/^#?\/?$/, pageDashboard], [/^#\/agents$/, pageAgents], [/^#\/agents\/(\w+)$/, pageAgent], [/^#\/agents\/(\w+)\/vms\/([^/?]+)$/, pageVM],
   [/^#\/snapshots\/([\w-]+)(?:\?vol=(.*))?$/, pageSnapshot], [/^#\/plans$/, pagePlans], [/^#\/plans\/(new|\d+)$/, pagePlanEdit],
-  [/^#\/storages$/, pageStorages], [/^#\/jobs(?:\?(.*))?$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob],
+  [/^#\/storages$/, pageStorages], [/^#\/jobs(?:\?(.*))?$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob], [/^#\/restores(?:\?(.*))?$/, pageRestores],
   [/^#\/rollout$/, pageRollout], [/^#\/rescue$/, pageRescue], [/^#\/settings$/, pageSettings],
 ];
 

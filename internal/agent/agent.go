@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bastion/internal/client"
+	"bastion/internal/hwinfo"
 	"bastion/internal/hyperv"
 	"bastion/internal/layout"
 	"bastion/internal/platform"
@@ -68,6 +69,12 @@ type Agent struct {
 	layAt  time.Time
 	vmAt   time.Time
 	job    int64
+	// machineID identifies the hardware (read once); restored is the note
+	// of the rescue system, sent with the first poll after an image restore
+	machineID  string
+	hwRead     bool
+	restored   *proto.RestoredMarker
+	restoredAt time.Time
 }
 
 // vmInventoryEvery is how often a Hyper-V host reports its VMs.
@@ -80,11 +87,18 @@ func New(cfg *Config, logger *log.Logger) *Agent {
 func (a *Agent) info() proto.AgentInfo {
 	host, _ := os.Hostname()
 	ips, macs := platform.NetInfo()
+	if !a.hwRead {
+		a.hwRead = true
+		hw, _ := machineNow()
+		a.machineID = hwinfo.MachineID(*hw)
+	}
 	inf := proto.AgentInfo{
 		Hostname: host, OS: runtime.GOOS, OSVersion: platform.OSVersion(), Arch: runtime.GOARCH,
 		Version: proto.Version, IPs: ips, MACs: macs, RunningJob: a.job,
+		MachineID: a.machineID, Restored: a.restored,
 	}
 	if time.Since(a.layAt) > 6*time.Hour {
+		inf.Hardware, _ = machineNow()
 		if m, err := platform.CaptureLayout(); err == nil {
 			a.layout = m
 			inf.Layout = m
@@ -124,6 +138,7 @@ func (a *Agent) info() proto.AgentInfo {
 func (a *Agent) Run(ctx context.Context) error {
 	a.log.Printf("Bastion-Agent %s verbindet mit %s", proto.Version, a.cfg.Server)
 	a.afterImageRestore(ctx)
+	a.restored, a.restoredAt = readRestoredMarker(), time.Now()
 	refreshProgramEntry()
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
@@ -149,6 +164,16 @@ func (a *Agent) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = 5 * time.Second
+		if a.restored != nil && time.Since(a.restoredAt) > restoredMarkerFor {
+			// sent long enough: the server records it once, also when the
+			// restore job is only marked successful after this system started
+			a.restored = nil
+			os.Remove(restoredMarkerPath())
+		}
+		if ok && job.Type == proto.JobIdentity {
+			a.adoptIdentity(job)
+			continue
+		}
 		if ok && job.ID != 0 {
 			a.runJob(ctx, job)
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"bastion/internal/hwinfo"
 	"bastion/internal/layout"
 )
 
@@ -21,8 +22,12 @@ type Snapshot struct {
 	Time     time.Time       `json:"time"`
 	Parent   string          `json:"parent,omitempty"`
 	Layout   *layout.Machine `json:"layout,omitempty"`
-	Volumes  []Volume        `json:"volumes"`
-	Warnings []string        `json:"warnings,omitempty"`
+	// Machine is the hardware of the backed-up computer (for VM backups:
+	// the host) and OSVersion its system, both at backup time.
+	Machine   *hwinfo.Hardware `json:"machine,omitempty"`
+	OSVersion string           `json:"os_version,omitempty"`
+	Volumes   []Volume         `json:"volumes"`
+	Warnings  []string         `json:"warnings,omitempty"`
 }
 
 // Volume is one backed-up file system (or a folder for file backups).

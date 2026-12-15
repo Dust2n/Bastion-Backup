@@ -554,3 +554,6 @@ a.issue:hover, a.active-job:hover { color: var(--accent); text-decoration: none;
   .health-entry { gap: 6px; }
   .activity-bars { gap: 2px; }
 }
+/* restore record: source and target side by side */
+.restore-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 32px; }
+.restore-record h4 { font-size: 12px; font-weight: 650; margin: 12px 0 4px; color: var(--muted); }

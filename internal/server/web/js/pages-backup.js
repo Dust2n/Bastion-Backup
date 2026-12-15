@@ -4,6 +4,7 @@ import {
   confirmBox, formData, field, pageHead, card, fold, onPage,
 } from './lib.js';
 import { jobTable, jobStatus, machineType, typeBadge, volumePicker, normVolume } from './pages-machines.js';
+import { restoreCard } from './restores.js';
 
 // ---------- Pläne ----------
 const presets = [
@@ -486,7 +487,8 @@ export async function pageJob(id) {
         j.type === 'test_vm' && j.params?.snapshot_id ? h('p', { class: 'small' }, 'Getestete VM: ', j.params.volume, ' · ', h('a', { href: '#/snapshots/' + j.params.snapshot_id }, j.params.snapshot_id)) : null,
         throughput(j),
         j.status === 'failed' ? h('div', { class: 'callout' }, icon('life'), h('span', {}, h('strong', {}, 'Nächster Schritt · '), jobAdvice(j))) : null,
-        j.type === 'restore_image' && j.status === 'waiting' && (j.message || '').includes('Code') ? h('div', { class: 'callout' }, icon('life'), 'Maschine vom Rettungsmedium starten und den Code eingeben – oder im Rettungssystem anmelden und das Backup auswählen.') : null));
+        j.type === 'restore_image' && j.status === 'waiting' && (j.message || '').includes('Code') ? h('div', { class: 'callout' }, icon('life'), 'Maschine vom Rettungsmedium starten und den Code eingeben – oder im Rettungssystem anmelden und das Backup auswählen.') : null),
+      j.restore ? restoreCard(j.restore) : null);
     logBox.textContent = j.log || 'Noch keine Einträge';
   };
   // Subscribe before the first fetch. Coalesce events during a request so

@@ -53,6 +53,7 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 		ID: newSnapshotID(), AgentID: a.cfg.AgentID, Hostname: host, OS: runtime.GOOS,
 		PlanID: p.PlanID, Kind: p.Kind, Time: time.Now().UTC(), Parent: p.Parent,
 	}
+	snap.Machine, snap.OSVersion = machineNow()
 	var parent *repo.Snapshot
 	if p.Parent != "" {
 		if s, err := a.c.Snapshot(ctx, p.Parent); err == nil {
@@ -544,5 +545,8 @@ func (a *Agent) restoreFiles(ctx context.Context, rep *reporter, p proto.Restore
 	if fw != nil && fw.PendingReboot {
 		msg += "; geöffnete Dateien werden beim nächsten Neustart ersetzt"
 	}
-	return proto.JobResult{Success: len(st.Errors) == 0 || st.Files > 0, Message: msg}
+	sw, env, hw := thisMachine()
+	report := &proto.RestoreReport{Software: sw, Environment: env, Target: root, Items: fileItems(vol.Key, sel),
+		Files: st.Files, Bytes: st.Bytes, Hardware: hw}
+	return proto.JobResult{Success: len(st.Errors) == 0 || st.Files > 0, Message: msg, Report: report}
 }

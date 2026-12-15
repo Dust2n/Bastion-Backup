@@ -38,6 +38,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agent/download/{path...}", s.agentOrRestore(s.handleDownload))
 	mux.HandleFunc("GET /dl/agents/{path...}", s.handlePublicAgentDownload)
 	mux.HandleFunc("GET /api/rescue/info", s.agentOrRestore(s.handleRescueInfo))
+	mux.HandleFunc("POST /api/agent/jobs/{id}/identity", s.agentOrRestore(s.handleGuestIdentity))
 	mux.HandleFunc("POST /api/rescue/code", s.handleRescueCode)
 }
 
@@ -152,6 +153,10 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request, p *principal
 		httpErr(w, 400, "ungültige Anfrage")
 		return
 	}
+	// a clone of this machine must neither update its data nor get its jobs
+	if s.checkMachine(w, p.AgentID, &info) {
+		return
+	}
 	var prevSeen int64
 	s.db.QueryRow(`SELECT last_seen FROM agents WHERE id=?`, p.AgentID).Scan(&prevSeen)
 	if now()-prevSeen >= 120 {
@@ -166,6 +171,9 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request, p *principal
 	s.db.Exec(q, args...)
 	if info.VMTarget != nil {
 		s.db.Exec(`UPDATE agents SET vm_target=? WHERE id=?`, jsonStr(info.VMTarget), p.AgentID)
+	}
+	if info.Hardware != nil {
+		s.db.Exec(`UPDATE agents SET hardware=? WHERE id=?`, jsonStr(info.Hardware), p.AgentID)
 	}
 	if info.VMs != nil {
 		s.saveVMs(p.AgentID, *info.VMs)
@@ -333,6 +341,9 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 	}
 	if st != "waiting" && typ == proto.JobRestoreImage {
 		s.db.Exec(`DELETE FROM restore_tokens WHERE job_id=?`, id)
+	}
+	if st == "success" && isRestoreJob(typ) {
+		s.recordRestore(id, typ, res)
 	}
 	forgetSpeed(id)
 	s.publishJob(id)
