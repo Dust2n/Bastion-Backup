@@ -226,6 +226,27 @@ func (s *Server) noteFirstBoot(origID, agentID string, info *proto.AgentInfo, gu
 		note = " (zugeordnet, weil der Rechner kurz nach der Wiederherstellung als Klon auftauchte)"
 	}
 	s.audit("-", "restore_first_boot", fmt.Sprintf("Auftrag %d: wiederhergestelltes System gestartet auf %s%s", job, orUnknown(hardwareLine(info.Hardware)), note))
+	s.updateRestored(agentID, info)
+}
+
+// updateRestored brings the agent of a restored system to the current
+// version if agents are updated automatically: an older backup brings its
+// older agent back, and the update after a server update has passed it by.
+func (s *Server) updateRestored(agentID string, info *proto.AgentInfo) {
+	if s.setting("auto_update_agents", "") != "1" || info.Version == "" {
+		return
+	}
+	b, ok := agentBinaryFor(info.OS, info.Arch)
+	if !ok || b.Version == "" || b.Version == info.Version {
+		return
+	}
+	var pending int
+	s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND type=? AND status IN ('queued','running')`, agentID, proto.JobUpdate).Scan(&pending)
+	if pending > 0 {
+		return
+	}
+	s.enqueue(agentID, 0, proto.JobUpdate, proto.UpdateParams{
+		Version: b.Version, Path: "/api/agent/download/" + b.Path, SHA256: b.SHA256, Signature: b.Signature}, "Erster Start")
 }
 
 // cloneInfo for the agent page: the original this agent was split from,
