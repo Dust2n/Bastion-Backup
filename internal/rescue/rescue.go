@@ -11,12 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"bastion/internal/client"
 	"bastion/internal/fsx"
+	"bastion/internal/hwinfo"
 	"bastion/internal/layout"
 	"bastion/internal/proto"
 	"bastion/internal/repo"
@@ -51,6 +53,12 @@ type session struct {
 	ui     ui
 	prog   progressView
 	srv    serverState
+	// restore record: disks written, volumes restored
+	written []proto.HardwareDisk
+	items   []string
+	source  *proto.RestoreSource // set for VM backups
+	files   int64
+	bytes   int64
 	// transfer speed
 	lastBytes int64
 	lastAt    time.Time
@@ -98,7 +106,35 @@ func (s *session) finish(ok bool, msg string) {
 	say("%s", msg)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	s.c.Result(ctx, s.ticket.JobID, proto.JobResult{Success: ok, Message: msg})
+	res := proto.JobResult{Success: ok, Message: msg}
+	if ok {
+		res.Report = s.restoreReport()
+	}
+	s.c.Result(ctx, s.ticket.JobID, res)
+}
+
+// restoreReport documents the restore: the rescue system, the machine it ran on
+// and the disks it wrote.
+func (s *session) restoreReport() *proto.RestoreReport {
+	hw := hwinfo.Collect()
+	hw.Disks = s.written
+	r := &proto.RestoreReport{Software: "Bastion-Rettungssystem " + proto.Version, Environment: hwinfo.Environment(),
+		Items: s.items, Files: s.files, Bytes: s.bytes, Hardware: &hw, Source: s.source}
+	var names []string
+	for _, d := range s.written {
+		names = append(names, d.Name)
+	}
+	r.Target = strings.Join(names, ", ")
+	return r
+}
+
+// wrote notes a disk the restore writes to.
+func (s *session) wrote(t TargetDisk) {
+	name := fmt.Sprintf("Datenträger %d", t.Number)
+	if strings.HasPrefix(t.Path, "/dev/") {
+		name = t.Path
+	}
+	s.written = append(s.written, proto.HardwareDisk{Name: name, Model: strings.TrimSpace(t.Model), Serial: strings.TrimSpace(t.Serial), Size: t.Size})
 }
 
 // Run is the rescue entry point. auto: started by a ticket on the local
@@ -372,6 +408,7 @@ func (s *session) restore(ctx context.Context) error {
 	}
 
 	s.prog = s.ui.progress(fmt.Sprintf("Wiederherstellung von %s", snap.Hostname))
+	s.wrote(*target)
 	s.progress(2, fmt.Sprintf("Partitioniere Datenträger %d", target.Number))
 	mounted, err := partition(target, adapted, plan, snap.OS)
 	if err != nil {
@@ -387,7 +424,74 @@ func (s *session) restore(ctx context.Context) error {
 	if err := makeBootable(target, adapted, plan, mounted, snap); err != nil {
 		return fmt.Errorf("Bootloader: %w", err)
 	}
+	s.markRestored(mounted, adapted, snap)
 	return nil
+}
+
+// agentDir is the folder of the agent configuration in the restored system.
+func agentDir(mounted Mounted, d layout.Disk, snap *repo.Snapshot) string {
+	if snap.OS == "windows" {
+		for _, p := range d.Partitions {
+			if p.Role == layout.RoleSystem && p.Volume != "" && mounted[p.Volume] != "" {
+				return filepath.Join(mounted[p.Volume], "ProgramData", "Bastion")
+			}
+		}
+		return ""
+	}
+	if root := mounted["/"]; root != "" {
+		return filepath.Join(root, "etc", "bastion")
+	}
+	return ""
+}
+
+// guestIdentity gives the agent in a new VM restored from an image an
+// identity of its own: with the original's it would act as the original
+// machine (backups, jobs) while that still runs. Without an answer from the
+// server the configuration goes, as before: the VM then has no agent until
+// it is installed again, which is safe.
+func (s *session) guestIdentity(ctx context.Context, mounted Mounted, d layout.Disk, snap *repo.Snapshot) error {
+	dir := agentDir(mounted, d, snap)
+	if dir == "" {
+		return nil
+	}
+	p := filepath.Join(dir, "agent.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil // no agent in the restored system
+	}
+	var cfg map[string]any
+	var id proto.IdentityParams
+	if json.Unmarshal(b, &cfg) == nil {
+		if _, err = s.c.JSON(ctx, "POST", fmt.Sprintf("/api/agent/jobs/%d/identity", s.ticket.JobID), struct{}{}, &id); err == nil && id.AgentID != "" && id.Secret != "" {
+			cfg["agent_id"], cfg["secret"] = id.AgentID, id.Secret
+			if nb, err := json.MarshalIndent(cfg, "", "  "); err == nil && os.WriteFile(p, nb, 0o600) == nil {
+				say("Agent der VM als eigener Agent %s angemeldet", id.AgentID)
+				return nil
+			}
+		}
+	}
+	say("Keine eigene Agent-Identität für die VM (%v): Agent-Konfiguration entfernt", err)
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// markRestored leaves a note for the agent of the restored system: on its
+// first start it reports this job with the hardware it runs on, and the
+// server tells it apart from the original machine.
+func (s *session) markRestored(mounted Mounted, d layout.Disk, snap *repo.Snapshot) {
+	dir := agentDir(mounted, d, snap)
+	if dir == "" {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agent.json")); err != nil {
+		return // no agent in the restored system
+	}
+	b, _ := json.Marshal(proto.RestoredMarker{JobID: s.ticket.JobID, SnapshotID: snap.ID, Time: time.Now().Unix()})
+	if err := os.WriteFile(filepath.Join(dir, "restored.json"), b, 0o600); err != nil {
+		say("Hinweis für den Agent nicht geschrieben: %v", err)
+	}
 }
 
 func volumeBytes(snap *repo.Snapshot) map[string]int64 {
@@ -509,6 +613,9 @@ func (s *session) writeVolumes(ctx context.Context, snap *repo.Snapshot, mounted
 		if len(st.Errors) > 0 {
 			s.progress(pct(base+st.Bytes, total), fmt.Sprintf("%s: %d Dateien konnten nicht geschrieben werden", v.Key, len(st.Errors)), st.Errors...)
 		}
+		s.items = append(s.items, v.Key)
+		s.files += st.Files
+		s.bytes += st.Bytes
 		done += v.Bytes
 	}
 

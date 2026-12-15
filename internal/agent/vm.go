@@ -91,6 +91,7 @@ func (a *Agent) backupVMs(ctx context.Context, rep *reporter, p proto.BackupPara
 		ID: newSnapshotID(), AgentID: a.cfg.AgentID, Hostname: hostname, OS: runtime.GOOS,
 		PlanID: p.PlanID, Kind: proto.KindVM, Time: time.Now().UTC(), Parent: p.Parent,
 	}
+	snap.Machine, snap.OSVersion = machineNow()
 	for _, n := range missing {
 		rep.Log("VM %s gibt es auf diesem Host nicht", n)
 		snap.Warnings = append(snap.Warnings, fmt.Sprintf("VM %s nicht gefunden", n))

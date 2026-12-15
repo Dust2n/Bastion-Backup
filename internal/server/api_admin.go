@@ -55,6 +55,8 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/jobs", s.admin("viewer", s.handleJobs))
 	mux.HandleFunc("GET /api/jobs/{id}", s.admin("viewer", s.handleJob))
+	mux.HandleFunc("GET /api/restores", s.admin("viewer", s.handleRestores))
+	mux.HandleFunc("GET /api/restores.csv", s.admin("viewer", s.handleRestoresCSV))
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.admin("operator", s.handleJobRetry))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.admin("operator", s.handleJobCancel))
 
@@ -315,7 +317,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 	}
 	writeJSON(w, map[string]any{
-		"agent": a, "macs": macList, "layout": m, "enrolled": enrolled, "replaces": prev,
+		"agent": a, "macs": macList, "layout": m, "enrolled": enrolled, "replaces": prev, "clones": s.cloneInfo(id),
 		"snapshots":   s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{id}),
 		"test_scopes": s.machineTestScopes(id),
 		"jobs":        s.queryJobs(`WHERE j.agent_id=?`, []any{id}, 30),
@@ -837,33 +839,34 @@ func (s *Server) handlePlanRun(w http.ResponseWriter, r *http.Request, u *user) 
 // ---------- jobs ----------
 
 type jobRow struct {
-	RetryOf    int64        `json:"retry_of,omitempty"`
-	RetryID    int64        `json:"retry_id,omitempty"`
-	NotBefore  int64        `json:"not_before,omitempty"`
-	Updated    int64        `json:"updated,omitempty"`
-	Rates      []rateSample `json:"rates,omitempty"`
-	Cancel     bool         `json:"cancel,omitempty"`
-	ID         int64        `json:"id"`
-	AgentID    string       `json:"agent_id"`
-	Hostname   string       `json:"hostname"`
-	PlanID     int64        `json:"plan_id"`
-	PlanName   string       `json:"plan_name"`
-	Type       string       `json:"type"`
-	Status     string       `json:"status"`
-	Percent    float64      `json:"percent"`
-	Message    string       `json:"message"`
-	Files      int64        `json:"files"`
-	Bytes      int64        `json:"bytes"`
-	Total      int64        `json:"total"`
-	SnapshotID string       `json:"snapshot_id"`
-	Created    int64        `json:"created"`
-	Started    int64        `json:"started"`
-	Finished   int64        `json:"finished"`
-	CreatedBy  string       `json:"created_by"`
-	Speed      float64      `json:"speed,omitempty"` // bytes per second
-	ETA        int64        `json:"eta,omitempty"`   // seconds left
-	Log        string       `json:"log,omitempty"`
-	Params     any          `json:"params,omitempty"`
+	RetryOf    int64          `json:"retry_of,omitempty"`
+	RetryID    int64          `json:"retry_id,omitempty"`
+	NotBefore  int64          `json:"not_before,omitempty"`
+	Updated    int64          `json:"updated,omitempty"`
+	Rates      []rateSample   `json:"rates,omitempty"`
+	Restore    *restoreRecord `json:"restore,omitempty"`
+	Cancel     bool           `json:"cancel,omitempty"`
+	ID         int64          `json:"id"`
+	AgentID    string         `json:"agent_id"`
+	Hostname   string         `json:"hostname"`
+	PlanID     int64          `json:"plan_id"`
+	PlanName   string         `json:"plan_name"`
+	Type       string         `json:"type"`
+	Status     string         `json:"status"`
+	Percent    float64        `json:"percent"`
+	Message    string         `json:"message"`
+	Files      int64          `json:"files"`
+	Bytes      int64          `json:"bytes"`
+	Total      int64          `json:"total"`
+	SnapshotID string         `json:"snapshot_id"`
+	Created    int64          `json:"created"`
+	Started    int64          `json:"started"`
+	Finished   int64          `json:"finished"`
+	CreatedBy  string         `json:"created_by"`
+	Speed      float64        `json:"speed,omitempty"` // bytes per second
+	ETA        int64          `json:"eta,omitempty"`   // seconds left
+	Log        string         `json:"log,omitempty"`
+	Params     any            `json:"params,omitempty"`
 }
 
 func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
@@ -941,6 +944,9 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request, u *user) {
 	j.Params = pm
 	if j.Status == "running" {
 		j.Rates = jobRates(j.ID)
+	}
+	if recs := s.restoreRecords("WHERE job_id=?", []any{j.ID}, 1); len(recs) == 1 {
+		j.Restore = &recs[0]
 	}
 	writeJSON(w, j)
 }

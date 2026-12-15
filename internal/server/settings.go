@@ -24,7 +24,7 @@ var settingLabels = map[string]string{
 	"job_stall_minutes":     "Auftrag abbrechen ohne Meldung nach",
 	"gc_time":               "Tägliche Bereinigung um",
 	"keep_jobs_days":        "Aufträge aufbewahren",
-	"keep_audit_days":       "Audit-Protokoll aufbewahren",
+	"keep_audit_days":       "Audit- und Wiederherstellungsprotokoll aufbewahren",
 	"scrub_time":            "Tägliche Integritätsprüfung um",
 	"rollout_retry_minutes": "Agent-Verteilung: neuer Versuch alle",
 	"rollout_retry_hours":   "Agent-Verteilung: Versuche über",

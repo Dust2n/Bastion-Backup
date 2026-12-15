@@ -4,6 +4,7 @@ package proto
 import (
 	"encoding/json"
 
+	"bastion/internal/hwinfo"
 	"bastion/internal/hyperv"
 	"bastion/internal/layout"
 	"bastion/internal/repo"
@@ -31,15 +32,24 @@ type EnrollResponse struct {
 
 // AgentInfo is sent with every poll.
 type AgentInfo struct {
-	Hostname   string          `json:"hostname"`
-	OS         string          `json:"os"`
-	OSVersion  string          `json:"os_version"`
-	Arch       string          `json:"arch"`
-	Version    string          `json:"version"`
-	IPs        []string        `json:"ips"`
-	MACs       []string        `json:"macs"`
-	Layout     *layout.Machine `json:"layout,omitempty"`
-	RunningJob int64           `json:"running_job,omitempty"`
+	Hostname  string          `json:"hostname"`
+	OS        string          `json:"os"`
+	OSVersion string          `json:"os_version"`
+	Arch      string          `json:"arch"`
+	Version   string          `json:"version"`
+	IPs       []string        `json:"ips"`
+	MACs      []string        `json:"macs"`
+	Layout    *layout.Machine `json:"layout,omitempty"`
+	// MachineID identifies the hardware (SMBIOS UUID and serial number),
+	// sent with every poll: a different machine with the same agent
+	// identity is a clone (restored image, copied VM) or new hardware.
+	MachineID string `json:"machine_id,omitempty"`
+	// Restored is set once on the first start of a system written by an
+	// image restore (note left by the rescue system).
+	Restored *RestoredMarker `json:"restored,omitempty"`
+	// Hardware is sent together with Layout (every few hours) and on start.
+	Hardware   *Hardware `json:"hardware,omitempty"`
+	RunningJob int64     `json:"running_job,omitempty"`
 	// VMs are the virtual machines of a Hyper-V host. Sent every few
 	// minutes, not with every poll: nil means "unchanged", an empty list
 	// means the host has no VMs (any more).
@@ -55,9 +65,12 @@ const (
 	JobRestoreFiles = "restore_files"
 	JobRestoreImage = "restore_image"
 	JobRestoreVM    = "restore_vm"
-	JobBootTest     = "test_vm"
-	JobUpdate       = "update"
-	JobUninstall    = "uninstall"
+	// JobIdentity is no stored job: the poll answer that gives a cloned
+	// machine its own identity (IdentityParams).
+	JobIdentity  = "identity"
+	JobBootTest  = "test_vm"
+	JobUpdate    = "update"
+	JobUninstall = "uninstall"
 )
 
 // ImageTest identifies an isolated boot of a machine image.
@@ -164,6 +177,83 @@ type JobResult struct {
 	Log        []string `json:"log,omitempty"`
 	// Waiting means the job continues after a reboot (image restore).
 	Waiting bool `json:"waiting,omitempty"`
+	// Report documents a successful restore: what was written, with which
+	// software, onto which hardware.
+	Report *RestoreReport `json:"report,omitempty"`
+}
+
+// RestoredMarker is left by the rescue system in the restored system.
+type RestoredMarker struct {
+	JobID      int64  `json:"job_id"`
+	SnapshotID string `json:"snapshot_id,omitempty"`
+	Time       int64  `json:"time,omitempty"`
+}
+
+// IdentityParams: credentials of the new agent a clone becomes.
+type IdentityParams struct {
+	AgentID string `json:"agent_id"`
+	Secret  string `json:"secret"`
+	CloneOf string `json:"clone_of"`
+	Reason  string `json:"reason"`
+}
+
+// FirstBoot is what the restored system reported when it started.
+type FirstBoot struct {
+	Time        int64     `json:"time"`
+	AgentID     string    `json:"agent_id"`
+	Hostname    string    `json:"hostname"`
+	Software    string    `json:"software,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+	Hardware    *Hardware `json:"hardware,omitempty"`
+	// Guessed: no note of the rescue system (older media); the machine
+	// was assigned because it appeared as a clone after the restore.
+	Guessed bool `json:"guessed,omitempty"`
+}
+
+// Hardware describes a machine (see package hwinfo).
+type (
+	Hardware     = hwinfo.Hardware
+	HardwareDisk = hwinfo.HardwareDisk
+)
+
+// RestoreReport is sent with the result of a successful restore and kept
+// by the server as restore record.
+type RestoreReport struct {
+	Software    string    `json:"software"`              // Bastion component and version
+	Environment string    `json:"environment,omitempty"` // operating system it ran in
+	Target      string    `json:"target,omitempty"`      // folder, VM name, disk
+	Items       []string  `json:"items,omitempty"`       // volumes, VMs or paths
+	Files       int64     `json:"files,omitempty"`
+	Bytes       int64     `json:"bytes,omitempty"`
+	Hardware    *Hardware `json:"hardware,omitempty"`
+	// Host is the hypervisor host a VM was restored onto.
+	Host *RestoreHost `json:"host,omitempty"`
+	// Source is the backed-up machine. Agents set it for VM backups (the VM
+	// and its host); otherwise the server takes it from the backup.
+	Source *RestoreSource `json:"source,omitempty"`
+	// FirstBoot is added by the server when the restored system starts.
+	FirstBoot *FirstBoot `json:"first_boot,omitempty"`
+}
+
+// RestoreSource describes the machine a backup was taken from.
+type RestoreSource struct {
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind,omitempty"` // "", Hyper-V-VM, Proxmox-VM
+	Environment string    `json:"environment,omitempty"`
+	Hardware    *Hardware `json:"hardware,omitempty"`
+	// Host is the hypervisor host of a backed-up VM.
+	Host *RestoreHost `json:"host,omitempty"`
+	// Current: the hardware was read after the backup (older backups do
+	// not contain it), it may have changed since.
+	Current bool `json:"current,omitempty"`
+}
+
+type RestoreHost struct {
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"` // Hyper-V | Proxmox VE
+	Software    string    `json:"software,omitempty"`
+	Environment string    `json:"environment,omitempty"`
+	Hardware    *Hardware `json:"hardware,omitempty"`
 }
 
 type MissingRequest struct {

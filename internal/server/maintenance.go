@@ -170,6 +170,7 @@ func (s *Server) pruneHistory() {
 	}
 	if d := int64(s.settingInt("keep_audit_days", 730)); d > 0 {
 		s.db.Exec(`DELETE FROM audit WHERE time<?`, now()-d*86400)
+		s.db.Exec(`DELETE FROM restores WHERE time<?`, now()-d*86400)
 	}
 }
 

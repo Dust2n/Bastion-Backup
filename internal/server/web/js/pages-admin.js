@@ -492,7 +492,7 @@ export async function pageSettings() {
     f('gc_time', 'Tägliche Bereinigung um', { placeholder: '03:30' }),
     f('scrub_time', 'Tägliche Integritätsprüfung um', { placeholder: 'HH:MM' }, 'Leer = aus'),
     f('keep_jobs_days', 'Aufträge aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '180' }, '0 = unbegrenzt'),
-    f('keep_audit_days', 'Protokoll aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '730' }, '0 = unbegrenzt')));
+    f('keep_audit_days', 'Protokoll und Wiederherstellungen aufbewahren (Tage)', { type: 'number', min: 0, placeholder: '730' }, '0 = unbegrenzt')));
   const mail = savePanel('Benachrichtigungen', grid(
     f('smtp_host', 'SMTP-Server'), f('smtp_port', 'Port', { placeholder: '587' }), f('smtp_user', 'Benutzer'),
     f('smtp_pass', 'Passwort', { type: 'password', autocomplete: 'new-password', placeholder: s.smtp_pass_set ? '(gespeichert)' : '' }),

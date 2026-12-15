@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS storages(
 var migrations = []struct{ table, column, def string }{
 	{"boot_rules", "recovery_switch", "TEXT NOT NULL DEFAULT ''"},
 	{"plans", "storage_id", "INTEGER DEFAULT 0"},
+	{"agents", "hardware", "TEXT DEFAULT ''"},
+	{"restores", "source_info", "TEXT DEFAULT '{}'"},
+	{"agents", "machine_id", "TEXT DEFAULT ''"},
+	{"agents", "clone_of", "TEXT DEFAULT ''"},
+	{"agents", "clone_seen", "INTEGER DEFAULT 0"},
+	{"agents", "clone_info", "TEXT DEFAULT ''"},
+	{"agents", "restore_job", "INTEGER DEFAULT 0"},
 	{"snapshots", "storage_id", "INTEGER DEFAULT 0"},
 	{"rollouts", "attempts", "INTEGER DEFAULT 0"},
 	{"rollouts", "next_try", "INTEGER DEFAULT 0"},
@@ -111,7 +118,7 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(8)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + restoreSchema); err != nil {
 		return nil, err
 	}
 	if err := migrate(db); err != nil {

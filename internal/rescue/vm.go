@@ -10,8 +10,10 @@ import (
 	"path"
 	"time"
 
+	"bastion/internal/hwinfo"
 	"bastion/internal/hyperv"
 	"bastion/internal/layout"
+	"bastion/internal/proto"
 	"bastion/internal/repo"
 	"bastion/internal/transfer"
 )
@@ -139,6 +141,11 @@ func (s *session) restoreVM(ctx context.Context) error {
 	}
 
 	s.prog = s.ui.progress("Wiederherstellung von " + meta.VM.Name)
+	for _, t := range plan {
+		if t != nil {
+			s.wrote(*t)
+		}
+	}
 	byFile := map[string]int{}
 	for i, d := range disks {
 		if plan[i] != nil {
@@ -153,6 +160,12 @@ func (s *session) restoreVM(ctx context.Context) error {
 	if w.count == 0 {
 		return errors.New("keine Platte geschrieben")
 	}
+	s.items = append(s.items, "VM "+meta.VM.Name)
+	kind := hwinfo.HypervisorName(meta.VM.Source)
+	vmHW := hwinfo.VM(meta.VM, meta.VM.Source)
+	s.source = &proto.RestoreSource{Name: meta.VM.Name, Kind: hwinfo.VMKind(meta.VM.Source), Hardware: &vmHW,
+		Host: &proto.RestoreHost{Name: meta.Host, Kind: kind, Hardware: snap.Machine, Environment: snap.OSVersion}}
+	s.bytes += total
 	return nil
 }
 

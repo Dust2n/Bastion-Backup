@@ -82,6 +82,9 @@ func (s *session) restoreGuest(ctx context.Context, snap *repo.Snapshot) error {
 	}
 	hv := hypervisorName(s.ticket.Hypervisor)
 	s.prog = s.ui.progress("Image als " + hv + "-VM")
+	for _, t := range targets {
+		s.wrote(t)
+	}
 	s.progress(2, "Erstelle Partitionen auf den neuen virtuellen Festplatten")
 	mounted, err := partitionGuestDisks(targets, src, plans)
 	defer unmountAll(mounted)
@@ -92,8 +95,15 @@ func (s *session) restoreGuest(ctx context.Context, snap *repo.Snapshot) error {
 		return err
 	}
 	s.progress(97, "Bereite "+hv+"-Treiber und Bootloader vor")
+	if err := s.guestIdentity(ctx, mounted, src[0], snap); err != nil {
+		return err
+	}
 	if err := prepareGuest(mounted, src[0], s.ticket.Hypervisor); err != nil {
 		return err
 	}
-	return makeBootable(&targets[0], src[0], plans[0], mounted, snap)
+	if err := makeBootable(&targets[0], src[0], plans[0], mounted, snap); err != nil {
+		return err
+	}
+	s.markRestored(mounted, src[0], snap)
+	return nil
 }

@@ -438,9 +438,6 @@ func prepareGuest(m Mounted, disk layout.Disk, hypervisor string) error {
 	if m["/"] != targetRoot {
 		return fmt.Errorf("Root-Dateisystem fehlt")
 	}
-	if err := os.Remove(filepath.Join(targetRoot, "etc/bastion/agent.json")); err != nil && !os.IsNotExist(err) {
-		return err
-	}
 	if !have("grub-install") && !have("grub2-install") {
 		shims, _ := filepath.Glob(filepath.Join(targetRoot, "boot/efi/EFI/*/shimx64.efi"))
 		if firmware() != "uefi" || len(shims) == 0 {

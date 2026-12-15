@@ -89,7 +89,7 @@ func (s *Server) retryAfterDisconnect(id int64) {
 func (s *Server) closeForgottenJobs(agent string, running int64) {
 	rows, err := s.db.Query(`UPDATE jobs SET status=CASE WHEN cancel=1 THEN 'canceled' ELSE 'failed' END,
  message='Agent wurde während des Auftrags neu gestartet',finished=?
- WHERE agent_id=? AND status='running' AND id<>? AND type<>'restore_image' RETURNING id,type,status`, now(), agent, running)
+ WHERE agent_id=? AND status='running' AND id<>? AND type<>'restore_image' AND COALESCE(created_by,'')<>? RETURNING id,type,status`, now(), agent, running, cloneUpdater)
 	if err != nil {
 		return
 	}
