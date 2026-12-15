@@ -280,3 +280,43 @@ func TestGuestIdentity(t *testing.T) {
 		t.Errorf("Kennung der VM: %q", machine)
 	}
 }
+
+// A system restored from an older backup brings its older agent back: at
+// its first start it gets the current one if agents are updated
+// automatically.
+func TestFirstBootUpdatesAgent(t *testing.T) {
+	s := testServer(t)
+	binMu.Lock()
+	saved := binaries
+	binaries = map[string]agentBinary{"windows-amd64": {OSArch: "windows-amd64", Version: "0.6.0", Path: "agents/windows-amd64/bastion-agent.exe"}}
+	binMu.Unlock()
+	defer func() { binMu.Lock(); binaries = saved; binMu.Unlock() }()
+
+	s.db.Exec(`INSERT INTO agents(id,hostname,os,arch,secret_hash,enrolled,last_seen,machine_id) VALUES('orig','PC1','windows','amd64',?,?,?,'aaaa')`,
+		sha("geheim"), now(), now()-3600)
+	snap := repo.Snapshot{ID: "img", AgentID: "orig", Hostname: "PC1", Kind: "image", OS: "windows"}
+	s.db.Exec("INSERT INTO snapshots(id,agent_id,data) VALUES('img','orig',?)", jsonStr(snap))
+	res, _ := s.db.Exec(`INSERT INTO jobs(agent_id,type,status,params,created,started,updated) VALUES('orig','restore_image','running','{"snapshot_id":"img"}',?,?,?)`, now(), now(), now())
+	job, _ := res.LastInsertId()
+	do(s, "POST", fmt.Sprintf("/api/agent/jobs/%d/result", job), `{"success":true,"message":"ok"}`, map[string]string{"Authorization": "Bearer agent:orig:geheim"})
+
+	info := agentInfo("bbbb", precision)
+	info.Version = "0.5.0"
+	info.Restored = &proto.RestoredMarker{JobID: job, SnapshotID: "img"}
+	updates := func() (n int) {
+		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id='orig' AND type=? AND created_by='Erster Start'`, proto.JobUpdate).Scan(&n)
+		return
+	}
+	poll(t, s, "agent:orig:geheim", info)
+	if n := updates(); n != 0 {
+		t.Fatalf("Update ohne automatische Aktualisierung: %d", n)
+	}
+
+	s.setSetting("auto_update_agents", "1")
+	s.db.Exec(`UPDATE restores SET report=json_remove(report,'$.first_boot') WHERE job_id=?`, job)
+	poll(t, s, "agent:orig:geheim", info)
+	poll(t, s, "agent:orig:geheim", info) // the note comes with every poll
+	if n := updates(); n != 1 {
+		t.Fatalf("Updates beim ersten Start: %d, erwartet 1", n)
+	}
+}
