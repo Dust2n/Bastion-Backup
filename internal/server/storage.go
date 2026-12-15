@@ -162,6 +162,27 @@ func (s *Server) flushStores() {
 	}
 }
 
+// shutdownStores finishes the open packs and saves the index of every
+// storage in one file, so the next start does not read thousands of index
+// files (minutes on a busy disk).
+func (s *Server) shutdownStores() {
+	s.storeMu.Lock()
+	list := make([]*repo.Store, 0, len(s.stores))
+	for _, st := range s.stores {
+		list = append(list, st)
+	}
+	s.storeMu.Unlock()
+	for _, st := range list {
+		if err := st.Seal(); err != nil {
+			s.log.Printf("Speicherort %s: %v", st.Dir(), err)
+			continue
+		}
+		if err := st.SaveIndexCache(); err != nil {
+			s.log.Printf("Speicherort %s: Index nicht gesichert: %v", st.Dir(), err)
+		}
+	}
+}
+
 // closeStores closes all opened storages: open packs are finished and
 // their files released (Windows can not delete or move open files).
 // A storage used again afterwards is opened anew.

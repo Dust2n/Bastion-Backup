@@ -300,7 +300,9 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 		}()
 	}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -308,12 +310,15 @@ func (s *Server) Run(ctx context.Context) error {
 		if plain != nil {
 			plain.Shutdown(sctx)
 		}
-		s.flushStores()
+		s.shutdownStores()
 	}()
 	s.log.Printf("Bastion-Server läuft auf %s", s.PublicURL())
 	s.log.Printf("Zertifikats-Fingerabdruck: %s", s.fp)
 	err := srv.ListenAndServeTLS("", "")
 	if errors.Is(err, http.ErrServerClosed) {
+		// ListenAndServe returns as soon as the shutdown begins: wait for
+		// it, or the process ends before the storages are finished
+		<-stopped
 		return nil
 	}
 	return err

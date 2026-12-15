@@ -166,7 +166,8 @@ func (s *Store) idxPath(p packID) string {
 // (crash before it was finished, index lost) is read record by record.
 func (s *Store) loadPacks() error {
 	root := filepath.Join(s.dir, "packs")
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	var ids []packID
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -186,15 +187,34 @@ func (s *Store) loadPacks() error {
 		}
 		var id packID
 		copy(id[:], raw)
+		ids = append(ids, id)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// the index saved at the last clean shutdown spares reading one index
+	// file per pack (thousands of random reads, minutes on a busy disk);
+	// it is used once: after a crash the files are read again
+	cached := s.readIndexCache()
+	os.Remove(s.indexCachePath())
+	for _, id := range ids {
+		if c, ok := cached[id]; ok {
+			s.packs[id] = c.size
+			for _, e := range c.entries {
+				s.idx[e.id] = loc{pack: id, off: e.off, n: e.n}
+			}
+			continue
+		}
 		entries, err := readIdx(s.idxPath(id))
 		if err != nil {
 			if entries, err = s.recoverPack(id); err != nil {
 				return fmt.Errorf("pack %s: %w", id, err)
 			}
 		}
-		info, err := os.Stat(p)
+		info, err := os.Stat(s.packPath(id))
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil // empty pack, removed by recoverPack
+			continue // empty pack, removed by recoverPack
 		}
 		if err != nil {
 			return err
@@ -203,8 +223,8 @@ func (s *Store) loadPacks() error {
 		for _, e := range entries {
 			s.idx[e.id] = loc{pack: id, off: e.off, n: e.n}
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // recoverPack rebuilds the index of a pack from its records. Every record
