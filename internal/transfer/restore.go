@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"bastion/internal/repo"
 )
@@ -52,6 +53,12 @@ type RestoreStats struct {
 	Files  int64
 	Bytes  int64
 	Errors []string
+	// Wait is the time the writer waited for chunks from the server, Write
+	// the time it spent writing (Wait included): Wait close to Write means
+	// the server or network is the limit, a small Wait the target disk.
+	Wait   time.Duration
+	Write  time.Duration
+	Finish time.Duration // final pass of the writer (directory times)
 }
 
 const maxInflight = 48 // chunks fetched ahead of the writer
@@ -163,14 +170,16 @@ func RestoreVolume(ctx context.Context, get Getter, vol repo.Volume, w Writer, s
 		var fr *futureReader
 		switch {
 		case t.futs != nil:
-			fr = &futureReader{futs: t.futs, sem: sem}
+			fr = &futureReader{futs: t.futs, sem: sem, wait: &st.Wait}
 			r = fr
 		case n.Inline != nil:
 			r = bytes.NewReader(n.Inline)
 		}
+		t0 := time.Now()
 		if err := w.Write(n, r); err != nil {
 			fail(n.Path, err)
 		}
+		st.Write += time.Since(t0)
 		if fr != nil {
 			if fr.err != nil && ctx.Err() == nil {
 				fail(n.Path, fr.err)
@@ -209,7 +218,10 @@ func RestoreVolume(ctx context.Context, get Getter, vol repo.Volume, w Writer, s
 			fail(h.Path, err)
 		}
 	}
-	if err := w.Finish(); err != nil {
+	t0 := time.Now()
+	err := w.Finish()
+	st.Finish = time.Since(t0)
+	if err != nil {
 		return st, err
 	}
 	if prog != nil {
@@ -223,6 +235,7 @@ type futureReader struct {
 	sem  chan struct{}
 	cur  []byte
 	err  error
+	wait *time.Duration
 }
 
 func (r *futureReader) Read(p []byte) (int, error) {
@@ -234,7 +247,13 @@ func (r *futureReader) Read(p []byte) (int, error) {
 		if !ok {
 			return 0, io.EOF
 		}
-		<-f.done
+		select {
+		case <-f.done:
+		default:
+			t0 := time.Now()
+			<-f.done
+			*r.wait += time.Since(t0)
+		}
 		<-r.sem
 		if f.err != nil {
 			r.err = f.err

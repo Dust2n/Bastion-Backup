@@ -323,7 +323,7 @@ type Writer struct {
 	Overwrite     string // always (default) | never | rename
 	DelayLocked   bool   // replace files in use at the next reboot
 	PendingReboot bool
-	dirs          []*repo.Node
+	dt            dirTimes
 	guard         pathGuard
 }
 
@@ -338,6 +338,7 @@ func (w *Writer) abs(rel string) string {
 
 // Write restores one node. content is the stored stream (nil for none).
 func (w *Writer) Write(n *repo.Node, content io.Reader) error {
+	w.dt.visit(n.Path, setDir)
 	if err := w.guard.check(n.Path); err != nil {
 		return err
 	}
@@ -372,7 +373,7 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 		}
 		c := *n
 		c.Path = p
-		w.dirs = append(w.dirs, &c)
+		w.dt.push(n.Path, &c)
 		return nil
 
 	case repo.TypeHardlink:
@@ -434,19 +435,21 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 
 // Finish sets directory timestamps and attributes (after their content).
 func (w *Writer) Finish() error {
-	for i := len(w.dirs) - 1; i >= 0; i-- {
-		d := w.dirs[i]
-		h, err := windows.CreateFile(windows.StringToUTF16Ptr(d.Path), windows.FILE_WRITE_ATTRIBUTES,
-			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
-			windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-		if err != nil {
-			continue
-		}
-		setBasic(h, d)
-		windows.CloseHandle(h)
-	}
-	w.dirs = nil
+	w.dt.finish(setDir)
 	return nil
+}
+
+// setDir sets timestamps and attributes of a restored directory (Path is
+// absolute).
+func setDir(d *repo.Node) {
+	h, err := windows.CreateFile(windows.StringToUTF16Ptr(d.Path), windows.FILE_WRITE_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return
+	}
+	setBasic(h, d)
+	windows.CloseHandle(h)
 }
 
 func clearAttrs(p string) {

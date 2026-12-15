@@ -163,13 +163,14 @@ type Writer struct {
 	Overwrite     string // always (default) | never | rename
 	DelayLocked   bool   // unused on Linux: files are replaced atomically
 	PendingReboot bool
-	dirs          []*repo.Node
+	dt            dirTimes
 	guard         pathGuard
 }
 
 func NewWriter(root string) *Writer { return &Writer{Root: root} }
 
 func (w *Writer) Write(n *repo.Node, content io.Reader) error {
+	w.dt.visit(n.Path, setDir)
 	if err := w.guard.check(n.Path); err != nil {
 		return err
 	}
@@ -189,7 +190,7 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 		w.meta(p, n, false)
 		c := *n
 		c.Path = p
-		w.dirs = append(w.dirs, &c)
+		w.dt.push(n.Path, &c)
 		return nil
 	case repo.TypeFile:
 		if _, err := os.Lstat(p); err == nil {
@@ -270,12 +271,12 @@ func setTimes(p string, n *repo.Node) {
 }
 
 func (w *Writer) Finish() error {
-	for i := len(w.dirs) - 1; i >= 0; i-- {
-		setTimes(w.dirs[i].Path, w.dirs[i])
-	}
-	w.dirs = nil
+	w.dt.finish(setDir)
 	return nil
 }
+
+// setDir sets the timestamps of a restored directory (Path is absolute).
+func setDir(d *repo.Node) { setTimes(d.Path, d) }
 
 // setSparse: Linux file systems leave skipped ranges as holes on their own.
 func setSparse(*os.File) bool { return true }
