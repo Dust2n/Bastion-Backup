@@ -183,7 +183,9 @@ func partition(t *TargetDisk, src layout.Disk, plan []layout.Planned, osName str
 			if fs == "" {
 				fs = "ntfs"
 			}
-			fmt.Fprintf(&b, "create partition primary%s\nformat quick fs=%s label=\"%s\"\n", size, fs, label)
+			// diskpart rejects label="": volumes without a name (C: of
+			// many OEM installations) are formatted without one
+			fmt.Fprintf(&b, "create partition primary%s\nformat quick fs=%s%s\n", size, fs, labelArg(label))
 			if src.Style == "mbr" && !hasBoot && p.Source.Role == layout.RoleSystem {
 				b.WriteString("active\n")
 			}
@@ -205,6 +207,15 @@ func partition(t *TargetDisk, src layout.Disk, plan []layout.Planned, osName str
 		return nil, err
 	}
 	return mounted, nil
+}
+
+// labelArg is the label option of diskpart's format command; empty for a
+// volume without a name, because diskpart rejects label="".
+func labelArg(label string) string {
+	if label == "" {
+		return ""
+	}
+	return ` label="` + label + `"`
 }
 
 func partitionGuestDisks(targets []TargetDisk, src []layout.Disk, plans [][]layout.Planned) (Mounted, error) {
