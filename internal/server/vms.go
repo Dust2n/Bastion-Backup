@@ -286,6 +286,14 @@ func (s *Server) handleVMTargets(w http.ResponseWriter, r *http.Request, u *user
 	writeJSON(w, s.vmTargets())
 }
 
+// vmRestoreReq is a restore as a new VM: of a VM from a VM backup (Volume)
+// or of a whole system image (Volume empty).
+type vmRestoreReq struct {
+	AgentID string `json:"agent_id"`
+	Volume  string `json:"volume"`
+	hyperv.RestoreOptions
+}
+
 // handleRestoreVM restores VM backups and system images as a new VM on a
 // Hyper-V host, a Hyper-V cluster (CSV) or a Proxmox VE host.
 func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user) {
@@ -294,15 +302,21 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 		httpErr(w, 404, "%v", err)
 		return
 	}
-	var req struct {
-		AgentID string `json:"agent_id"`
-		Volume  string `json:"volume"`
-		hyperv.RestoreOptions
-	}
+	var req vmRestoreReq
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, 400, "ungültige Anfrage")
 		return
 	}
+	jid, err := s.startVMRestore(snap, req, u.Name)
+	if err != nil {
+		httpErr(w, 400, "%v", err)
+		return
+	}
+	writeJSON(w, map[string]any{"job_id": jid})
+}
+
+// startVMRestore checks a restore as a new VM and queues it.
+func (s *Server) startVMRestore(snap *repo.Snapshot, req vmRestoreReq, by string) (int64, error) {
 	var vol *repo.Volume
 	for i := range snap.Volumes {
 		if snap.Volumes[i].Key == req.Volume && snap.Volumes[i].FS == "hyperv" {
@@ -312,23 +326,11 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 	image := snap.Kind == "image"
 	if image {
 		if _, err := snap.ImageDisks(); err != nil {
-			httpErr(w, 400, "%v", err)
-			return
+			return 0, err
 		}
 		vol = &repo.Volume{}
 	} else if snap.Kind != proto.KindVM || vol == nil {
-		httpErr(w, 400, "Ein Systemabbild oder eine gesicherte VM ist erforderlich")
-		return
-	}
-	var t *vmTargetRow
-	for _, x := range s.vmTargets() {
-		if x.AgentID == req.AgentID {
-			t = &x
-		}
-	}
-	if t == nil {
-		httpErr(w, 400, "Zielrechner ist kein Hyper-V- oder Proxmox-Host mit Bastion-Agent")
-		return
+		return 0, fmt.Errorf("Ein Systemabbild oder eine gesicherte VM ist erforderlich")
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
@@ -336,6 +338,35 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 		if image {
 			req.Name = snap.Hostname + "-restore"
 		}
+	}
+	t, err := s.checkVMRestore(&req, image)
+	if err != nil {
+		return 0, err
+	}
+	jid, err := s.enqueue(t.AgentID, 0, proto.JobRestoreVM, proto.RestoreVMParams{SnapshotID: snap.ID, Volume: vol.Key, RestoreOptions: req.RestoreOptions}, by)
+	if err != nil {
+		return 0, err
+	}
+	destination := t.Hostname
+	if req.Cluster != "" {
+		destination += " / " + req.Cluster + " / " + req.CSV
+	}
+	s.audit(by, "restore_vm", fmt.Sprintf("%s %s → %s auf %s (%s)", snap.ID, vol.Key, req.Name, destination, t.Target.Kind))
+	return jid, nil
+}
+
+// checkVMRestore checks the target host and the options of a restore as a
+// new VM and drops the options the host does not use. image: a system image
+// (needs a temporary recovery network), else a VM of a VM backup.
+func (s *Server) checkVMRestore(req *vmRestoreReq, image bool) (*vmTargetRow, error) {
+	var t *vmTargetRow
+	for _, x := range s.vmTargets() {
+		if x.AgentID == req.AgentID {
+			t = &x
+		}
+	}
+	if t == nil {
+		return nil, fmt.Errorf("Zielrechner ist kein Hyper-V- oder Proxmox-Host mit Bastion-Agent")
 	}
 	req.Network = strings.TrimSpace(req.Network)
 	contains := func(list []string, v string) bool {
@@ -348,16 +379,14 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 	}
 	if req.Cluster != "" || req.CSV != "" {
 		if t.Target.Kind != "hyperv" || !t.Online || req.Cluster == "" || req.Cluster != t.Target.Cluster || req.Path != "" {
-			httpErr(w, 400, "Aktiven Hyper-V-Clusterknoten und CSV wählen")
-			return
+			return nil, fmt.Errorf("Aktiven Hyper-V-Clusterknoten und CSV wählen")
 		}
 		var csvs []string
 		for _, csv := range t.Target.CSVs {
 			csvs = append(csvs, csv.ID)
 		}
 		if req.CSV == "" || !contains(csvs, req.CSV) {
-			httpErr(w, 400, "CSV nicht verfügbar")
-			return
+			return nil, fmt.Errorf("CSV nicht verfügbar")
 		}
 	}
 	if image {
@@ -369,18 +398,15 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 		}
 		if !t.Online || !t.Target.ImageVM || req.RecoverySwitch == "" || req.Volume != "" || req.KeepMAC || !contains(nets, req.RecoverySwitch) ||
 			req.CPUs < 1 || req.CPUs > 64 || req.MemoryMiB < 2048 || req.MemoryMiB > 1048576 {
-			httpErr(w, 400, "Image-VM benötigt ein Wiederherstellungsnetz des Zielhosts, 1–64 CPUs und 2048–1048576 MiB RAM")
-			return
+			return nil, fmt.Errorf("Image-VM benötigt ein Wiederherstellungsnetz des Zielhosts, 1–64 CPUs und 2048–1048576 MiB RAM")
 		}
 	} else if req.RecoverySwitch != "" {
-		httpErr(w, 400, "Wiederherstellungsnetz nur für Images")
-		return
+		return nil, fmt.Errorf("Wiederherstellungsnetz nur für Images")
 	}
 	switch t.Target.Kind {
 	case "hyperv":
 		if req.Network != "" && !contains(t.Target.Switches, req.Network) {
-			httpErr(w, 400, "Virtueller Switch %s ist auf %s nicht bekannt", req.Network, t.Hostname)
-			return
+			return nil, fmt.Errorf("Virtueller Switch %s ist auf %s nicht bekannt", req.Network, t.Hostname)
 		}
 		req.Storage, req.VMID, req.OSType = "", 0, ""
 	case "proxmox":
@@ -389,31 +415,18 @@ func (s *Server) handleRestoreVM(w http.ResponseWriter, r *http.Request, u *user
 			ok = ok || st.Name == req.Storage
 		}
 		if !ok {
-			httpErr(w, 400, "Bitte einen Speicher von %s für die Platten wählen", t.Hostname)
-			return
+			return nil, fmt.Errorf("Bitte einen Speicher von %s für die Platten wählen", t.Hostname)
 		}
 		if req.Network != "" && !contains(t.Target.Bridges, req.Network) {
-			httpErr(w, 400, "Netzwerk-Bridge %s ist auf %s nicht bekannt", req.Network, t.Hostname)
-			return
+			return nil, fmt.Errorf("Netzwerk-Bridge %s ist auf %s nicht bekannt", req.Network, t.Hostname)
 		}
 		if req.VMID != 0 && (req.VMID < 100 || req.VMID > 999999999) {
-			httpErr(w, 400, "VM-ID muss zwischen 100 und 999999999 liegen")
-			return
+			return nil, fmt.Errorf("VM-ID muss zwischen 100 und 999999999 liegen")
 		}
 		if req.OSType != "windows" && req.OSType != "linux" {
 			req.OSType = ""
 		}
 		req.Path = ""
 	}
-	jid, err := s.enqueue(t.AgentID, 0, proto.JobRestoreVM, proto.RestoreVMParams{SnapshotID: snap.ID, Volume: vol.Key, RestoreOptions: req.RestoreOptions}, u.Name)
-	if err != nil {
-		httpErr(w, 500, "%v", err)
-		return
-	}
-	destination := t.Hostname
-	if req.Cluster != "" {
-		destination += " / " + req.Cluster + " / " + req.CSV
-	}
-	s.audit(u.Name, "restore_vm", fmt.Sprintf("%s %s → %s auf %s (%s)", snap.ID, vol.Key, req.Name, destination, t.Target.Kind))
-	writeJSON(w, map[string]any{"job_id": jid})
+	return t, nil
 }

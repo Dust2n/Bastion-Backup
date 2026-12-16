@@ -557,3 +557,25 @@ a.issue:hover, a.active-job:hover { color: var(--accent); text-decoration: none;
 /* restore record: source and target side by side */
 .restore-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 32px; }
 .restore-record h4 { font-size: 12px; font-weight: 650; margin: 12px 0 4px; color: var(--muted); }
+/* Acronis-Import and backup overview: simple rows instead of wide tables */
+.acr-list { display: flex; flex-direction: column; }
+.acr-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) minmax(150px, auto) auto; gap: 14px; align-items: center; padding: 12px 4px; border-top: 1px solid var(--border); }
+.acr-list > .acr-row:first-child { border-top: none; }
+.acr-ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.acr-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.acr-main .mono { overflow-wrap: anywhere; }
+.acr-name { font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.acr-when { text-align: right; }
+.acr-act { display: flex; gap: 8px; justify-content: flex-end; }
+.acr-step { padding: 4px 0 10px; }
+.acr-step + .acr-step { border-top: 1px solid var(--border); padding-top: 14px; }
+.acr-step-head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.acr-step-head h3 { margin: 0; font-size: 15px; }
+.acr-step-head b { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-size: 12px; flex-shrink: 0; }
+.acr-vm { border: 1px solid var(--border); border-radius: 10px; padding: 14px 14px 4px; background: var(--panel-2); }
+.bad-text { color: var(--bad); }
+@media (max-width: 760px) {
+  .acr-row { grid-template-columns: 40px minmax(0, 1fr); }
+  .acr-when { text-align: left; grid-column: 2; }
+  .acr-act { grid-column: 2; justify-content: flex-start; }
+}

@@ -92,6 +92,15 @@ type ImportParams struct {
 	ArchivePassword string `json:"archive_password,omitempty"`
 	BackupID        string `json:"backup_id,omitempty"` // "" = the newest backup
 	SourceID        int64  `json:"source_id,omitempty"` // Acronis source the credentials come from
+	// ThenVM is read by the server only: once the import succeeded, the
+	// backup is restored as a new VM on this Hyper-V or Proxmox host.
+	ThenVM *ImportVM `json:"then_vm,omitempty"`
+}
+
+// ImportVM is the VM restore that follows an import.
+type ImportVM struct {
+	AgentID string `json:"agent_id"`
+	hyperv.RestoreOptions
 }
 
 // JobAcronisScan searches an Acronis backup location (with all its

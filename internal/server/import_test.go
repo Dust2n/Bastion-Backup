@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"bastion/internal/hyperv"
+	"bastion/internal/layout"
 	"bastion/internal/proto"
 	"bastion/internal/repo"
 )
@@ -166,5 +168,61 @@ func TestImportAcronisArchive(t *testing.T) {
 	s.db.QueryRow(`SELECT params FROM jobs WHERE id=?`, res.JobID).Scan(&params)
 	if bytes.Contains([]byte(params), []byte("geheim")) || !bytes.Contains([]byte(params), []byte("PC1.tibx")) {
 		t.Fatalf("nach Ende: %s", params)
+	}
+}
+
+// An import can go on as a new VM: the choice is checked before the import
+// starts, and the VM restore is queued once the backup is stored.
+func TestImportThenVM(t *testing.T) {
+	s := testServer(t)
+	s.db.Exec(`INSERT INTO agents(id,hostname,os,arch,secret_hash,enrolled,last_seen) VALUES('imp','HV01','windows','amd64',?,?,?)`, sha("x"), now(), now())
+	target := hyperv.TargetInfo{Kind: "proxmox", ImageVM: true, Bridges: []string{"vmbr0"}, Storages: []hyperv.Storage{{Name: "local-lvm", Type: "lvmthin"}}}
+	s.db.Exec(`INSERT INTO agents(id,hostname,os,arch,secret_hash,enrolled,last_seen,vm_target) VALUES('pve','PVE1','linux','amd64',?,?,?,?)`, sha("y"), now(), now(), jsonStr(target))
+
+	vm := map[string]any{"agent_id": "pve", "name": "PC1-vm", "recovery_switch": "vmbr0", "cpus": 2, "memory_mib": 4096, "storage": "local-lvm", "start": true}
+	body := func(vm map[string]any) map[string]any {
+		return map[string]any{"agent_id": "imp", "files": []string{`D:\acronis\pc1.vhdx`}, "then_vm": vm}
+	}
+	if rec := importReq(s, body(map[string]any{"agent_id": "imp", "name": "x"})); rec.Code != 400 {
+		t.Fatalf("kein VM-Host: %d", rec.Code)
+	}
+	if rec := importReq(s, body(map[string]any{"agent_id": "pve", "name": "x", "recovery_switch": "vmbr0", "cpus": 2, "memory_mib": 4096})); rec.Code != 400 {
+		t.Fatalf("ohne Proxmox-Speicher: %d", rec.Code)
+	}
+	rec := importReq(s, body(vm))
+	if rec.Code != 200 {
+		t.Fatalf("Import: %d %s", rec.Code, rec.Body)
+	}
+	var res struct {
+		JobID int64 `json:"job_id"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &res)
+
+	s.db.Exec(`UPDATE jobs SET status='running',started=? WHERE id=?`, now(), res.JobID)
+	st, _ := s.storeByID(0)
+	var tree bytes.Buffer
+	tw := repo.NewTreeWriter(&tree)
+	tw.Write(&repo.Node{Path: "", Type: repo.TypeDir})
+	tw.Flush()
+	tid, _ := st.Put(tree.Bytes())
+	snap := repo.Snapshot{ID: "20261215T200000-abcdef", AgentID: "imp", Hostname: "PC1", OS: "windows", Kind: "image", Time: time.Now(),
+		Volumes: []repo.Volume{{Key: "C:", Tree: []repo.ID{tid}}}, Layout: &layout.Machine{Firmware: "bios", Disks: []layout.Disk{
+			{Style: "mbr", Size: 64 << 30, System: true, Partitions: []layout.Partition{{Role: layout.RoleSystem, Volume: "C:", Size: 63 << 30}}}}}}
+	if code := postSnapshot(s, "imp", snap); code != http.StatusNoContent {
+		t.Fatalf("Snapshot: %d", code)
+	}
+	do(s, "POST", "/api/agent/jobs/"+itoa(res.JobID)+"/result", `{"success":true,"message":"ok"}`, map[string]string{"Authorization": "Bearer agent:imp:x"})
+
+	var vmJob int64
+	var params, log string
+	s.db.QueryRow(`SELECT COALESCE(json_extract(params,'$.vm_job'),0),log FROM jobs WHERE id=?`, res.JobID).Scan(&vmJob, &log)
+	if vmJob == 0 {
+		t.Fatalf("keine VM angelegt: %s", log)
+	}
+	s.db.QueryRow(`SELECT params FROM jobs WHERE id=? AND agent_id='pve' AND type=?`, vmJob, proto.JobRestoreVM).Scan(&params)
+	var rp proto.RestoreVMParams
+	json.Unmarshal([]byte(params), &rp)
+	if rp.SnapshotID != snap.ID || rp.Name != "PC1-vm" || rp.Storage != "local-lvm" || rp.RecoverySwitch != "vmbr0" || !rp.Start {
+		t.Fatalf("VM-Auftrag: %s", params)
 	}
 }
