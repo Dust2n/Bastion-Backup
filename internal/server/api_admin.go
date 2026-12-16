@@ -76,6 +76,12 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/tokens", s.admin("admin", s.handleTokens))
 	mux.HandleFunc("POST /api/tokens", s.admin("admin", s.handleTokenCreate))
+	mux.HandleFunc("POST /api/import", s.admin("admin", s.handleImport))
+	mux.HandleFunc("GET /api/acronis", s.admin("admin", s.handleAcronisSources))
+	mux.HandleFunc("POST /api/acronis", s.admin("admin", s.handleAcronisCreate))
+	mux.HandleFunc("PUT /api/acronis/{id}", s.admin("admin", s.handleAcronisUpdate))
+	mux.HandleFunc("DELETE /api/acronis/{id}", s.admin("admin", s.handleAcronisDelete))
+	mux.HandleFunc("POST /api/acronis/{id}/scan", s.admin("admin", s.handleAcronisScan))
 	mux.HandleFunc("DELETE /api/tokens/{hash}", s.admin("admin", s.handleTokenDelete))
 	mux.HandleFunc("GET /api/install-info", s.admin("viewer", s.handleInstallInfo))
 	mux.HandleFunc("POST /api/agent-binaries/rescan", s.admin("admin", func(w http.ResponseWriter, r *http.Request, u *user) {
@@ -160,7 +166,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, u *user
 	var agents, online, ok24, failed24, running, queued int
 	var snaps int
 	var logical int64
-	s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(last_seen>?),0) FROM agents WHERE removed=0`, now()-120).Scan(&agents, &online)
+	s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(last_seen>?),0) FROM agents WHERE removed=0 AND imported=0`, now()-120).Scan(&agents, &online)
 	s.db.QueryRow(`SELECT COALESCE(SUM(status='success'),0), COALESCE(SUM(status='failed'),0) FROM jobs WHERE type='backup' AND finished>?`, now()-86400).Scan(&ok24, &failed24)
 	s.db.QueryRow(`SELECT COALESCE(SUM(status IN ('running','waiting')),0), COALESCE(SUM(status='queued'),0) FROM jobs`).Scan(&running, &queued)
 	s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(bytes),0) FROM snapshots WHERE deleted=0`).Scan(&snaps, &logical)
@@ -218,7 +224,8 @@ type agentRow struct {
 	Snapshots   int      `json:"snapshots"`
 	Update      bool     `json:"update_available"`
 	Removed     int64    `json:"removed,omitempty"`
-	VMs         []vmRow  `json:"vms,omitempty"` // Hyper-V host
+	Imported    bool     `json:"imported,omitempty"` // placeholder for imported backups
+	VMs         []vmRow  `json:"vms,omitempty"`      // Hyper-V host
 	// Volumes the agent reported in its disk layout, for the volume
 	// selection of image backups.
 	Volumes []layout.VolumeInfo `json:"volumes,omitempty"`
@@ -238,7 +245,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 		COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT COUNT(*) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT status FROM jobs WHERE agent_id=a.id AND type='backup' AND status NOT IN ('queued','running') ORDER BY id DESC LIMIT 1),''),
-		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,'')
+		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,''),COALESCE(a.imported,0)<>0
 		FROM agents a ORDER BY a.removed>0, lower(a.hostname)`)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
@@ -251,13 +258,13 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 	for rows.Next() {
 		var a agentRow
 		var ips, lay string
-		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor, &lay)
+		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor, &lay, &a.Imported)
 		json.Unmarshal([]byte(ips), &a.IPs)
 		a.Volumes = layoutVolumes(lay)
 		a.Online = now()-a.LastSeen < 120 && a.Removed == 0
 		a.Plans = planNames[a.ID]
 		a.VMs = vms[a.ID]
-		if b, ok := agentBinaryFor(a.OS, a.Arch); ok && b.Version != "" && b.Version != a.Version {
+		if b, ok := agentBinaryFor(a.OS, a.Arch); ok && b.Version != "" && b.Version != a.Version && !a.Imported {
 			a.Update = true
 		}
 		out = append(out, a)
@@ -295,8 +302,8 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 	var a agentRow
 	var ips, macs, lay, replaces string
 	var enrolled int64
-	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,version,ips,macs,grp,last_seen,layout,enrolled,removed,replaces,machine_type,COALESCE(vm_target,'')<>'' FROM agents WHERE id=?`, id).
-		Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &macs, &a.Group, &a.LastSeen, &lay, &enrolled, &a.Removed, &replaces, &a.MachineType, &a.Hypervisor)
+	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,version,ips,macs,grp,last_seen,layout,enrolled,removed,replaces,machine_type,COALESCE(vm_target,'')<>'',COALESCE(imported,0)<>0 FROM agents WHERE id=?`, id).
+		Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &macs, &a.Group, &a.LastSeen, &lay, &enrolled, &a.Removed, &replaces, &a.MachineType, &a.Hypervisor, &a.Imported)
 	if err != nil {
 		httpErr(w, 404, "Agent nicht gefunden")
 		return
@@ -520,7 +527,7 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request, u *us
 	if ids[0] == "all" {
 		ids = nil
 		grp := r.URL.Query().Get("group")
-		rows, _ := s.db.Query(`SELECT id FROM agents WHERE removed=0 AND (?='' OR grp=?)`, grp, grp)
+		rows, _ := s.db.Query(`SELECT id FROM agents WHERE removed=0 AND imported=0 AND (?='' OR grp=?)`, grp, grp)
 		for rows.Next() {
 			var id string
 			rows.Scan(&id)
@@ -941,6 +948,9 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request, u *user) {
 	var pm map[string]any
 	json.Unmarshal([]byte(params), &pm)
 	delete(pm, "token") // never show restore tokens
+	for _, k := range importSecrets {
+		delete(pm, k)
+	}
 	j.Params = pm
 	if j.Status == "running" {
 		j.Rates = jobRates(j.ID)
@@ -978,10 +988,11 @@ type snapRow struct {
 	Verified int64  `json:"verified,omitempty"`
 	VerifyOK bool   `json:"verify_ok"`
 	VerifyMs string `json:"verify_msg,omitempty"`
+	Imported string `json:"imported,omitempty"` // taken over from another product
 }
 
 func (s *Server) querySnapshots(where string, args []any) []snapRow {
-	rows, err := s.db.Query(`SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,s.verified,s.verify_ok,s.verify_msg
+	rows, err := s.db.Query(`SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),'')
 		FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN plans p ON p.id=s.plan_id `+
 		strings.Replace(strings.Replace(where, "agent_id", "s.agent_id", 1), "deleted", "s.deleted", 1)+` ORDER BY s.time DESC LIMIT 500`, args...)
 	out := []snapRow{}
@@ -991,7 +1002,7 @@ func (s *Server) querySnapshots(where string, args []any) []snapRow {
 	defer rows.Close()
 	for rows.Next() {
 		var x snapRow
-		rows.Scan(&x.ID, &x.AgentID, &x.Hostname, &x.PlanID, &x.PlanName, &x.Time, &x.Kind, &x.Files, &x.Bytes, &x.NewBytes, &x.Keep, &x.Verified, &x.VerifyOK, &x.VerifyMs)
+		rows.Scan(&x.ID, &x.AgentID, &x.Hostname, &x.PlanID, &x.PlanName, &x.Time, &x.Kind, &x.Files, &x.Bytes, &x.NewBytes, &x.Keep, &x.Verified, &x.VerifyOK, &x.VerifyMs, &x.Imported)
 		out = append(out, x)
 	}
 	return out

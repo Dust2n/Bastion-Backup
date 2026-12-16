@@ -121,6 +121,7 @@ function machineName(a) {
 function machineStatus(a) {
   if (a.vm) return vmState(a);
   if (a.removed) return badge('warn', 'Deinstalliert');
+  if (a.imported) return badge('info', 'Importiert');
   return h('span', { class: 'machine-status', title: a.online ? '' : 'Zuletzt online ' + ago(a.last_seen) },
     h('i', { class: 'dot' + (a.online ? ' on' : '') }), a.online ? 'Online' : 'Offline');
 }
@@ -177,6 +178,7 @@ export async function pageAgents() {
     pageHead('Maschinen', summary,
       can('admin') && agents.some((a) => !a.removed && a.update_available) ? h('button', { class: 'btn', onclick: () =>
         confirmBox('Agents aktualisieren', (agentFilter.group ? 'Gruppe „' + agentFilter.group + '“' : 'Alle Gruppen') + ' – alle veralteten Agents erhalten das Update und starten neu.', 'Aktualisieren', () => api('POST', '/api/agents/all/update' + (agentFilter.group ? '?group=' + encodeURIComponent(agentFilter.group) : ''))) }, icon('refresh'), 'Agents aktualisieren') : null,
+      can('admin') ? h('a', { class: 'btn', href: '#/acronis' }, icon('download'), 'Acronis-Import') : null,
       can('admin') ? h('a', { href: '#/rollout', class: 'btn primary' }, icon('plus'), 'Maschine hinzufügen') : null),
     card(null,
       h('div', { class: 'toolbar machine-filters' },
@@ -375,12 +377,12 @@ export async function pageAgent(id) {
   return h('div', {},
     pageHead(h('span', { class: 'cell-main' }, a.hostname, typeBadge({ ...a, vms: d.vms })),
       h('span', { class: 'cell-main' }, machineStatus(a), (a.ips || []).join(', ')),
-      can('operator') && !a.removed ? h('button', { class: 'btn primary', onclick: () => backupNow(a, plans) }, icon('play'), 'Jetzt sichern') : null,
+      can('operator') && !a.removed && !a.imported ? h('button', { class: 'btn primary', onclick: () => backupNow(a, plans) }, icon('play'), 'Jetzt sichern') : null,
       can('admin') && images.length ? h('button', { class: 'btn', onclick: () => restoreImageDialog(images[0], a) }, icon('restore'), 'Wiederherstellen') : null,
       actionMenu(
           can('operator') ? h('button', { onclick: () => groupDialog({ ...a, vms: d.vms }) }, icon('gear'), 'Typ und Gruppe') : null,
-          can('admin') && !a.removed ? h('button', { onclick: () => act(() => api('POST', `/api/agents/${id}/update`), 'Update eingeplant') }, icon('refresh'), 'Agent aktualisieren') : null,
-          can('admin') && !a.removed ? h('button', { class: 'danger-t', onclick: () => confirmBox('Agent deinstallieren', `Der Agent wird von ${a.hostname} entfernt. Backups bleiben erhalten.`, 'Deinstallieren', () => api('POST', `/api/agents/${id}/uninstall`), true) }, icon('x'), 'Agent deinstallieren') : null,
+          can('admin') && !a.removed && !a.imported ? h('button', { onclick: () => act(() => api('POST', `/api/agents/${id}/update`), 'Update eingeplant') }, icon('refresh'), 'Agent aktualisieren') : null,
+          can('admin') && !a.removed && !a.imported ? h('button', { class: 'danger-t', onclick: () => confirmBox('Agent deinstallieren', `Der Agent wird von ${a.hostname} entfernt. Backups bleiben erhalten.`, 'Deinstallieren', () => api('POST', `/api/agents/${id}/uninstall`), true) }, icon('x'), 'Agent deinstallieren') : null,
           can('admin') ? h('button', { class: 'danger-t', onclick: () => confirmBox('Maschine entfernen', `${a.hostname} wird aus der Verwaltung entfernt. Backups bleiben bis zur Aufbewahrungsgrenze.`, 'Entfernen', async () => { await api('DELETE', '/api/agents/' + id); location.hash = '#/agents'; }, true) }, icon('trash'), 'Aus Verwaltung entfernen') : null)),
     d.replaces && can('admin') ? h('div', { class: 'callout warn' }, icon('alert'),
       h('span', {}, `Dieser Agent wurde vermutlich auf ${d.replaces.hostname} neu installiert (gleicher Name und gleiche MAC-Adresse wie `,
@@ -388,6 +390,7 @@ export async function pageAgent(id) {
         `, ${d.replaces.snapshots} Backups). Den Verlauf nur übernehmen, wenn es wirklich dieselbe Maschine ist. `),
       h('button', { class: 'btn small', onclick: () => confirmBox('Verlauf übernehmen', `Backups, Aufträge, Pläne und Gruppe des bisherigen Eintrags von ${d.replaces.hostname} gehen auf diesen Agent über; der bisherige Eintrag wird entfernt.`, 'Übernehmen', () => api('POST', `/api/agents/${id}/merge`)) }, 'Verlauf übernehmen')) : null,
     ...cloneCallouts(d.clones),
+    a.imported ? h('div', { class: 'callout' }, icon('alert'), 'Dieser Eintrag enthält importierte Backups (z. B. aus Acronis); auf der Maschine läuft noch kein Bastion-Agent. Wird der Agent dort installiert, bietet Bastion an, die Backups zu übernehmen. Die Backups lassen sich wie eigene durchsuchen und wiederherstellen.') : null,
     a.removed ? h('div', { class: 'callout warn' }, icon('alert'), `Der Agent wurde ${dt(a.removed)} auf der Maschine deinstalliert. Die Backups bleiben erhalten und können weiter durchsucht und wiederhergestellt werden. Für neue Backups den Agent erneut verteilen.`) : null,
     (d.vms || []).length ? card(`Virtuelle Maschinen (${d.vms.length})`, vmTable(d.vms, { ...a, plans: d.plans || [] }, plans)) : null,
     can('admin') ? await machineTests(id, a.hostname, d.test_scopes, a.removed) : null,
@@ -407,6 +410,61 @@ export async function pageAgent(id) {
     card('Aufträge', jobTable(d.jobs, { live: true, filter: (j) => j.agent_id === id })));
 }
 
+// Acronis-Import: a Windows machine with the Acronis agent and the Bastion
+// agent opens the archive (.tibx) through acrocmd and stores its newest
+// backup as an image backup. VHDX files (converted backups) work without
+// Acronis.
+export function importDialog(agents) {
+  const readers = agents.filter((a) => a.os === 'windows' && !a.removed && !a.imported && !a.vm);
+  if (!readers.length) { toast('Für den Import wird ein Windows-Agent gebraucht (mit installiertem Acronis-Agent für .tibx).', true); return; }
+  const reader = h('select', {}, readers.map((a) => h('option', { value: a.id }, a.hostname + (a.online ? '' : ' (offline)'))));
+  const mode = h('select', {}, h('option', { value: 'tibx' }, 'Acronis-Archiv (.tibx) auf einer Freigabe'), h('option', { value: 'vhdx' }, 'In VHDX konvertiertes Backup'));
+  const archive = h('input', { placeholder: '\\\\nas\\acronis\\PC-BUCHHALTUNG.tibx' });
+  const user = h('input', { placeholder: 'z. B. NAS\\backup (leer = Rechte des Agents)', autocomplete: 'off' });
+  const pass = h('input', { type: 'password', autocomplete: 'new-password' });
+  const arcPass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'nur bei verschlüsselten Archiven' });
+  const files = h('textarea', { rows: 3, placeholder: 'D:\\Acronis-Export\\PC-BUCHHALTUNG.vhdx' });
+  const tibxFields = h('div', {},
+    field('Archivdatei', archive, 'Vollständiger Pfad zur .tibx-Datei. Importiert wird das neueste Backup im Archiv.'),
+    field('Benutzer der Freigabe', user), field('Passwort der Freigabe', pass), field('Archiv-Passwort', arcPass));
+  const vhdxFields = h('div', { hidden: true }, field('VHDX-Dateien', files, 'Eine Datei pro Zeile, alle Platten desselben Rechners, die Systemplatte zuerst.'));
+  const targets = agents.filter((a) => !a.removed && !a.vm);
+  const target = h('select', {}, h('option', { value: '' }, 'Neuer Eintrag (Name aus dem Backup)'),
+    targets.map((a) => h('option', { value: a.id }, a.hostname + (a.imported ? ' (importiert)' : ''))));
+  const name = h('input', { placeholder: 'leer = Rechnername aus dem Backup' });
+  const nameField = field('Name des neuen Eintrags', name);
+  target.onchange = () => { nameField.hidden = target.value !== ''; };
+  const when = h('input', { type: 'datetime-local' });
+  const whenHint = h('small', {}, 'Leer lassen: Datum des Backups aus dem Archiv.');
+  mode.onchange = () => {
+    tibxFields.hidden = mode.value !== 'tibx';
+    vhdxFields.hidden = mode.value === 'tibx';
+    whenHint.textContent = mode.value === 'tibx' ? 'Leer lassen: Datum des Backups aus dem Archiv.' : 'Leer lassen: jetzt.';
+  };
+  modal('Acronis-Backup importieren', h('div', {},
+    h('div', { class: 'callout' }, icon('alert'), h('span', {},
+      'Der lesende Rechner braucht neben dem Bastion-Agent den Acronis-Agent (Cyber Protect): Acronis öffnet das Archiv, Bastion liest die eingehängten Laufwerke ',
+      'und speichert sie als Image-Backup – durchsuchbar, als Bare-Metal oder als VM wiederherstellbar.')),
+    field('Lesender Windows-Agent', reader, 'Mit Acronis-Agent; muss die Freigabe erreichen.'),
+    field('Quelle', mode), tibxFields, vhdxFields,
+    field('Zielmaschine', target, 'Läuft auf dem Rechner schon ein Bastion-Agent, ihn auswählen.'),
+    nameField,
+    h('label', { class: 'field' }, h('span', {}, 'Datum des Backups'), when, whenHint)),
+  h('button', { class: 'btn primary', onclick: () => {
+    const body = { agent_id: reader.value, target: target.value, hostname: name.value.trim(), source: 'Acronis',
+      time: when.value ? Math.floor(new Date(when.value).getTime() / 1000) : 0 };
+    if (mode.value === 'tibx') {
+      if (!archive.value.trim()) { toast('Bitte den Pfad zur .tibx-Datei angeben', true); return; }
+      Object.assign(body, { archive: archive.value.trim(), share_user: user.value.trim(), share_password: pass.value, archive_password: arcPass.value });
+    } else {
+      body.files = files.value.split('\n').map((x) => x.trim()).filter(Boolean);
+      if (!body.files.length) { toast('Bitte mindestens eine VHDX-Datei angeben', true); return; }
+    }
+    closeModal();
+    act(() => api('POST', '/api/import', body), 'Import gestartet – Fortschritt unter Aufträge');
+  } }, icon('download'), 'Importieren'), true);
+}
+
 function groupDialog(a) {
   const inp = h('input', { value: a.group || '', placeholder: 'z. B. Buchhaltung' });
   const type = h('select', {}, h('option', { value: '' }, 'Automatisch · ' + types[detectedType(a)]),
@@ -419,7 +477,7 @@ function snapshotTable(snaps, agent) {
   return table([
     ['Zeitpunkt', (s) => h('a', { href: '#/snapshots/' + s.id }, dt(s.time))],
     ['Art', (s) => s.kind === 'image' ? badge('info', 'Image') : s.kind === 'vm' ? badge('info', 'VM') : badge('', 'Dateien')],
-    ['Plan', (s) => s.plan_name || h('span', { class: 'muted' }, 'manuell')],
+    ['Plan', (s) => s.imported ? badge('info', s.imported + '-Import') : s.plan_name || h('span', { class: 'muted' }, 'manuell')],
     ['Dateien', (s) => num(s.files), 'right'],
     ['Größe', (s) => bytes(s.bytes), 'right'],
     ['Neu', (s) => bytes(s.new_bytes), 'right'],

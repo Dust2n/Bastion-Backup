@@ -111,14 +111,20 @@ func (s *Server) previousAgent(hostname string, macs []string) string {
 			want[hw.String()] = true
 		}
 	}
-	rows, err := s.db.Query(`SELECT id,macs FROM agents WHERE lower(hostname)=lower(?) ORDER BY enrolled DESC`, hostname)
+	rows, err := s.db.Query(`SELECT id,macs,imported FROM agents WHERE lower(hostname)=lower(?) ORDER BY enrolled DESC`, hostname)
 	if err != nil {
 		return ""
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var aid, js string
-		rows.Scan(&aid, &js)
+		var imported int
+		rows.Scan(&aid, &js, &imported)
+		if imported != 0 {
+			// imported backups of this machine: the administrator decides
+			// whether the new agent takes them over
+			return aid
+		}
 		var have []string
 		json.Unmarshal([]byte(js), &have)
 		for _, m := range have {
@@ -313,7 +319,7 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 	}
 	var snapID string
 	s.db.QueryRow(`SELECT snapshot_id FROM jobs WHERE id=?`, id).Scan(&snapID)
-	if typ == proto.JobBackup {
+	if typ == proto.JobBackup || typ == proto.JobImport {
 		snapID = ""
 		s.db.QueryRow(`SELECT id FROM snapshots WHERE job_id=?`, id).Scan(&snapID)
 		if st == "success" && snapID == "" {
@@ -341,6 +347,12 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 	}
 	if st != "waiting" && typ == proto.JobRestoreImage {
 		s.db.Exec(`DELETE FROM restore_tokens WHERE job_id=?`, id)
+	}
+	if typ == proto.JobImport || typ == proto.JobAcronisScan {
+		s.scrubImportSecrets()
+	}
+	if typ == proto.JobAcronisScan && res.Catalog != nil {
+		s.storeAcronisCatalog(id, res.Catalog)
 	}
 	if st == "success" && isRestoreJob(typ) {
 		s.recordRestore(id, typ, res)
@@ -408,7 +420,7 @@ func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request, p *princ
 	// the storage outside of its jobs, and an agent whose job the server
 	// has closed stops uploading (4xx is not retried).
 	var running int
-	s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND type='backup' AND status='running'`, p.AgentID).Scan(&running)
+	s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND type IN ('backup','import_image') AND status='running'`, p.AgentID).Scan(&running)
 	if running == 0 {
 		httpErr(w, 409, "kein laufender Backup-Auftrag für diesen Rechner")
 		return
@@ -475,10 +487,10 @@ func (s *Server) handlePostSnapshot(w http.ResponseWriter, r *http.Request, p *p
 	// machine must not be able to push its real backups out of the
 	// retention window with forged ones.
 	var jobID, jobPlan, started int64
-	var params string
-	err := s.db.QueryRow(`SELECT id,plan_id,started,params FROM jobs WHERE agent_id=? AND type='backup' AND status='running' ORDER BY id DESC LIMIT 1`,
-		p.AgentID).Scan(&jobID, &jobPlan, &started, &params)
-	if err != nil {
+	var params, jobType string
+	err := s.db.QueryRow(`SELECT id,type,plan_id,started,params FROM jobs WHERE agent_id=? AND type IN ('backup','import_image') AND status='running' ORDER BY id DESC LIMIT 1`,
+		p.AgentID).Scan(&jobID, &jobType, &jobPlan, &started, &params)
+	if err != nil || p.restore() {
 		httpErr(w, 409, "kein laufender Backup-Auftrag für diesen Rechner")
 		return
 	}
@@ -489,13 +501,17 @@ func (s *Server) handlePostSnapshot(w http.ResponseWriter, r *http.Request, p *p
 		return
 	}
 	var bp proto.BackupParams
-	json.Unmarshal([]byte(params), &bp)
-	snap.PlanID, snap.Kind = jobPlan, bp.Kind
-	if snap.Kind == "" {
-		snap.Kind = "image"
-	}
-	if started > 0 {
-		snap.Time = time.Unix(started, 0).UTC()
+	if jobType == proto.JobImport {
+		s.importedSnapshot(&snap, params)
+	} else {
+		json.Unmarshal([]byte(params), &bp)
+		snap.PlanID, snap.Kind, snap.Imported = jobPlan, bp.Kind, ""
+		if snap.Kind == "" {
+			snap.Kind = "image"
+		}
+		if started > 0 {
+			snap.Time = time.Unix(started, 0).UTC()
+		}
 	}
 	st, storageID, err := s.storeFor(p)
 	if err != nil {

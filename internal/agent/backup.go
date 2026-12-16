@@ -39,6 +39,9 @@ type backupRun struct {
 	bytes   int64
 	total   int64
 	errLogs int
+	// imported: the volumes are an attached read-only image (import),
+	// read without a snapshot
+	imported bool
 }
 
 func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams) proto.JobResult {
@@ -107,7 +110,12 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 		}
 	}
 
-	r := &backupRun{a: a, rep: rep}
+	return a.storeVolumes(ctx, rep, &backupRun{a: a, rep: rep}, snap, specs, p, parent)
+}
+
+// storeVolumes reads the volumes, uploads them and stores the snapshot.
+func (a *Agent) storeVolumes(ctx context.Context, rep *reporter, r *backupRun, snap *repo.Snapshot, specs []platform.VolumeSpec,
+	p proto.BackupParams, parent *repo.Snapshot) proto.JobResult {
 	for _, s := range specs {
 		r.total += s.Used
 	}
@@ -202,7 +210,10 @@ func (r *backupRun) volume(ctx context.Context, spec platform.VolumeSpec, p prot
 		Size: spec.Size, Used: spec.Used, Snapshot: "none", WinStream: runtime.GOOS == "windows"}
 	readRoot := spec.Source
 	var warn string
-	if p.UseSnapshot || p.Kind == "image" {
+	if r.imported {
+		vol.Root = spec.Key + `\`
+		vol.Snapshot = "import" // a read-only image: nothing changes while it is read
+	} else if p.UseSnapshot || p.Kind == "image" {
 		volName, rel := platform.VolumeOf(spec.Source)
 		r.rep.Log("Erstelle Snapshot von %s", volName)
 		s, err := platform.CreateSnapshot(volName)

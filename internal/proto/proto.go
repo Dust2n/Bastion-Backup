@@ -7,6 +7,7 @@ import (
 	"bastion/internal/hwinfo"
 	"bastion/internal/hyperv"
 	"bastion/internal/layout"
+	"bastion/internal/platform"
 	"bastion/internal/repo"
 )
 
@@ -71,6 +72,48 @@ const (
 	JobBootTest  = "test_vm"
 	JobUpdate    = "update"
 	JobUninstall = "uninstall"
+	JobImport    = "import_image"
+)
+
+// ImportParams: a Windows agent reads disk images converted from another
+// backup product (Acronis .tibx → VHDX) and stores them as an image backup
+// of TargetAgent with the time of the original backup.
+type ImportParams struct {
+	Files       []string `json:"files,omitempty"`
+	TargetAgent string   `json:"target_agent"`
+	Time        int64    `json:"time"`   // 0: the time the archive names
+	Source      string   `json:"source"` // e.g. "Acronis"
+	// Archive is an Acronis archive (.tibx/.tib), read through the Acronis
+	// agent on the reading machine. The passwords are removed from the
+	// stored job when it ends.
+	Archive         string `json:"archive,omitempty"`
+	ShareUser       string `json:"share_user,omitempty"`
+	SharePassword   string `json:"share_password,omitempty"`
+	ArchivePassword string `json:"archive_password,omitempty"`
+	BackupID        string `json:"backup_id,omitempty"` // "" = the newest backup
+	SourceID        int64  `json:"source_id,omitempty"` // Acronis source the credentials come from
+}
+
+// JobAcronisScan searches an Acronis backup location (with all its
+// subfolders) for archives and lists their backups.
+const JobAcronisScan = "acronis_scan"
+
+// AcronisScanParams: the server adds the credentials of the source when it
+// hands the job out; they are never stored with the job.
+type AcronisScanParams struct {
+	SourceID        int64  `json:"source_id"`
+	Path            string `json:"path"`
+	ShareUser       string `json:"share_user,omitempty"`
+	SharePassword   string `json:"share_password,omitempty"`
+	ArchivePassword string `json:"archive_password,omitempty"`
+}
+
+// The catalog types live with the code that reads Acronis archives.
+type (
+	AcronisCatalog = platform.AcronisCatalog
+	AcronisArchive = platform.AcronisArchiveInfo
+	AcronisBackup  = platform.AcronisBackupInfo
+	AcronisVolume  = platform.AcronisVolumeInfo
 )
 
 // ImageTest identifies an isolated boot of a machine image.
@@ -180,6 +223,8 @@ type JobResult struct {
 	// Report documents a successful restore: what was written, with which
 	// software, onto which hardware.
 	Report *RestoreReport `json:"report,omitempty"`
+	// Catalog is the result of an Acronis scan.
+	Catalog *AcronisCatalog `json:"catalog,omitempty"`
 }
 
 // RestoredMarker is left by the rescue system in the restored system.
