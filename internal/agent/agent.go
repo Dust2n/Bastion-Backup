@@ -292,6 +292,14 @@ func (a *Agent) runJob(ctx context.Context, job proto.Job) {
 			var p proto.UpdateParams
 			json.Unmarshal(job.Params, &p)
 			res = a.update(jctx, rep, p)
+		case proto.JobImport:
+			var p proto.ImportParams
+			json.Unmarshal(job.Params, &p)
+			res = a.importImage(jctx, rep, p)
+		case proto.JobAcronisScan:
+			var p proto.AcronisScanParams
+			json.Unmarshal(job.Params, &p)
+			res = a.scanAcronis(jctx, rep, p)
 		case proto.JobUninstall:
 			res = proto.JobResult{Success: true, Message: "Agent wird deinstalliert"}
 		default:

@@ -4,18 +4,19 @@ import { pageDashboard, pageAgents, pageAgent, pageVM, pageSnapshot } from './pa
 import { pagePlans, pagePlanEdit, pageStorages, pageJobs, pageJob } from './pages-backup.js';
 import { pageRollout, pageRescue, pageSettings } from './pages-admin.js';
 import { pageRestores } from './restores.js';
+import { pageAcronis } from './acronis.js';
 
 const nav = [
   ['Übersicht', [['', 'home', 'Dashboard'], ['agents', 'monitor', 'Maschinen'], ['jobs', 'list', 'Aufträge'], ['restores', 'restore', 'Wiederherstellungen']]],
   ['Sicherung', [['plans', 'calendar', 'Backup-Pläne'], ['storages', 'db', 'Speicherorte']]],
-  ['Verwaltung', [['rollout', 'send', 'Agent-Verteilung'], ['rescue', 'life', 'Rettungssysteme'], ['settings', 'gear', 'Einstellungen']]],
+  ['Verwaltung', [['rollout', 'send', 'Agent-Verteilung'], ['rescue', 'life', 'Rettungssysteme'], ['acronis', 'download', 'Acronis-Import'], ['settings', 'gear', 'Einstellungen']]],
 ];
 
 const routes = [
   [/^#?\/?$/, pageDashboard], [/^#\/agents$/, pageAgents], [/^#\/agents\/(\w+)$/, pageAgent], [/^#\/agents\/(\w+)\/vms\/([^/?]+)$/, pageVM],
   [/^#\/snapshots\/([\w-]+)(?:\?vol=(.*))?$/, pageSnapshot], [/^#\/plans$/, pagePlans], [/^#\/plans\/(new|\d+)$/, pagePlanEdit],
   [/^#\/storages$/, pageStorages], [/^#\/jobs(?:\?(.*))?$/, pageJobs], [/^#\/jobs\/(\d+)$/, pageJob], [/^#\/restores(?:\?(.*))?$/, pageRestores],
-  [/^#\/rollout$/, pageRollout], [/^#\/rescue$/, pageRescue], [/^#\/settings$/, pageSettings],
+  [/^#\/rollout$/, pageRollout], [/^#\/acronis$/, pageAcronis], [/^#\/rescue$/, pageRescue], [/^#\/settings$/, pageSettings],
 ];
 
 // ---------- theme ----------

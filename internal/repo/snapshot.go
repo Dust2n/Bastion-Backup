@@ -28,6 +28,9 @@ type Snapshot struct {
 	OSVersion string           `json:"os_version,omitempty"`
 	Volumes   []Volume         `json:"volumes"`
 	Warnings  []string         `json:"warnings,omitempty"`
+	// Imported names the product the backup was taken over from
+	// (e.g. "Acronis"); empty for Bastion's own backups.
+	Imported string `json:"imported,omitempty"`
 }
 
 // Volume is one backed-up file system (or a folder for file backups).

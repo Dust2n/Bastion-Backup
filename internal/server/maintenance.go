@@ -141,6 +141,7 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 	}
 	s.scheduledBootTests(last, cur)
 	s.failStalledJobs()
+	s.scrubImportSecrets() // also of import jobs that were canceled or stalled
 	s.expireQueuedBackups()
 	s.flushStores()
 	s.login.sweep()
@@ -367,7 +368,7 @@ func (s *Server) runGC(by string) (string, error) {
 	// new backups are held back while gcRunning is set; wait for running ones
 	for i := 0; ; i++ {
 		var n int
-		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE type='backup' AND status='running'`).Scan(&n)
+		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image') AND status='running'`).Scan(&n)
 		if n == 0 {
 			break
 		}
@@ -827,7 +828,7 @@ func (s *Server) notifyStale() {
 	}
 	limit := now() - int64(days)*86400
 	rows, err := s.db.Query(`SELECT a.hostname, a.last_seen, COALESCE(MAX(sn.time),0) FROM agents a
-		LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0 WHERE a.enrolled<? AND a.removed=0 GROUP BY a.id`, limit)
+		LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0 WHERE a.enrolled<? AND a.removed=0 AND a.imported=0 GROUP BY a.id`, limit)
 	if err != nil {
 		return
 	}

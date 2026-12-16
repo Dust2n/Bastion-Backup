@@ -11,7 +11,7 @@ import (
 
 // The picker needs only current inventory, never backup history or snapshot data.
 func (s *Server) planInventory() ([]agentRow, error) {
-	rows, err := s.db.Query(`SELECT id,hostname,COALESCE(os,''),os_version,ips,grp,machine_type,COALESCE(vm_target,'')<>'',COALESCE(layout,'') FROM agents WHERE removed=0 ORDER BY lower(hostname)`)
+	rows, err := s.db.Query(`SELECT id,hostname,COALESCE(os,''),os_version,ips,grp,machine_type,COALESCE(vm_target,'')<>'',COALESCE(layout,'') FROM agents WHERE removed=0 AND imported=0 ORDER BY lower(hostname)`)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func (s *Server) planRuns(p *plan, scheduled bool) []planRun {
 			cutoff = now() - int64(days)*86400
 		}
 	}
-	rows, err := s.db.Query(`SELECT id,grp,last_seen FROM agents WHERE removed=0 ORDER BY id`)
+	rows, err := s.db.Query(`SELECT id,grp,last_seen FROM agents WHERE removed=0 AND imported=0 ORDER BY id`)
 	if err != nil {
 		return nil
 	}

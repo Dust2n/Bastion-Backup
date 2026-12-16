@@ -5,6 +5,7 @@ package platform
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,7 +22,10 @@ import (
 // PowerShell runs a script and returns its output. The script is passed
 // encoded so quoting never breaks.
 func PowerShell(script string) (string, error) {
-	full := "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; " + script
+	// errors go to stderr as plain text: without the catch, PowerShell
+	// writes them as CLIXML when the output is redirected
+	full := "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'\ntry {\n" +
+		script + "\n} catch {\n  [Console]::Error.WriteLine($_.Exception.Message)\n  exit 1\n}\n"
 	u := utf16.Encode([]rune(full))
 	b := make([]byte, len(u)*2)
 	for i, c := range u {
@@ -35,11 +39,15 @@ func PowerShell(script string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if i := strings.Index(msg, "\n"); i > 0 {
-			msg = msg[:i]
+		// a parse error starts with its position: keep all lines
+		msg := strings.ReplaceAll(psError(stderr.String()), "\n", " · ")
+		if len(msg) > 600 {
+			msg = msg[:600] + " …"
 		}
-		return string(out), fmt.Errorf("%v: %s", err, msg)
+		if msg == "" {
+			return string(out), err
+		}
+		return string(out), errors.New(msg)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -113,32 +121,6 @@ $disks = @(Get-Disk | Where-Object { $_.BusType -ne 'USB' -and $_.OperationalSta
 })
 ConvertTo-Json -InputObject $disks -Depth 6 -Compress`
 
-type psPart struct {
-	Number   int
-	Offset   int64
-	Size     int64
-	GptType  string
-	MbrType  int
-	Active   bool
-	Letter   string
-	IsSystem bool
-	IsBoot   bool
-	FS       string
-	Label    string
-	Free     int64
-	VSize    int64
-}
-
-type psDisk struct {
-	Number     int
-	Size       int64
-	Style      string
-	Model      string
-	Serial     string
-	System     bool
-	Partitions []psPart
-}
-
 // CaptureLayout reads disks and partitions via the Storage module.
 func CaptureLayout() (*layout.Machine, error) {
 	out, err := PowerShell(layoutScript)
@@ -149,52 +131,10 @@ func CaptureLayout() (*layout.Machine, error) {
 	if err := json.Unmarshal([]byte(out), &disks); err != nil {
 		return nil, fmt.Errorf("Datenträger-Layout: %w", err)
 	}
-	m := &layout.Machine{OS: "windows", Firmware: "bios"}
+	m := buildLayout(disks, strings.ToUpper(os.Getenv("SystemDrive")))
+	m.Firmware = "bios"
 	if strings.EqualFold(os.Getenv("firmware_type"), "UEFI") {
 		m.Firmware = "uefi"
-	}
-	windir := strings.ToUpper(os.Getenv("SystemDrive"))
-	for _, d := range disks {
-		ld := layout.Disk{Number: d.Number, Path: fmt.Sprintf(`\\.\PhysicalDrive%d`, d.Number), Size: d.Size,
-			Style: strings.ToLower(d.Style), Model: d.Model, Serial: d.Serial, System: d.System}
-		for _, p := range d.Partitions {
-			lp := layout.Partition{Number: p.Number, Offset: p.Offset, Size: p.Size, Active: p.Active,
-				FS: strings.ToLower(p.FS), Label: p.Label}
-			if p.Letter != "" {
-				lp.Mount = strings.ToUpper(p.Letter) + ":"
-			}
-			if p.VSize > 0 {
-				lp.Used = p.VSize - p.Free
-			}
-			gt := strings.ToLower(strings.Trim(p.GptType, "{}"))
-			if ld.Style == "gpt" {
-				lp.Type = gt
-			} else {
-				lp.Type = fmt.Sprintf("0x%02x", p.MbrType)
-			}
-			switch {
-			case gt == gptESP || p.MbrType == 0xef:
-				lp.Role = layout.RoleESP
-			case gt == gptMSR:
-				lp.Role = layout.RoleMSR
-			case gt == gptRecovery || p.MbrType == 0x27:
-				lp.Role = layout.RoleRecovery
-			case lp.Mount != "" && lp.Mount == windir:
-				lp.Role = layout.RoleSystem
-			case ld.Style == "mbr" && p.Active && lp.Mount == "":
-				lp.Role = layout.RoleBoot // "System Reserved"
-			case lp.Mount != "":
-				lp.Role = layout.RoleData
-			default:
-				lp.Role = layout.RoleOther
-			}
-			if lp.Mount != "" && (lp.FS == "ntfs" || lp.FS == "refs") &&
-				(lp.Role == layout.RoleSystem || lp.Role == layout.RoleData) {
-				lp.Volume = lp.Mount
-			}
-			ld.Partitions = append(ld.Partitions, lp)
-		}
-		m.Disks = append(m.Disks, ld)
 	}
 	return m, nil
 }

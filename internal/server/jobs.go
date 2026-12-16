@@ -230,6 +230,21 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 			}
 			params = jsonStr(bp)
 		}
+		if c.typ == proto.JobImport {
+			// uploads chunks like a backup: not while the cleanup runs
+			s.gcMu.Lock()
+			gc := s.gcRunning
+			s.gcMu.Unlock()
+			if gc {
+				s.jobWaiting(c.id, "wartet, bis die Bereinigung fertig ist")
+				continue
+			}
+			storage = s.defaultStorage()
+		}
+		sent := params
+		if c.typ == proto.JobImport || c.typ == proto.JobAcronisScan {
+			sent = s.acronisSecrets(params) // only in the job handed out, never stored
+		}
 		if c.typ == proto.JobBootTest {
 			var p bootParams
 			json.Unmarshal([]byte(params), &p)
@@ -263,7 +278,7 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 			s.setAgentStore(agentID, storage)
 		}
 		s.publishJob(c.id)
-		return &proto.Job{ID: c.id, Type: c.typ, Params: json.RawMessage(params)}, nil
+		return &proto.Job{ID: c.id, Type: c.typ, Params: json.RawMessage(sent)}, nil
 	}
 	return nil, nil
 }

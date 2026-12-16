@@ -241,7 +241,7 @@ func (s *Server) afterVersionChange() {
 // queueAgentUpdates queues an update for every agent (of a group) that
 // runs an older version than the published package.
 func (s *Server) queueAgentUpdates(grp, by string) int {
-	rows, err := s.db.Query(`SELECT id FROM agents WHERE removed=0 AND (?='' OR grp=?)`, grp, grp)
+	rows, err := s.db.Query(`SELECT id FROM agents WHERE removed=0 AND imported=0 AND (?='' OR grp=?)`, grp, grp)
 	if err != nil {
 		return 0
 	}
