@@ -433,7 +433,7 @@ export function importDialog(agents) {
     targets.map((a) => h('option', { value: a.id }, a.hostname + (a.imported ? ' (importiert)' : ''))));
   const name = h('input', { placeholder: 'leer = Rechnername aus dem Backup' });
   const nameField = field('Name des neuen Eintrags', name);
-  target.onchange = () => { nameField.hidden = target.value !== ''; };
+  target.onchange = () => { nameField.classList.toggle('hidden', target.value !== ''); };
   const when = h('input', { type: 'datetime-local' });
   const whenHint = h('small', {}, 'Leer lassen: Datum des Backups aus dem Archiv.');
   mode.onchange = () => {

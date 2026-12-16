@@ -24,6 +24,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *user) {
 		Files    []string `json:"files"`    // paths on that agent
 		Target   string   `json:"target"`   // existing machine, or "" for a new entry
 		Hostname string   `json:"hostname"` // name of the new entry ("" = from the image)
+		NewEntry bool     `json:"new_entry"` // a new entry even if earlier backups of the archive went elsewhere
 		Time     int64    `json:"time"`     // time of the original backup (0: from the archive)
 		Source   string   `json:"source"`   // "Acronis"
 		// an Acronis archive read through the Acronis agent instead of files
@@ -33,6 +34,8 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *user) {
 		ArchivePassword string `json:"archive_password"`
 		BackupID        string `json:"backup_id"` // "" = the newest
 		SourceID        int64  `json:"source_id"` // Acronis source with the credentials
+		// then restore the imported backup as a new VM on a Hyper-V or Proxmox host
+		ThenVM *proto.ImportVM `json:"then_vm"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, 400, "ungültige Anfrage")
@@ -103,8 +106,17 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *user) {
 	if req.Source == "" {
 		req.Source = "Acronis"
 	}
+	if req.ThenVM != nil {
+		// checked now, so a wrong choice shows before the long import
+		vr := vmRestoreReq{AgentID: req.ThenVM.AgentID, RestoreOptions: req.ThenVM.RestoreOptions}
+		if _, err := s.checkVMRestore(&vr, true); err != nil {
+			httpErr(w, 400, "Neue VM: %v", err)
+			return
+		}
+		req.ThenVM.RestoreOptions = vr.RestoreOptions
+	}
 	target := req.Target
-	if target == "" && req.Archive != "" && req.Hostname == "" {
+	if target == "" && req.Archive != "" && req.Hostname == "" && !req.NewEntry {
 		target = s.acronisImportTarget(req.Archive) // further backups of the same machine
 	}
 	if target != "" {
@@ -124,7 +136,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	id, err := s.enqueue(req.AgentID, 0, proto.JobImport, proto.ImportParams{Files: files, TargetAgent: target, Time: req.Time, Source: req.Source,
 		Archive: req.Archive, ShareUser: strings.TrimSpace(req.ShareUser), SharePassword: req.SharePassword, ArchivePassword: req.ArchivePassword,
-		BackupID: req.BackupID, SourceID: req.SourceID}, u.Name)
+		BackupID: req.BackupID, SourceID: req.SourceID, ThenVM: req.ThenVM}, u.Name)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
 		return
@@ -136,7 +148,11 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *user) {
 	if req.Time > 0 {
 		when = "vom " + time.Unix(req.Time, 0).Format("02.01.2006 15:04")
 	}
-	s.audit(u.Name, "import", fmt.Sprintf("Auftrag %d: %s-Backup %s importieren (%s) nach %s", id, req.Source, when, what, target))
+	then := ""
+	if req.ThenVM != nil {
+		then = ", danach als neue VM " + req.ThenVM.Name
+	}
+	s.audit(u.Name, "import", fmt.Sprintf("Auftrag %d: %s-Backup %s importieren (%s) nach %s%s", id, req.Source, when, what, target, then))
 	writeJSON(w, map[string]any{"job_id": id, "target": target})
 }
 
@@ -188,4 +204,37 @@ var importSecrets = []string{"share_password", "archive_password"}
 func (s *Server) scrubImportSecrets() {
 	s.db.Exec(`UPDATE jobs SET params=json_remove(params,'$.share_password','$.archive_password')
 		WHERE type IN (?,?) AND status NOT IN ('queued','running') AND (json_extract(params,'$.share_password') IS NOT NULL OR json_extract(params,'$.archive_password') IS NOT NULL)`, proto.JobImport, proto.JobAcronisScan)
+}
+
+// restoreAfterImport starts the VM restore an import job asked for, once
+// its backup is stored. Problems end up in the log of the import job.
+func (s *Server) restoreAfterImport(jobID int64, snapID string) {
+	var params, by string
+	if s.db.QueryRow(`SELECT params,COALESCE(created_by,'') FROM jobs WHERE id=?`, jobID).Scan(&params, &by) != nil {
+		return
+	}
+	var ip proto.ImportParams
+	if json.Unmarshal([]byte(params), &ip) != nil || ip.ThenVM == nil {
+		return
+	}
+	fail := func(err error) {
+		s.appendLog(jobID, []string{"Neue VM konnte nicht angelegt werden: " + err.Error() + " – das importierte Backup ist gespeichert und kann von Hand wiederhergestellt werden."})
+		s.publishJob(jobID)
+	}
+	snap, err := s.loadSnapshot(snapID)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if by == "" {
+		by = "Import"
+	}
+	jid, err := s.startVMRestore(snap, vmRestoreReq{AgentID: ip.ThenVM.AgentID, RestoreOptions: ip.ThenVM.RestoreOptions}, by)
+	if err != nil {
+		fail(err)
+		return
+	}
+	s.db.Exec(`UPDATE jobs SET params=json_set(params,'$.vm_job',?) WHERE id=?`, jid, jobID)
+	s.appendLog(jobID, []string{fmt.Sprintf("Neue VM %s wird angelegt: Auftrag %d", ip.ThenVM.Name, jid)})
+	s.publishJob(jobID)
 }

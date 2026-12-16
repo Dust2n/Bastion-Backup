@@ -51,6 +51,8 @@ type acronisImport struct {
 	Target     string `json:"target"`
 	TargetHost string `json:"target_host"`
 	Finished   int64  `json:"finished"`
+	VMName     string `json:"vm_name,omitempty"` // restore as a new VM afterwards
+	VMJob      int64  `json:"vm_job,omitempty"`
 }
 
 func (s *Server) handleAcronisSources(w http.ResponseWriter, r *http.Request, u *user) {
@@ -76,13 +78,14 @@ func (s *Server) handleAcronisSources(w http.ResponseWriter, r *http.Request, u 
 	rows.Close()
 	imports := []acronisImport{}
 	rows, err = s.db.Query(`SELECT j.id,j.status,COALESCE(j.message,''),json_extract(j.params,'$.archive'),COALESCE(json_extract(j.params,'$.backup_id'),''),
- COALESCE(j.snapshot_id,''),COALESCE(json_extract(j.params,'$.target_agent'),''),COALESCE(g.hostname,''),COALESCE(j.finished,0)
+ COALESCE(j.snapshot_id,''),COALESCE(json_extract(j.params,'$.target_agent'),''),COALESCE(g.hostname,''),COALESCE(j.finished,0),
+ COALESCE(json_extract(j.params,'$.then_vm.name'),''),COALESCE(json_extract(j.params,'$.vm_job'),0)
  FROM jobs j LEFT JOIN agents g ON g.id=json_extract(j.params,'$.target_agent')
  WHERE j.type=? AND COALESCE(json_extract(j.params,'$.archive'),'')<>'' ORDER BY j.id`, proto.JobImport)
 	if err == nil {
 		for rows.Next() {
 			var i acronisImport
-			rows.Scan(&i.JobID, &i.Status, &i.Message, &i.Archive, &i.BackupID, &i.SnapshotID, &i.Target, &i.TargetHost, &i.Finished)
+			rows.Scan(&i.JobID, &i.Status, &i.Message, &i.Archive, &i.BackupID, &i.SnapshotID, &i.Target, &i.TargetHost, &i.Finished, &i.VMName, &i.VMJob)
 			imports = append(imports, i)
 		}
 		rows.Close()

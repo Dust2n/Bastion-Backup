@@ -363,6 +363,9 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 	case "failed":
 		s.bg("notifyFailure", func() { s.notifyFailure(id) })
 	case "success":
+		if typ == proto.JobImport && snapID != "" {
+			s.restoreAfterImport(id, snapID)
+		}
 		if typ == proto.JobBackup {
 			var agentID string
 			var planID int64

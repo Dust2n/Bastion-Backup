@@ -325,7 +325,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	writeJSON(w, map[string]any{
 		"agent": a, "macs": macList, "layout": m, "enrolled": enrolled, "replaces": prev, "clones": s.cloneInfo(id),
-		"snapshots":   s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{id}),
+		"snapshots":   s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{id}, 500),
 		"test_scopes": s.machineTestScopes(id),
 		"jobs":        s.queryJobs(`WHERE j.agent_id=?`, []any{id}, 30),
 		"plans":       s.planNamesByAgent()[id],
@@ -991,10 +991,10 @@ type snapRow struct {
 	Imported string `json:"imported,omitempty"` // taken over from another product
 }
 
-func (s *Server) querySnapshots(where string, args []any) []snapRow {
+func (s *Server) querySnapshots(where string, args []any, limit int) []snapRow {
 	rows, err := s.db.Query(`SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),'')
 		FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN plans p ON p.id=s.plan_id `+
-		strings.Replace(strings.Replace(where, "agent_id", "s.agent_id", 1), "deleted", "s.deleted", 1)+` ORDER BY s.time DESC LIMIT 500`, args...)
+		strings.Replace(strings.Replace(where, "agent_id", "s.agent_id", 1), "deleted", "s.deleted", 1)+` ORDER BY s.time DESC LIMIT `+strconv.Itoa(limit), args...)
 	out := []snapRow{}
 	if err != nil {
 		return out
@@ -1010,10 +1010,10 @@ func (s *Server) querySnapshots(where string, args []any) []snapRow {
 
 func (s *Server) handleSnapshots(w http.ResponseWriter, r *http.Request, u *user) {
 	if a := r.URL.Query().Get("agent"); a != "" {
-		writeJSON(w, s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{a}))
+		writeJSON(w, s.querySnapshots(`WHERE agent_id=? AND deleted=0`, []any{a}, 500))
 		return
 	}
-	writeJSON(w, s.querySnapshots(`WHERE deleted=0`, nil))
+	writeJSON(w, s.querySnapshots(`WHERE deleted=0`, nil, 20000))
 }
 
 func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, u *user) {
