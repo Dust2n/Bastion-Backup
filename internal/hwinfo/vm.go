@@ -10,8 +10,11 @@ import (
 // HypervisorName names the hypervisor of a VM target or a backed-up VM
 // ("proxmox" or "" / "hyperv").
 func HypervisorName(kind string) string {
-	if kind == "proxmox" {
+	switch kind {
+	case "proxmox":
 		return "Proxmox VE"
+	case "vmware":
+		return "VMware ESXi"
 	}
 	return "Hyper-V"
 }
@@ -41,8 +44,11 @@ func VM(vm hyperv.VM, kind string) Hardware {
 
 // VMKind names a VM by its hypervisor: "Hyper-V-VM" or "Proxmox-VM".
 func VMKind(kind string) string {
-	if kind == "proxmox" {
+	switch kind {
+	case "proxmox":
 		return "Proxmox-VM"
+	case "vmware":
+		return "VMware-VM"
 	}
 	return "Hyper-V-VM"
 }

@@ -40,6 +40,9 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agents/{id}", s.admin("viewer", s.handleAgent))
 	mux.HandleFunc("PATCH /api/agents/{id}", s.admin("operator", s.handleAgentPatch))
 	mux.HandleFunc("DELETE /api/agents/{id}", s.admin("admin", s.handleAgentDelete))
+	mux.HandleFunc("GET /api/vmware", s.admin("viewer", s.handleVMwareHosts))
+	mux.HandleFunc("POST /api/vmware", s.admin("admin", s.handleVMwareCreate))
+	mux.HandleFunc("PUT /api/vmware/{id}", s.admin("admin", s.handleVMwareUpdate))
 	mux.HandleFunc("POST /api/agents/{id}/backup", s.admin("operator", s.handleAgentBackup))
 	mux.HandleFunc("GET /api/agents/{id}/vms/{vm}", s.admin("viewer", s.handleVM))
 	mux.HandleFunc("POST /api/agents/{id}/update", s.admin("admin", s.handleAgentUpdate))
@@ -225,7 +228,9 @@ type agentRow struct {
 	Update      bool     `json:"update_available"`
 	Removed     int64    `json:"removed,omitempty"`
 	Imported    bool     `json:"imported,omitempty"` // placeholder for imported backups
-	VMs         []vmRow  `json:"vms,omitempty"`      // Hyper-V host
+	Proxy       string   `json:"proxy,omitempty"`    // VMware host: agent that reads it
+	ProxyHost   string   `json:"proxy_host,omitempty"`
+	VMs         []vmRow  `json:"vms,omitempty"` // Hyper-V host
 	// Volumes the agent reported in its disk layout, for the volume
 	// selection of image backups.
 	Volumes []layout.VolumeInfo `json:"volumes,omitempty"`
@@ -245,7 +250,8 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 		COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT COUNT(*) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT status FROM jobs WHERE agent_id=a.id AND type='backup' AND status NOT IN ('queued','running') ORDER BY id DESC LIMIT 1),''),
-		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,''),COALESCE(a.imported,0)<>0
+		COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,''),COALESCE(a.imported,0)<>0,
+		a.proxy,COALESCE((SELECT hostname FROM agents p WHERE p.id=a.proxy),'')
 		FROM agents a ORDER BY a.removed>0, lower(a.hostname)`)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
@@ -258,7 +264,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 	for rows.Next() {
 		var a agentRow
 		var ips, lay string
-		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor, &lay, &a.Imported)
+		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor, &lay, &a.Imported, &a.Proxy, &a.ProxyHost)
 		json.Unmarshal([]byte(ips), &a.IPs)
 		a.Volumes = layoutVolumes(lay)
 		a.Online = now()-a.LastSeen < 120 && a.Removed == 0
@@ -302,8 +308,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 	var a agentRow
 	var ips, macs, lay, replaces string
 	var enrolled int64
-	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,version,ips,macs,grp,last_seen,layout,enrolled,removed,replaces,machine_type,COALESCE(vm_target,'')<>'',COALESCE(imported,0)<>0 FROM agents WHERE id=?`, id).
-		Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &macs, &a.Group, &a.LastSeen, &lay, &enrolled, &a.Removed, &replaces, &a.MachineType, &a.Hypervisor, &a.Imported)
+	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,version,ips,macs,grp,last_seen,layout,enrolled,removed,replaces,machine_type,COALESCE(vm_target,'')<>'',COALESCE(imported,0)<>0,
+		proxy,COALESCE((SELECT hostname FROM agents p WHERE p.id=agents.proxy),'') FROM agents WHERE id=?`, id).
+		Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &macs, &a.Group, &a.LastSeen, &lay, &enrolled, &a.Removed, &replaces, &a.MachineType, &a.Hypervisor, &a.Imported, &a.Proxy, &a.ProxyHost)
 	if err != nil {
 		httpErr(w, 404, "Agent nicht gefunden")
 		return
@@ -374,6 +381,7 @@ func (s *Server) handleAgentPatch(w http.ResponseWriter, r *http.Request, u *use
 
 func (s *Server) handleAgentDelete(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
+	s.detachVMware(id, u.Name)
 	s.db.Exec(`DELETE FROM agents WHERE id=?`, id)
 	s.db.Exec(`DELETE FROM vms WHERE agent_id=?`, id)
 	s.db.Exec(`DELETE FROM plan_targets WHERE target=? OR instr(target,?)=1`, "agent:"+id, "vm:"+id+":")
@@ -468,6 +476,8 @@ func (s *Server) handleAgentBackup(w http.ResponseWriter, r *http.Request, u *us
 			}
 		}
 	}
+	var agentOS string
+	s.db.QueryRow(`SELECT os FROM agents WHERE id=?`, id).Scan(&agentOS)
 	if len(req.VMs) > 0 {
 		req.PlanID = 0
 		params = proto.BackupParams{Kind: proto.KindVM, Paths: req.VMs}
@@ -489,6 +499,10 @@ func (s *Server) handleAgentBackup(w http.ResponseWriter, r *http.Request, u *us
 			httpErr(w, 400, "Maschine gehört nicht zu diesem Plan")
 			return
 		}
+	}
+	if agentOS == "vmware" && params.Kind != proto.KindVM {
+		httpErr(w, 400, "Von einem VMware-Host lassen sich nur VMs sichern (Plan mit Backup-Art „VMs“)")
+		return
 	}
 	jid, err := s.enqueue(id, req.PlanID, proto.JobBackup, params, u.Name)
 	if err != nil {
@@ -527,7 +541,7 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request, u *us
 	if ids[0] == "all" {
 		ids = nil
 		grp := r.URL.Query().Get("group")
-		rows, _ := s.db.Query(`SELECT id FROM agents WHERE removed=0 AND imported=0 AND (?='' OR grp=?)`, grp, grp)
+		rows, _ := s.db.Query(`SELECT id FROM agents WHERE removed=0 AND imported=0 AND proxy='' AND (?='' OR grp=?)`, grp, grp)
 		for rows.Next() {
 			var id string
 			rows.Scan(&id)
@@ -554,6 +568,17 @@ func (s *Server) handleAgentUpdate(w http.ResponseWriter, r *http.Request, u *us
 
 func (s *Server) handleAgentUninstall(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
+	var proxy string
+	if s.db.QueryRow(`SELECT COALESCE(proxy,'') FROM agents WHERE id=?`, id).Scan(&proxy) == nil && proxy != "" {
+		// a VMware host has nothing installed: the proxy forgets it
+		s.detachVMware(id, u.Name)
+		s.db.Exec(`UPDATE agents SET removed=?,secret_hash='' WHERE id=?`, now(), id)
+		s.db.Exec(`UPDATE jobs SET status='canceled',message='VMware-Host entfernt',finished=? WHERE agent_id=? AND status IN ('queued','waiting')`, now(), id)
+		s.audit(u.Name, "vmware", "VMware-Host "+id+" entfernt")
+		s.publish("agent", map[string]any{"id": id, "online": false, "removed": true})
+		writeJSON(w, map[string]any{"job_id": 0})
+		return
+	}
 	jid, err := s.enqueue(id, 0, proto.JobUninstall, struct{}{}, u.Name)
 	if err != nil {
 		httpErr(w, 500, "%v", err)

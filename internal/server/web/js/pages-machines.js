@@ -113,7 +113,8 @@ export function typeBadge(a) {
   return h('span', { class: 'machine-kind ' + type }, icon(type === 'pc' ? 'monitor' : type), types[type]);
 }
 function machineName(a) {
-  const detail = a.vm ? 'Host ' + a.host.hostname : [a.ips?.[0], a.group, a.update_available && !a.removed ? 'Update verfügbar' : ''].filter(Boolean).join(' · ');
+  const detail = a.vm ? 'Host ' + a.host.hostname : a.proxy ? ['VMware ESXi', a.ips?.[0], 'über ' + (a.proxy_host || 'Proxy')].filter(Boolean).join(' · ')
+    : [a.ips?.[0], a.group, a.update_available && !a.removed ? 'Update verfügbar' : ''].filter(Boolean).join(' · ');
   return h('div', { class: 'machine-name' + (a.vm ? ' guest' : '') },
     h('a', { href: a.vm ? vmHref(a) : '#/agents/' + a.id }, a.vm ? a.name : a.hostname),
     detail ? h('div', { class: 'muted small' }, detail) : null);
@@ -178,6 +179,7 @@ export async function pageAgents() {
     pageHead('Maschinen', summary,
       can('admin') && agents.some((a) => !a.removed && a.update_available) ? h('button', { class: 'btn', onclick: () =>
         confirmBox('Agents aktualisieren', (agentFilter.group ? 'Gruppe „' + agentFilter.group + '“' : 'Alle Gruppen') + ' – alle veralteten Agents erhalten das Update und starten neu.', 'Aktualisieren', () => api('POST', '/api/agents/all/update' + (agentFilter.group ? '?group=' + encodeURIComponent(agentFilter.group) : ''))) }, icon('refresh'), 'Agents aktualisieren') : null,
+      can('admin') ? h('button', { class: 'btn', onclick: () => vmwareDialog(agents) }, icon('server'), 'VMware-Host') : null,
       can('admin') ? h('a', { class: 'btn', href: '#/acronis' }, icon('download'), 'Acronis-Import') : null,
       can('admin') ? h('a', { href: '#/rollout', class: 'btn primary' }, icon('plus'), 'Maschine hinzufügen') : null),
     card(null,
@@ -332,6 +334,7 @@ export function volumePicker(skip, hosts, onChange) {
 }
 
 export function backupNow(a, plans) {
+  if (a.proxy) return vmwareBackupNow(a, plans);
   const mine = plans.filter(({ plan }) => plan.kind !== 'vm' && (plan.targets || []).some((t) => t === 'all' || t === 'agent:' + a.id || t === 'group:' + a.group));
   const skip = new Set();
   const vols = volumePicker(skip, () => [a]);
@@ -342,6 +345,18 @@ export function backupNow(a, plans) {
   modal(`Backup von ${a.hostname}`, h('div', {}, field('Plan', sel), (a.volumes || []).length ? volWrap : null,
     !a.online ? h('div', { class: 'callout warn' }, icon('alert'), 'Die Maschine ist offline. Das Backup startet, sobald er erreichbar ist (Wake-on-LAN wird versucht).') : null),
     h('button', { class: 'btn primary', onclick: () => { closeModal(); act(() => api('POST', `/api/agents/${a.id}/backup`, { plan_id: Number(sel.value), skip_volumes: sel.value === '0' ? [...skip] : [] }), 'Backup eingeplant'); } }, icon('play'), 'Starten'));
+}
+
+// A VMware host: its VM plans, or all VMs once.
+function vmwareBackupNow(a, plans) {
+  const mine = plans.filter(({ plan }) => plan.kind === 'vm' && (plan.targets || []).some((t) => t === 'all' || t === 'agent:' + a.id || t === 'group:' + a.group));
+  const vms = (a.vms || []).filter((v) => !v.gone).map((v) => v.name);
+  const sel = h('select', { name: 'plan' }, mine.map((p) => h('option', { value: p.plan.id }, p.plan.name)),
+    vms.length ? h('option', { value: 0 }, `Alle ${vms.length} VMs einmalig (Standard-Speicherort)`) : null);
+  if (!sel.options.length) { toast('Noch keine VMs gemeldet – der Proxy verbindet sich gerade.', true); return; }
+  modal(`Backup von ${a.hostname}`, h('div', {}, field('Plan', sel),
+    !a.online ? h('div', { class: 'callout warn' }, icon('alert'), 'Der lesende Agent ist offline. Das Backup startet, sobald er wieder erreichbar ist.') : null),
+    h('button', { class: 'btn primary', onclick: () => { closeModal(); act(() => api('POST', `/api/agents/${a.id}/backup`, sel.value === '0' ? { vms } : { plan_id: Number(sel.value) }), 'Backup eingeplant'); } }, icon('play'), 'Starten'));
 }
 
 function diskBars(lay) {
@@ -377,12 +392,13 @@ export async function pageAgent(id) {
   return h('div', {},
     pageHead(h('span', { class: 'cell-main' }, a.hostname, typeBadge({ ...a, vms: d.vms })),
       h('span', { class: 'cell-main' }, machineStatus(a), (a.ips || []).join(', ')),
-      can('operator') && !a.removed && !a.imported ? h('button', { class: 'btn primary', onclick: () => backupNow(a, plans) }, icon('play'), 'Jetzt sichern') : null,
+      can('operator') && !a.removed && !a.imported ? h('button', { class: 'btn primary', onclick: () => backupNow({ ...a, vms: d.vms }, plans) }, icon('play'), 'Jetzt sichern') : null,
       can('admin') && images.length ? h('button', { class: 'btn', onclick: () => restoreImageDialog(images[0], a) }, icon('restore'), 'Wiederherstellen') : null,
       actionMenu(
           can('operator') ? h('button', { onclick: () => groupDialog({ ...a, vms: d.vms }) }, icon('gear'), 'Typ und Gruppe') : null,
-          can('admin') && !a.removed && !a.imported ? h('button', { onclick: () => act(() => api('POST', `/api/agents/${id}/update`), 'Update eingeplant') }, icon('refresh'), 'Agent aktualisieren') : null,
-          can('admin') && !a.removed && !a.imported ? h('button', { class: 'danger-t', onclick: () => confirmBox('Agent deinstallieren', `Der Agent wird von ${a.hostname} entfernt. Backups bleiben erhalten.`, 'Deinstallieren', () => api('POST', `/api/agents/${id}/uninstall`), true) }, icon('x'), 'Agent deinstallieren') : null,
+          can('admin') && !a.removed && a.proxy ? h('button', { onclick: async () => vmwareDialog(await api('GET', '/api/agents'), (await api('GET', '/api/vmware')).find((x) => x.id === id)) }, icon('gear'), 'Verbindung bearbeiten') : null,
+          can('admin') && !a.removed && !a.imported && !a.proxy ? h('button', { onclick: () => act(() => api('POST', `/api/agents/${id}/update`), 'Update eingeplant') }, icon('refresh'), 'Agent aktualisieren') : null,
+          can('admin') && !a.removed && !a.imported && !a.proxy ? h('button', { class: 'danger-t', onclick: () => confirmBox('Agent deinstallieren', `Der Agent wird von ${a.hostname} entfernt. Backups bleiben erhalten.`, 'Deinstallieren', () => api('POST', `/api/agents/${id}/uninstall`), true) }, icon('x'), 'Agent deinstallieren') : null,
           can('admin') ? h('button', { class: 'danger-t', onclick: () => confirmBox('Maschine entfernen', `${a.hostname} wird aus der Verwaltung entfernt. Backups bleiben bis zur Aufbewahrungsgrenze.`, 'Entfernen', async () => { await api('DELETE', '/api/agents/' + id); location.hash = '#/agents'; }, true) }, icon('trash'), 'Aus Verwaltung entfernen') : null)),
     d.replaces && can('admin') ? h('div', { class: 'callout warn' }, icon('alert'),
       h('span', {}, `Dieser Agent wurde vermutlich auf ${d.replaces.hostname} neu installiert (gleicher Name und gleiche MAC-Adresse wie `,
@@ -390,6 +406,7 @@ export async function pageAgent(id) {
         `, ${d.replaces.snapshots} Backups). Den Verlauf nur übernehmen, wenn es wirklich dieselbe Maschine ist. `),
       h('button', { class: 'btn small', onclick: () => confirmBox('Verlauf übernehmen', `Backups, Aufträge, Pläne und Gruppe des bisherigen Eintrags von ${d.replaces.hostname} gehen auf diesen Agent über; der bisherige Eintrag wird entfernt.`, 'Übernehmen', () => api('POST', `/api/agents/${id}/merge`)) }, 'Verlauf übernehmen')) : null,
     ...cloneCallouts(d.clones),
+    a.proxy ? await vmwareCallout(id) : null,
     a.imported ? h('div', { class: 'callout' }, icon('alert'), 'Dieser Eintrag enthält importierte Backups (z. B. aus Acronis); auf der Maschine läuft noch kein Bastion-Agent. Wird der Agent dort installiert, bietet Bastion an, die Backups zu übernehmen. Die Backups lassen sich wie eigene durchsuchen und wiederherstellen.') : null,
     a.removed ? h('div', { class: 'callout warn' }, icon('alert'), `Der Agent wurde ${dt(a.removed)} auf der Maschine deinstalliert. Die Backups bleiben erhalten und können weiter durchsucht und wiederhergestellt werden. Für neue Backups den Agent erneut verteilen.`) : null,
     (d.vms || []).length ? card(`Virtuelle Maschinen (${d.vms.length})`, vmTable(d.vms, { ...a, plans: d.plans || [] }, plans)) : null,
@@ -401,6 +418,7 @@ export async function pageAgent(id) {
       card('Zuordnung',
         h('dl', { class: 'kv' },
           h('dt', {}, 'Betriebssystem'), h('dd', {}, a.os_version || osText(a.os)),
+          a.proxy ? [h('dt', {}, 'Gelesen über'), h('dd', {}, h('a', { href: '#/agents/' + a.proxy }, a.proxy_host || a.proxy))] : null,
           h('dt', {}, 'Agent-Version'), h('dd', {}, a.version),
           h('dt', {}, 'Gruppe'), h('dd', {}, a.group || '–'),
           h('dt', {}, 'Backup-Pläne'), h('dd', {}, (d.plans || []).length ? d.plans.join(', ') : badge('canceled', 'kein Plan')),
@@ -408,6 +426,47 @@ export async function pageAgent(id) {
           h('dt', {}, 'MAC'), h('dd', { class: 'small' }, (d.macs || []).join(', ') || '–'),
           h('dt', {}, 'Agent-ID'), h('dd', { class: 'small mono' }, a.id))))),
     card('Aufträge', jobTable(d.jobs, { live: true, filter: (j) => j.agent_id === id })));
+}
+
+// VMware ESXi: the host runs no agent; an agent elsewhere (proxy) reads its
+// VMs through the vSphere API. The host is a machine of its own in Bastion.
+async function vmwareCallout(id) {
+  const v = (await api('GET', '/api/vmware')).find((x) => x.id === id);
+  if (!v) return null;
+  const failed = v.attach_status === 'failed';
+  const pending = v.attach_status === 'queued' || v.attach_status === 'running';
+  return h('div', { class: 'callout' + (failed || !v.proxy_online ? ' warn' : '') }, icon(failed ? 'alert' : 'server'),
+    h('span', {}, `VMware-Host ${v.host}${v.about ? ' (' + v.about + ')' : ''}, angemeldet als ${v.user}. Gelesen über den Agent `,
+      h('a', { href: '#/agents/' + v.proxy }, v.proxy_host), v.proxy_online ? '' : ' – der ist gerade offline', '. ',
+      pending ? 'Verbindung wird eingerichtet …' : failed ? 'Verbindung fehlgeschlagen: ' + v.attach_message : '',
+      v.thumbprint ? h('div', { class: 'small muted mono' }, 'Zertifikat SHA-256 ' + v.thumbprint) : null));
+}
+
+export function vmwareDialog(agents, v = null) {
+  const proxies = agents.filter((a) => !a.removed && !a.imported && !a.proxy && (a.os === 'windows' || a.os === 'linux'))
+    .sort((a, b) => b.online - a.online || a.hostname.localeCompare(b.hostname));
+  if (!proxies.length) { toast('Es wird ein Agent (Windows oder Linux) gebraucht, der den VMware-Host über das Netz liest.', true); return; }
+  const name = h('input', { value: v?.name || '', placeholder: 'z. B. esxi01' });
+  const host = h('input', { value: v?.host || '', class: 'mono', placeholder: 'esxi01.firma.local oder 192.168.1.20' });
+  const user = h('input', { value: v?.user || 'root', autocomplete: 'off' });
+  const pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: v ? 'unverändert' : '' });
+  const proxy = h('select', {}, proxies.map((a) => h('option', { value: a.id, selected: a.id === v?.proxy }, a.hostname + (a.online ? '' : ' (offline)'))));
+  const reset = h('input', { type: 'checkbox' });
+  modal(v ? 'VMware-Host bearbeiten' : 'VMware-Host hinzufügen', h('div', {},
+    h('div', { class: 'form-grid' }, field('Name in Bastion', name), field('Adresse (ESXi oder vCenter)', host)),
+    h('div', { class: 'form-grid' }, field('Benutzer', user), field('Passwort', pass)),
+    field('Lesender Agent (Proxy)', proxy, 'Liest die VMs über das Netz (HTTPS, Port 443). Am besten ein Rechner nah am Host, z. B. der künftige Hyper-V-Host.'),
+    v ? h('label', { class: 'check' }, reset, ' Neues Zertifikat des Hosts annehmen (nach einer Erneuerung)') : null,
+    h('div', { class: 'callout' }, icon('shield'), h('span', {}, 'Das Passwort wird verschlüsselt gespeichert und nur dem lesenden Agent übergeben. Das Zertifikat des Hosts wird beim ersten Verbinden gemerkt. Für Snapshots braucht der Host eine Lizenz mit freigeschalteter API (nicht die kostenlose ESXi-Lizenz).'))),
+  h('button', { class: 'btn primary', onclick: async () => {
+    const body = { name: name.value, host: host.value, user: user.value, password: pass.value, proxy: proxy.value, reset_thumbprint: reset.checked };
+    try {
+      const r = v ? await api('PUT', '/api/vmware/' + v.id, body) : await api('POST', '/api/vmware', body);
+      closeModal();
+      toast(v ? 'Gespeichert – Verbindung wird neu eingerichtet' : 'VMware-Host angelegt – der Agent verbindet sich jetzt');
+      if (!v) location.hash = '#/agents/' + r.id; else window.dispatchEvent(new Event('bastion-refresh'));
+    } catch (e) { toast(e.message, true); }
+  } }, v ? 'Speichern' : 'Hinzufügen'), true);
 }
 
 // Acronis-Import: a Windows machine with the Acronis agent and the Bastion

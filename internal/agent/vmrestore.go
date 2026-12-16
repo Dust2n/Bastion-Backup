@@ -152,7 +152,14 @@ func (a *Agent) restoreVM(ctx context.Context, rep *reporter, p proto.RestoreVMP
 			cancel()
 		}
 	}()
-	dw := &diskWriter{ctx: ctx, build: build, disks: byFile}
+	dw := &diskWriter{ctx: ctx, build: build, disks: byFile, progress: func(read int64) {
+		rep.Set(func(pr *proto.Progress) {
+			pr.Bytes, pr.Total = read, vol.Bytes
+			if vol.Bytes > 0 {
+				pr.Percent = min(99, float64(read)*100/float64(vol.Bytes))
+			}
+		})
+	}}
 	st, err := transfer.RestoreVolume(ctx, get, *vol, dw, []string{"disks"}, func(s transfer.RestoreStats) {
 		rep.Set(func(pr *proto.Progress) {
 			pr.Files, pr.Bytes, pr.Total = s.Files, s.Bytes, vol.Bytes
@@ -224,6 +231,28 @@ type diskWriter struct {
 	disks   map[string]hyperv.Disk
 	count   int
 	written int64
+	// read: bytes of the disks read so far; progress is told about it
+	// during a disk too, as a disk is one large file
+	read     int64
+	progress func(read int64)
+}
+
+// countReader reports the bytes read through it at most once a second.
+type countReader struct {
+	r    io.Reader
+	n    int64
+	last time.Time
+	f    func(int64)
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	if c.f != nil && time.Since(c.last) > time.Second {
+		c.last = time.Now()
+		c.f(c.n)
+	}
+	return n, err
 }
 
 func (w *diskWriter) Write(n *repo.Node, content io.Reader) error {
@@ -246,7 +275,13 @@ func (w *diskWriter) Write(n *repo.Node, content io.Reader) error {
 	}
 	var written int64
 	if content != nil {
-		written, err = copyBlocks(disk, content, disk.ZeroFilled())
+		cr := &countReader{r: content, last: time.Now()}
+		if w.progress != nil {
+			base := w.read
+			cr.f = func(n int64) { w.progress(base + n) }
+		}
+		written, err = copyBlocks(disk, cr, disk.ZeroFilled())
+		w.read += cr.n
 	}
 	if e := disk.Close(); err == nil {
 		err = e

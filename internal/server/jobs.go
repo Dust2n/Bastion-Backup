@@ -245,6 +245,15 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 		if c.typ == proto.JobImport || c.typ == proto.JobAcronisScan {
 			sent = s.acronisSecrets(params) // only in the job handed out, never stored
 		}
+		if c.typ == proto.JobVMwareAttach {
+			p, err := s.vmwareAttachSecrets(agentID, params) // likewise
+			if err != nil {
+				s.db.Exec(`UPDATE jobs SET status='failed',message=?,finished=? WHERE id=?`, err.Error(), now(), c.id)
+				s.publishJob(c.id)
+				continue
+			}
+			sent = p
+		}
 		if c.typ == proto.JobBootTest {
 			var p bootParams
 			json.Unmarshal([]byte(params), &p)

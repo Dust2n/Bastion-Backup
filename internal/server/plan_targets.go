@@ -134,7 +134,7 @@ func (s *Server) planRuns(p *plan, scheduled bool) []planRun {
 			cutoff = now() - int64(days)*86400
 		}
 	}
-	rows, err := s.db.Query(`SELECT id,grp,last_seen FROM agents WHERE removed=0 AND imported=0 ORDER BY id`)
+	rows, err := s.db.Query(`SELECT id,grp,last_seen,proxy<>'' FROM agents WHERE removed=0 AND imported=0 ORDER BY id`)
 	if err != nil {
 		return nil
 	}
@@ -143,10 +143,12 @@ func (s *Server) planRuns(p *plan, scheduled bool) []planRun {
 	for rows.Next() {
 		var id, group string
 		var seen int64
-		if rows.Scan(&id, &group, &seen) != nil {
+		var vmware bool
+		if rows.Scan(&id, &group, &seen, &vmware) != nil {
 			continue
 		}
-		if x.includes(id, group) && (seen >= cutoff || x.direct["agent:"+id]) {
+		// a VMware host has only VMs: file and image plans leave it out
+		if x.includes(id, group) && (seen >= cutoff || x.direct["agent:"+id]) && (!vmware || p.Kind == proto.KindVM) {
 			out = append(out, planRun{id, p.Kind == proto.KindVM})
 		}
 		if len(x.guests[id]) > 0 {
