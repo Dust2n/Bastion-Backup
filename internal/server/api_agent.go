@@ -351,6 +351,9 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 	if typ == proto.JobImport || typ == proto.JobAcronisScan {
 		s.scrubImportSecrets()
 	}
+	if typ == proto.JobVMwareAttach {
+		s.vmwareAttached(id, &res)
+	}
 	if typ == proto.JobAcronisScan && res.Catalog != nil {
 		s.storeAcronisCatalog(id, res.Catalog)
 	}

@@ -98,6 +98,32 @@ type ImportParams struct {
 // subfolders) for archives and lists their backups.
 const JobAcronisScan = "acronis_scan"
 
+// JobVMwareAttach hands a VMware ESXi host to an agent that backs it up as
+// a proxy: the host gets its own identity at the server (AgentID, Secret),
+// under which the proxy polls for its jobs. The server stores only the
+// agent ID with the job; secret and password are added when it is handed
+// out.
+const JobVMwareAttach = "vmware_attach"
+
+// JobVMwareDetach makes the proxy forget a VMware host.
+const JobVMwareDetach = "vmware_detach"
+
+type VMwareAttachParams struct {
+	AgentID    string `json:"agent_id"`
+	Secret     string `json:"secret,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Host       string `json:"host,omitempty"`
+	User       string `json:"user,omitempty"`
+	Password   string `json:"password,omitempty"`
+	Thumbprint string `json:"thumbprint,omitempty"`
+}
+
+// VMwareInfo is what the proxy found out when it connected to the host.
+type VMwareInfo struct {
+	About      string `json:"about"`
+	Thumbprint string `json:"thumbprint"`
+}
+
 // AcronisScanParams: the server adds the credentials of the source when it
 // hands the job out; they are never stored with the job.
 type AcronisScanParams struct {
@@ -225,6 +251,8 @@ type JobResult struct {
 	Report *RestoreReport `json:"report,omitempty"`
 	// Catalog is the result of an Acronis scan.
 	Catalog *AcronisCatalog `json:"catalog,omitempty"`
+	// VMware: result of JobVMwareAttach
+	VMware *VMwareInfo `json:"vmware,omitempty"`
 }
 
 // RestoredMarker is left by the rescue system in the restored system.

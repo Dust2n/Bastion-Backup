@@ -28,7 +28,10 @@ type Config struct {
 	AgentID     string `json:"agent_id"`
 	Secret      string `json:"secret"`
 	SigningKey  string `json:"signing_key"`
-	// VMHost replaces the local Hyper-V host (tests).
+	// Remotes are VMware hosts this agent backs up as a proxy.
+	Remotes []Remote `json:"remotes,omitempty"`
+	// VMHost replaces the local Hyper-V host (tests, and the VMware host
+	// of a remote).
 	VMHost hyperv.Host `json:"-"`
 	// VMTarget replaces the local Hyper-V or Proxmox host as restore
 	// target (tests).
@@ -75,6 +78,13 @@ type Agent struct {
 	hwRead     bool
 	restored   *proto.RestoredMarker
 	restoredAt time.Time
+	// remote is set when this Agent polls for a VMware host on behalf of
+	// its proxy; remotes are the loops a proxy runs for its hosts
+	remote  *Remote
+	proxy   *Agent
+	remotes *remoteSet
+	about   string
+	aboutAt time.Time
 }
 
 // vmInventoryEvery is how often a Hyper-V host reports its VMs.
@@ -85,6 +95,11 @@ func New(cfg *Config, logger *log.Logger) *Agent {
 }
 
 func (a *Agent) info() proto.AgentInfo {
+	if a.remote != nil {
+		inf := a.remoteInfo()
+		a.vmInventory(&inf)
+		return inf
+	}
 	host, _ := os.Hostname()
 	ips, macs := platform.NetInfo()
 	if !a.hwRead {
@@ -107,6 +122,13 @@ func (a *Agent) info() proto.AgentInfo {
 		}
 		a.layAt = time.Now()
 	}
+	a.vmInventory(&inf)
+	return inf
+}
+
+// vmInventory adds the VMs of the host (and what it offers as restore
+// target) every few minutes.
+func (a *Agent) vmInventory(inf *proto.AgentInfo) {
 	if time.Since(a.vmAt) > vmInventoryEvery {
 		a.vmAt = time.Now()
 		if host := a.vmHost(); host != nil {
@@ -121,7 +143,7 @@ func (a *Agent) info() proto.AgentInfo {
 			}
 			cancel()
 		}
-		if t := a.vmTarget(); t != nil {
+		if t := a.vmTarget(); t != nil && a.remote == nil { // a VMware host is no restore target
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			if ti, err := t.Info(ctx); err == nil {
 				inf.VMTarget = &ti
@@ -131,15 +153,17 @@ func (a *Agent) info() proto.AgentInfo {
 			cancel()
 		}
 	}
-	return inf
 }
 
 // Run polls the server for jobs until ctx is cancelled.
 func (a *Agent) Run(ctx context.Context) error {
 	a.log.Printf("Bastion-Agent %s verbindet mit %s", proto.Version, a.cfg.Server)
-	a.afterImageRestore(ctx)
-	a.restored, a.restoredAt = readRestoredMarker(), time.Now()
-	refreshProgramEntry()
+	if a.remote == nil {
+		a.afterImageRestore(ctx)
+		a.restored, a.restoredAt = readRestoredMarker(), time.Now()
+		refreshProgramEntry()
+		a.startRemotes(ctx)
+	}
 	backoff := 5 * time.Second
 	for ctx.Err() == nil {
 		var job proto.Job
@@ -170,7 +194,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.restored = nil
 			os.Remove(restoredMarkerPath())
 		}
-		if ok && job.Type == proto.JobIdentity {
+		if ok && job.Type == proto.JobIdentity && a.remote == nil {
 			a.adoptIdentity(job)
 			continue
 		}
@@ -259,11 +283,23 @@ func (a *Agent) runJob(ctx context.Context, job proto.Job) {
 				res = proto.JobResult{Message: fmt.Sprintf("interner Fehler: %v", r)}
 			}
 		}()
+		if a.remote != nil {
+			res = a.remoteJob(jctx, rep, job)
+			return
+		}
 		switch job.Type {
 		case proto.JobBackup:
 			var p proto.BackupParams
 			json.Unmarshal(job.Params, &p)
 			res = a.backup(jctx, rep, p)
+		case proto.JobVMwareAttach, proto.JobVMwareDetach:
+			var p proto.VMwareAttachParams
+			json.Unmarshal(job.Params, &p)
+			if job.Type == proto.JobVMwareAttach {
+				res = a.attachVMware(jctx, rep, p)
+			} else {
+				res = a.detachVMware(p)
+			}
 		case proto.JobRestoreFiles:
 			var p proto.RestoreFilesParams
 			json.Unmarshal(job.Params, &p)
@@ -319,6 +355,9 @@ func (a *Agent) runJob(ctx context.Context, job proto.Job) {
 	}
 	a.log.Printf("Auftrag %d beendet: %v %s", job.ID, res.Success, res.Message)
 
+	if a.remote != nil {
+		return
+	}
 	switch {
 	case job.Type == proto.JobUninstall:
 		// the helper stops the service cleanly, so it is not restarted

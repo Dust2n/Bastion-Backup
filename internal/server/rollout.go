@@ -90,7 +90,7 @@ type host struct {
 }
 
 func (s *Server) markKnown(hosts []host) {
-	rows, err := s.db.Query(`SELECT id,lower(hostname),ips FROM agents WHERE removed=0 AND imported=0`)
+	rows, err := s.db.Query(`SELECT id,lower(hostname),ips FROM agents WHERE removed=0 AND imported=0 AND proxy=''`)
 	if err != nil {
 		return
 	}
