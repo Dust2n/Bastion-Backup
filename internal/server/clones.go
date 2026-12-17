@@ -314,6 +314,24 @@ func (s *Server) handleGuestIdentity(w http.ResponseWriter, r *http.Request, p *
 		httpErr(w, 404, "%v", err)
 		return
 	}
+	var mode string
+	if err := s.db.QueryRow(`SELECT COALESCE(json_extract(params,'$.restore_mode'),'') FROM jobs WHERE id=? AND status='running' AND cancel=0`, job).Scan(&mode); err != nil {
+		httpErr(w, 409, "Wiederherstellung nicht aktiv")
+		return
+	}
+	switch mode {
+	case "test":
+		// Existing media remove agent.json when the identity response is empty.
+		writeJSON(w, proto.IdentityParams{})
+		return
+	case "replace":
+		s.stageReplacement(w, job, snap)
+		return
+	case "", "new":
+	default:
+		httpErr(w, 409, "Unbekannter Modus")
+		return
+	}
 	var origHost, origOS, origArch, vm, host string
 	s.db.QueryRow(`SELECT hostname,os,arch FROM agents WHERE id=?`, snap.AgentID).Scan(&origHost, &origOS, &origArch)
 	s.db.QueryRow(`SELECT COALESCE(json_extract(j.params,'$.name'),''),COALESCE(a.hostname,'') FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id WHERE j.id=?`, job).Scan(&vm, &host)

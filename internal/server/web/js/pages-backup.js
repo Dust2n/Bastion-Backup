@@ -196,7 +196,7 @@ function machinePicker(agents, targets, legacy, onChange) {
     h('div', { class: 'plan-filters' }, search, type, group, h('label', { class: 'check' }, only, 'Nur Auswahl')),
     controls, tags, list, foot,
     fold('Gruppen und neue Maschinen automatisch einschließen',
-      h('p', { class: 'muted small' }, 'Gruppen und „Alle Maschinen mit Agent“ beziehen sich auf installierte Agents. VMs eines Hosts kannst du separat einschließen.'),
+      h('p', { class: 'muted small' }, 'Gruppen enthalten nur Agents. VMs separat auswählen.'),
       rule)) };
 }
 
@@ -220,7 +220,7 @@ export async function pagePlanEdit(id) {
   const picker = machinePicker(agents, targets, legacy, () => vols?.render());
   vols = volumePicker(skip, covered);
   const volCard = card('Laufwerke',
-    h('p', { class: 'muted small' }, 'Die Laufwerke, die die Agents der gewählten Maschinen gemeldet haben. Abgewählte Laufwerke werden nicht ins Image übernommen. System- und Startpartitionen werden immer gesichert, damit das Image startfähig bleibt.'),
+    h('p', { class: 'muted small' }, 'Nur gewählte Laufwerke werden gesichert. System- und Startpartitionen sind immer enthalten.'),
     vols.element);
   const custom = !presets.some((x) => x[0] === p.schedule);
   const cronInput = h('input', { name: 'schedule', value: p.schedule, class: 'mono' });
@@ -311,7 +311,7 @@ export async function pagePlanEdit(id) {
 export async function pageStorages() {
   const list = await api('GET', '/api/storages');
   return h('div', {},
-    pageHead('Speicherorte', 'Jeder Backup-Plan kann einen eigenen Speicherort verwenden.',
+    pageHead('Speicherorte', null,
       can('admin') ? h('button', { class: 'btn primary', onclick: storageDialog }, icon('plus'), 'Speicherort hinzufügen') : null),
     !list.length ? card('Noch keine Speicherorte', 'Füge ein Laufwerk oder eine Netzwerkfreigabe hinzu.') : null,
     h('div', { class: 'grid cards' }, list.map((s) => h('section', { class: 'card store-card' + (s.online ? '' : ' offline') },
@@ -330,7 +330,7 @@ export async function pageStorages() {
         s.online && list.some((o) => o.id !== s.id && o.unplanned > 0) ? h('button', { class: 'btn small', title: 'Backups, die zu keinem Plan gehören (von Hand gestartet oder Plan gelöscht)',
           onclick: () => confirmBox('Backups ohne Plan verschieben', `${num(list.filter((o) => o.id !== s.id).reduce((n, o) => n + o.unplanned, 0))} Backups ohne Plan werden nach „${s.name}“ verschoben und dort geprüft. Der alte Speicherort wird bei der nächsten Bereinigung freigegeben.`, 'Verschieben', () => api('POST', '/api/plans/0/move', { to: s.id })) }, 'Backups ohne Plan hierher') : null,
         !s.is_default ? h('button', { class: 'btn small danger-o', disabled: s.snapshots > 0 || s.plans > 0, title: s.snapshots || s.plans ? 'Erst Pläne umstellen und Backups verschieben' : '', onclick: () => confirmBox('Speicherort entfernen', `„${s.name}“ wird aus Bastion entfernt. Die Dateien im Ordner bleiben unangetastet.`, 'Entfernen', () => api('DELETE', '/api/storages/' + s.id), true) }, icon('trash'), 'Entfernen') : null) : null))),
-    h('div', { class: 'callout' }, icon('shield'), h('div', {}, 'Alle Speicherorte sind verschlüsselt (AES-256). Gleiche Daten werden innerhalb eines Speicherorts nur einmal abgelegt. Um vorhandene Backups umzuziehen, im Backup-Plan einen anderen Speicherort wählen.')));
+    fold('Speicherdetails', h('p', {}, 'AES-256 · Deduplizierung je Speicherort. Zum Verschieben den Speicherort im Backup-Plan ändern.')));
 }
 
 function renameDialog(s) {
@@ -410,7 +410,7 @@ export async function pageJobs(query = '') {
     (!filter.has('until') || j.created < Number(filter.get('until'))) &&
     (status === 'all' || (status === 'active' ? ['queued', 'running', 'waiting'].includes(j.status) : j.status === status));
   return h('div', {},
-    pageHead('Aufträge', 'Backups, Wiederherstellungen und Wartung – live aktualisiert'),
+    pageHead('Aufträge'),
     card(null, h('div', { class: 'tabs job-tabs' }, tab('active', 'Aktiv'), tab('all', 'Alle'), tab('failed', 'Fehlgeschlagen'), tab('success', 'Erfolgreich'), tab('canceled', 'Abgebrochen')),
       h('form', { class: 'job-filters', onsubmit: submit },
         select('agent', 'Maschine', [['', 'Alle Maschinen'], ...agents.map(a => [a.id, a.hostname + (a.removed ? ' (entfernt)' : '')])]),
@@ -419,7 +419,7 @@ export async function pageJobs(query = '') {
         field('Bis einschließlich', h('input', { type: 'date', name: 'until', value: params.get('until') || '' })),
         h('div', { class: 'actions' }, h('button', { class: 'btn primary' }, 'Filtern'),
           h('button', { class: 'btn', type: 'button', onclick: () => navigate(new URLSearchParams({ status })) }, 'Zurücksetzen'))),
-      jobs.length === 300 ? h('p', { class: 'small muted' }, 'Die letzten 300 Treffer werden angezeigt. Grenze den Zeitraum für ältere Aufträge ein.') : null,
+      jobs.length === 300 ? h('p', { class: 'small muted' }, 'Letzte 300 Treffer · Für ältere Aufträge Zeitraum eingrenzen.') : null,
       jobTable(jobs, { live: true, filter: matches, empty: filter.size > (status === 'all' ? 1 : 2) ? 'Keine Treffer für diese Filter' : status === 'active' ? 'Gerade läuft nichts' : 'Keine Aufträge' })));
 }
 

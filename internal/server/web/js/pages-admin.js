@@ -77,7 +77,7 @@ function powerShellSetup(info, plans, refreshTokens) {
       h('p', { class: 'muted small' }, 'Bastion-Server · ', info.server), options, output, create)),
     h('div', { class: 'install-step' }, h('span', {}, '2'), h('div', {},
       h('strong', {}, 'Auf der Windows-Maschine ausführen'),
-      h('p', {}, 'PowerShell als Administrator öffnen, den Befehl einfügen und die Eingabetaste drücken. Der Agent wird heruntergeladen, geprüft und als Dienst gestartet.'))),
+      h('p', {}, 'Befehl in PowerShell als Administrator ausführen.'))),
     h('div', { class: 'install-step' }, h('span', {}, '3'), h('div', {},
       h('strong', {}, 'Anmeldung prüfen'),
       h('p', {}, 'Die Maschine erscheint nach der Anmeldung unter ', h('a', { href: '#/agents' }, 'Maschinen'), '.'))));
@@ -191,7 +191,7 @@ function remoteSetup(creds, plans, installed) {
     planSel.replaceChildren(h('option', { value: 0 }, '– keiner –'), ...list.map((p) => h('option', { value: p.plan.id }, p.plan.name)));
     if (role === 'hyperv') settings.open = true;
     roleHint.classList.toggle('hidden', role !== 'hyperv');
-    roleHint.replaceChildren('Ein hier gewählter Plan sichert den Host selbst. Seine VMs kannst du nach der Anmeldung unter „Backup-Pläne“ einzeln für ein Image auswählen.');
+    roleHint.replaceChildren('Der Plan sichert nur den Host. VMs unter „Backup-Pläne“ hinzufügen.');
   };
   const deployCred = h('select', { name: 'cred_id' }, credOpts());
   const adCred = h('select', { name: 'cred_id' }, credOpts());
@@ -213,7 +213,7 @@ function remoteSetup(creds, plans, installed) {
         if (f) modal('Direkt installieren?', h('p', {}, 'Agent ohne Vorabprüfung auf diesen Maschinen installieren? ', f.targets.join(', ')),
           h('button', { class: 'btn primary', onclick: () => { closeModal(); deploy(f); } }, 'Installieren'));
       } }, 'Direkt installieren')),
-    h('p', { class: 'small muted' }, 'Ausgeschaltete oder nicht erreichbare Maschinen werden automatisch später erneut versucht (Einstellungen).'));
+    h('p', { class: 'small muted' }, 'Automatischer Neuversuch bei nicht erreichbaren Maschinen.'));
   const deployInput = () => {
     const f = formData(deployForm);
     f.targets = [...new Set([...rollout.sel, ...extraInput.value.split('\n').map((x) => x.trim()).filter(Boolean)])];
@@ -354,10 +354,10 @@ function otherMethods(info, plans, tokenOut, refreshTokens) {
 function rescueUpload() {
   const file = h('input', { type: 'file', accept: '.zip,.gz,.tgz,application/zip,application/gzip' });
   const bar = h('div', { style: 'width:0%' });
-  const status = h('div', { class: 'small muted' });
+  const status = h('div', { class: 'small muted', role: 'status' });
   const meter = h('div', { class: 'meter', hidden: true }, h('div', { class: 'progress' }, bar), status);
   const error = h('div', { class: 'small', role: 'alert' });
-  const send = h('button', { class: 'btn primary', type: 'submit' }, icon('upload'), 'Hochladen');
+  const send = h('button', { class: 'btn primary', type: 'submit' }, icon('upload'), 'Datei hochladen');
   const submit = e => {
     e.preventDefault();
     error.textContent = '';
@@ -387,6 +387,8 @@ function rescueUpload() {
       window.dispatchEvent(new Event('bastion-refresh'));
     };
     xhr.onerror = () => { done(); meter.hidden = true; error.textContent = 'Upload abgebrochen (Verbindung getrennt).'; };
+    bar.style.width = '0%';
+    status.textContent = 'Upload läuft …';
     xhr.send(f);
   };
   return h('form', { onsubmit: submit },
@@ -396,53 +398,76 @@ function rescueUpload() {
 
 export async function pageRescue() {
   const r = await api('GET', '/api/rescue-status');
-  const ok = (b) => b ? badge('success', 'vorhanden') : badge('canceled', 'fehlt');
   const data = r.data_dir;
   const admin = can('admin');
-  const builtInfo = (b, have) => {
-    if (!b) return null;
-    const how = b.source === 'upload' ? 'Hochgeladen' : 'Auf dem Server gebaut';
-    return h('p', { class: 'small muted' }, `${how}: gebaut ${dt(b.time)} mit Agent ${b.agent || '?'}${b.drivers ? ', mit zusätzlichen Treibern' : ''}`);
-  };
-  const stale = (b, have, current) => have && b && current && b.agent && b.agent !== current
-    ? h('div', { class: 'callout warn' }, icon('alert'), h('span', {}, `Das Rettungssystem enthält Agent ${b.agent}, bereitgestellt ist ${current}. Mit einem neuen Build-Paket neu bauen.`)) : null;
-  const kit = (kind, label) => admin ? h('a', { class: 'btn', href: '/api/rescue/kit/' + kind }, icon('download'), label) : null;
-  return h('div', {},
-    pageHead('Rettungssysteme', 'Für Image-Wiederherstellung – im laufenden Betrieb, per USB/ISO oder per Netzwerk (PXE)'),
-    h('div', { class: 'grid two' },
-      card('Windows (WinPE)',
-        h('dl', { class: 'kv' }, h('dt', {}, 'WinPE-Image'), h('dd', {}, ok(r.winpe)), h('dt', {}, 'Boot-ISO'), h('dd', {}, ok(r.winpe_iso))),
-        builtInfo(r.built), stale(r.built, r.winpe, r.agent_win),
-        h('div', { class: 'actions' },
-          r.winpe_iso ? h('a', { class: 'btn primary', href: '/api/rescue/file/bastion-rescue-winpe.iso' }, icon('download'), 'ISO herunterladen') : null,
-          kit('winpe', 'Build-Paket herunterladen')),
-        r.can_build && admin ? h('div', {},
-          h('button', { class: 'btn', onclick: () => confirmBox('Rettungssystem bauen', 'Der Server baut winpe.wim und die Boot-ISO mit dem aktuell bereitgestellten Agent neu (einige Minuten). Die vorhandenen Dateien bleiben bis zum Erfolg bestehen.', 'Bauen', async () => { const j = await api('POST', '/api/rescue/build'); location.hash = '#/jobs/' + j.job_id; }) }, icon('refresh'), 'Auf dem Server neu bauen'),
-          h('p', { class: 'small muted' }, r.drivers ? `Treiber aus ${data}\\rescue\\drivers werden eingebunden.` : `Zusätzliche Treiber (z. B. VirtIO) in ${data}\\rescue\\drivers ablegen, damit sie eingebunden werden.`)) : null,
-        h('p', { class: 'small muted' }, 'Bauen auf einem Windows-PC mit Windows ADK und WinPE-Add-on. Der PC braucht keine Verbindung zu Bastion. USB-Stick: ISO z. B. mit Rufus schreiben.')),
-      card('Linux',
-        h('dl', { class: 'kv' }, h('dt', {}, 'Kernel + Initramfs'), h('dd', {}, ok(r.linux)), h('dt', {}, 'Boot-ISO'), h('dd', {}, ok(r.linux_iso))),
-        builtInfo(r.linux_built), stale(r.linux_built, r.linux, r.agent_linux),
-        h('div', { class: 'actions' },
-          r.linux_iso ? h('a', { class: 'btn primary', href: '/api/rescue/file/bastion-rescue-linux.iso' }, icon('download'), 'ISO herunterladen') : null,
-          kit('linux', 'Build-Paket herunterladen')),
-        h('p', { class: 'small muted' }, 'Bauen auf einem Debian- oder Ubuntu-PC mit Internet. Der PC braucht keine Verbindung zu Bastion.'))),
-    admin ? card('Rettungssystem hochladen',
+  const mark = (name, available) => h('div', { class: 'rescue-check' },
+    icon(available ? 'check' : 'x', available ? 'ok-t' : 'muted'), name,
+    h('span', { class: 'small muted' }, available ? 'Vorhanden' : 'Fehlt'));
+
+  function medium(kind, label, file, image, iso, built, current) {
+    const win = kind === 'winpe';
+    const outdated = (image || iso) && built?.agent && current && built.agent !== current;
+    const symbol = win ? h('span', { class: 'rescue-window' }, Array.from({ length: 4 }, () => h('i'))) : icon('terminal');
+    const build = () => confirmBox('WinPE neu erstellen?', 'Der Server erstellt Image und ISO mit dem aktuellen Agent. Die bisherigen Dateien bleiben bis zum Erfolg erhalten.',
+      'Erstellen', async () => {
+        const job = await api('POST', '/api/rescue/build');
+        location.hash = '#/jobs/' + job.job_id;
+      });
+    const details = built ? [built.source === 'upload' ? 'Hochgeladen' : 'Server-Build',
+      built.time && dt(built.time), built.agent && 'Agent ' + built.agent, built.drivers && 'Zusatztreiber'].filter(Boolean).join(' · ') : '';
+    return h('section', { class: 'card rescue-medium' },
+      h('div', { class: 'rescue-title' }, h('span', { class: 'rescue-icon ' + kind }, symbol),
+        h('h2', {}, label),
+        outdated ? badge('warn', 'Agent veraltet') : image && iso ? badge('ok', 'Vollständig') :
+          image || iso ? badge('warn', 'Unvollständig') : badge('', 'Nicht eingerichtet')),
+      h('div', { class: 'rescue-files' }, mark(file, image), mark('Boot-ISO', iso)),
+      details ? h('div', { class: 'small muted' }, details) : null,
+      outdated ? h('div', { class: 'small rescue-note' }, icon('alert'), 'Mit Agent ' + current + ' neu erstellen.') : null,
+      h('div', { class: 'actions' },
+        iso && can('operator') ? h('a', { class: 'btn primary', href: '/api/rescue/file/bastion-rescue-' + kind + '.iso',
+          'aria-label': label + ' ISO herunterladen' }, icon('download'), 'ISO herunterladen') : null,
+        admin ? h('a', { class: 'btn', href: '/api/rescue/kit/' + kind, title: 'Build-Paket für ' + label + ' herunterladen' },
+          icon('folder'), 'Build-Paket') : null,
+        win && r.can_build && admin ? h('button', { class: 'btn', onclick: build }, icon('refresh'), 'Auf Server erstellen') : null));
+  }
+
+  const upload = admin ? h('section', { class: 'card rescue-upload', hidden: true, id: 'rescue-upload' },
+    h('h2', {}, 'Rettungssystem hochladen'), rescueUpload()) : null;
+  const uploadButton = admin ? h('button', { class: 'btn primary', 'aria-controls': 'rescue-upload', 'aria-expanded': 'false',
+    onclick: () => {
+      upload.hidden = !upload.hidden;
+      uploadButton.setAttribute('aria-expanded', String(!upload.hidden));
+      if (!upload.hidden) upload.querySelector('input').focus();
+    } }, icon('upload'), 'Hochladen') : null;
+  const pxe = h('details', { class: 'card rescue-pxe' },
+    h('summary', { class: 'rescue-title' }, h('span', { class: 'rescue-icon' }, icon('server')),
+      h('span', {}, 'Netzwerkstart (PXE)'), badge(r.pxe_enabled ? 'ok' : '', r.pxe_enabled ? 'Aktiv' : 'Aus'),
+      r.pxe_enabled && (!r.ipxe_efi || !r.ipxe_bios || !r.wimboot) ? badge('warn', 'Dateien fehlen') : null, icon('down')),
+    h('div', { class: 'rescue-files' }, mark('iPXE · UEFI', r.ipxe_efi), mark('iPXE · BIOS', r.ipxe_bios), mark('wimboot', r.wimboot)),
+    h('p', { class: 'small muted' }, 'Mit ', h('code', {}, 'rescue/pxe/fetch-ipxe.ps1'), ' die Dateien nach ',
+      h('code', {}, data + (data.includes('\\') ? '\\' : '/') + 'pxe'), ' laden. PXE in den ',
+      admin ? h('a', { href: '#/settings' }, 'Einstellungen') : 'Einstellungen', ' aktivieren. Der vorhandene DHCP-Server bleibt unverändert.'));
+  return h('div', { class: 'rescue-page' },
+    pageHead('Rettungssysteme', null, uploadButton), upload,
+    h('div', { class: 'grid rescue-media' },
+      medium('winpe', 'Windows (WinPE)', 'WinPE-Image', r.winpe, r.winpe_iso, r.built, r.agent_win),
+      medium('linux', 'Linux', 'Kernel + Initramfs', r.linux, r.linux_iso, r.linux_built, r.agent_linux)),
+    pxe,
+    admin ? fold('Build-Paket verwenden',
       h('ol', { class: 'steps-list' },
-        h('li', {}, 'Build-Paket für Windows oder Linux oben herunterladen. Es enthält das Bauskript, den aktuellen Agent und die Adresse und den Zertifikat-Fingerabdruck dieses Servers.'),
-        h('li', {}, 'Auf einen PC mit Internet bringen (z. B. per USB-Stick), entpacken und nach LIESMICH.txt bauen: Windows mit „bauen.cmd“ als Administrator, Linux mit „sudo bash bauen.sh“.'),
-        h('li', {}, 'Die entstandene Datei hier hochladen. Bastion prüft, dass sie für diesen Server gebaut wurde, und stellt sie bereit.')),
-      rescueUpload()) : null,
-    card('Netzwerkstart (PXE)',
-      h('dl', { class: 'kv' }, h('dt', {}, 'Status'), h('dd', {}, r.pxe_enabled ? badge('success', 'aktiv') : badge('', 'aus')),
-        h('dt', {}, 'iPXE UEFI / BIOS'), h('dd', {}, ok(r.ipxe_efi), ' ', ok(r.ipxe_bios)), h('dt', {}, 'wimboot'), h('dd', {}, ok(r.wimboot))),
-      h('p', { class: 'small' }, `iPXE und wimboot mit rescue\\pxe\\fetch-ipxe.ps1 nach ${data}${data.includes('\\') ? '\\' : '/'}pxe laden und PXE in den Einstellungen aktivieren. Der Server antwortet als proxyDHCP – der vorhandene DHCP-Server bleibt unverändert.`)),
-    fold('Von Hand bauen (Server direkt erreichbar)',
+        h('li', {}, 'Build-Paket herunterladen und auf einem anderen PC entpacken. Eine Verbindung zu Bastion ist dort nicht nötig.'),
+        h('li', {}, 'Anleitung in LIESMICH.txt beachten. Unter Windows mit ADK und WinPE-Add-on ', h('code', {}, 'bauen.cmd'),
+          ' als Administrator ausführen. Unter Debian oder Ubuntu mit Internet ', h('code', {}, 'sudo bash bauen.sh'), ' ausführen.'),
+        h('li', {}, 'Das erzeugte Archiv über „Hochladen“ bereitstellen. Bastion prüft die Zuordnung zum Server.')),
+      r.can_build ? h('p', {}, r.drivers ? 'Zusatztreiber werden eingebunden aus ' : 'Optionale Treiber für den Server-Build ablegen unter ',
+        h('code', {}, data + '\\rescue\\drivers')) : null) : null,
+    fold('Manuell erstellen',
       h('p', { class: 'small' }, 'Windows-PC mit Windows ADK und WinPE-Add-on (PowerShell als Administrator):'),
       copyBox(`.\\rescue\\winpe\\build.ps1 -Server ${r.server} -Fingerprint ${r.fingerprint} -Agent .\\dist\\windows-amd64\\bastion-agent.exe -Out "${data}\\rescue"`),
       h('p', { class: 'small' }, 'Debian/Ubuntu als root:'),
       copyBox(`sudo ./rescue/linux/build.sh --server ${r.server} --fingerprint ${r.fingerprint} --agent ./dist/linux-amd64/bastion-agent --out ${data}/rescue`)),
-    fold('So läuft eine Image-Wiederherstellung',
+    fold('Image wiederherstellen',
+      h('p', { class: 'small' }, 'Für einen USB-Stick die Boot-ISO z. B. mit Rufus schreiben.'),
       h('ol', { class: 'steps-list' },
         h('li', {}, '„Maschinen“ öffnen → Maschine wählen → beim gewünschten Image „Wiederherstellen“ auswählen.'),
         h('li', {}, h('b', {}, 'Im laufenden Betrieb: '), 'Die Maschine startet von selbst in die Wiederherstellung, die Festplatte wird passend partitioniert (auch kleiner als vorher), das Image zurückgespielt und das System startfähig gemacht.'),
@@ -497,13 +522,13 @@ function certificatePanel(cert, s) {
       cert.expires * 1000 < Date.now() + 30 * 86400000 ? h('p', { class: 'callout warn' }, cert.expires * 1000 <= Date.now() ? 'Zertifikat abgelaufen' : 'Zertifikat läuft in weniger als 30 Tagen ab.') : null,
       details(cert), h('button', { class: 'btn danger-o small', onclick: () => confirmBox('Webzertifikat entfernen?',
         'Bastion verwendet danach wieder das Standardzertifikat. Der Browser kann eine Warnung anzeigen.', 'Entfernen', () => api('DELETE', endpoint), true) }, 'Zertifikat entfernen'),
-    ] : h('p', { class: 'muted' }, 'Aktuell verwendet Bastion das Standardzertifikat. Ein Domänenzertifikat gilt für den unten angegebenen DNS-Namen.')),
+    ] : h('p', { class: 'muted' }, 'Standardzertifikat aktiv.')),
     card(cert.host ? 'Zertifikat ersetzen' : 'Domänenzertifikat importieren',
       h('form', { onsubmit: submit }, field('DNS-Name der Weboberfläche', host, 'Der Name muss auf diesen Server zeigen und im Zertifikat enthalten sein.'),
         h('div', { class: 'form-grid' }, field('PFX- oder P12-Datei', file, 'Mit privatem Schlüssel und ggf. Zwischenzertifikaten, maximal 1 MiB'),
           field('PFX-Passwort', password, 'Wird nur zum Öffnen der Datei verwendet.')),
         error, check),
-      h('p', { class: 'small muted' }, 'Öffne Bastion anschließend über den DNS-Namen. Die Clients müssen der ausstellenden Zertifizierungsstelle vertrauen. Beim Aufruf über die IP bleibt das bisherige Zertifikat aktiv.')),
+      h('p', { class: 'small muted' }, 'Das neue Zertifikat gilt für den DNS-Namen. Clients müssen der Zertifizierungsstelle vertrauen. Über IP bleibt das bisherige Zertifikat aktiv.')),
     fold('Bestehendes Agent-Zertifikat', h('p', {}, s.effective_public_url), h('code', { class: 'cert-pin' }, s.fingerprint)));
 }
 

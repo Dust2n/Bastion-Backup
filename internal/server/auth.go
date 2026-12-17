@@ -252,7 +252,11 @@ func (s *Server) agentAuth(r *http.Request) (*principal, error) {
 		if err := s.db.QueryRow(`SELECT secret_hash FROM agents WHERE id=?`, parts[1]).Scan(&hash); err != nil {
 			return nil, errors.New("Agent unbekannt")
 		}
-		if subtle.ConstantTimeCompare([]byte(hash), []byte(sha(parts[2]))) != 1 {
+		provided := sha(parts[2])
+		if subtle.ConstantTimeCompare([]byte(hash), []byte(provided)) != 1 {
+			if r.Method == http.MethodPost && r.URL.Path == "/api/agent/poll" && s.activateReplacement(parts[1], provided) {
+				return &principal{AgentID: parts[1]}, nil
+			}
 			return nil, errors.New("Agent-Geheimnis falsch")
 		}
 		return &principal{AgentID: parts[1]}, nil

@@ -35,6 +35,19 @@ func TestDashboardHealth(t *testing.T) {
 	if err != nil || len(health) != 2 || health[0].Last != 0 || health[1].Last != 200 || !health[1].Broken {
 		t.Fatalf("%v %+v", err, health)
 	}
+	w := httptest.NewRecorder()
+	s.handleAgents(w, httptest.NewRequest("GET", "/api/agents?health=1", nil), nil)
+	var inventory struct {
+		Agents    []agentRow
+		Health    []backupHealth
+		At        int64
+		StaleDays int `json:"stale_days"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &inventory); err != nil || len(inventory.Agents) != 2 ||
+		len(inventory.Health) != 2 || inventory.Health[0] != health[0] || inventory.Health[1] != health[1] ||
+		inventory.At == 0 || inventory.StaleDays != 3 {
+		t.Fatal(err, w.Body.String())
+	}
 	s.db.Exec("UPDATE snapshots SET deleted=0,verified=300,verify_ok=0 WHERE id='old'")
 	health, err = s.backupHealth()
 	if err != nil || !health[0].Broken || health[0].Last != 100 {

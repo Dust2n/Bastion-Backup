@@ -289,8 +289,9 @@ func (s *Server) handleVMTargets(w http.ResponseWriter, r *http.Request, u *user
 // vmRestoreReq is a restore as a new VM: of a VM from a VM backup (Volume)
 // or of a whole system image (Volume empty).
 type vmRestoreReq struct {
-	AgentID string `json:"agent_id"`
-	Volume  string `json:"volume"`
+	RestoreMode string `json:"restore_mode"`
+	AgentID     string `json:"agent_id"`
+	Volume      string `json:"volume"`
 	hyperv.RestoreOptions
 }
 
@@ -339,11 +340,14 @@ func (s *Server) startVMRestore(snap *repo.Snapshot, req vmRestoreReq, by string
 			req.Name = snap.Hostname + "-restore"
 		}
 	}
+	if err := s.validateRestoreMode(snap, req.RestoreMode, req.Network, req.KeepMAC); err != nil {
+		return 0, err
+	}
 	t, err := s.checkVMRestore(&req, image)
 	if err != nil {
 		return 0, err
 	}
-	jid, err := s.enqueue(t.AgentID, 0, proto.JobRestoreVM, proto.RestoreVMParams{SnapshotID: snap.ID, Volume: vol.Key, RestoreOptions: req.RestoreOptions}, by)
+	jid, err := s.enqueue(t.AgentID, 0, proto.JobRestoreVM, proto.RestoreVMParams{RestoreMode: req.RestoreMode, SnapshotID: snap.ID, Volume: vol.Key, RestoreOptions: req.RestoreOptions}, by)
 	if err != nil {
 		return 0, err
 	}

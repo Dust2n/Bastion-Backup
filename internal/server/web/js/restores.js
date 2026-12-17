@@ -55,7 +55,7 @@ export function restoreDetails(r) {
         src?.hardware ? [h('h4', {}, vmSource ? 'Virtuelle Hardware' : 'Hardware'), kv(hardwareRows(src.hardware))] :
           h('p', { class: 'small muted' }, 'Keine Hardwaredaten zu diesem Backup.'),
         hostBlock('Host', src?.host, false),
-        src?.current ? h('p', { class: 'small muted' }, 'Hardware wie vom Rechner aktuell gemeldet: Das Backup ist älter und enthält sie noch nicht.') : null),
+        src?.current ? h('p', { class: 'small muted' }, 'Aktuelle Hardware · Keine Hardwaredaten im Backup.') : null),
       h('div', {},
         h('h3', {}, 'Ziel'),
         kv([['Rechner', r.target_host], ['Ziel', rp.target], ['Bastion', rp.software], ['Umgebung', rp.environment]]),
@@ -93,7 +93,7 @@ export async function pageRestores(query) {
     detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   return h('div', {},
-    pageHead('Wiederherstellungen', 'Protokoll aller erfolgreichen Wiederherstellungen: was, womit und auf welche Hardware',
+    pageHead('Wiederherstellungen', 'Erfolgreiche Wiederherstellungen',
       search, h('a', { class: 'btn', href: '/api/restores.csv' }, icon('download'), 'CSV exportieren')),
     card(null, table([
       ['Zeit', r => dt(r.time)],

@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS rollouts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, target TEXT, method TEXT, cred_id INTEGER, plan_id INTEGER DEFAULT 0,
   grp TEXT DEFAULT '', status TEXT, message TEXT DEFAULT '', agent_id TEXT DEFAULT '', created INTEGER, updated INTEGER,
   token_hash TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS replacement_agents(
+ agent_id TEXT PRIMARY KEY, job_id INTEGER UNIQUE NOT NULL, previous_hash TEXT NOT NULL, next_hash TEXT NOT NULL,
+ seen INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS vm_guest(
   job_id INTEGER PRIMARY KEY, progress TEXT DEFAULT '{}', result TEXT DEFAULT 'null');
 CREATE TABLE IF NOT EXISTS restore_tokens(

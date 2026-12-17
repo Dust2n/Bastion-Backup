@@ -24,6 +24,17 @@ export function h(tag, attrs, ...children) {
 
 // ---------- icons (static markup, never user data) ----------
 const P = {
+  'nav-home': '<path d="M8 21H5a2 2 0 0 1-2-2V10l8-7a1.5 1.5 0 0 1 2 0l8 7v2"/><path class="accent" d="M11 21a6 6 0 1 1 11 0m-5.5-2 3-3.5"/><circle class="accent" cx="16.5" cy="19" r=".7"/>',
+  'nav-monitor': '<rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v2M3 21h7m4 0h7"/><g class="accent"><path d="m6 7 3 2.5L6 12m6 0h4"/><circle cx="12" cy="21" r="1.6"/></g>',
+  'nav-hdd': '<rect x="2" y="3" width="20" height="5" rx="1.4"/><path d="M3.5 8v12H10M20.5 8v2M9 11h4"/><path class="accent" d="m17.5 12-4.5 1.8v3c0 3 2.3 4.7 4.5 5.7 2.2-1 4.5-2.7 4.5-5.7v-3zM16 17l1.2 1.2 2.2-2.4"/>',
+  'nav-list': '<path d="m2 5 1.6 1.6L7 3m-5 8 1.6 1.6L7 9m-5 9h5m4-13h10m-10 6h8"/><path class="accent" d="M10 19h2l2-4 3 7 2-4h3"/>',
+  'nav-restore': '<path d="M3 4v5h5M3 9a9.5 9.5 0 1 1-.3 5.5"/><path class="accent" d="M12 7v5l3.5 2.5"/>',
+  'nav-calendar': '<path d="M9 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v3M3 9h17M7 2v4m9-4v4"/><g class="accent"><circle cx="17" cy="17" r="5"/><path d="M17 14.5V17l1.7 1"/></g>',
+  'nav-db': '<ellipse cx="10.5" cy="5.5" rx="8.5" ry="3.5"/><path d="M2 5.5v11c0 1.8 3 3.2 7 3.5M2 11c0 2 3.8 3.5 8.5 3.5M19 5.5V10"/><g class="accent"><circle cx="13" cy="17" r="1.7"/><circle cx="20.5" cy="13" r="1.7"/><circle cx="20.5" cy="21" r="1.7"/><path d="m14.5 16 4.5-2.3M14.5 18l4.5 2.3"/></g>',
+  'nav-send': '<path d="M21 2 3.5 9a.8.8 0 0 0 0 1.5L10 13l3 7a.8.8 0 0 0 1.5 0L22 3zM10 13l6-6"/><path class="accent" d="m3 16 2-2m-3 7 5-5m0 6 2-2"/>',
+  'nav-life': '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5"/><path class="accent" d="M3.5 6.7 7.8 9.3M6.7 3.5 9.3 7.8m5.4 0 2.6-4.3m-1.1 5.8 4.3-2.6m0 10.6-4.3-2.6m1.1 5.8-2.6-4.3m-5.4 0-2.6 4.3m1.1-5.8-4.3 2.6"/>',
+  'nav-download': '<path d="M7 6H5l-3 8v5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5l-3-8h-2M2 14h6l1.5 3h5l1.5-3h6"/><path class="accent" d="M12 2v10m-4-4 4 4 4-4"/>',
+  'nav-gear': '<path d="M10 2h4l.6 2.5 2 .8 2.2-1.2 2.5 3-1.5 2 .5 2.1 2.2 1.2-.8 3.7-2.5.2-1.4 1.8.5 2.4-3.5 1.6-1.6-1.9h-2.4l-1.6 1.9-3.5-1.6.5-2.4-1.4-1.8-2.5-.2-.8-3.7 2.2-1.2.5-2.1-1.5-2 2.5-3 2.2 1.2 2-.8z"/><circle class="accent" cx="12" cy="12" r="3.7"/>',
   terminal: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"/>',
   vm: '<path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10"/>',
@@ -53,6 +64,9 @@ const P = {
   hdd: '<path d="M22 12H2M5.5 5.1L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.5-6.9A2 2 0 0016.8 4H7.2a2 2 0 00-1.7 1.1zM6 16h.01M10 16h.01"/>',
   refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0114.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0020.5 15"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  windows: '<path fill="currentColor" stroke="none" d="M2 4.5 10.4 3.3V11H2zm10-1.4L22 1.7V11H12zM2 12.6h8.4v8L2 19.4zm10 0h10v9.7L12 20.8z"/>',
+  linux: '<g stroke-width="1.45"><path d="M6 17c-2-2 2-6 2-9V6a4 4 0 0 1 8 0v2c0 3 4 6 2 9M9 10l-2 5m8-5 2 5M9 20q3 2 6 0"/><path d="M8 17q-2-3-4 0l-1 3 5 2q3 0 0-5zm8 0q2-3 4 0l1 3-5 2q-3 0 0-5zM10 8l2-1 2 1-2 1.5zM10.5 5.5v.1m3-.1v.1"/></g>',
+  profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 015-5h6a5 5 0 015 5v2"/>',
   shield: '<path d="M12 2L4 6v6c0 5 3.4 9.4 8 10 4.6-.6 8-5 8-10V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   restore: '<path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5M12 7v5l3 3"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
@@ -155,6 +169,21 @@ export function table(cols, rows, opts = {}) {
     if (opts.prepend) syncEmpty();
   };
   return el;
+}
+
+export function pager(range, total, size, change) {
+  const { page, pages, start, end } = range;
+  const step = (delta, label) => h('button', { type: 'button', class: 'btn small page-step', title: label,
+    'aria-label': label, disabled: delta < 0 ? page === 1 : page === pages,
+    onclick: () => change(page + delta, size) }, icon('down', delta < 0 ? 'prev' : 'next'));
+  return h('div', { class: 'pager small muted' },
+    h('span', { role: 'status' }, total ? (start + 1) + '–' + end + ' von ' + num(total) : '0 Treffer'),
+    h('select', { 'aria-label': 'Einträge pro Seite', onchange: e => change(1, Number(e.target.value)) },
+      [25, 50, 100].map(n => h('option', { value: n, selected: n === size }, n + ' pro Seite'))),
+    pages > 1 ? [step(-1, 'Vorherige Seite'),
+      h('select', { 'aria-label': 'Seite', onchange: e => change(Number(e.target.value), size) },
+        Array.from({ length: pages }, (_, i) => h('option', { value: i + 1, selected: i + 1 === page }, (i + 1) + ' / ' + pages))),
+      step(1, 'Nächste Seite')] : null);
 }
 
 export function copyBox(text) {

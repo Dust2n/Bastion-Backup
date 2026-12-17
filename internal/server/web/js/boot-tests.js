@@ -82,7 +82,7 @@ export async function bootTests(source, vm, name, availableTargets, available = 
   return panel(
     h('div', { class: 'row-between' }, h('strong', {}, schedule), rule ? h('button', { class: 'btn small danger-o',
       onclick: () => confirmBox('Zeitplan entfernen?', 'Bereits gestartete Tests bleiben aktiv.', 'Entfernen', () => api('DELETE', path, { source, vm }), true) }, 'Zeitplan entfernen') : null),
-    h('p', { class: 'small muted' }, details),
+    fold('Testablauf', h('p', { class: 'small muted' }, details)),
     !available ? h('p', { class: 'callout warn' }, 'Keine passende Sicherung vorhanden. Zuerst ein Backup erstellen.') : check || hosts.length ? h('div', {},
       check ? null : h('div', { class: 'form-grid' }, field('Testhost', target), disk, image ? field('Rettungsnetz', network) : null), info,
       h('button', { class: 'btn', onclick: () => run(false) }, icon('play'), 'Jetzt testen'),

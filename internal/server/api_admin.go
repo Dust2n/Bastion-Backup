@@ -277,6 +277,19 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		out = append(out, a)
 	}
+	// Reuse the VM inventory: collecting it again would read all VM snapshots twice.
+	if r.URL.Query().Get("health") == "1" {
+		health, err := s.backupHealthWithVMs(vms)
+		if err != nil {
+			httpErr(w, 500, "%v", err)
+			return
+		}
+		writeJSON(w, map[string]any{
+			"agents": out, "health": health, "at": now(),
+			"stale_days": s.settingInt("notify_stale_days", 3),
+		})
+		return
+	}
 	writeJSON(w, out)
 }
 
@@ -883,6 +896,9 @@ type jobRow struct {
 	ID         int64          `json:"id"`
 	AgentID    string         `json:"agent_id"`
 	Hostname   string         `json:"hostname"`
+	OS         string         `json:"os,omitempty"`
+	OSVersion  string         `json:"os_version,omitempty"`
+	Hypervisor bool           `json:"hypervisor,omitempty"`
 	PlanID     int64          `json:"plan_id"`
 	PlanName   string         `json:"plan_name"`
 	Type       string         `json:"type"`
@@ -904,7 +920,7 @@ type jobRow struct {
 }
 
 func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
-	rows, err := s.db.Query(`SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE '?' END),j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,j.message,
+	rows, err := s.db.Query(`SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE '?' END),COALESCE(a.os,''),COALESCE(a.os_version,''),COALESCE(a.vm_target,'')<>'',j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,j.message,
 		j.files,j.bytes,j.total,j.snapshot_id,j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,COALESCE((SELECT id FROM jobs child WHERE child.retry_of=j.id AND child.retry_of>0),0)
 		FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id LEFT JOIN plans p ON p.id=j.plan_id `+where+
 		fmt.Sprintf(` ORDER BY j.id DESC LIMIT %d`, limit), args...)
@@ -915,7 +931,7 @@ func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
 	defer rows.Close()
 	for rows.Next() {
 		var j jobRow
-		if err := rows.Scan(&j.ID, &j.AgentID, &j.Hostname, &j.PlanID, &j.PlanName, &j.Type, &j.Status, &j.Percent, &j.Message,
+		if err := rows.Scan(&j.ID, &j.AgentID, &j.Hostname, &j.OS, &j.OSVersion, &j.Hypervisor, &j.PlanID, &j.PlanName, &j.Type, &j.Status, &j.Percent, &j.Message,
 			&j.Files, &j.Bytes, &j.Total, &j.SnapshotID, &j.Created, &j.Started, &j.Finished, &j.CreatedBy, &j.RetryOf, &j.NotBefore, &j.Updated, &j.Cancel, &j.RetryID); err != nil {
 			s.log.Printf("Auftrag lesen: %v", err)
 			continue
