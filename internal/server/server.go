@@ -251,9 +251,11 @@ func logRequests(l *log.Logger, h http.Handler) http.Handler {
 		// "Expect: 100-continue" (e.g. PowerShell), breaking keep-alive.
 		// Chunk uploads are read by their handler after the agent has been
 		// authenticated (and come from agents, which do not use Expect);
-		// everything else is small JSON. So nobody without a login can
-		// make the server hold more than maxJSONBody per connection.
-		if r.Body != nil && r.ContentLength != 0 && !(r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/agent/chunks/")) {
+		// everything else is small JSON, except the upload of a rescue
+		// system, which its handler streams to disk after checking the
+		// admin login. So nobody without a login can make the server hold
+		// more than maxJSONBody per connection.
+		if r.Body != nil && r.ContentLength != 0 && !streamedBody(r) {
 			if r.ContentLength > maxJSONBody {
 				http.Error(w, "Anfrage zu groß", http.StatusRequestEntityTooLarge)
 				return
@@ -267,6 +269,12 @@ func logRequests(l *log.Logger, h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// streamedBody tells the requests whose handlers read the body themselves.
+func streamedBody(r *http.Request) bool {
+	return (r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/agent/chunks/")) ||
+		(r.Method == "POST" && r.URL.Path == "/api/rescue/upload")
 }
 
 // Run serves HTTPS and starts background tasks until ctx ends.
