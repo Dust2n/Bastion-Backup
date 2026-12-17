@@ -146,6 +146,8 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 		s.audit(u.Name, "rescue_build", "")
 		writeJSON(w, map[string]any{"job_id": id})
 	}))
+	mux.HandleFunc("GET /api/rescue/kit/{kind}", s.admin("admin", s.handleRescueKit))
+	mux.HandleFunc("POST /api/rescue/upload", s.admin("admin", s.handleRescueUpload))
 	mux.HandleFunc("GET /api/rescue/file/{name}", s.admin("operator", func(w http.ResponseWriter, r *http.Request, u *user) {
 		switch name := r.PathValue("name"); name {
 		case "bastion-rescue-winpe.iso", "bastion-rescue-linux.iso":
@@ -1478,6 +1480,10 @@ func (s *Server) handleRescueStatus(w http.ResponseWriter, r *http.Request, u *u
 		_, err := os.Stat(s.path(p...))
 		return err == nil
 	}
+	agentVersion := func(platform string) string {
+		b, _ := os.ReadFile(s.path("agents", platform, "VERSION"))
+		return string(bytesTrim(b))
+	}
 	writeJSON(w, map[string]any{
 		"winpe":       exists("rescue", "winpe.wim"),
 		"winpe_iso":   exists("rescue", "bastion-rescue-winpe.iso"),
@@ -1489,6 +1495,10 @@ func (s *Server) handleRescueStatus(w http.ResponseWriter, r *http.Request, u *u
 		"data_dir":    s.opt.DataDir,
 		"can_build":   s.canBuildRescue(),
 		"built":       json.RawMessage(s.setting("rescue_built", "null")),
+		"linux_iso":   exists("rescue", "bastion-rescue-linux.iso"),
+		"linux_built": json.RawMessage(s.setting("rescue_linux_built", "null")),
+		"agent_win":   agentVersion("windows-amd64"),
+		"agent_linux": agentVersion("linux-amd64"),
 		"drivers":     dirExists(s.path("rescue", "drivers")),
 		"server":      s.PublicURL(),
 		"fingerprint": s.fp,
