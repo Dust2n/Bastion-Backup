@@ -591,6 +591,7 @@ export async function pageAgent(id) {
       h('span', { class: 'machine-symbol', title: kind }, icon(symbol, 'platform-' + symbol)),
       h('span', {}, machineLabel(a.hostname, a.id)), machineStatus(a)),
       h('span', { class: 'machine-sub' }, [system, ...(a.ips || [])].filter(Boolean).join(' · ')),
+      cloneNotice(d.clones),
       can('operator') && !a.removed && !a.imported ? h('button', { class: 'btn primary', onclick: () => backupNow({ ...a, vms: d.vms }, plans) }, icon('play'), 'Jetzt sichern') : null,
       can('admin') && images.length ? h('button', { class: 'btn', onclick: () => restoreImageDialog(images[0], a) }, icon('restore'), 'Wiederherstellen') : null,
       actionMenu(
@@ -604,7 +605,6 @@ export async function pageAgent(id) {
         h('a', { href: '#/agents/' + d.replaces.id }, 'der bisherige Eintrag'),
         `, ${d.replaces.snapshots} Backups). Den Verlauf nur übernehmen, wenn es wirklich dieselbe Maschine ist. `),
       h('button', { class: 'btn small', onclick: () => confirmBox('Verlauf übernehmen', `Backups, Aufträge, Pläne und Gruppe des bisherigen Eintrags von ${d.replaces.hostname} gehen auf diesen Agent über; der bisherige Eintrag wird entfernt.`, 'Übernehmen', () => api('POST', `/api/agents/${id}/merge`)) }, 'Verlauf übernehmen')) : null,
-    ...cloneCallouts(d.clones),
     vmwareNotice(vmware),
     a.imported ? h('div', { class: 'callout' }, icon('download'), 'Importierte Backups · Kein Agent installiert') : null,
     a.removed ? h('div', { class: 'callout warn' }, icon('alert'), 'Agent deinstalliert am ' + dt(a.removed) + '. Backups bleiben verfügbar.') : null,
@@ -1120,8 +1120,9 @@ export async function restoreImageDialog(snap, agent, detail) {
 // Clone detection (server: clones.go): this agent was split off a machine
 // whose identity it carried, other machines were split off it, or a second
 // machine with an older agent polls with its identity.
-function cloneCallouts(c) {
-  if (!c) return [];
+// Shown in the header next to the actions; the details open as a popover.
+function cloneNotice(c) {
+  if (!c) return null;
   const link = a => h('a', { href: '#/agents/' + a.id }, a.hostname || a.id);
   const items = [];
   if (c.clone_of) items.push(h('div', {}, 'Original · ', link(c.clone_of)));
@@ -1129,7 +1130,19 @@ function cloneCallouts(c) {
     copy.hardware ? ' · ' + copy.hardware : ''));
   if (c.unsplit) items.push(h('div', {}, dt(c.unsplit.seen), ' · ', c.unsplit.info?.ips?.join(', ') || 'IP unbekannt',
     ' · Aufträge für die Kopie gesperrt'));
-  if (!items.length) return [];
-  return [h('details', { class: 'clone-notice' },
-    h('summary', {}, icon('alert'), 'Klon erkannt', icon('down')), h('div', { class: 'small muted' }, items))];
+  if (!items.length) return null;
+  const notice = h('details', { class: 'clone-notice' },
+    h('summary', {}, icon('alert'), 'Klon erkannt', icon('down')), h('div', { class: 'small' }, items));
+  const outside = (e) => { if (!notice.contains(e.target)) notice.open = false; };
+  const escape = (e) => { if (e.key === 'Escape') { notice.open = false; notice.querySelector('summary').focus(); } };
+  notice.addEventListener('toggle', () => {
+    // Opens to the left beside the actions; to the right when the header wraps it to the left edge.
+    const pop = notice.lastElementChild;
+    pop.classList.remove('to-right');
+    if (notice.open && pop.getBoundingClientRect().left < 8) pop.classList.add('to-right');
+    const on = notice.open ? 'addEventListener' : 'removeEventListener';
+    document[on]('pointerdown', outside);
+    document[on]('keydown', escape);
+  });
+  return notice;
 }
