@@ -261,6 +261,8 @@ Voraussetzungen:
 
 Die genauen Befehle mit Ihrer Server-Adresse und Ihrem Fingerabdruck zeigt die Seite „Rettungssysteme“ in der Weboberfläche.
 
+**Server ohne Internet:** Auf der Seite „Rettungssysteme“ ein Build-Paket herunterladen. Damit baut ein beliebiger PC mit Internet das Rettungssystem, auch ohne Verbindung zum Server. Das Ergebnis lädt man dort wieder hoch. [Ablauf](wiki.md#9-rettungssystem-winpe--linux--pxe)
+
 ## Sicherheit
 - **Agents:**
   - melden sich einmalig mit einem Token an und erhalten ein eigenes Geheimnis
