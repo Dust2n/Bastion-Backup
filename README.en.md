@@ -12,7 +12,7 @@
 
 Run Bastion on your own server. Schedule backups, spot missing recovery points and restore individual files or entire machines from one web interface. Agents can take snapshots of running systems using VSS on Windows or LVM and btrfs on Linux.
 
-**Screenshots** · Anonymized screenshots from a test installation.
+**Screenshots** · Taken with anonymous example data (version 0.5.1+vmw10).
 
 [![Dashboard showing agent availability, missing backups and backup history](docs/images/dashboard.png)](docs/images/dashboard.png)
 

@@ -12,7 +12,7 @@
 
 Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Backups, siehst fehlende Sicherungen und holst einzelne Dateien oder ganze Systeme zurück. Die Agents sichern laufende Rechner über VSS unter Windows und über LVM oder btrfs unter Linux.
 
-**Einblick** · Anonymisierte Aufnahmen aus einer Testumgebung.
+**Einblick** · Aufnahmen mit anonymen Beispieldaten (Version 0.5.1+vmw10).
 
 [![Dashboard mit erreichbaren Agents, fehlenden Sicherungen und Backup-Verlauf](docs/images/dashboard.png)](docs/images/dashboard.png)
 
