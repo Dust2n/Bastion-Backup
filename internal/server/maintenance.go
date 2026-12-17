@@ -146,6 +146,8 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 	s.flushStores()
 	s.login.sweep()
 	s.codes.sweep()
+	s.db.Exec(`DELETE FROM replacement_agents WHERE expires<=? OR NOT EXISTS
+ (SELECT 1 FROM jobs WHERE jobs.id=replacement_agents.job_id AND status IN ('running','success') AND cancel=0)`, now())
 	// image restores that never came back
 	s.db.Exec(`UPDATE jobs SET status='failed',message='Wiederherstellung hat sich innerhalb von 48 Stunden nicht gemeldet',finished=?
 		WHERE status='waiting' AND created<?`, now(), now()-48*3600)

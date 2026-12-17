@@ -2,10 +2,12 @@
 import { bootTests, machineTests } from './boot-tests.js';
 import {
   h, api, icon, bytes, num, dt, ago, dur, badge, jobText, osText, can, toast, act, progress, table, modal, closeModal,
-  confirmBox, formData, field, pageHead, card, fold, actionMenu, onPage,
+  confirmBox, formData, field, pageHead, card, fold, actionMenu, onPage, pager,
 } from './lib.js';
 
-import { summaries, healthPanel, backupActivity, storagePanel, calendarPanel, forecast } from './dashboard.js';
+import { summaries, healthPanel, healthBadge, backupActivity, capacityPanel, storagePanel, calendarPanel, forecast } from './dashboard.js';
+import { platform, machineType, machineKinds as types, machineLabel, inventoryRows, selectMachines, healthKinds, pageRange } from './fleet.js';
+export { machineType };
 
 // ---------- jobs (shared) ----------
 export function jobStatus(j) {
@@ -47,7 +49,11 @@ function attention(d, storages, stats) {
     if (failed.length < d.failed24) issues.push(issue('bad', 'Fehlgeschlagene Backups', 'Alle fehlgeschlagenen Aufträge anzeigen', '#/jobs?status=failed&type=backup'));
   }
   for (const s of storages.filter((s) => !s.online)) issues.push(issue('bad', s.name, 'Speicherort nicht erreichbar', '#/storages'));
-  for (const w of d.warnings || []) issues.push(h('div', { class: 'issue warn' }, icon('alert'), h('span', {}, w)));
+  for (const w of d.warnings || []) {
+    const split = w.indexOf('. ');
+    issues.push(h('div', { class: 'issue warn' }, icon('alert'), split < 0 ? w :
+      h('details', {}, h('summary', {}, w.slice(0, split + 1)), h('div', { class: 'muted' }, w.slice(split + 2)))));
+  }
   for (const s of storages.filter(s => s.online && s.total > 0)) {
     const { days } = forecast(s, stats.history[s.id] || [], stats.at);
     if (s.free / s.total < 0.1) issues.push(issue('bad', s.name, 'Weniger als 10 % Speicher frei', '#/storages'));
@@ -59,16 +65,37 @@ function attention(d, storages, stats) {
 
 export async function pageDashboard() {
   const [d, stats, storages, active] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/stats?days=30'),
-    api('GET', '/api/storages'), api('GET', '/api/jobs?status=active&limit=20')]);
+    api('GET', '/api/storages'), api('GET', '/api/jobs?status=active&limit=300')]);
+  const health = healthPanel(stats, d.stale_days);
   const current = new Map(active.map((j) => [j.id, j]));
   const live = h('div');
   const renderActive = () => {
-    const jobs = [...current.values()].sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'));
-    if (!jobs.length) { live.replaceChildren(); return; }
-    live.replaceChildren(card(sectionLink('Aktive Aufträge', '#/jobs', 'Alle anzeigen'),
-      jobs.slice(0, 5).map((j) => h('a', { class: 'active-job', href: '#/jobs/' + j.id },
-        h('strong', {}, j.hostname || 'Server'), h('span', { class: 'muted small' }, j.plan_name || jobText[j.type] || j.type),
-        jobStatus(j)))));
+    const priority = { running: 0, waiting: 1, queued: 2 };
+    const jobs = [...current.values()].sort((a, b) => priority[a.status] - priority[b.status]);
+    const updates = new Map(), entries = [];
+    for (const j of jobs) {
+      const queuedUpdate = j.status === 'queued' && j.type === 'update' && j.agent_id;
+      if (queuedUpdate && updates.has(j.agent_id)) {
+        updates.get(j.agent_id).count++;
+        continue;
+      }
+      if (entries.length >= 5) continue;
+      const entry = { job: j, count: 1 };
+      if (queuedUpdate) updates.set(j.agent_id, entry);
+      entries.push(entry);
+    }
+    const recent = d.recent.filter(j => !isActive(j) && !current.has(j.id));
+    const rows = entries.concat(recent.slice(0, 5 - entries.length).map(job => ({ job, count: 1 })));
+    const path = ({ job: j, count }) => count > 1 ? '#/jobs?status=active&type=update&agent=' + encodeURIComponent(j.agent_id) : '#/jobs/' + j.id;
+    live.replaceChildren(table([
+      ['Maschine', row => h('a', { href: path(row) }, row.job.hostname || row.job.agent_id || 'Server')],
+      ['Typ', ({ job }) => platformCell(job)],
+      ['Auftrag', ({ job: j, count }) => (count > 1 ? count + ' × ' : '') + (jobText[j.type] || j.type)],
+      ['Backup-Plan', ({ job }) => job.plan_name || '–'],
+      ['Status', ({ job }) => jobStatus(job)],
+      ['Dauer', ({ job }) => job.started ? dur((job.finished || Date.now() / 1000) - job.started) : '–'],
+      ['Zeitpunkt', ({ job }) => dt(job.finished || job.started || job.created)],
+    ], rows, { onclick: row => location.hash = path(row), empty: 'Keine Aufträge' }));
   };
   renderActive();
   let timer;
@@ -88,37 +115,46 @@ export async function pageDashboard() {
 
   return h('div', { class: 'dashboard' },
     pageHead('Übersicht', null,
-      h('button', { class: 'btn', onclick: () => window.dispatchEvent(new Event('bastion-refresh')) }, icon('refresh'), 'Aktualisieren'),
-      can('admin') && !d.agents ? h('a', { class: 'btn primary', href: '#/rollout' }, icon('plus'), 'Maschine hinzufügen') : null),
-    summaries(d, stats), live,
-    h('div', { class: 'grid two dash-pair' }, healthPanel(stats, d.stale_days), backupActivity(stats.days)),
+      h('button', { class: 'icon-btn', title: 'Aktualisieren', onclick: () => window.dispatchEvent(new Event('bastion-refresh')) }, icon('refresh')),
+      can('admin') && !d.agents ? h('a', { class: 'btn primary', href: '#/rollout' }, icon('plus'), 'Maschine hinzufügen') :
+        can('admin') ? h('a', { class: 'btn primary', href: '#/plans/new' }, icon('plus'), 'Backup-Plan erstellen') : null),
+    summaries(d, health.count),
+    h('div', { class: 'grid overview-panels' }, backupActivity(stats.days.slice(-14)), capacityPanel(storages)),
+    card(sectionLink('Aktuelle Aufträge', '#/jobs?status=all', 'Alle anzeigen'), live),
     attention(d, storages, stats),
-    storagePanel(storages, d, stats),
-    calendarPanel(stats),
-    card(sectionLink('Letzte abgeschlossene Aufträge', '#/jobs?status=all', 'Alle anzeigen'),
-      jobTable(d.recent.filter((j) => !isActive(j)).slice(0, 5), { compact: true, empty: 'Noch keine abgeschlossenen Aufträge' })));
+    fold('Backup-Status · ' + health.count + ' Hinweise', h('div', { class: 'grid two dash-pair' }, health.summary, health.attention)),
+    fold('Speicherbelegung und Prognose', storagePanel(storages, d, stats)),
+    fold('Geplante Backups', calendarPanel(stats)));
 }
 
 // ---------- Maschinen ----------
-const agentFilter = { q: '', group: '', status: '', type: '' };
-const types = { server: 'Server', pc: 'PC', vm: 'VM' };
-function detectedType(a) {
-  if (a.vm) return 'vm';
-  if (a.hypervisor || a.vms?.length || /server/i.test(a.os_version)) return 'server';
-  return a.os === 'linux' && !/desktop|workstation/i.test(a.os_version) ? 'server' : 'pc';
+function platformCell(a) {
+  const [symbol, label] = platform(a);
+  return h('span', { class: 'platform', title: a.os_version || label }, icon(symbol, 'platform-' + symbol), label);
 }
-export const machineType = (a) => a.machine_type || detectedType(a);
+
 export function typeBadge(a) {
   const type = machineType(a);
-  return h('span', { class: 'machine-kind ' + type }, icon(type === 'pc' ? 'monitor' : type), types[type]);
+  return h('span', { class: 'machine-kind ' + type }, icon(platform(a)[0], 'platform-' + platform(a)[0]), types[type]);
 }
-function machineName(a) {
-  const detail = a.vm ? 'Host ' + a.host.hostname : a.proxy ? ['VMware ESXi', a.ips?.[0], 'über ' + (a.proxy_host || 'Proxy')].filter(Boolean).join(' · ')
-    : [a.ips?.[0], a.group, a.update_available && !a.removed ? 'Update verfügbar' : ''].filter(Boolean).join(' · ');
-  return h('div', { class: 'machine-name' + (a.vm ? ' guest' : '') },
-    h('a', { href: a.vm ? vmHref(a) : '#/agents/' + a.id }, a.vm ? a.name : a.hostname),
-    detail ? h('div', { class: 'muted small' }, detail) : null);
+const machineHref = a => a.vm ? vmHref(a) : '#/agents/' + a.id;
+
+function machineName({ a, name, group, type }) {
+  const hint = [a.proxy ? 'VMware ESXi über ' + (a.proxy_host || 'Proxy') : types[type], group, a.id, ...(a.ips || [])].filter(Boolean).join(' · ');
+  return h('div', { class: 'machine-name' },
+    h('a', { href: machineHref(a), title: hint, onclick: e => e.stopPropagation() }, name),
+    a.update_available && !a.removed ? h('span', { class: 'update-mark', title: 'Update verfügbar', 'aria-label': 'Update verfügbar' }, icon('refresh')) : null);
 }
+
+function lastBackup({ a, health, last }) {
+  const time = last ? ago(last) : '–';
+  return h('div', { class: 'last-backup', title: dt(last) },
+    health === 'current' && a.last_status !== 'failed' ? h('span', { class: 'ok-t', title: 'Aktuell', 'aria-label': 'Aktuell' }, icon('check')) : null,
+    health && health !== 'current' ? healthBadge(health) : null,
+    last || !health ? time : null,
+    a.last_status === 'failed' ? badge('bad', 'Lauf fehlgeschlagen') : null);
+}
+
 function machineStatus(a) {
   if (a.vm) return vmState(a);
   if (a.removed) return badge('warn', 'Deinstalliert');
@@ -126,68 +162,130 @@ function machineStatus(a) {
   return h('span', { class: 'machine-status', title: a.online ? '' : 'Zuletzt online ' + ago(a.last_seen) },
     h('i', { class: 'dot' + (a.online ? ' on' : '') }), a.online ? 'Online' : 'Offline');
 }
-export async function pageAgents() {
-  const [agents, plans] = await Promise.all([api('GET', '/api/agents'), api('GET', '/api/plans')]);
-  const groups = [...new Set(agents.map((a) => a.group).filter(Boolean))].sort();
+
+export async function pageAgents(query = '') {
+  const [data, plans] = await Promise.all([api('GET', '/api/agents?health=1'), api('GET', '/api/plans')]);
+  const { agents } = data;
+  const groups = [...new Set(agents.map(a => a.group).filter(Boolean))].sort();
+  const buildRows = () => inventoryRows(data, (v, host) => vmPlans(v, host, plans).map(p => p.plan.name));
+  let rows = buildRows();
+  const params = new URLSearchParams(query);
+  const tabs = [['', 'Alle Backups'], ['issues', 'Hinweise'], ...healthKinds];
+  const statuses = [['online', 'Online / Läuft'], ['offline', 'Offline / Aus'], ['unplanned', 'Ohne Plan'],
+    ['failed', 'Letzter Lauf fehlgeschlagen'], ['update', 'Update verfügbar'], ['imported', 'Importiert'],
+    ['gone', 'Entfernte VMs'], ['removed', 'Deinstalliert']];
+  const sorts = { name: 'Maschine', system: 'Typ', address: 'IP / Host', status: 'Status', last: 'Letztes Backup', plan: 'Plan' };
+  const pick = (key, keys) => keys.includes(params.get(key)) ? params.get(key) : '';
+  const f = {
+    q: params.get('q') || '', type: pick('type', Object.keys(types)), group: pick('group', groups),
+    status: pick('status', statuses.map(s => s[0])), health: pick('health', tabs.map(t => t[0])),
+    sort: pick('sort', Object.keys(sorts)) || 'name', desc: params.get('desc') === '1',
+    page: Number(params.get('page')), size: Number(pick('size', ['25', '50', '100'])) || 25,
+  };
   const list = h('div', { class: 'stack-table machine-list' });
   const summary = h('span');
-  const matches = h('span', { class: 'small muted', role: 'status' });
-  if (!groups.includes(agentFilter.group)) agentFilter.group = '';
-  if (!agents.some((a) => a.removed) && agentFilter.status === 'removed') agentFilter.status = '';
+  const top = h('div'), bottom = h('div');
+  const reset = h('button', { type: 'button', class: 'btn', title: 'Filter löschen', 'aria-label': 'Filter löschen', onclick: () => {
+    Object.assign(f, { q: '', type: '', status: '', group: '', health: '', page: 1 });
+    for (const el of filters.querySelectorAll('input, select')) el.value = '';
+    render();
+  } }, icon('x'));
+  const changeFilter = (key, value) => {
+    f[key] = value;
+    f.page = 1;
+    render();
+  };
+  const healthSelect = h('select', { 'aria-label': 'Backup-Status', onchange: e => changeFilter('health', e.target.value) },
+    tabs.map(([value, name]) => h('option', { value, selected: value === f.health }, name)));
+  const filter = (key, label, options) => h('select', { 'aria-label': label, onchange: e => changeFilter(key, e.target.value) },
+    [['', label], ...options].map(([value, name]) => h('option', { value, selected: value === f[key] }, name)));
+  const changePage = (page, size) => {
+    f.page = page;
+    f.size = size;
+    render();
+    top.scrollIntoView({ block: 'start' });
+  };
   const render = () => {
-    const { type, status, group } = agentFilter;
-    const q = agentFilter.q.trim().toLowerCase();
-    const rows = [];
-    const counts = { server: 0, pc: 0, vm: 0 };
-    for (const host of agents) {
-      const guests = (host.vms || []).map((v) => ({ ...v, vm: true, host }));
-      const hostHit = !q || [host.hostname, ...(host.ips || [])].some((s) => s.toLowerCase().includes(q));
-      for (const a of [host, ...guests]) {
-        const kind = machineType(a);
-        if (!host.removed) counts[kind]++;
-        if (!!host.removed !== (status === 'removed') || (group && host.group !== group)) continue;
-        if (type && type !== kind) continue;
-        if (!hostHit && !(a.vm && a.name.toLowerCase().includes(q))) continue;
-        if (status === 'offline' && (a.vm ? !a.gone && a.state !== 'Off' : a.online)) continue;
-        if (status === 'problem' && a.last_backup && a.last_status !== 'failed') continue;
-        rows.push(a);
-      }
-    }
-    summary.textContent = `${counts.server} Server · ${counts.pc} ${counts.pc === 1 ? 'PC' : 'PCs'} · ${counts.vm} ${counts.vm === 1 ? 'VM' : 'VMs'}`;
-    matches.textContent = q || status || group || type ? `${rows.length} Treffer` : '';
-    list.replaceChildren(table([
-      ['Maschine', machineName],
-      ['Typ', typeBadge],
-      ['Status', machineStatus],
-      ['Letztes Backup', (a) => h('div', {}, a.last_backup ? ago(a.last_backup) : 'Noch nie',
-        a.last_status === 'failed' ? h('div', {}, badge('failed')) : null)],
-      ['Backup-Plan', (a) => a.gone || a.removed ? '–' : a.vm ? vmPlanCell(vmPlans(a, a.host, plans))
-        : a.plans?.length ? a.plans.join(', ') : h('span', { class: 'muted' }, 'Kein Plan')],
-      ['', (a) => can('operator') && !(a.vm ? a.host.removed || a.gone : a.removed) ? h('button', { class: 'btn small', onclick: (e) => {
+    const archived = ['gone', 'removed'].includes(f.status);
+    if (archived) f.health = '';
+    const { matches, counts } = selectMachines(rows, f);
+    const range = pageRange(matches.length, f.page, f.size);
+    f.page = range.page;
+    const active = rows.filter(r => !['removed', 'gone'].includes(r.status));
+    summary.textContent = num(active.length);
+    summary.title = Object.entries(types).map(([k, label]) => {
+      const n = active.filter(r => r.type === k).length;
+      return num(n) + ' ' + label + (k !== 'server' && n !== 1 ? 's' : '');
+    }).join(' · ');
+    healthSelect.hidden = archived;
+    healthSelect.value = f.health;
+    tabs.forEach(([key, label], i) => {
+      healthSelect.options[i].textContent = key ? label + ' (' + num(counts[key]) + ')' : label;
+    });
+    reset.hidden = !(f.q || f.type || f.status || f.group || f.health);
+    top.replaceChildren(pager(range, matches.length, f.size, changePage));
+    bottom.replaceChildren(...(range.pages > 1 ? [pager(range, matches.length, f.size, changePage)] : []));
+    const cols = [
+      [sorts.name, machineName],
+      [sorts.system, r => platformCell(r.a)],
+      [sorts.address, r => h('span', { class: 'muted', title: r.group || '' }, r.address || '–')],
+      [sorts.status, r => machineStatus(r.a)],
+      [sorts.last, lastBackup],
+      [sorts.plan, r => archived ? '–' : r.plan ? h('span', { class: 'plan-text', title: r.plan }, r.plan) : h('span', { class: 'muted' }, 'Kein Plan')],
+    ];
+    if (can('operator') && !archived) cols.push(['', ({ a, name }) => a.imported ? null :
+      h('button', { class: 'btn small', title: name + ' sichern', 'aria-label': name + ' sichern', onclick: e => {
         e.stopPropagation();
         a.vm ? vmBackupNow(a.host, a, plans) : backupNow(a, plans);
-      } }, icon('play'), 'Sichern') : null, 'right'],
-    ], rows, { onclick: (a) => location.hash = a.vm ? vmHref(a) : '#/agents/' + a.id, empty: 'Keine Maschinen gefunden' }));
+      } }, icon('play')), 'right']);
+    const grid = table(cols, matches.slice(range.start, range.end), {
+      onclick: r => location.hash = machineHref(r.a), empty: 'Keine Maschinen für diese Auswahl',
+    });
+    grid.querySelectorAll('th').forEach((th, i) => {
+      const key = Object.keys(sorts)[i];
+      if (!key) return;
+      const selected = f.sort === key;
+      if (selected) th.setAttribute('aria-sort', f.desc ? 'descending' : 'ascending');
+      th.replaceChildren(h('button', { class: 'sort-heading', onclick: () => {
+        f.desc = selected && !f.desc;
+        changeFilter('sort', key);
+      } },
+        sorts[key], icon('down', selected && !f.desc ? 'ascending' : '')));
+    });
+    list.replaceChildren(grid);
+    // Keep filters and page on return from a detail view without reloading on each keystroke.
+    if (list.isConnected) {
+      const next = new URLSearchParams();
+      for (const [key, value] of Object.entries(f)) {
+        if (!value || key === 'sort' && value === 'name' || key === 'size' && value === 25 || key === 'page' && value === 1) continue;
+        next.set(key, value === true ? '1' : value);
+      }
+      history.replaceState(null, '', '#/agents' + (next.size ? '?' + next : ''));
+    }
   };
+  const filters = h('div', { class: 'toolbar machine-filters' },
+    h('div', { class: 'search grow' }, icon('search'), h('input', { type: 'search', 'aria-label': 'Maschinen suchen',
+      placeholder: 'Maschinen suchen', title: 'Name, IP, Kennung, Gruppe oder Plan', value: f.q, oninput: e => changeFilter('q', e.target.value) })),
+    filter('type', 'Alle Typen', Object.entries(types)), filter('status', 'Alle Status', statuses), healthSelect,
+    groups.length ? filter('group', 'Alle Gruppen', groups.map(g => [g, g])) : null, reset);
   render();
-  onPage('agent', (ev) => { const a = agents.find((x) => x.id === ev.id); if (a) { a.online = ev.online; if (ev.removed) a.removed = Date.now() / 1000; render(); } });
-  const filter = (key, label, options) => h('select', { 'aria-label': label, onchange: (e) => { agentFilter[key] = e.target.value; render(); } },
-    [['', label], ...options].map(([value, name]) => h('option', { value, selected: value === agentFilter[key] }, name)));
-  const statuses = [['offline', 'Offline / Aus'], ['problem', 'Backup fehlt oder fehlerhaft']];
-  if (agents.some((a) => a.removed)) statuses.push(['removed', 'Deinstalliert']);
-  return h('div', {},
-    pageHead('Maschinen', summary,
-      can('admin') && agents.some((a) => !a.removed && a.update_available) ? h('button', { class: 'btn', onclick: () =>
-        confirmBox('Agents aktualisieren', (agentFilter.group ? 'Gruppe „' + agentFilter.group + '“' : 'Alle Gruppen') + ' – alle veralteten Agents erhalten das Update und starten neu.', 'Aktualisieren', () => api('POST', '/api/agents/all/update' + (agentFilter.group ? '?group=' + encodeURIComponent(agentFilter.group) : ''))) }, icon('refresh'), 'Agents aktualisieren') : null,
-      can('admin') ? h('button', { class: 'btn', onclick: () => vmwareDialog(agents) }, icon('server'), 'VMware-Host') : null,
-      can('admin') ? h('a', { class: 'btn', href: '#/acronis' }, icon('download'), 'Acronis-Import') : null,
+  onPage('agent', ev => {
+    const a = agents.find(x => x.id === ev.id);
+    if (!a || a.online === ev.online && !ev.removed) return;
+    a.online = ev.online;
+    if (ev.removed) a.removed = Date.now() / 1000;
+    rows = buildRows();
+    render();
+  });
+  return h('div', { class: 'inventory' },
+    pageHead(h('span', { class: 'inventory-title' }, 'Maschinen', summary), null,
+      can('admin') ? actionMenu(
+        agents.some(a => !a.removed && a.update_available) ? h('button', { onclick: () =>
+          confirmBox('Agents aktualisieren', (f.group ? 'Gruppe „' + f.group + '“' : 'Alle Gruppen') + ' – alle veralteten Agents erhalten das Update und starten neu.', 'Aktualisieren', () => api('POST', '/api/agents/all/update' + (f.group ? '?group=' + encodeURIComponent(f.group) : ''))) }, icon('refresh'), 'Agents aktualisieren') : null,
+        h('button', { onclick: () => vmwareDialog(agents) }, icon('server'), 'VMware-Host'),
+        h('button', { onclick: () => location.hash = '#/acronis' }, icon('download'), 'Acronis-Import')) : null,
       can('admin') ? h('a', { href: '#/rollout', class: 'btn primary' }, icon('plus'), 'Maschine hinzufügen') : null),
-    card(null,
-      h('div', { class: 'toolbar machine-filters' },
-        h('div', { class: 'search grow' }, icon('search'), h('input', { type: 'search', 'aria-label': 'Maschinen suchen', placeholder: 'Name oder IP suchen', value: agentFilter.q, oninput: (e) => { agentFilter.q = e.target.value; render(); } })),
-        filter('type', 'Alle Typen', Object.entries(types)), filter('status', 'Alle Status', statuses),
-        groups.length ? filter('group', 'Alle Gruppen', groups.map((g) => [g, g])) : null),
-      matches, list));
+    card(null, filters, top, list, bottom));
 }
 
 // ---------- VMs (Hyper-V, Proxmox) ----------
@@ -216,7 +314,7 @@ function vmBackupNow(host, v, plans) {
   const sel = h('select', { name: 'plan' }, h('option', { value: 'vm' }, `Nur ${v.name}, einmalig (Standard-Speicherort, ohne Aufbewahrung)`),
     mine.map((p) => h('option', { value: p.plan.id }, `Plan ${p.plan.name} (${p.plan.kind === 'image' ? 'ausgewählte VMs auf ' + host.hostname : p.plan.paths?.length ? p.plan.paths.join(', ') : 'alle VMs des Hosts'})`)));
   modal(`Backup von ${v.name}`, h('div', {}, field('Umfang', sel),
-    h('p', { class: 'small muted' }, `Die VM läuft weiter. Bastion legt auf ${host.hostname} einen Checkpoint an, liest die eingefrorenen Festplatten und entfernt ihn danach wieder.`),
+    h('p', { class: 'small muted' }, `Die VM läuft weiter. Der Checkpoint auf ${host.hostname} ist temporär.`),
     !host.online ? h('div', { class: 'callout warn' }, icon('alert'), `${host.hostname} ist offline. Das Backup startet, sobald der Host erreichbar ist.`) : null),
     h('button', { class: 'btn primary', onclick: () => {
       closeModal();
@@ -359,17 +457,110 @@ function vmwareBackupNow(a, plans) {
     h('button', { class: 'btn primary', onclick: () => { closeModal(); act(() => api('POST', `/api/agents/${a.id}/backup`, sel.value === '0' ? { vms } : { plan_id: Number(sel.value) }), 'Backup eingeplant'); } }, icon('play'), 'Starten'));
 }
 
-function diskBars(lay) {
-  if (!lay || !lay.disks) return h('div', { class: 'muted' }, 'Noch kein Datenträger-Layout gemeldet.');
-  return h('div', {}, lay.disks.map((d) => h('div', { class: 'disk-row' },
-    h('div', { class: 'row-between' }, h('div', {}, icon('hdd'), h('b', {}, ` Datenträger ${d.number}`), h('span', { class: 'muted' }, ` ${d.model || ''}`)),
-      h('span', { class: 'small muted' }, `${bytes(d.size)} · ${(d.style || '').toUpperCase()}`, d.system ? h('span', { class: 'badge info sp' }, 'System') : null)),
-    h('div', { class: 'disk' }, (d.partitions || []).map((p) => h('div', {
-      class: 'p-' + p.role, style: `flex:${Math.max(p.size / d.size * 100, 1.4)}`,
-      title: `${p.mount || p.label || p.role} · ${p.fs || ''} · ${bytes(p.size)}${p.used ? ' · belegt ' + bytes(p.used) : ''}${p.volume ? ' · wird gesichert' : ''}`,
-    }, h('span', {}, p.mount || (p.role === 'lvm' ? 'LVM' : p.role)), h('span', { class: 'o' }, bytes(p.size)),
-      p.used ? h('div', { class: 'used', style: `width:${Math.min(100, p.used / p.size * 100)}%` }) : null))))),
-  h('div', { class: 'small muted' }, `Firmware: ${(lay.firmware || '').toUpperCase()} · helle Linie = belegter Anteil`));
+function machineDisks(layout) {
+  if (!layout?.disks?.length) return null;
+  const disks = [...layout.disks].sort((a, b) => a.number - b.number);
+  const partition = p => {
+    const known = p.used > 0 && p.size > 0;
+    const percent = known ? Math.min(100, 100 * p.used / p.size) : 0;
+    const name = p.mount || p.label || p.role || 'Partition';
+    return h('div', { class: 'drive' },
+      h('div', { class: 'row-between' }, h('strong', {}, name),
+        h('span', { class: 'small muted' }, known ? bytes(p.used) + ' von ' + bytes(p.size) + ' belegt' : bytes(p.size))),
+      known ? progress(percent, percent >= 90 ? 'bad' : '') : null);
+  };
+  return card(h('h2', {}, icon('hdd'), 'Datenträger'), disks.map(d => {
+    const parts = d.partitions || [];
+    const visible = parts.filter(p => p.mount || p.volume || p.role === 'data' || p.role === 'system');
+    return h('div', { class: 'drive-group' },
+      h('details', {}, h('summary', {}, 'Datenträger ' + d.number, d.system ? badge('info', 'System') : null,
+        h('span', { class: 'small muted' }, bytes(d.size))),
+        h('div', { class: 'disk-meta small muted' }, [d.model, d.style?.toUpperCase(), layout.firmware?.toUpperCase()].filter(Boolean).join(' · ')),
+        parts.map(p => h('div', { class: 'row-between small' },
+          [p.mount, p.label, p.role, p.fs, p.volume ? 'zur Sicherung vorgesehen' : ''].filter(Boolean).join(' · '), bytes(p.size)))),
+      visible.map(partition));
+  }));
+}
+
+function machineInfo(d, vmware) {
+  const a = d.agent;
+  const pair = (key, value) => value ? [h('dt', {}, key), h('dd', {}, value)] : null;
+  return h('aside', { class: 'machine-info' },
+    card(h('h2', {}, icon('monitor'), 'System'),
+      h('dl', { class: 'kv' },
+        pair('Betriebssystem', a.os_version || osText(a.os)),
+        pair('Agent-Version', a.version),
+        pair('Gruppe', a.group),
+        a.proxy ? pair('Proxy', h('a', { href: '#/agents/' + a.proxy }, a.proxy_host || a.proxy)) : null),
+      h('details', {}, h('summary', {}, 'Technische Details'),
+        h('dl', { class: 'kv' }, pair('Angemeldet', dt(d.enrolled)), pair('MAC', d.macs?.join(', ')),
+          pair('Agent-ID', h('code', {}, a.id)), pair('Architektur', a.arch),
+          pair('VMware-Benutzer', vmware?.user),
+          pair('SHA-256', vmware?.thumbprint && h('code', { class: 'cert-pin' }, vmware.thumbprint))))),
+    machineDisks(d.layout));
+}
+
+function machineHistory(d, plans, tests) {
+  const a = d.agent;
+  const jobs = new Map(d.jobs.map(j => [j.id, j]));
+  const recent = h('div');
+  const renderJobs = () => {
+    const rows = [...jobs.values()].sort((x, y) => y.id - x.id).slice(0, 10);
+    recent.replaceChildren(table([
+      ['Auftrag', j => h('a', { href: '#/jobs/' + j.id }, jobText[j.type] || j.type, h('span', { class: 'muted small' }, ' #' + j.id))],
+      ['Status', jobStatus],
+      ['Zeitpunkt', j => dt(j.finished || j.started || j.created)],
+      ['Meldung', j => h('span', { class: 'small muted job-message', title: j.message }, j.message || j.plan_name || '–')],
+    ], rows, { onclick: j => location.hash = '#/jobs/' + j.id, empty: 'Noch keine Aufträge' }),
+    h('a', { class: 'history-all', href: '#/jobs?status=all&agent=' + encodeURIComponent(a.id) }, 'Alle Aufträge', icon('down')));
+  };
+  renderJobs();
+  onPage('job', j => {
+    if (j.agent_id !== a.id) return;
+    jobs.set(j.id, j);
+    if (jobs.size > 30) jobs.delete(Math.min(...jobs.keys()));
+    renderJobs();
+  });
+  const snapshots = h('div');
+  const draw = (page, size) => {
+    const range = pageRange(d.snapshots.length, page, size);
+    snapshots.replaceChildren(snapshotTable(d.snapshots.slice(range.start, range.end), a));
+    if (d.snapshots.length > 25) snapshots.append(pager(range, d.snapshots.length, size, draw));
+  };
+  draw(1, 25);
+  const tabs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Maschinenansicht' });
+  const body = h('div', { class: 'history-body' });
+  const add = (name, view, count) => {
+    const button = h('button', { type: 'button', onclick: () => {
+      for (const other of tabs.children) {
+        other.classList.toggle('active', other === button);
+        other.setAttribute('aria-pressed', String(other === button));
+      }
+      body.replaceChildren(view);
+    } }, name, count != null ? h('span', {}, count) : null);
+    tabs.append(button);
+    return button;
+  };
+  const backups = add('Backups', h('div', {}, d.snapshots.length ? timeline(d.snapshots) : null, snapshots), d.snapshots.length === 500 ? '500+' : d.snapshots.length);
+  const activity = add('Aufträge', recent);
+  const guests = d.vms?.length ? add('Virtuelle Maschinen', vmTable(d.vms, { ...a, plans: d.plans || [] }, plans), d.vms.length) : null;
+  if (tests) add('Wiederherstellungstest', tests);
+  (guests || (d.snapshots.length && !d.jobs.some(j => j.status === 'running') ? backups : activity)).click();
+  return h('section', { class: 'card machine-history' }, tabs, body);
+}
+
+function machineSummary(d) {
+  const latest = d.snapshots[0];
+  const names = d.plans || [];
+  const metric = (symbol, label, value, tone = '') => h('div', { class: 'machine-metric ' + tone },
+    h('span', {}, icon(symbol)), h('div', {}, h('div', { class: 'small muted' }, label), h('strong', {}, value)));
+  return h('section', { class: 'card machine-summary' },
+    metric('shield', 'Letztes Backup', latest ? h('a', { href: '#/snapshots/' + latest.id }, dt(latest.time),
+      latest.verified && !latest.verify_ok ? badge('bad', 'Prüffehler') : null) : 'Noch kein Backup', latest ? '' : 'missing'),
+    metric('calendar', names.length > 1 ? 'Backup-Pläne' : 'Backup-Plan', names.length
+      ? h('a', { href: '#/plans', title: names.join(', ') }, names[0], names.length > 1 ? ' +' + (names.length - 1) : '')
+      : 'Nicht zugewiesen'),
+    metric('refresh', 'Letzter Kontakt', d.agent.last_seen ? dt(d.agent.last_seen) : '–'));
 }
 
 const kindText = { image: 'Image', files: 'Dateien', vm: 'VMs' };
@@ -389,9 +580,17 @@ export async function pageAgent(id) {
   const [d, plans] = await Promise.all([api('GET', '/api/agents/' + id), api('GET', '/api/plans')]);
   const a = d.agent;
   const images = d.snapshots.filter((s) => s.kind === 'image');
-  return h('div', {},
-    pageHead(h('span', { class: 'cell-main' }, a.hostname, typeBadge({ ...a, vms: d.vms })),
-      h('span', { class: 'cell-main' }, machineStatus(a), (a.ips || []).join(', ')),
+  const tests = can('admin') && Object.keys(d.test_scopes || {}).length
+    ? await machineTests(id, a.hostname, d.test_scopes, a.removed) : null;
+  const vmware = a.proxy ? (await api('GET', '/api/vmware')).find(v => v.id === id) : null;
+  const [symbol, system] = platform({ ...a, vms: d.vms });
+  const kind = types[machineType({ ...a, vms: d.vms })];
+  return h('div', { class: 'machine-detail' },
+    h('a', { class: 'machine-back', href: '#/agents' }, icon('down'), 'Maschinen'),
+    pageHead(h('span', { class: 'machine-title' },
+      h('span', { class: 'machine-symbol', title: kind }, icon(symbol, 'platform-' + symbol)),
+      h('span', {}, machineLabel(a.hostname, a.id)), machineStatus(a)),
+      h('span', { class: 'machine-sub' }, [system, ...(a.ips || [])].filter(Boolean).join(' · ')),
       can('operator') && !a.removed && !a.imported ? h('button', { class: 'btn primary', onclick: () => backupNow({ ...a, vms: d.vms }, plans) }, icon('play'), 'Jetzt sichern') : null,
       can('admin') && images.length ? h('button', { class: 'btn', onclick: () => restoreImageDialog(images[0], a) }, icon('restore'), 'Wiederherstellen') : null,
       actionMenu(
@@ -406,46 +605,34 @@ export async function pageAgent(id) {
         `, ${d.replaces.snapshots} Backups). Den Verlauf nur übernehmen, wenn es wirklich dieselbe Maschine ist. `),
       h('button', { class: 'btn small', onclick: () => confirmBox('Verlauf übernehmen', `Backups, Aufträge, Pläne und Gruppe des bisherigen Eintrags von ${d.replaces.hostname} gehen auf diesen Agent über; der bisherige Eintrag wird entfernt.`, 'Übernehmen', () => api('POST', `/api/agents/${id}/merge`)) }, 'Verlauf übernehmen')) : null,
     ...cloneCallouts(d.clones),
-    a.proxy ? await vmwareCallout(id) : null,
-    a.imported ? h('div', { class: 'callout' }, icon('alert'), 'Dieser Eintrag enthält importierte Backups (z. B. aus Acronis); auf der Maschine läuft noch kein Bastion-Agent. Wird der Agent dort installiert, bietet Bastion an, die Backups zu übernehmen. Die Backups lassen sich wie eigene durchsuchen und wiederherstellen.') : null,
-    a.removed ? h('div', { class: 'callout warn' }, icon('alert'), `Der Agent wurde ${dt(a.removed)} auf der Maschine deinstalliert. Die Backups bleiben erhalten und können weiter durchsucht und wiederhergestellt werden. Für neue Backups den Agent erneut verteilen.`) : null,
-    (d.vms || []).length ? card(`Virtuelle Maschinen (${d.vms.length})`, vmTable(d.vms, { ...a, plans: d.plans || [] }, plans)) : null,
-    can('admin') ? await machineTests(id, a.hostname, d.test_scopes, a.removed) : null,
-    card(`Backups (${d.snapshots.length})`, d.snapshots.length ? timeline(d.snapshots) : null, snapshotTable(d.snapshots, a)),
-    fold('Datenträger und technische Details',
-      h('div', { class: 'grid two-one' },
-        card('Datenträger', diskBars(d.layout)),
-      card('Zuordnung',
-        h('dl', { class: 'kv' },
-          h('dt', {}, 'Betriebssystem'), h('dd', {}, a.os_version || osText(a.os)),
-          a.proxy ? [h('dt', {}, 'Gelesen über'), h('dd', {}, h('a', { href: '#/agents/' + a.proxy }, a.proxy_host || a.proxy))] : null,
-          h('dt', {}, 'Agent-Version'), h('dd', {}, a.version),
-          h('dt', {}, 'Gruppe'), h('dd', {}, a.group || '–'),
-          h('dt', {}, 'Backup-Pläne'), h('dd', {}, (d.plans || []).length ? d.plans.join(', ') : badge('canceled', 'kein Plan')),
-          h('dt', {}, 'Angemeldet'), h('dd', {}, dt(d.enrolled)),
-          h('dt', {}, 'MAC'), h('dd', { class: 'small' }, (d.macs || []).join(', ') || '–'),
-          h('dt', {}, 'Agent-ID'), h('dd', { class: 'small mono' }, a.id))))),
-    card('Aufträge', jobTable(d.jobs, { live: true, filter: (j) => j.agent_id === id })));
+    vmwareNotice(vmware),
+    a.imported ? h('div', { class: 'callout' }, icon('download'), 'Importierte Backups · Kein Agent installiert') : null,
+    a.removed ? h('div', { class: 'callout warn' }, icon('alert'), 'Agent deinstalliert am ' + dt(a.removed) + '. Backups bleiben verfügbar.') : null,
+    machineSummary(d),
+    h('div', { class: 'machine-columns' }, machineHistory(d, plans, tests), machineInfo(d, vmware)));
 }
 
 // VMware ESXi: the host runs no agent; an agent elsewhere (proxy) reads its
 // VMs through the vSphere API. The host is a machine of its own in Bastion.
-async function vmwareCallout(id) {
-  const v = (await api('GET', '/api/vmware')).find((x) => x.id === id);
+function vmwareNotice(v) {
   if (!v) return null;
   const failed = v.attach_status === 'failed';
-  const pending = v.attach_status === 'queued' || v.attach_status === 'running';
-  return h('div', { class: 'callout' + (failed || !v.proxy_online ? ' warn' : '') }, icon(failed ? 'alert' : 'server'),
-    h('span', {}, `VMware-Host ${v.host}${v.about ? ' (' + v.about + ')' : ''}, angemeldet als ${v.user}. Gelesen über den Agent `,
-      h('a', { href: '#/agents/' + v.proxy }, v.proxy_host), v.proxy_online ? '' : ' – der ist gerade offline', '. ',
-      pending ? 'Verbindung wird eingerichtet …' : failed ? 'Verbindung fehlgeschlagen: ' + v.attach_message : '',
-      v.thumbprint ? h('div', { class: 'small muted mono' }, 'Zertifikat SHA-256 ' + v.thumbprint) : null));
+  const pending = ['queued', 'running'].includes(v.attach_status);
+  if (!failed && !pending && v.proxy_online) return null;
+  const offline = !v.proxy_online && 'Proxy offline';
+  const status = failed ? 'VMware-Verbindung fehlgeschlagen' : pending && 'Verbindung wird eingerichtet …';
+  const message = [offline, status].filter(Boolean).join(' · ');
+  return h('div', { class: 'callout' + (failed || offline ? ' warn' : '') },
+    icon(failed || offline ? 'alert' : 'refresh'),
+    failed && v.attach_message
+      ? h('details', {}, h('summary', {}, message), h('div', { class: 'small' }, v.attach_message))
+      : message);
 }
 
 export function vmwareDialog(agents, v = null) {
   const proxies = agents.filter((a) => !a.removed && !a.imported && !a.proxy && (a.os === 'windows' || a.os === 'linux'))
     .sort((a, b) => b.online - a.online || a.hostname.localeCompare(b.hostname));
-  if (!proxies.length) { toast('Es wird ein Agent (Windows oder Linux) gebraucht, der den VMware-Host über das Netz liest.', true); return; }
+  if (!proxies.length) { toast('Windows- oder Linux-Agent als Proxy erforderlich.', true); return; }
   const name = h('input', { value: v?.name || '', placeholder: 'z. B. esxi01' });
   const host = h('input', { value: v?.host || '', class: 'mono', placeholder: 'esxi01.firma.local oder 192.168.1.20' });
   const user = h('input', { value: v?.user || 'root', autocomplete: 'off' });
@@ -455,9 +642,10 @@ export function vmwareDialog(agents, v = null) {
   modal(v ? 'VMware-Host bearbeiten' : 'VMware-Host hinzufügen', h('div', {},
     h('div', { class: 'form-grid' }, field('Name in Bastion', name), field('Adresse (ESXi oder vCenter)', host)),
     h('div', { class: 'form-grid' }, field('Benutzer', user), field('Passwort', pass)),
-    field('Lesender Agent (Proxy)', proxy, 'Liest die VMs über das Netz (HTTPS, Port 443). Am besten ein Rechner nah am Host, z. B. der künftige Hyper-V-Host.'),
+    field('Lesender Agent (Proxy)', proxy, 'Benötigt HTTPS-Zugriff auf den Host (Port 443).'),
+    fold('Zugangsdaten und Zertifikat', h('p', {}, 'Nur der Proxy erhält das verschlüsselt gespeicherte Passwort. Bastion merkt sich das Zertifikat bei der ersten Verbindung.')),
     v ? h('label', { class: 'check' }, reset, ' Neues Zertifikat des Hosts annehmen (nach einer Erneuerung)') : null,
-    h('div', { class: 'callout' }, icon('shield'), h('span', {}, 'Das Passwort wird verschlüsselt gespeichert und nur dem lesenden Agent übergeben. Das Zertifikat des Hosts wird beim ersten Verbinden gemerkt. Für Snapshots braucht der Host eine Lizenz mit freigeschalteter API (nicht die kostenlose ESXi-Lizenz).'))),
+    h('div', { class: 'callout' }, icon('shield'), h('span', {}, 'Snapshots erfordern eine VMware-Lizenz mit API-Zugriff.'))),
   h('button', { class: 'btn primary', onclick: async () => {
     const body = { name: name.value, host: host.value, user: user.value, password: pass.value, proxy: proxy.value, reset_thumbprint: reset.checked };
     try {
@@ -526,7 +714,7 @@ export function importDialog(agents) {
 
 function groupDialog(a) {
   const inp = h('input', { value: a.group || '', placeholder: 'z. B. Buchhaltung' });
-  const type = h('select', {}, h('option', { value: '' }, 'Automatisch · ' + types[detectedType(a)]),
+  const type = h('select', {}, h('option', { value: '' }, 'Automatisch · ' + types[machineType({ ...a, machine_type: '' })]),
     Object.entries(types).map(([value, name]) => h('option', { value, selected: value === a.machine_type }, name)));
   modal('Typ und Gruppe', h('div', {}, field('Maschinentyp', type, 'Die Auswahl ändert nur die Anzeige.'), field('Gruppe', inp)),
     h('button', { class: 'btn primary', onclick: () => { closeModal(); act(() => api('PATCH', '/api/agents/' + a.id, { group: inp.value, machine_type: type.value }), 'Gespeichert'); } }, 'Speichern'));
@@ -540,11 +728,13 @@ function snapshotTable(snaps, agent) {
     ['Dateien', (s) => num(s.files), 'right'],
     ['Größe', (s) => bytes(s.bytes), 'right'],
     ['Neu', (s) => bytes(s.new_bytes), 'right'],
-    ['', (s) => h('span', { class: 'actions' },
+    ['Aktionen', (s) => h('span', { class: 'actions' },
       s.keep ? h('span', { class: 'badge ok', title: 'Wird von der Aufbewahrung nicht gelöscht' }, icon('pin')) : null,
       s.verified ? h('span', { class: 'badge ' + (s.verify_ok ? 'ok' : 'bad'), title: `Restore-Prüfung ${dt(s.verified)}: ${s.verify_msg || ''}` }, s.verify_ok ? 'geprüft' : 'Prüfung fehlgeschlagen') : null,
-      h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); location.hash = '#/snapshots/' + s.id; } }, icon('search'), 'Durchsuchen'),
-      can('admin') && s.kind === 'image' ? h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); restoreImageDialog(s, agent); } }, icon('restore'), 'Wiederherstellen') : null), 'right'],
+      h('a', { class: 'icon-btn', title: 'Durchsuchen', 'aria-label': 'Backup durchsuchen · ' + dt(s.time),
+        href: '#/snapshots/' + s.id, onclick: e => e.stopPropagation() }, icon('search')),
+      can('admin') && s.kind === 'image' ? h('button', { class: 'icon-btn', title: 'Wiederherstellen',
+        'aria-label': 'Backup wiederherstellen · ' + dt(s.time), onclick: (e) => { e.stopPropagation(); restoreImageDialog(s, agent); } }, icon('restore')) : null), 'right'],
   ], snaps, { stack: true, onclick: (s) => location.hash = '#/snapshots/' + s.id, empty: 'Noch keine Backups' });
 }
 
@@ -726,6 +916,46 @@ export async function restoreVMDialog(snap, vmName, image = null) {
     choice(false, 'vm', 'Als neue VM', targets.length ? 'Hyper-V oder Proxmox' : 'Kein Zielhost eingerichtet'),
     choice(true, 'life', 'Über Rettungsmedium', 'USB, ISO oder Netzwerk (PXE)'));
   const none = () => h('option', { value: '' }, 'nicht verbunden');
+  const managed = image && !image.snapshot.imported;
+  const modeNames = { test: 'Test', replace: 'Original ersetzen', new: 'Neue Maschine' };
+  const hints = {
+    test: 'Ohne Netzwerk',
+    replace: managed ? 'Agent-ID behalten' : 'Original abschalten',
+    new: managed ? 'Neue Agent-ID' : 'Als getrennte Kopie',
+  };
+  const intent = h('input', { type: 'hidden', name: 'restore_mode', value: 'test' });
+  const modeHint = h('div', { class: 'restore-mode-hint small muted' });
+  const modes = h('div', { class: 'choices restore-modes', role: 'group', 'aria-label': 'Verwendungszweck' },
+    Object.entries(modeNames).map(([key, name]) => h('button', {
+      type: 'button', class: 'choice', 'data-mode': key,
+      disabled: key === 'replace' && !!image?.snapshot.imported,
+      title: key === 'replace' && image?.snapshot.imported ? 'Import ohne übertragbare Agent-ID' : null,
+      onclick: () => { intent.value = key; syncMode(); },
+    }, icon({ test: 'shield', replace: 'restore', new: 'plus' }[key]), h('b', {}, name), h('span', { class: 'small muted' }, hints[key]))));
+  const modeBox = h('div', {}, intent, modes, modeHint);
+  function syncMode() {
+    modeBox.hidden = media;
+    if (media) return;
+    const mode = intent.value;
+    for (const button of modes.children) {
+      const active = button.dataset.mode === mode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    const isolated = mode === 'test' || (mode === 'new' && !managed);
+    const network = form.elements.network;
+    if (isolated) network.value = '';
+    network.disabled = isolated;
+    const mac = form.elements.keep_mac;
+    if (mac) {
+      mac.disabled = mode !== 'replace';
+      if (mac.disabled) mac.checked = false;
+      mac.closest('label').classList.toggle('hidden', mac.disabled);
+    }
+    modeHint.textContent = mode === 'test' ? 'Die Test-VM bleibt nach dem Anlegen vom Netzwerk getrennt.'
+      : mode === 'replace' ? (managed ? 'Original ausschalten. Letzter Agent-Kontakt vor mindestens 10 Minuten.' : 'Original vor dem Start abschalten. Die Gastkonfiguration bleibt erhalten.')
+      : managed ? 'Vor dem Verbinden Computername und IP im Gast prüfen.' : 'Vor dem Verbinden Namen und IP anpassen und den Gast-Agent neu anmelden.';
+  }
   const render = () => {
     [...choices.children].forEach((button, index) => {
       button.classList.toggle('active', index === Number(media));
@@ -735,6 +965,7 @@ export async function restoreVMDialog(snap, vmName, image = null) {
     vmOnly.classList.toggle('hidden', media);
     common.classList.toggle('hidden', media);
     if (media) {
+      syncMode();
       opts.replaceChildren(h('div', { class: 'steps' },
         h('div', {}, h('b', {}, '1'), 'Zielrechner oder leere VM vom Bastion-Rettungsmedium starten (USB, ISO oder PXE).'),
         h('div', {}, h('b', {}, '2'), 'Den erzeugten Code unter „Wiederherstellungs-Code“ eingeben.'),
@@ -746,14 +977,14 @@ export async function restoreVMDialog(snap, vmName, image = null) {
     const hardware = () => h('div', { class: 'grid two' },
       field('Virtuelle CPUs', h('input', { name: 'cpus', type: 'number', min: 1, max: 64, value: 4 })),
       field('Arbeitsspeicher (MiB)', h('input', { name: 'memory_mib', type: 'number', min: 2048, max: 1048576, value: 8192 })));
-    const imageWarn = () => h('div', { class: 'callout warn' }, 'Der Klon erhält eine neue Netzwerkkarte. Bastion-Agent neu anmelden. Bei BitLocker den Wiederherstellungsschlüssel bereithalten.');
+    const imageWarn = () => h('div', { class: 'callout warn' }, 'Bei BitLocker den Wiederherstellungsschlüssel bereithalten.');
     if (t.kind === 'proxmox') {
       const bridges = () => (t.bridges || []).map((b) => h('option', { value: b }, b));
       opts.replaceChildren(
         field('Speicher für die Platten', h('select', { name: 'storage' }, (t.storages || []).map((st) => h('option', { value: st.name }, `${st.name} (${st.type}, ${bytes(st.free)} frei)`)))),
         image && hardware(),
         image && field('Temporäres Wiederherstellungsnetz', h('select', { name: 'recovery_switch' },
-          h('option', { value: '' }, 'Bridge wählen …'), bridges()), 'Bridge mit DHCP und Zugriff auf den Bastion-Server. Das Rettungssystem startet von einer CD auf dem ISO-Speicher; CD, Ticketplatte und Netzwerkkarte werden vor dem ersten Systemstart entfernt.'),
+          h('option', { value: '' }, 'Bridge wählen …'), bridges()), 'Nur für das Rettungssystem · DHCP und Bastion-Zugriff erforderlich.'),
         field(image ? 'Netzwerk nach Wiederherstellung' : 'Netzwerk', h('select', { name: 'network' }, none(), bridges())),
         h('div', { class: 'grid two' },
           field('VM-ID', h('input', { name: 'vmid', type: 'number', min: 100, placeholder: 'nächste freie' })),
@@ -778,10 +1009,11 @@ export async function restoreVMDialog(snap, vmName, image = null) {
         storage,
         image && hardware(),
         image && field('Temporäres Wiederherstellungsnetz', h('select', { name: 'recovery_switch' },
-          h('option', { value: '' }, 'Switch wählen …'), switches()), 'Isoliertes Netz mit DHCP und Zugriff auf den Bastion-Server wählen. Der Adapter wird vor dem ersten Systemstart entfernt.'),
+          h('option', { value: '' }, 'Switch wählen …'), switches()), 'Nur für das Rettungssystem · DHCP und Bastion-Zugriff erforderlich.'),
         field('Netzwerk nach Wiederherstellung', h('select', { name: 'network' }, none(), switches())),
         image && imageWarn()));
     }
+    syncMode();
   };
   common.append(
     field('Name der neuen VM', h('input', { name: 'name', value: vmName + '-restore' })));
@@ -790,12 +1022,11 @@ export async function restoreVMDialog(snap, vmName, image = null) {
     image ? h('div', { class: 'steps' },
       h('div', {}, image.snapshot.layout.firmware === 'uefi' ? 'Generation 2 · UEFI' : 'Generation 1 · BIOS'),
       image.image_disks.map((d) => h('div', {}, 'Datenträger ' + d.number + ' → ' + bytes(d.size) + ' VHDX' + (d.system ? ' (System)' : '')))) : choices,
-    h('div', { class: 'form-grid' }, destination, common),
+    modeBox, h('div', { class: 'form-grid' }, destination, common),
     opts,
     h('div', { class: 'vm-only' },
       !image && h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep_mac' }), 'MAC-Adressen übernehmen (nur, wenn das Original nicht mehr läuft)'),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'start' }), 'Nach dem Anlegen starten'),
-      h('p', { class: 'small muted' }, 'Wenn das Original noch läuft, die neue VM vom Netzwerk getrennt lassen. Beide haben denselben Namen und dieselbe Adresse.')));
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'start' }), 'Nach dem Anlegen starten')));
   const vmOnly = form.querySelector('.vm-only');
   agentSel.onchange = render;
   render();
@@ -805,6 +1036,7 @@ export async function restoreVMDialog(snap, vmName, image = null) {
     if (!media && !f.name.trim()) return toast('Bitte einen Namen angeben', true);
     return {
       rows: [
+        !media && ['Modus', modeNames[f.restore_mode]],
         ['Backup', snap.hostname + ' · ' + dt(snap.time)], ['VM', vmName],
         ['Ziel', media ? 'Rettungsmedium (USB, ISO oder PXE)' : agentSel.selectedOptions[0].textContent],
         f.csv && ['Clusterrolle', f.cluster],
@@ -819,6 +1051,10 @@ export async function restoreVMDialog(snap, vmName, image = null) {
       ],
       label: media ? 'Code erzeugen' : 'VM anlegen',
       warning: media ? 'Die Zielplatte wird später am Rettungsmedium ausgewählt und überschrieben.'
+        : f.restore_mode === 'replace' ? (managed
+          ? 'Das Original muss ausgeschaltet bleiben. Beim ersten Kontakt der Ersatz-VM verliert der bisherige Agent seinen Zugang. Backups und Pläne bleiben erhalten.'
+          : 'Das Original muss abgeschaltet bleiben. Der Gast behält seine Konfiguration.')
+        : f.restore_mode === 'new' && !managed ? 'Vor dem Verbinden den Gast-Agent neu anmelden und Namen sowie IP prüfen.'
         : image && f.network ? 'Vor dem Verbinden Namens- und IP-Konflikte mit dem Original ausschließen.'
         : f.keep_mac ? 'Das Original darf mit denselben MAC-Adressen nicht mehr laufen.' : '',
     };
@@ -886,18 +1122,14 @@ export async function restoreImageDialog(snap, agent, detail) {
 // machine with an older agent polls with its identity.
 function cloneCallouts(c) {
   if (!c) return [];
-  const out = [];
-  if (c.clone_of) out.push(h('div', { class: 'callout' }, icon('alert'),
-    h('span', {}, 'Dieser Rechner meldete sich mit der Agent-Identität von ',
-      h('a', { href: '#/agents/' + c.clone_of.id }, c.clone_of.hostname),
-      ', während dieser weiterlief (wiederhergestelltes Image oder kopierte VM). Er wurde deshalb als eigener Agent angemeldet; Backups und Pläne des Originals bleiben dort.')));
-  for (const k of c.clones || []) out.push(h('div', { class: 'callout' }, icon('alert'),
-    h('span', {}, `${dt(k.enrolled)} meldete sich ein zweiter Rechner mit der Identität dieses Agents${k.hardware ? ' (' + k.hardware + ')' : ''}. Er läuft jetzt als eigener Agent `,
-      h('a', { href: '#/agents/' + k.id }, k.hostname), '. Aufträge dieses Agents gehen weiter nur an diesen Rechner.')));
-  if (c.unsplit) {
-    const i = c.unsplit.info || {};
-    out.push(h('div', { class: 'callout warn' }, icon('alert'),
-      `${dt(c.unsplit.seen)}: ein zweiter Rechner (${(i.ips || []).join(', ') || 'IP unbekannt'}, Agent ${i.version || '?'}) verwendet die Identität dieses Agents. Er erhält keine Aufträge, sondern zuerst ein Agent-Update; danach wird er als eigener Agent angemeldet.`));
-  }
-  return out;
+  const link = a => h('a', { href: '#/agents/' + a.id }, a.hostname || a.id);
+  const items = [];
+  if (c.clone_of) items.push(h('div', {}, 'Original · ', link(c.clone_of)));
+  for (const copy of c.clones || []) items.push(h('div', {}, dt(copy.enrolled), ' · ', link(copy),
+    copy.hardware ? ' · ' + copy.hardware : ''));
+  if (c.unsplit) items.push(h('div', {}, dt(c.unsplit.seen), ' · ', c.unsplit.info?.ips?.join(', ') || 'IP unbekannt',
+    ' · Aufträge für die Kopie gesperrt'));
+  if (!items.length) return [];
+  return [h('details', { class: 'clone-notice' },
+    h('summary', {}, icon('alert'), 'Klon erkannt', icon('down')), h('div', { class: 'small muted' }, items))];
 }

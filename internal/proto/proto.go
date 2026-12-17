@@ -194,9 +194,10 @@ type RestoreFilesParams struct {
 
 // RestoreVMParams selects a VM by volume, or the whole system image when Volume is empty.
 type RestoreVMParams struct {
-	GuestID    string `json:"vm,omitempty"`
-	SnapshotID string `json:"snapshot_id"`
-	Volume     string `json:"volume"`
+	RestoreMode string `json:"restore_mode,omitempty"`
+	GuestID     string `json:"vm,omitempty"`
+	SnapshotID  string `json:"snapshot_id"`
+	Volume      string `json:"volume"`
 	hyperv.RestoreOptions
 }
 

@@ -84,6 +84,10 @@ type backupHealth struct {
 
 // A VM snapshot protects the guests it actually contains, not the host OS.
 func (s *Server) backupHealth() ([]backupHealth, error) {
+	return s.backupHealthWithVMs(s.listVMs(""))
+}
+
+func (s *Server) backupHealthWithVMs(guests map[string][]vmRow) ([]backupHealth, error) {
 	rows, err := s.db.Query(`SELECT a.id,a.hostname,COALESCE(b.time,0),
  COALESCE(b.damaged=1 OR (b.verified>0 AND b.verify_ok=0),0)
  FROM agents a LEFT JOIN snapshots b ON b.id=(SELECT id FROM snapshots
@@ -104,7 +108,6 @@ func (s *Server) backupHealth() ([]backupHealth, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	guests := s.listVMs("")
 	out := []backupHealth{}
 	for _, h := range hosts {
 		out = append(out, h)

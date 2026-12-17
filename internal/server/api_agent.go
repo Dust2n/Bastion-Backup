@@ -289,6 +289,12 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 		return
 	}
 	if p.restore() && (typ == proto.JobRestoreVM || typ == proto.JobBootTest) {
+		if typ == proto.JobRestoreVM && res.Success {
+			if err := s.checkGuestMode(id); err != nil {
+				res.Success = false
+				res.Message = err.Error()
+			}
+		}
 		if _, err := s.db.Exec("UPDATE vm_guest SET result=? WHERE job_id=? AND result='null'", jsonStr(res), id); err != nil {
 			httpErr(w, 500, "Ergebnis konnte nicht gespeichert werden")
 			return
