@@ -38,6 +38,7 @@ ZIP · [Linux AMD64](https://github.com/Dust2n/Bastion-Backup/releases/download/
 |---|---|
 | Windows und Linux | Dateien und Systemabbilder, geplante Datenprüfung und Starttests für Abbilder |
 | Hyper-V und Proxmox VE | Agent im Gast oder VM-Backups über den Host, Wiederherstellung als neue VM |
+| VMware ESXi 7 | VM-Backups ohne Agent auf dem Host (über einen Proxy-Agent), Umzug nach Hyper-V oder Proxmox VE: [Anleitung](docs/VMWARE.md) |
 | Hyper-V-Cluster mit S2D | Wiederherstellung als hochverfügbare VM auf CSV |
 | Weboberfläche | HTTPS mit Zertifikatsdateien oder Import eines Domänenzertifikats als PFX oder P12 |
 
@@ -259,6 +260,8 @@ Voraussetzungen:
 - **Linux:** ein Debian- oder Ubuntu-System mit `debootstrap`, `cpio` und `zstd`
 
 Die genauen Befehle mit Ihrer Server-Adresse und Ihrem Fingerabdruck zeigt die Seite „Rettungssysteme“ in der Weboberfläche.
+
+**Server ohne Internet:** Auf der Seite „Rettungssysteme“ ein Build-Paket herunterladen. Damit baut ein beliebiger PC mit Internet das Rettungssystem, auch ohne Verbindung zum Server. Das Ergebnis lädt man dort wieder hoch. [Ablauf](wiki.md#9-rettungssystem-winpe--linux--pxe)
 
 ## Sicherheit
 - **Agents:**

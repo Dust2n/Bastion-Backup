@@ -61,6 +61,8 @@ mount -t tmpfs tmpfs /run
 udevadm trigger --action=add
 udevadm settle --timeout=30
 setupcon -k >/dev/null 2>&1 || loadkeys de >/dev/null 2>&1
+# UTF-8 on the console: umlauts and frame lines of the menu
+for t in /dev/tty1 /dev/console; do kbd_mode -u -C "$t" 2>/dev/null; printf '\033%%G' > "$t" 2>/dev/null; done
 
 echo "Bastion Rettungssystem – Netzwerk wird eingerichtet ..."
 ip link set lo up

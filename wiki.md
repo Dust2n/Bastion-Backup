@@ -334,7 +334,19 @@ Rechner → Backup → **„Image wiederherstellen“**.
 
 ## 9. Rettungssystem (WinPE / Linux / PXE)
 
-### Erstellen
+### Erstellen auf einem anderen PC (Server ohne Internet)
+
+Der Bau braucht Internet (Windows ADK bzw. Debian-Paketquellen), der Bastion-Server nicht:
+
+1. **Rettungssysteme** → „Build-Paket herunterladen“ (Windows oder Linux). Das Paket enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
+2. Auf einen PC mit Internet bringen. Er muss den Bastion-Server nicht erreichen. Entpacken und nach `LIESMICH.txt` bauen:
+   - Windows (ADK + WinPE-Add-on): `bauen.cmd` als Administrator. Treiber (z. B. VirtIO, RAID/NVMe) vorher in den Ordner `treiber` legen.
+   - Debian/Ubuntu: `sudo bash bauen.sh`
+3. Das Ergebnis `bastion-rescue-winpe-upload.zip` bzw. `bastion-rescue-linux-upload.tar.gz` unter **Rettungssysteme** → „Rettungssystem hochladen“ auswählen.
+
+Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn ein neuerer Agent bereitsteht.
+
+### Erstellen von Hand
 
 | | Befehl | Ergebnis |
 |---|---|---|
