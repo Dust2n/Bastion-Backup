@@ -20,13 +20,13 @@ import (
 // installed later, the enrollment offers to take the backups over.
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *user) {
 	var req struct {
-		AgentID  string   `json:"agent_id"` // reads the files
-		Files    []string `json:"files"`    // paths on that agent
-		Target   string   `json:"target"`   // existing machine, or "" for a new entry
-		Hostname string   `json:"hostname"` // name of the new entry ("" = from the image)
+		AgentID  string   `json:"agent_id"`  // reads the files
+		Files    []string `json:"files"`     // paths on that agent
+		Target   string   `json:"target"`    // existing machine, or "" for a new entry
+		Hostname string   `json:"hostname"`  // name of the new entry ("" = from the image)
 		NewEntry bool     `json:"new_entry"` // a new entry even if earlier backups of the archive went elsewhere
-		Time     int64    `json:"time"`     // time of the original backup (0: from the archive)
-		Source   string   `json:"source"`   // "Acronis"
+		Time     int64    `json:"time"`      // time of the original backup (0: from the archive)
+		Source   string   `json:"source"`    // "Acronis"
 		// an Acronis archive read through the Acronis agent instead of files
 		Archive         string `json:"archive"`
 		ShareUser       string `json:"share_user"`
