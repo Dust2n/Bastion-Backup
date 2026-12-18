@@ -3,15 +3,29 @@ import {
   h, api, icon, bytes, num, dt, dur, badge, jobText, osText, can, toast, act, progress, meter, barChart, table, modal, closeModal,
   confirmBox, formData, field, pageHead, card, fold, onPage,
 } from './lib.js';
-import { jobTable, jobStatus, machineType, typeBadge, volumePicker, normVolume } from './pages-machines.js';
+import { jobTable, jobStatus, machineType, typeBadge, volumePicker, normVolume, vmPlans } from './pages-machines.js';
 import { restoreCard } from './restores.js';
+import { frequencies, weekdays, readSchedule, writeSchedule, describeSchedule } from './plan-schedule.js';
 
 // ---------- Pläne ----------
-const presets = [
-  ['0 22 * * *', 'Täglich 22:00'], ['30 12 * * 1-5', 'Werktags 12:30'], ['0 */4 * * *', 'Alle 4 Stunden'],
-  ['0 * * * *', 'Stündlich'], ['0 2 * * 0', 'Wöchentlich So 02:00'], ['0 3 1 * *', 'Monatlich am 1. um 03:00'], ['', 'Nur manuell'],
-];
-const scheduleText = (c) => { const p = presets.find((x) => x[0] === c); return p ? p[1] : h('code', {}, c); };
+const scheduleText = cron => describeSchedule(cron) || h('code', {}, cron);
+function schedulePicker(cron) {
+  const initial = readSchedule(cron);
+  const frequency = h('select', {}, Object.entries(frequencies).map(([value, name]) =>
+    h('option', { value, selected: value === initial.type }, name)));
+  const time = h('input', { type: 'time', value: initial.time, required: true });
+  const day = h('select', {}, weekdays.map((name, value) =>
+    h('option', { value, selected: value === Number(initial.day) }, name)));
+  const custom = h('input', { class: 'mono', value: cron, required: true });
+  const controls = [[day, 'Wochentag', ['weekly']], [time, 'Startzeit am Server', ['daily', 'weekdays', 'weekly', 'monthly']],
+    [custom, 'Cron-Ausdruck (Minute Stunde Tag Monat Wochentag)', ['custom']]];
+  const fields = controls.map(([el, label]) => field(label, el));
+  const sync = () => controls.forEach(([el, , types], i) => { fields[i].hidden = el.disabled = !types.includes(frequency.value); });
+  frequency.onchange = sync;
+  sync();
+  return { fields: [field('Zeitplan', frequency), ...fields],
+    value: () => writeSchedule(frequency.value, time.value, day.value, custom.value) };
+}
 const planButton = (text, onclick, disabled = false) => h('button', { type: 'button', class: 'btn small', onclick, disabled }, text);
 const filterSelect = (title, items, onchange) => h('select', { 'aria-label': title, onchange },
   [['', title], ...items].map(([value, name]) => h('option', { value }, name)));
@@ -23,7 +37,48 @@ function pager(page, size, total, go) {
     planButton('Weiter', () => go(page + 1), (page + 1) * size >= total));
 }
 
-export async function pagePlans() {
+function planScope(entry, agents, store) {
+  const { plan: p } = entry;
+  const targets = new Set(p.targets || []);
+  const members = [];
+  for (const a of agents) {
+    if (p.kind !== 'vm' && (targets.has('all') || targets.has('agent:' + a.id) || (a.group && targets.has('group:' + a.group)))) {
+      members.push([a.hostname, 'Agent', a.ips?.join(', ') || osText(a.os), a.id]);
+    }
+    for (const v of a.vms || []) {
+      if (vmPlans(v, a, [entry]).length) members.push([v.name, 'VM', a.hostname, v.id]);
+    }
+  }
+  const retention = [['keep_last', 'letzte'], ['keep_daily', 'tägliche'], ['keep_weekly', 'wöchentliche'], ['keep_monthly', 'monatliche']]
+    .filter(([k]) => p[k]).map(([k, label]) => p[k] + ' ' + label).join(' · ');
+  const list = h('div', { class: 'scope-members' });
+  const filter = h('input', { type: 'search', 'aria-label': 'Im Plan suchen', placeholder: 'Im Plan suchen', oninput: () => render() });
+  function render(page = 0) {
+    const q = filter.value.trim().toLowerCase();
+    const rows = members.filter(row => row.join(' ').toLowerCase().includes(q));
+    const view = rows.slice(page * 8, page * 8 + 8).map(([name, type, host, id]) => h('details', {},
+      h('summary', {}, h('b', {}, name), h('span', { class: 'muted' }, type + ' · ' + host)),
+      h('div', {}, type === 'VM' ? 'VM-ID' : 'Agent-ID', ' · ', h('code', {}, id)),
+      h('div', {}, 'Nächster Lauf · ', entry.next || (p.enabled ? 'Manuell' : 'Pausiert')),
+      h('div', {}, 'Speicherort · ', store?.name || 'Unbekannt')));
+    const nav = pager(page, 8, rows.length, render);
+    list.replaceChildren(...view, ...(!rows.length ? [h('p', { class: 'muted' }, 'Keine passende Maschine')] : []), ...(nav ? [nav] : []));
+  }
+  render();
+  return h('section', { class: 'card plan-scope' },
+    h('div', { class: 'row-between' }, h('h2', {}, p.name),
+      h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/plans/' + p.id }, can('admin') ? 'Plan bearbeiten' : 'Plandetails'),
+        h('a', { href: '#/plans', class: 'icon-btn', 'aria-label': 'Plan schließen' }, icon('x')))),
+    h('div', { class: 'grid two' },
+      h('dl', { class: 'kv' },
+        h('dt', {}, 'Zeitplan'), h('dd', {}, scheduleText(p.schedule)),
+        h('dt', {}, 'Nächster Lauf'), h('dd', {}, entry.next || (p.enabled ? 'Manuell' : 'Pausiert')),
+        h('dt', {}, 'Speicherort'), h('dd', {}, store ? h('a', { href: '#/storages?store=' + store.id }, store.name) : 'Unbekannt'),
+        h('dt', {}, 'Aufbewahrung'), h('dd', {}, retention || 'Keine automatische Löschung')),
+      h('div', {}, h('div', { class: 'row-between' }, h('b', {}, 'Maschinen im Plan · ' + num(members.length)), members.length > 8 ? filter : null), list)));
+}
+
+export async function pagePlans(query = '') {
   const [plans, storages, agents] = await Promise.all([api('GET', '/api/plans'), api('GET', '/api/storages'), api('GET', '/api/plan-machines')]);
   const index = new Map(agents.map((a) => [a.id, a]));
   // Resolve selected machines once so typing never issues another request.
@@ -45,15 +100,20 @@ export async function pagePlans() {
       else if (t.startsWith('agent:')) add(index.get(t.slice(6)));
       else if (t.startsWith('group:')) agents.filter((a) => a.group === t.slice(6)).forEach(add);
       else if (t.startsWith('vm:')) {
-        const [, id, vm] = t.split(':');
+        const [, id, ...parts] = t.split(':');
+        const vm = parts.join(':');
         const host = index.get(id);
         if (!host) continue;
+        words.add(host.hostname);
         for (const v of host.vms || []) if (vm === '*' || vm === v.id) words.add(v.name);
       }
     }
     return [...words].join('\n').toLowerCase();
   };
-  const storeName = (id) => (storages.find((s) => s.id === id) || storages.find((s) => s.is_default) || {}).name || '–';
+  const store = id => storages.find(s => id ? s.id === id : s.is_default);
+  const storeName = id => store(id)?.name || 'Unbekannt';
+  const selectedID = Number(new URLSearchParams(query).get('selected'));
+  const selected = plans.find(x => x.plan.id === selectedID);
   const searchText = new Map(plans.map(({ plan }) => [plan.id, searchable(plan)]));
   const list = h('div', { class: 'plan-list' });
   const result = h('span', { role: 'status', class: 'muted small' });
@@ -72,12 +132,12 @@ export async function pagePlans() {
       (!q || searchText.get(p.id).includes(q)));
     result.textContent = filtered.length + ' von ' + plans.length;
     const rows = table([
-      ['Backup-Plan', ({ plan: p }) => h('div', {}, h('a', { class: 'plan-name', href: '#/plans/' + p.id }, p.name),
+      ['Backup-Plan', ({ plan: p }) => h('div', {}, h('a', { class: 'plan-name', href: '#/plans?selected=' + p.id }, p.name),
         h('div', { class: 'muted small' }, p.kind === 'files' ? 'Dateien und Ordner' : 'Image'))],
       ['Status', ({ plan: p }) => p.enabled ? badge('success', 'Aktiv') : badge('', 'Pausiert')],
       ['Maschinen', (x) => x.agents ? h('div', {}, h('b', {}, x.agents), x.guests ? h('div', { class: 'small muted' }, 'davon ' + x.guests + (x.guests === 1 ? ' VM' : ' VMs')) : null) : badge('warn', 'Keine')],
       ['Zeitplan', (x) => h('div', {}, scheduleText(x.plan.schedule), x.next ? h('div', { class: 'muted small' }, 'Nächster Lauf ' + x.next) : null)],
-      ['Speicherort', (x) => storeName(x.plan.storage_id)],
+      ['Speicherort', ({ plan: p }) => store(p.storage_id) ? h('a', { href: '#/storages?store=' + store(p.storage_id).id }, storeName(p.storage_id)) : 'Unbekannt'],
       ['', (x) => h('div', { class: 'actions' }, h('a', { class: 'btn small', href: '#/plans/' + x.plan.id }, can('admin') ? 'Bearbeiten' : 'Details'),
         can('operator') ? h('button', { class: 'btn small', disabled: !x.agents, onclick: () => run(x) }, icon('play'), 'Jetzt sichern') : null)],
     ], filtered.slice(page * 20, page * 20 + 20), { empty: 'Keine passenden Pläne', stack: true });
@@ -88,6 +148,8 @@ export async function pagePlans() {
   return h('div', {},
     pageHead('Backup-Pläne', plans.length ? active + ' aktiv · ' + (plans.length - active) + ' pausiert' : null,
       can('admin') ? h('a', { href: '#/plans/new', class: 'btn primary' }, icon('plus'), 'Neuer Plan') : null),
+    selectedID && !selected ? h('p', { class: 'callout warn' }, 'Der gewählte Plan ist nicht mehr verfügbar.') : null,
+    selected && planScope(selected, agents, store(selected.plan.storage_id)),
     plans.length ? card(null, h('div', { class: 'plan-filters' }, search, kind, status, result), list)
       : card(null, h('div', { class: 'empty' }, 'Noch keine Backup-Pläne. ', can('admin') ? h('a', { href: '#/plans/new' }, 'Ersten Plan anlegen') : null)));
 }
@@ -114,9 +176,7 @@ function initialTargets(p, agents) {
 function machinePicker(agents, targets, legacy, onChange) {
   const rows = [];
   const groups = [...new Set(agents.map((a) => a.group).filter(Boolean))].sort();
-  const rules = [
-    [/Start nicht bestätigt|Gastagent|Heartbeat/i, 'Prüfe, ob QEMU-Gastagent oder Hyper-V-Integrationsdienste im Backup aktiv sind. Ohne Rückmeldung ist der Start nicht nachgewiesen.'],
-    [/Bereinigung fehlgeschlagen/i, 'Prüfe die im Protokoll genannte Testkopie auf dem Zielhost. Kontrolliere ihre Identität vor einer manuellen Bereinigung.'],['all', 'Alle Maschinen mit Agent'], ...groups.map((g) => ['group:' + g, 'Gruppe ' + g])];
+  const rules = [['all', 'Alle Maschinen mit Agent'], ...groups.map((g) => ['group:' + g, 'Gruppe ' + g])];
   for (const host of agents) {
     const add = (a, key, label, detail, inherited) => rows.push({ a, key, label, detail, inherited, group: host.group,
       text: [label, host.hostname, host.group, ...(host.ips || [])].join(' ').toLowerCase() });
@@ -188,7 +248,7 @@ function machinePicker(agents, targets, legacy, onChange) {
     kind = value;
     for (const option of rule.options) option.hidden = kind === 'files' && option.value.startsWith('vm:');
     hint.textContent = legacy ? 'Dieser ältere Plan wählt VMs über ihre Hosts und Namen aus.' : kind === 'image'
-      ? 'VMs werden über ihren Hyper-V-Host gesichert. Wähle den Host nur aus, wenn du auch ihn sichern möchtest.'
+      ? 'VMs werden über ihren Host oder Proxy gesichert. Den Host nur wählen, wenn er selbst gesichert werden soll.'
       : 'Für einzelne Dateien und Ordner braucht die Maschine einen eigenen Agent.';
     reset();
   };
@@ -200,12 +260,27 @@ function machinePicker(agents, targets, legacy, onChange) {
       rule)) };
 }
 
-export async function pagePlanEdit(id) {
+export async function pagePlanEdit(id, query = '') {
   const [agents, plans, storages] = await Promise.all([api('GET', '/api/plan-machines'), id === 'new' ? [] : api('GET', '/api/plans'), api('GET', '/api/storages')]);
   const p = id === 'new'
     ? { name: '', kind: 'image', schedule: '0 22 * * *', paths: [], excludes: [], keep_last: 0, keep_daily: 14, keep_weekly: 8, keep_monthly: 12, bandwidth_kbps: 0, use_snapshot: true, enabled: true, targets: [], storage_id: 0 }
     : plans.find((x) => x.plan.id === Number(id))?.plan;
   if (!p) throw new Error('Plan nicht gefunden');
+  if (id === 'new') {
+    const context = new URLSearchParams(query);
+    if (context.has('host') || context.has('vm')) {
+      const host = agents.find(a => a.id === context.get('host'));
+      const vm = host?.vms?.find(v => v.id === context.get('vm'));
+      if (!vm) throw Error('Die gewählte VM ist nicht mehr verfügbar. Bitte den Host prüfen.');
+      p.targets = ['vm:' + host.id + ':' + vm.id];
+      p.name = vm.name;
+    }
+    if (context.has('store')) {
+      const store = storages.find(s => s.id === Number(context.get('store')));
+      if (!store?.online) throw Error('Der gewählte Speicherort ist nicht erreichbar.');
+      p.storage_id = store.id;
+    }
+  }
   const def = storages.find((s) => s.is_default);
   const curStorage = p.storage_id || def?.id;
   const initial = initialTargets(p, agents);
@@ -217,15 +292,16 @@ export async function pagePlanEdit(id) {
   const excludes = (p.excludes || []).filter((x) => !driveRe.test(x.trim()));
   const covered = () => agents.filter((a) => targets.has('all') || targets.has('agent:' + a.id) || (a.group && targets.has('group:' + a.group)));
   let vols = null;
-  const picker = machinePicker(agents, targets, legacy, () => vols?.render());
+  const picker = machinePicker(agents, targets, legacy, () => {
+    if (!vols) return;
+    volCard.hidden = !covered().length;
+    vols.render();
+  });
   vols = volumePicker(skip, covered);
   const volCard = card('Laufwerke',
     h('p', { class: 'muted small' }, 'Nur gewählte Laufwerke werden gesichert. System- und Startpartitionen sind immer enthalten.'),
     vols.element);
-  const custom = !presets.some((x) => x[0] === p.schedule);
-  const cronInput = h('input', { name: 'schedule', value: p.schedule, class: 'mono' });
-  const cronWrap = field('Cron-Ausdruck (Minute Stunde Tag Monat Wochentag)', cronInput);
-  if (!custom) cronWrap.classList.add('hidden');
+  const schedule = schedulePicker(p.schedule);
   const pathsArea = h('textarea', { name: 'paths', placeholder: 'C:\\Users\nD:\\Daten\n/home' }, (legacy || p.kind === 'files' ? p.paths || [] : []).join('\n'));
   const pathsWrap = field(legacy ? 'VM-Namen auf den gewählten Hosts (eine pro Zeile, leer für alle)' : 'Zu sichernde Ordner (einer pro Zeile)', pathsArea);
   const kindInput = h('select', { name: 'kind', disabled: legacy, onchange: () => {
@@ -257,10 +333,8 @@ export async function pagePlanEdit(id) {
     volCard,
     card('3. Zeitplan und Speicherort',
       h('div', { class: 'form-grid' },
-        field('Zeitplan', h('select', { onchange: (e) => { if (e.target.value !== 'custom') cronInput.value = e.target.value; cronWrap.classList.toggle('hidden', e.target.value !== 'custom'); } },
-          presets.map(([c, t]) => h('option', { value: c, selected: !custom && c === p.schedule }, t)), h('option', { value: 'custom', selected: custom }, 'Eigener Cron-Ausdruck'))),
-        field('Speicherort', storeSel, h('span', {}, 'Wo die Backups liegen. ', h('a', { href: '#/storages' }, 'Speicherorte verwalten')))),
-      cronWrap),
+        schedule.fields,
+        field('Speicherort', storeSel, h('span', {}, 'Wo die Backups liegen. ', h('a', { href: '#/storages' }, 'Speicherorte verwalten'))))),
     card('4. Aufbewahrung',
       h('div', { class: 'form-grid four' },
         field('Letzte Backups', h('input', { type: 'number', min: 0, name: 'keep_last', value: p.keep_last })),
@@ -283,18 +357,20 @@ export async function pagePlanEdit(id) {
     const unchangedVM = p.kind === 'vm' && !legacy && f.kind === 'image' && targets.size === initial.length && initial.every((t) => targets.has(t));
     const body = { ...f, kind: unchangedVM || legacy ? 'vm' : f.kind,
       storage_id: Number(f.storage_id) === def?.id && !p.storage_id ? 0 : Number(f.storage_id),
-      schedule: cronInput.value.trim(), paths: unchangedVM ? p.paths : legacy || f.kind === 'files' ? f.paths.split('\n') : [],
+      schedule: schedule.value(), paths: unchangedVM ? p.paths : legacy || f.kind === 'files' ? f.paths.split('\n') : [],
       excludes: f.excludes.split('\n'), skip_volumes: f.kind === 'image' ? [...skip] : [], targets: unchangedVM ? p.targets : [...targets] };
     try {
       const r = await api(id === 'new' ? 'POST' : 'PUT', id === 'new' ? '/api/plans' : `/api/plans/${id}${move ? '?move=1' : ''}`, body);
       if (r.move_error) toast('Verschieben nicht gestartet: ' + r.move_error, true);
       else if (r.move_job) { toast('Plan gespeichert, Backups werden verschoben'); location.hash = '#/jobs/' + r.move_job; return; }
       else toast('Plan gespeichert');
-      location.hash = '#/plans';
+      location.hash = '#/plans?selected=' + r.id;
     } catch (e) { toast(e.message, true); }
   }
   function save() {
     if (!form.reportValidity()) return;
+    if (!targets.size) return toast('Mindestens eine Maschine oder Auswahlregel festlegen.', true);
+    if (!storeSel.value || (storeSel.selectedOptions[0]?.disabled && (id === 'new' || Number(storeSel.value) !== curStorage))) return toast('Erreichbaren Speicherort auswählen.', true);
     const changed = id !== 'new' && Number(storeSel.value) !== curStorage;
     if (!changed) return doSave(false);
     const to = storages.find((s) => s.id === Number(storeSel.value));
@@ -308,13 +384,16 @@ export async function pagePlanEdit(id) {
 }
 
 // ---------- Speicherorte ----------
-export async function pageStorages() {
-  const list = await api('GET', '/api/storages');
+export async function pageStorages(query = '') {
+  const [list, plans] = await Promise.all([api('GET', '/api/storages'), api('GET', '/api/plans')]);
+  const selected = Number(new URLSearchParams(query).get('store'));
+  const assigned = s => plans.filter(({ plan }) => plan.storage_id ? plan.storage_id === s.id : s.is_default);
+  list.sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   return h('div', {},
     pageHead('Speicherorte', null,
       can('admin') ? h('button', { class: 'btn primary', onclick: storageDialog }, icon('plus'), 'Speicherort hinzufügen') : null),
     !list.length ? card('Noch keine Speicherorte', 'Füge ein Laufwerk oder eine Netzwerkfreigabe hinzu.') : null,
-    h('div', { class: 'grid cards' }, list.map((s) => h('section', { class: 'card store-card' + (s.online ? '' : ' offline') },
+    h('div', { class: 'grid cards' }, list.map((s) => h('section', { class: 'card store-card' + (s.online ? '' : ' offline') + (s.id === selected ? ' selected-store' : '') },
       h('div', { class: 'row-between' }, h('div', { class: 'cell-main' }, h('div', { class: 'kpi-ic' }, icon(s.kind === 'smb' ? 'link' : 'hdd')), h('div', {}, h('h3', {}, s.name), h('div', { class: 'small muted mono' }, s.path))),
         h('div', { class: 'actions' }, s.is_default ? badge('info', 'Standard') : null, s.online ? badge('ok', 'Online') : badge('bad', 'Offline'))),
       s.online ? h('div', {},
@@ -324,6 +403,10 @@ export async function pageStorages() {
           h('dt', {}, 'Backups'), h('dd', {}, num(s.snapshots), s.unplanned ? h('span', { class: 'muted' }, ` (${num(s.unplanned)} ohne Plan)`) : null),
           h('dt', {}, 'Pläne'), h('dd', {}, num(s.plans))))
         : h('div', { class: 'callout bad' }, icon('alert'), s.error || 'nicht erreichbar'),
+      h('details', { class: 'store-plans', open: s.id === selected },
+        h('summary', {}, 'Zugeordnete Backup-Pläne · ' + assigned(s).length),
+        assigned(s).map(({ plan }) => h('div', {}, h('a', { href: '#/plans?selected=' + plan.id }, plan.name), plan.enabled ? '' : ' · pausiert')),
+        s.online && can('admin') && h('a', { class: 'btn small', href: '#/plans/new?store=' + s.id }, icon('plus'), 'Neuer Plan für diesen Speicherort')),
       can('admin') ? h('div', { class: 'actions' },
         !s.is_default && s.online ? h('button', { class: 'btn small', onclick: () => act(() => api('PUT', '/api/storages/' + s.id, { is_default: true }), 'Neuer Standard-Speicherort') }, 'Als Standard') : null,
         h('button', { class: 'btn small', onclick: () => renameDialog(s) }, 'Umbenennen'),
@@ -410,7 +493,7 @@ export async function pageJobs(query = '') {
     (!filter.has('until') || j.created < Number(filter.get('until'))) &&
     (status === 'all' || (status === 'active' ? ['queued', 'running', 'waiting'].includes(j.status) : j.status === status));
   return h('div', {},
-    pageHead('Aufträge'),
+    pageHead('Aufträge', status === 'active' ? 'Laufende und eingeplante Vorgänge · Fortschritt wird live aktualisiert' : 'Auftrag öffnen, um Meldungen und Protokoll zu prüfen'),
     card(null, h('div', { class: 'tabs job-tabs' }, tab('active', 'Aktiv'), tab('all', 'Alle'), tab('failed', 'Fehlgeschlagen'), tab('success', 'Erfolgreich'), tab('canceled', 'Abgebrochen')),
       h('form', { class: 'job-filters', onsubmit: submit },
         select('agent', 'Maschine', [['', 'Alle Maschinen'], ...agents.map(a => [a.id, a.hostname + (a.removed ? ' (entfernt)' : '')])]),
@@ -488,7 +571,7 @@ export async function pageJob(id) {
         throughput(j),
         j.status === 'failed' ? h('div', { class: 'callout' }, icon('life'), h('span', {}, h('strong', {}, 'Nächster Schritt · '), jobAdvice(j))) : null,
         j.type === 'restore_image' && j.status === 'waiting' && (j.message || '').includes('Code') ? h('div', { class: 'callout' }, icon('life'), 'Maschine vom Rettungsmedium starten und den Code eingeben – oder im Rettungssystem anmelden und das Backup auswählen.') : null),
-      j.restore ? restoreCard(j.restore) : null);
+      ...(j.restore ? [restoreCard(j.restore)] : []));
     logBox.textContent = j.log || 'Noch keine Einträge';
   };
   // Subscribe before the first fetch. Coalesce events during a request so

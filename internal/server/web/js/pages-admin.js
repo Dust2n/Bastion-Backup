@@ -643,6 +643,11 @@ export async function pageSettings() {
       ['Zeit', (a) => dt(a.time)], ['Benutzer', (a) => a.user], ['Aktion', (a) => h('code', {}, a.action)], ['Details', (a) => h('span', { class: 'small' }, a.detail)]], audit.slice(0, 100)))],
   ];
   const tabs = h('div', { class: 'settings-nav', role: 'group', 'aria-label': 'Einstellungsbereiche' });
+  const search = h('input', { type: 'search', 'aria-label': 'Einstellungen suchen', placeholder: 'Einstellung suchen' });
+  const found = h('small', { role: 'status', hidden: true });
+  // Only index static labels. Avoid indexing values, certificate data and audit logs.
+  const labels = sections.map(([title, panel]) => [title, ...[...panel.querySelectorAll('h2, h3, label.field > span, label.check')]
+    .map(node => node.textContent)].join(' ').toLowerCase());
   const icons = ['server', 'shield', 'calendar', 'send', 'monitor', 'life', 'gear', 'refresh', 'list'];
   const switchSection = (index) => {
     settingsSection = index;
@@ -653,10 +658,26 @@ export async function pageSettings() {
     });
   };
   sections.forEach(([label], i) => tabs.append(h('button', { onclick: () => switchSection(i) }, icon(icons[i]), label)));
+  search.oninput = () => {
+    const term = search.value.toLowerCase().trim();
+    const matches = [];
+    labels.forEach((text, i) => {
+      tabs.children[i].hidden = !text.includes(term);
+      if (text.includes(term)) matches.push(i);
+    });
+    found.hidden = !term;
+    found.textContent = matches.length ? matches.length + ' passende Bereiche' : 'Kein passender Bereich';
+    if (matches.length && !matches.includes(settingsSection)) switchSection(matches[0]);
+  };
+  search.onkeydown = e => { if (e.key === 'Enter') tabs.querySelector('button.active:not([hidden])')?.focus(); };
   switchSection(settingsSection);
   return h('div', {}, pageHead('Einstellungen', null,
-    !dr.passphrase_set ? h('button', { class: 'btn small', onclick: () => switchSection(sections.findIndex(([,panel]) => panel === drCard)) }, icon('alert'), 'Server-Sicherung einrichten') : null),
-    h('div', { class: 'settings-layout' }, tabs, h('div', { class: 'settings-content' }, sections.map(([, panel]) => panel))));
+      !dr.passphrase_set ? h('button', { class: 'btn small', onclick: () => {
+        search.value = ''; search.oninput();
+        switchSection(sections.findIndex(([,panel]) => panel === drCard));
+      } }, icon('alert'), 'Server-Sicherung einrichten') : null),
+    h('div', { class: 'settings-layout' }, h('div', { class: 'settings-picker' }, search, found, tabs),
+      h('div', { class: 'settings-content' }, sections.map(([, panel]) => panel))));
 }
 
 function passwordForm() {
