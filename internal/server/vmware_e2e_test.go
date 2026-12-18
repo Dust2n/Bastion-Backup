@@ -17,6 +17,7 @@ import (
 	"bastion/internal/client"
 	"bastion/internal/hyperv"
 	"bastion/internal/proto"
+	"bastion/internal/testutil"
 	"bastion/internal/vmware"
 )
 
@@ -31,8 +32,7 @@ func TestVMwareProxyEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Ende-zu-Ende-Test")
 	}
-	home := t.TempDir()
-	t.Setenv("BASTION_HOME", home)
+	home := testutil.AgentHome(t)
 	s := testServer(t)
 	ts := httptest.NewTLSServer(s.Handler())
 	defer ts.Close()
@@ -47,13 +47,14 @@ func TestVMwareProxyEndToEnd(t *testing.T) {
 	agent.NewRemoteHost = func(c vmware.Conn) agent.RemoteHost { seenConn = c; return fakeESX{esx} }
 	defer func() { agent.NewRemoteHost = old }()
 
-	resp, code := enroll(t, s, s.createToken("t", "", 0, 0, 1), "hv01", nil)
+	pve := hyperv.NewMemoryTarget("proxmox")
+	resp, code := enroll(t, s, s.createToken("t", "", 0, 0, 1), "pve01", nil)
 	if code != 200 {
 		t.Fatalf("Anmeldung: %d", code)
 	}
 	cfg := &agent.Config{Server: ts.URL, Fingerprint: client.Fingerprint(ts.Certificate().Raw),
 		AgentID: resp.AgentID, Secret: resp.Secret, SigningKey: resp.SigningKey,
-		VMHost: hyperv.NewMemoryHost(), VMTarget: hyperv.NewMemoryTarget("hyperv")}
+		VMHost: hyperv.NewMemoryHost(), VMTarget: pve}
 	if err := agent.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestVMwareProxyEndToEnd(t *testing.T) {
 		t.Fatalf("Zeitlimit: %s", what)
 	}
 	// the host polls under its own identity and reports its VMs, but no
-	// restore target (that is the proxy's Hyper-V)
+	// restore target (only the proxy advertises Proxmox).
 	waitFor("VMs des VMware-Hosts", func() bool {
 		var n int
 		s.db.QueryRow(`SELECT COUNT(*) FROM vms WHERE agent_id=?`, created.ID).Scan(&n)
@@ -129,6 +130,32 @@ func TestVMwareProxyEndToEnd(t *testing.T) {
 		}
 		if sn.AgentID != created.ID || sn.Hostname != "esxi01" || sn.OS != "vmware" || sn.Machine != nil || len(sn.Volumes) != 1 || sn.Volumes[0].Key != "web01" {
 			t.Fatalf("Backup: %+v", sn)
+		}
+
+		// Submit the same isolated copy as the console and check the disk at
+		// the target, not just the HTTP status or presence of a queued job.
+		addUser(s, "vmadmin", "ein-langes-passwort")
+		token, _ := rescueLogin(t, s, "vmadmin", "ein-langes-passwort")
+		headers := map[string]string{"Authorization": "Bearer session:" + token, "X-Bastion": "1"}
+		body := jsonStr(map[string]any{"agent_id": resp.AgentID, "volume": sn.Volumes[0].Key,
+			"restore_mode": "new", "name": "web01-copy", "storage": "local-lvm", "network": "", "start": false})
+		w := do(s, "POST", "/api/snapshots/"+snapID+"/restore-vm", body, headers)
+		var result struct {
+			JobID int64 `json:"job_id"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.JobID == 0 {
+			t.Fatalf("VM-Kopie: %d %s", w.Code, w.Body)
+		}
+		if state, message, _ := wait(result.JobID); state != "success" || len(pve.VMs) != 1 {
+			t.Fatalf("VMware nach Proxmox: %s %s, %d VMs", state, message, len(pve.VMs))
+		}
+		got := pve.VMs[0]
+		if !got.Finished || got.Aborted || got.Opt.Name != "web01-copy" || got.Opt.Storage != "local-lvm" ||
+			got.Opt.Start || got.Opt.Network != "" || got.Opt.KeepMAC || got.VM.Source != "vmware" {
+			t.Fatalf("Unerwartete VM-Kopie: %+v", got.Opt)
+		}
+		if !bytes.Equal(got.Disks["[datastore1] web01/web01.vmdk"], disk) {
+			t.Fatal("Daten der VM-Kopie weichen vom VMware-Backup ab")
 		}
 	}
 	id, _ = s.enqueue(created.ID, 0, proto.JobBackup, proto.BackupParams{Kind: "image"}, "test")

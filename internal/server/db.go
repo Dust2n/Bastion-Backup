@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS jobs(
   bytes INTEGER DEFAULT 0, total INTEGER DEFAULT 0, snapshot_id TEXT DEFAULT '', created INTEGER,
   started INTEGER DEFAULT 0, finished INTEGER DEFAULT 0, cancel INTEGER DEFAULT 0, created_by TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS jobs_agent ON jobs(agent_id, status);
+CREATE INDEX IF NOT EXISTS jobs_failed_backups ON jobs(finished DESC,id DESC) WHERE type='backup' AND status='failed';
 CREATE TABLE IF NOT EXISTS snapshots(
   id TEXT PRIMARY KEY, agent_id TEXT, plan_id INTEGER, time INTEGER, kind TEXT, files INTEGER, bytes INTEGER,
   new_bytes INTEGER, data TEXT, deleted INTEGER DEFAULT 0, keep INTEGER DEFAULT 0);

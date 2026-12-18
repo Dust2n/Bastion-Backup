@@ -12,7 +12,7 @@ import (
 	"bastion/internal/repo"
 )
 
-// Virtual machines of Hyper-V hosts. The agent on a host reports its VMs
+// Virtual machines reported by Hyper-V, Proxmox and VMware hosts. The agent on a host reports its VMs
 // every few minutes; the backups of a VM are the volumes with its ID in the
 // VM backups of that host. A VM that was removed from the host stays in the
 // list as long as it has backups.
@@ -20,25 +20,30 @@ import (
 // vmRow is one VM as shown in the web interface.
 type vmRow struct {
 	broken      bool
-	AgentID     string `json:"agent_id"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	Generation  int    `json:"generation,omitempty"`
-	CPUs        int    `json:"cpus,omitempty"`
-	Memory      int64  `json:"memory,omitempty"`
-	Disks       int    `json:"disks"`
-	DiskBytes   int64  `json:"disk_bytes"`
-	Seen        int64  `json:"seen"`           // last reported by the host
-	Gone        int64  `json:"gone,omitempty"` // no longer on the host since
-	LastBackup  int64  `json:"last_backup"`
-	Consistency string `json:"consistency,omitempty"` // of the last backup
-	Backups     int    `json:"backups"`
+	Source      string  `json:"source,omitempty"`
+	History     []vmDay `json:"history,omitempty"`
+	AgentID     string  `json:"agent_id"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	State       string  `json:"state"`
+	Generation  int     `json:"generation,omitempty"`
+	CPUs        int     `json:"cpus,omitempty"`
+	Memory      int64   `json:"memory,omitempty"`
+	Disks       int     `json:"disks"`
+	DiskBytes   int64   `json:"disk_bytes"`
+	Seen        int64   `json:"seen"`           // last reported by the host
+	Gone        int64   `json:"gone,omitempty"` // no longer on the host since
+	LastBackup  int64   `json:"last_backup"`
+	Consistency string  `json:"consistency,omitempty"` // of the last backup
+	Backups     int     `json:"backups"`
 }
 
 // vmBackup is a backup of one VM: a volume of a VM snapshot.
 type vmBackup struct {
-	broken      bool
+	Verified    int64  `json:"verified"`
+	Damaged     bool   `json:"unusable"`
+	StorageID   int64  `json:"storage_id"`
+	Volume      string `json:"volume"`
 	SnapshotID  string `json:"snapshot_id"`
 	Time        int64  `json:"time"`
 	PlanID      int64  `json:"plan_id"`
@@ -46,7 +51,6 @@ type vmBackup struct {
 	Consistency string `json:"consistency"`
 	Size        int64  `json:"size"`
 	Keep        bool   `json:"keep"`
-	name        string
 }
 
 // saveVMs stores the VM list a host reported.
@@ -84,7 +88,7 @@ func (s *Server) saveVMs(agentID string, vms []hyperv.VM) {
 // agentID is empty), keyed by agent ID and VM ID, newest first.
 func (s *Server) vmBackups(agentID string) map[[2]string][]vmBackup {
 	out := map[[2]string][]vmBackup{}
-	rows, err := s.db.Query(`SELECT s.id,s.agent_id,s.plan_id,COALESCE(p.name,''),s.time,s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0)
+	rows, err := s.db.Query(`SELECT s.id,s.agent_id,COALESCE(s.plan_id,0),COALESCE(p.name,''),s.time,s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0),s.verified,s.storage_id
 		FROM snapshots s LEFT JOIN plans p ON p.id=s.plan_id
 		WHERE s.kind=? AND s.deleted=0 AND (?='' OR s.agent_id=?) ORDER BY s.time DESC, s.rowid DESC`, proto.KindVM, agentID, agentID)
 	if err != nil {
@@ -94,7 +98,7 @@ func (s *Server) vmBackups(agentID string) map[[2]string][]vmBackup {
 	for rows.Next() {
 		var b vmBackup
 		var agent, data string
-		if rows.Scan(&b.SnapshotID, &agent, &b.PlanID, &b.PlanName, &b.Time, &b.Keep, &data, &b.broken) != nil {
+		if rows.Scan(&b.SnapshotID, &agent, &b.PlanID, &b.PlanName, &b.Time, &b.Keep, &data, &b.Damaged, &b.Verified, &b.StorageID) != nil {
 			continue
 		}
 		var snap struct {
@@ -110,7 +114,7 @@ func (s *Server) vmBackups(agentID string) map[[2]string][]vmBackup {
 			x := b
 			x.Consistency = strings.TrimPrefix(v.Snapshot, "hyperv-")
 			x.Size = v.Size
-			x.name = v.Key
+			x.Volume = v.Key
 			k := [2]string{agent, v.Root}
 			out[k] = append(out[k], x)
 		}
@@ -122,7 +126,10 @@ func (s *Server) vmBackups(agentID string) map[[2]string][]vmBackup {
 // sorted by name: those the host reports, and removed ones that still
 // have backups.
 func (s *Server) listVMs(agentID string) map[string][]vmRow {
-	backups := s.vmBackups(agentID)
+	return s.inventoryVMs(agentID, s.vmBackups(agentID))
+}
+
+func (s *Server) inventoryVMs(agentID string, backups map[[2]string][]vmBackup) map[string][]vmRow {
 	out := map[string][]vmRow{}
 	seen := map[[2]string]bool{}
 	rows, err := s.db.Query(`SELECT agent_id,id,name,state,data,seen,gone FROM vms WHERE ?='' OR agent_id=?`, agentID, agentID)
@@ -135,6 +142,7 @@ func (s *Server) listVMs(agentID string) map[string][]vmRow {
 			}
 			var vm hyperv.VM
 			json.Unmarshal([]byte(data), &vm)
+			r.Source = vm.Source
 			r.Generation, r.CPUs, r.Memory, r.Disks = vm.Generation, vm.CPUs, vm.MemoryStartup, len(vm.Disks)
 			for _, d := range vm.Disks {
 				r.DiskBytes += d.Size
@@ -152,13 +160,13 @@ func (s *Server) listVMs(agentID string) map[string][]vmRow {
 	// from the database together with a merged agent
 	for k, b := range backups {
 		if !seen[k] {
-			out[k[0]] = append(out[k[0]], vmRow{AgentID: k[0], ID: k[1], Name: b[0].name, State: "", Disks: 0, DiskBytes: b[0].Size, Gone: b[0].Time})
+			out[k[0]] = append(out[k[0]], vmRow{AgentID: k[0], ID: k[1], Name: b[0].Volume, State: "", Disks: 0, DiskBytes: b[0].Size, Gone: b[0].Time})
 		}
 	}
 	for a, list := range out {
 		for i := range list {
 			if b := backups[[2]string{a, list[i].ID}]; len(b) > 0 {
-				list[i].broken = b[0].broken
+				list[i].broken = b[0].Damaged
 				list[i].LastBackup, list[i].Consistency, list[i].Backups = b[0].Time, b[0].Consistency, len(b)
 				if list[i].DiskBytes == 0 {
 					list[i].DiskBytes = b[0].Size // the host did not know the sizes
@@ -180,7 +188,8 @@ func (s *Server) handleVM(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	var row *vmRow
-	for _, v := range s.listVMs(agentID)[agentID] {
+	points := s.vmBackups(agentID)
+	for _, v := range s.inventoryVMs(agentID, points)[agentID] {
 		if v.ID == vmID {
 			row = &v
 			break
@@ -195,7 +204,7 @@ func (s *Server) handleVM(w http.ResponseWriter, r *http.Request, u *user) {
 	if s.db.QueryRow(`SELECT data FROM vms WHERE agent_id=? AND id=?`, agentID, vmID).Scan(&data) == nil {
 		json.Unmarshal([]byte(data), &vm)
 	}
-	backups := s.vmBackups(agentID)[[2]string{agentID, vmID}]
+	backups := points[[2]string{agentID, vmID}]
 	if backups == nil {
 		backups = []vmBackup{}
 	}

@@ -107,7 +107,7 @@ export function capacityPanel(storages) {
     const used = s.total - s.free;
     const known = s.online && s.total > 0;
     return h('div', { class: 'capacity-item' },
-      h('div', { class: 'row-between' }, h('strong', { title: s.name }, s.name),
+      h('div', { class: 'row-between' }, h('a', { title: s.name, href: '#/storages?store=' + s.id }, s.name),
         known ? bytes(used) + ' / ' + bytes(s.total) : badge(s.online ? 'warn' : 'bad', s.online ? 'Unbekannt' : 'Offline')),
       known ? h('div', { class: 'row-between muted' }, meter(used, s.total), Math.round(100 * used / s.total) + ' %') : null);
   });
@@ -119,7 +119,7 @@ export function storagePanel(storages, d, stats) {
   const ratio = d.repo?.bytes ? d.logical_bytes / d.repo.bytes : 0;
   return card(heading('Speicherorte', '#/storages', 'Verwalten'),
     storages.length ? storages.map(s => {
-      const name = h('strong', {}, s.name);
+      const name = h('a', { href: '#/storages?store=' + s.id }, s.name);
       if (!s.online || !s.total) return h('div', { class: 'store-mini row-between' }, name,
         s.online ? badge('warn', 'Kapazität unbekannt') : badge('bad', 'Offline'));
       const { points, delta, days, ready } = forecast(s, stats.history[s.id] || [], stats.at);

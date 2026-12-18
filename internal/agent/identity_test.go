@@ -8,10 +8,11 @@ import (
 	"testing"
 
 	"bastion/internal/proto"
+	"bastion/internal/testutil"
 )
 
 func TestAdoptIdentityAndRestoreNote(t *testing.T) {
-	t.Setenv("BASTION_HOME", t.TempDir())
+	testutil.AgentHome(t)
 	cfg := &Config{Server: "https://backup:8443", AgentID: "orig", Secret: "alt"}
 	if err := SaveConfig(cfg); err != nil {
 		t.Fatal(err)
@@ -20,7 +21,9 @@ func TestAdoptIdentityAndRestoreNote(t *testing.T) {
 	if readRestoredMarker() != nil {
 		t.Fatal("Hinweis ohne Datei")
 	}
-	os.WriteFile(restoredMarkerPath(), []byte(`{"job_id":17,"snapshot_id":"img"}`), 0o600)
+	if err := os.WriteFile(restoredMarkerPath(), []byte(`{"job_id":17,"snapshot_id":"img"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if m := readRestoredMarker(); m == nil || m.JobID != 17 {
 		t.Fatalf("Hinweis: %+v", m)
 	}

@@ -204,7 +204,9 @@ export function modal(title, body, buttons, wide) {
     h('div', { class: 'modal-body' }, body), h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: closeModal }, 'Abbrechen'), buttons || []));
   $('#modal').classList.add('open');
   $('#modal').scrollTop = 0;
-  (box.querySelector('input:not([type=hidden]),select,textarea') || box).focus({ preventScroll: true });
+  const focus = [...box.querySelectorAll('input:not([type=hidden]),select,textarea')]
+    .find(el => !el.disabled && el.getClientRects().length && (el.type !== 'radio' || el.checked));
+  (focus || box).focus({ preventScroll: true });
 }
 export function closeModal() {
   $('#modal').classList.remove('open');
@@ -221,6 +223,7 @@ export function confirmBox(title, text, okText, fn, danger) {
 export function formData(form) {
   const o = {};
   for (const el of form.querySelectorAll('[name]')) {
+    if (el.hasAttribute('data-picker')) continue;
     if (el.type === 'checkbox' || el.type === 'radio') o[el.name] = el.checked;
     else if (el.type === 'number') o[el.name] = el.value === '' ? 0 : Number(el.value);
     else o[el.name] = el.value;
