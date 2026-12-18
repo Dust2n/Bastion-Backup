@@ -180,6 +180,7 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 	for _, c := range cands {
 		params := c.params
 		storage := int64(0)
+		var vmID string
 		if c.typ == proto.JobBackup {
 			if c.parent != 0 {
 				if err := s.retryStillValid(c.parent, c.planID, agentID, c.params, c.attempt); err != nil {
@@ -229,6 +230,7 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 				continue
 			}
 			params = jsonStr(bp)
+			vmID = s.singleVMID(agentID, bp)
 		}
 		if c.typ == proto.JobImport {
 			// uploads chunks like a backup: not while the cleanup runs
@@ -242,6 +244,15 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 			storage = s.defaultStorage()
 		}
 		sent := params
+		// Record a unique single-VM selection at dispatch, before names or
+		// plan membership can change. Agents receive the original payload.
+		if vmID != "" {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal([]byte(params), &fields) == nil {
+				fields["selected_vm_id"] = json.RawMessage(jsonStr(vmID))
+				params = jsonStr(fields)
+			}
+		}
 		if c.typ == proto.JobImport || c.typ == proto.JobAcronisScan {
 			sent = s.acronisSecrets(params) // only in the job handed out, never stored
 		}

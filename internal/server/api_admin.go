@@ -261,7 +261,15 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	defer rows.Close()
 	planNames := s.planNamesByAgent()
-	vms := s.listVMs("")
+	points := s.vmBackups("")
+	vms := s.inventoryVMs("", points)
+	at := now()
+	if r.URL.Query().Get("history") == "1" {
+		if err := s.fillVMHistory(vms, points, at); err != nil {
+			httpErr(w, 500, "VM-Verlauf nicht verfügbar: %v", err)
+			return
+		}
+	}
 	out := []agentRow{}
 	for rows.Next() {
 		var a agentRow
@@ -285,7 +293,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 			return
 		}
 		writeJSON(w, map[string]any{
-			"agents": out, "health": health, "at": now(),
+			"agents": out, "health": health, "at": at,
 			"stale_days": s.settingInt("notify_stale_days", 3),
 		})
 		return

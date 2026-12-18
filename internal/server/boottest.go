@@ -72,10 +72,10 @@ func (s *Server) bootInput(rule bootRule) (bootParams, error) {
 		if len(backups) == 0 {
 			return p, errors.New("Kein VM-Backup für diesen Gast vorhanden")
 		}
-		if backups[0].broken {
+		if backups[0].Damaged {
 			return p, errors.New("Die neueste Sicherung ist beschädigt oder hat einen Prüffehler")
 		}
-		p.SnapshotID, p.Volume = backups[0].SnapshotID, backups[0].name
+		p.SnapshotID, p.Volume = backups[0].SnapshotID, backups[0].Volume
 		if p.Volume == "" {
 			return p, errors.New("Kein VM-Name im Backup")
 		}
