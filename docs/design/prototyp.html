@@ -1,0 +1,2265 @@
+<!doctype html>
+<!-- Lokaler Designprototyp mit fiktiven Daten. Keine Verbindung zu Bastion. -->
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Bastion Backup · VM-Sicherungen</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light;
+        --bg: #fff;
+        --text: #1b2c40;
+        --muted: #58697c;
+        --rule: #d8e0e9;
+        --light: #eff3f8;
+        --head: #e9f0f8;
+        --base: #f6f8fb;
+        --hover: #edf5fc;
+        --sel: #dcecff;
+        --brand: #135eb6;
+        --positive: #197853;
+        --warning: #996004;
+        --negative: #bc3837;
+        --row: 37px;
+        --nav: 203px;
+      }
+      :root.dark {
+        color-scheme: dark;
+        --bg: #172332;
+        --text: #edf3fa;
+        --muted: #abbcd0;
+        --rule: #324457;
+        --light: #243446;
+        --head: #25384d;
+        --base: #1a293a;
+        --hover: #223b56;
+        --sel: #214670;
+        --brand: #8cc2ff;
+        --positive: #64d0a6;
+        --warning: #ffd181;
+        --negative: #ff968e;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        grid-template-rows: 52px minmax(0, 1fr) 27px;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.4 'Segoe UI',
+          Roboto,
+          Arial,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        background: none;
+        border: 0;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        line-height: 1.25;
+        min-height: 30px;
+        padding: 5px 9px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+      button:hover:not(:disabled),
+      button.on {
+        color: var(--brand);
+        background: var(--hover);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      input,
+      select {
+        background: var(--bg);
+        border-radius: 4px;
+        border: 1px solid var(--rule);
+        padding: 6px 9px;
+        min-width: 0;
+      }
+      input[type='checkbox'] {
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        accent-color: var(--brand);
+        display: block;
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: -1px;
+      }
+      svg {
+        width: 17px;
+        height: 17px;
+        vertical-align: middle;
+        flex-shrink: 0;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+        font-weight: 400;
+      }
+      h1 {
+        font-size: 20px;
+        letter-spacing: -0.3px;
+        font-weight: 600;
+      }
+      h2 {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      h3 {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      p {
+        color: var(--muted);
+        line-height: 1.5;
+      }
+      small,
+      .sub {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      b,
+      strong {
+        font-weight: 600;
+      }
+      .flex,
+      header,
+      footer,
+      .tools,
+      .panelhead,
+      .status,
+      .strip,
+      .tabs,
+      .buttons,
+      .navrow,
+      .word,
+      .mini {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .fill {
+        flex: 1;
+      }
+      .flex {
+        flex-wrap: wrap;
+      }
+      header {
+        padding: 0 16px 0 10px;
+        border-bottom: 1px solid var(--rule);
+        gap: 10px;
+      }
+      .word {
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: -0.55px;
+        gap: 9px;
+        white-space: nowrap;
+      }
+      .word > svg {
+        width: 28px;
+        height: 28px;
+      }
+      .crumb {
+        border-left: 1px solid var(--rule);
+        margin-left: 14px;
+        padding-left: 22px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .crumb b {
+        color: var(--text);
+      }
+      header .icon {
+        background: var(--base);
+        border-radius: 50%;
+        height: 32px;
+        width: 32px;
+      }
+      .icon {
+        padding: 6px;
+        min-width: 30px;
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 10px;
+        background: var(--base);
+        border: 1px solid var(--rule);
+        border-radius: 5px;
+        color: var(--muted);
+        width: min(27vw, 310px);
+      }
+      .search input {
+        padding: 7px 0;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: var(--text);
+        outline: none;
+        font-size: 13px;
+      }
+      .search:focus-within {
+        border-color: var(--brand);
+      }
+      kbd {
+        font:
+          12px 'Segoe UI',
+          sans-serif;
+      }
+      header .monogram {
+        background: var(--head);
+        border-radius: 50%;
+        font-weight: 600;
+        padding: 7px;
+        font-size: 12px;
+        min-width: 31px;
+        text-align: center;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: var(--nav) minmax(0, 1fr);
+        height: 100%;
+        min-height: 0;
+      }
+      .shell.thin {
+        --nav: 52px;
+      }
+      nav {
+        border-right: 1px solid var(--rule);
+        overflow: auto;
+        padding: 14px 9px 0;
+      }
+      nav button {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 11px;
+        padding: 9px 10px;
+        text-align: left;
+        min-height: 36px;
+        font-size: 13.5px;
+      }
+      nav button svg {
+        color: var(--muted);
+      }
+      nav .active {
+        color: var(--brand);
+        background: var(--hover);
+        font-weight: 600;
+      }
+      nav .active svg {
+        color: inherit;
+      }
+      nav button small {
+        margin-left: auto;
+        font-size: 12px;
+        font-weight: 400;
+      }
+      nav .group {
+        font-size: 11px;
+        letter-spacing: 0.065em;
+        color: var(--muted);
+        font-weight: 600;
+        padding: 16px 10px 6px;
+        text-transform: uppercase;
+      }
+      nav .line {
+        height: 1px;
+        background: var(--rule);
+        margin: 13px 10px 0;
+      }
+      nav .footnote {
+        margin: 8px 10px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .thin nav span,
+      .thin nav small,
+      .thin nav .footnote,
+      .thin nav .group {
+        display: none;
+      }
+      .thin nav {
+        padding-inline: 7px;
+      }
+      .thin nav button {
+        justify-content: center;
+      }
+      .thin nav .line {
+        margin: 12px 4px;
+      }
+      #desk {
+        min-width: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: 49px minmax(0, 1fr);
+      }
+      .tools {
+        padding: 0 15px;
+        gap: 5px;
+        border-bottom: 1px solid var(--rule);
+        font-size: 13px;
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+      .tools .rule {
+        height: 20px;
+        border-left: 1px solid var(--rule);
+        margin: 0 5px;
+      }
+      .tools > span {
+        white-space: nowrap;
+      }
+      .tools select {
+        padding: 4px 8px;
+        max-width: 185px;
+        font-size: 13px;
+      }
+      .tools button svg {
+        color: var(--muted);
+      }
+      .tools .action,
+      .tools .action svg {
+        color: var(--brand);
+      }
+      .tools .action {
+        background: var(--hover);
+        font-weight: 600;
+        padding: 6px 11px;
+      }
+      .tools .action:hover:not(:disabled) {
+        background: var(--sel);
+      }
+      .tools .on svg {
+        color: var(--brand);
+      }
+      .main {
+        display: flex;
+        min-width: 0;
+        min-height: 0;
+        isolation: isolate;
+      }
+      .grid {
+        flex: 1;
+        min-width: 0;
+        overflow: auto;
+        background: var(--base);
+        scrollbar-width: thin;
+      }
+      table {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        font-size: 13.5px;
+        white-space: nowrap;
+        text-align: left;
+      }
+      th {
+        position: sticky;
+        z-index: 1;
+        top: 0;
+        background: var(--head);
+        text-transform: uppercase;
+        font-size: 11.5px;
+        letter-spacing: 0.025em;
+        font-weight: 600;
+        color: var(--muted);
+        height: 36px;
+        border-bottom: 1px solid var(--rule);
+      }
+      th button {
+        font: inherit;
+        color: inherit;
+        text-transform: inherit;
+        padding: 0;
+        letter-spacing: inherit;
+      }
+      th button svg {
+        width: 13px;
+        height: 13px;
+      }
+      td,
+      th {
+        padding: 0 12px;
+      }
+      td {
+        height: var(--row);
+        border-bottom: 1px solid color-mix(in srgb, var(--rule) 54%, transparent);
+        background: var(--bg);
+      }
+      tbody tr:nth-child(even) td {
+        background: color-mix(in srgb, var(--base) 76%, var(--bg));
+      }
+      tr[data-do] {
+        cursor: pointer;
+      }
+      tr[data-do]:hover td {
+        background: var(--hover);
+      }
+      tr.selected td,
+      tr.selected:hover td {
+        background: var(--sel);
+      }
+      tr.selected td:first-child {
+        box-shadow: inset 3px 0 var(--brand);
+      }
+      td:first-child,
+      th:first-child {
+        padding-left: 17px;
+      }
+      .check {
+        width: 33px;
+        padding-right: 2px;
+      }
+      .name {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-weight: 550;
+      }
+      .name svg {
+        color: var(--muted);
+        width: 16px;
+        height: 16px;
+      }
+      .selected .name {
+        color: var(--brand);
+      }
+      .status {
+        gap: 7px;
+        font-size: 13px;
+      }
+      .pin {
+        display: block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--positive);
+      }
+      .status svg {
+        width: 15px;
+        height: 15px;
+      }
+      .good {
+        color: var(--positive);
+      }
+      .warn {
+        color: var(--warning);
+      }
+      .bad {
+        color: var(--negative);
+      }
+      .dim {
+        color: var(--muted);
+      }
+      .bold {
+        font-weight: 600;
+      }
+      .grouphead td {
+        background: var(--light) !important;
+        font-size: 13px;
+        font-weight: 600;
+        padding-left: 16px;
+        height: 34px;
+      }
+      .grouphead svg {
+        margin-right: 6px;
+        width: 15px;
+      }
+      .grouphead small {
+        margin-left: 8px;
+        font-weight: 400;
+      }
+      aside {
+        flex: 0 0 clamp(355px, 30vw, 490px);
+        background: var(--bg);
+        border-left: 1px solid var(--rule);
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .panelhead {
+        padding: 16px 19px 13px;
+        gap: 10px;
+      }
+      .panelhead > svg {
+        height: 23px;
+        width: 23px;
+        color: var(--brand);
+      }
+      .panelhead small {
+        display: block;
+      }
+      .panelhead .icon {
+        align-self: flex-start;
+        margin-right: -6px;
+        color: var(--muted);
+      }
+      .tabs {
+        padding: 0 18px;
+        gap: 18px;
+        border-bottom: 1px solid var(--rule);
+        overflow: auto;
+      }
+      .tabs button {
+        padding: 7px 1px 9px;
+        color: var(--muted);
+        border-radius: 0;
+        font-size: 13px;
+        border-bottom: 2px solid transparent;
+      }
+      .tabs .chosen {
+        color: var(--brand);
+        border-color: var(--brand);
+        font-weight: 600;
+      }
+      .panelbody {
+        padding: 16px 20px;
+        overflow: auto;
+        scrollbar-width: thin;
+        flex: 1;
+        min-height: 0;
+      }
+      form {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        color: var(--muted);
+        margin-bottom: 13px;
+      }
+      label:last-child {
+        margin-bottom: 0;
+      }
+      label select,
+      label input:not([type='checkbox']) {
+        width: 100%;
+        display: block;
+        font-size: 14px;
+        color: var(--text);
+        margin-top: 5px;
+        height: 34px;
+        border-color: color-mix(in srgb, var(--muted) 32%, var(--bg));
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .buttons {
+        margin-top: auto;
+        justify-content: flex-end;
+        gap: 10px;
+        border-top: 1px solid var(--rule);
+        padding: 13px 19px;
+      }
+      .primary {
+        background: #115db8;
+        color: #fff;
+        min-height: 33px;
+        font-weight: 600;
+        padding: 7px 14px;
+      }
+      .primary:hover:not(:disabled) {
+        color: white;
+        background: #07458f;
+      }
+      .secondary {
+        border: 1px solid var(--rule);
+        min-height: 33px;
+        padding: 7px 12px;
+      }
+      .note {
+        font-size: 13px;
+        color: var(--muted);
+        display: flex;
+        gap: 7px;
+        align-items: flex-start;
+        margin-top: 12px;
+      }
+      .note svg {
+        margin-top: 1px;
+        color: var(--brand);
+        width: 16px;
+        height: 16px;
+      }
+      .note.warn,
+      .note.warn svg {
+        color: var(--warning);
+      }
+      dl {
+        margin: 0 0 10px;
+        font-size: 13.5px;
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: 42% 1fr;
+        gap: 12px;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+      dt {
+        color: var(--muted);
+      }
+      dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .kicker {
+        color: var(--muted);
+        text-transform: uppercase;
+        font-size: 11px;
+        letter-spacing: 0.05em;
+        margin: 19px 0 5px;
+        font-weight: 600;
+      }
+      .kicker:first-child {
+        margin-top: 0;
+      }
+      .empty {
+        padding: 26px 18px;
+        color: var(--muted);
+      }
+      footer {
+        background: var(--base);
+        border-top: 1px solid var(--rule);
+        padding: 0 16px;
+        font-size: 12px;
+        gap: 12px;
+        color: var(--muted);
+      }
+      footer button {
+        padding: 0;
+        color: var(--brand);
+        min-height: 20px;
+        font-size: 12px;
+      }
+      footer .pin {
+        background: var(--muted);
+        width: 6px;
+        height: 6px;
+      }
+      .history td:not(:first-child),
+      .history th:not(:first-child) {
+        text-align: center;
+        padding: 0 4px;
+        min-width: 31px;
+      }
+      .history svg {
+        width: 15px;
+        height: 15px;
+      }
+      .history .good {
+        opacity: 0.85;
+      }
+      .history .bad {
+        stroke-width: 2.6px;
+      }
+      .history .today {
+        color: var(--brand);
+      }
+      .under {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
+      }
+      .log {
+        height: 32%;
+        border-top: 1px solid var(--rule);
+        padding: 14px 18px;
+        overflow: auto;
+      }
+      .log pre {
+        font:
+          13px/1.9 Consolas,
+          monospace;
+        color: var(--muted);
+        white-space: pre-wrap;
+      }
+      .log h3 {
+        margin: 0 0 9px;
+      }
+      .plain {
+        padding: 0 15px;
+      }
+      .plain h2 {
+        margin: 19px 0 10px;
+      }
+      .plain th {
+        position: static;
+      }
+      .plain td {
+        padding-inline: 12px;
+      }
+      .plain table {
+        border: 1px solid var(--rule);
+        border-bottom: 0;
+      }
+      .plain {
+        overflow: auto;
+        width: 100%;
+        padding-bottom: 18px;
+      }
+      .plain > div {
+        overflow: auto;
+      }
+      .summary {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        flex-wrap: wrap;
+        margin: 15px 0;
+      }
+      .summary button {
+        font-weight: 600;
+        padding-left: 0;
+      }
+      .track {
+        display: flex;
+        overflow: hidden;
+        height: 5px;
+        margin: 12px 0 22px;
+      }
+      .track span {
+        display: block;
+      }
+      @media (min-width: 1500px) {
+        :root {
+          --nav: 225px;
+          --row: 40px;
+        }
+        td,
+        th {
+          padding: 0 16px;
+        }
+        .panelbody {
+          padding: 18px 24px;
+        }
+        label {
+          margin-bottom: 16px;
+        }
+      }
+      @media (max-width: 1210px) {
+        :root {
+          --nav: 178px;
+        }
+        nav button {
+          font-size: 13px;
+          gap: 8px;
+          padding-inline: 7px;
+        }
+        td,
+        th {
+          padding-inline: 9px;
+        }
+        .withpanel .towide {
+          display: none;
+        }
+      }
+      @media (max-width: 1060px) {
+        .shell:not(.open) {
+          --nav: 50px;
+        }
+        .shell:not(.open) nav span,
+        .shell:not(.open) nav small,
+        .shell:not(.open) nav .group,
+        .shell:not(.open) nav .footnote {
+          display: none;
+        }
+        .shell:not(.open) nav button {
+          justify-content: center;
+        }
+        .shell:not(.open) nav .line {
+          margin: 10px 0;
+        }
+        .shell.open nav {
+          position: fixed;
+          left: 0;
+          top: 52px;
+          bottom: 27px;
+          background: var(--bg);
+          z-index: 3;
+          width: 202px;
+          box-shadow: 6px 0 16px #132f4d14;
+        }
+        .shell.open {
+          --nav: 0px;
+        }
+        .shell.open #desk {
+          grid-column: 2;
+        }
+        .crumb {
+          padding-left: 12px;
+          margin-left: 4px;
+        }
+      }
+      @media (max-width: 880px) {
+        .withpanel .grid,
+        .withpanel .under {
+          display: none;
+        }
+        aside {
+          flex: 1;
+          max-width: none;
+        }
+        .crumb,
+        .extra {
+          display: none;
+        }
+        .tools {
+          gap: 2px;
+          padding: 0 9px;
+        }
+        .tools .wide {
+          display: none;
+        }
+        nav button {
+          height: 40px;
+        }
+        header {
+          gap: 6px;
+        }
+        .panelhead {
+          padding: 10px 15px;
+        }
+        .panelbody {
+          padding: 14px 16px;
+        }
+      }
+      @media (max-width: 560px) {
+        body {
+          grid-template-rows: 49px minmax(0, 1fr) 28px;
+        }
+        .shell:not(.open) {
+          --nav: 0px;
+        }
+        .shell:not(.open) nav {
+          display: none;
+        }
+        .shell #desk {
+          grid-column: 2;
+        }
+        .shell.open nav {
+          top: 49px;
+        }
+        .word {
+          font-size: 15px;
+          gap: 6px;
+        }
+        .word > svg {
+          width: 22px;
+        }
+        header {
+          padding: 0 8px;
+          gap: 4px;
+        }
+        .search {
+          padding: 0 5px;
+          width: 29vw;
+        }
+        .search svg,
+        .monogram,
+        kbd {
+          display: none;
+        }
+        .tools .rule {
+          margin: 0;
+        }
+        .tools {
+          font-size: 12px;
+        }
+        .tools button {
+          padding-inline: 6px;
+        }
+        .tools .action {
+          padding-inline: 8px;
+        }
+        .tools > .sub {
+          display: none;
+        }
+        .tools:has(.period) {
+          flex-wrap: wrap;
+          column-gap: 12px;
+          align-content: center;
+        }
+        .tools .period {
+          flex-basis: 100%;
+        }
+        .tools .period ~ :is(.fill, small, .rule) {
+          display: none;
+        }
+        .history :is(th, td):first-child {
+          position: sticky;
+          left: 0;
+          z-index: 1;
+          border-right: 1px solid var(--rule);
+        }
+        .history th:first-child {
+          z-index: 2;
+        }
+        .tools #status {
+          min-width: 68px;
+          max-width: 105px;
+          padding-inline: 3px;
+        }
+        .buttons {
+          padding: 10px 14px;
+        }
+        footer {
+          font-size: 11px;
+          padding: 0 9px;
+        }
+        .pair {
+          grid-template-columns: 1fr;
+          gap: 0;
+        }
+        .tabs {
+          gap: 14px;
+        }
+      }
+
+      .shell {
+        grid-template-rows: minmax(0, 1fr);
+      }
+      #desk {
+        min-height: 0;
+      }
+      body {
+        overflow: hidden;
+      }
+      .grid,
+      .panelbody,
+      .plain {
+        scrollbar-width: thin;
+      }
+      .spark {
+        display: inline-flex;
+        gap: 3px;
+        align-items: center;
+        vertical-align: middle;
+      }
+      .spark i {
+        display: block;
+        width: 6px;
+        height: 13px;
+        border-radius: 1px;
+        background: var(--rule);
+      }
+      .spark .check {
+        background: color-mix(in srgb, var(--positive) 69%, var(--bg));
+      }
+      .spark .close {
+        background: var(--negative);
+      }
+      .spark .minus {
+        height: 3px;
+        background: var(--muted);
+      }
+      td.week {
+        width: 98px;
+      }
+      .dark .word svg path:first-child {
+        fill: #8ac2ff;
+      }
+      @media (min-width: 1211px) and (max-width: 1399px) {
+        .withpanel td,
+        .withpanel th {
+          padding-inline: 8px;
+        }
+        .withpanel td:first-child,
+        .withpanel th:first-child {
+          padding-left: 14px;
+        }
+        .withpanel th {
+          font-size: 11px;
+        }
+      }
+      @media (max-width: 1210px) {
+        .withpanel .week {
+          display: none;
+        }
+        .withpanel .towide {
+          display: table-cell;
+        }
+      }
+      @media (min-width: 1061px) and (max-width: 1110px) {
+        .withpanel .towide {
+          display: none;
+        }
+      }
+      @media (max-width: 945px) {
+        .withpanel .towide {
+          display: none;
+        }
+      }
+      @media (max-height: 760px) {
+        :root {
+          --row: 34px;
+        }
+        .panelhead {
+          padding-top: 12px;
+          padding-bottom: 10px;
+        }
+        .panelbody {
+          padding: 13px 18px;
+        }
+        .panelbody label {
+          margin-bottom: 10px;
+        }
+        .buttons {
+          padding-block: 10px;
+        }
+        .kv {
+          padding: 6px 0;
+        }
+        .kicker {
+          margin-top: 12px;
+        }
+      }
+      @media (max-width: 880px) {
+        .withpanel .grid {
+          display: block;
+        }
+        .main:has(aside) .grid {
+          display: none;
+        }
+        .main:has(aside) aside {
+          flex: 1;
+        }
+        .tabs {
+          gap: 15px;
+        }
+        .main:not(.withpanel) .week {
+          display: none;
+        }
+        .tools {
+          scrollbar-width: thin;
+        }
+      }
+      @media (min-width: 881px) {
+        .mobile {
+          display: none;
+        }
+      }
+      .subheader {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 17px 17px 11px;
+        background: var(--bg);
+        border-bottom: 1px solid var(--rule);
+      }
+      .grid:has(.subheader) th {
+        position: static;
+      }
+      .kv span {
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <header id="head"></header>
+    <div id="shell" class="shell"><nav id="nav" aria-label="Hauptnavigation"></nav><main id="desk"></main></div>
+    <footer id="foot"></footer>
+    <script>
+      const icons = {
+        db: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>',
+        server:
+          '<rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="18" height="7" rx="1"/><path d="M6 6.5h2M6 17.5h2"/>',
+        vm: '<path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10"/>',
+        restore: '<path d="M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l3 2"/>',
+        grid: '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+        tasks: '<path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/>',
+        info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/>',
+        arrow: '<path d="M3 12h18m-7-7 7 7-7 7"/>',
+        check: '<path d="m4 12 5 5L20 6"/>',
+      };
+      const ico = (k) =>
+        '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+        icons[k] +
+        '</svg>';
+      const paths = {
+        menu: 'M3 5h18M3 12h18M3 19h18',
+        down: 'm6 9 6 6 6-6',
+        right: 'm9 6 6 6-6 6',
+        up: 'm6 15 6-6 6 6',
+        close: 'M6 6l12 12M6 18 18 6',
+        panel: 'M3 4h18v16H3zM14 4v16',
+        search: 'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2.5 5.5L21 21',
+        moon: 'M20 14a9 9 0 0 1-10-11A9 9 0 1 0 20 14Z',
+        sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m11 9h-2M12 23v-2M1 12h2M4 4l1 1m15 15-1-1M4 20l1-1M20 4l-1 1',
+        home: 'M3 10 12 3l9 7M5 9v12h5v-7h4v7h5V9',
+        alert: 'M12 3 2 21h20ZM12 9v5m0 3v.2',
+        cal: 'M3 5h18v16H3ZM7 3v4m10-4v4M3 10h18',
+        chart: 'M3 20h18M6 16v-6m6 6V4m6 12v-4',
+        folder: 'M3 5h7l2 3h9v12H3z',
+        host: 'M3 4h7v5H3zM14 15h7v5h-7zM6 9v8h8',
+        play: 'M6 4v16l14-8z',
+        save: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+        clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 6v6l4 2',
+        file: 'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h6',
+        minus: 'M6 12h12',
+        filter: 'M3 5h18M6 12h12m-9 7h6',
+        add: 'M12 5v14M5 12h14',
+        shield: 'M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8 11l3 3 5-5',
+      };
+      Object.entries(paths).forEach(([k, p]) => (icons[k] = '<path d="' + p + '"/>'));
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"']/g,
+          (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+        );
+      const button = (key, label, icon = '', cls = '', attrs = '') =>
+        '<button type="button" class="' +
+        cls +
+        '" data-do="' +
+        key +
+        '" ' +
+        attrs +
+        '>' +
+        (icon ? ico(icon) : '') +
+        label +
+        '</button>';
+      const iconBtn = (key, icon, label, cls = '') =>
+        button(key, '', icon, 'icon ' + cls, 'title="' + label + '" aria-label="' + label + '"');
+      const option = (items, chosen) =>
+        items
+          .map((s, i) => '<option value="' + i + '" ' + (chosen === i ? 'selected' : '') + '>' + s + '</option>')
+          .join('');
+      const field = (label, key, items, n) =>
+        '<label>' + label + '<select id="' + key + '">' + option(items, n) + '</select></label>';
+      const rows = (arr) =>
+        '<dl>' + arr.map(([k, v]) => '<div class="kv"><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('') + '</dl>';
+      const note = (s, w = false) =>
+        '<div class="note' + (w ? ' warn' : '') + '">' + ico(w ? 'alert' : 'info') + '<span>' + s + '</span></div>';
+      const platform = ['Hyper-V', 'Proxmox VE', 'VMware ESXi'],
+        sourceHost = ['hv-01', 'pve-01', 'esx-01'],
+        hosts = ['hv-02', 'pve-02', 'esx-02'],
+        volumes = [
+          ['CSV01', 'CSV02'],
+          ['local-lvm', 'ceph-vm'],
+          ['datastore-02', 'datastore-03'],
+        ],
+        capacity = [
+          [2140, 650],
+          [820, 1870],
+          [1600, 430],
+        ];
+      // Beispieldaten. Alle Einträge, auch neue Aufträge, bleiben nur bis zum Neuladen erhalten.
+      const roster = [
+        ['erp-01', 2, '02:15', 128],
+        ['files-01', 0, '02:10', 480],
+        ['web-01', 1, '02:04', 64],
+        ['sql-01', 2, '01:58', 320],
+        ['app-02', 0, '01:48', 128],
+        ['mail-01', 1, '01:36', 256],
+        ['dc-01', 0, '01:25', 96],
+        ['git-01', 1, '01:15', 128],
+        ['proxy-01', 2, '01:06', 64],
+        ['db-02', 1, '00:54', 320],
+        ['print-01', 0, '00:45', 80],
+        ['mon-01', 2, '00:30', 96],
+        ['wiki-01', 1, '00:20', 64],
+        ['test-01', 2, '00:10', 80],
+        ['app-01', 0, '00:04', 144],
+        ['dev-02', 0, '00:01', 48],
+      ];
+      const statuses = ['Aktuell', 'Fehlgeschlagen', 'Überfällig', 'Ohne Backup'];
+      const machines = roster.map(([vm, p, time, gb], id) => {
+        const status = { 3: 1, 7: 2, 13: 3 }[id] || 0;
+        const day = [18, 17, 14, 0][status];
+        return {
+          vm,
+          p,
+          time,
+          gb,
+          id,
+          status,
+          os: p === 1 || id === 8 || id === 11 ? 'Debian 13' : 'Windows Server 2022',
+          snaps: day
+            ? [0, 1, 2, 3, 4]
+                .filter((d) => !((id === 4 && day - d === 17) || (id === 9 && day - d === 15)))
+                .slice(0, 4)
+                .map((d) => day - d + '.12.2026, ' + time)
+            : [],
+        };
+      });
+      const plans = [
+        ['Server täglich', '01:00', '30'],
+        ['Datenbanken', '00:30', '14'],
+        ['Testsysteme', '03:00', '7'],
+      ];
+      const plan = (m) => plans[[3, 9].includes(m.id) ? 1 : m.id > 12 ? 2 : 0];
+      const jobs = machines
+        .filter((m) => m.snaps.length)
+        .map((m, i) => ({
+          id: 1085 - i,
+          time: '18.12.2026, ' + m.time,
+          vm: m.vm,
+          kind: 'VM-Sicherung',
+          from: sourceHost[m.p],
+          to: 'NAS-01',
+          result: m.status === 1 ? 'Fehler' : m.status === 2 ? 'Ausgefallen' : 'Erfolgreich',
+          msg:
+            m.status === 1
+              ? 'Speicherort nicht erreichbar'
+              : m.status === 2
+                ? 'Host während des Zeitfensters nicht erreichbar'
+                : 'Sicherung auf NAS-01 abgeschlossen',
+        }));
+      const h = location.hash.slice(1);
+      const tabs = {
+        overview: 'Übersicht',
+        vms: 'Virtuelle Maschinen',
+        issues: 'Handlungsbedarf',
+        hosts: 'Hosts und VMs',
+        jobs: 'Aufträge',
+        history: 'Sicherungsverlauf',
+        plans: 'Backup-Pläne',
+        files: 'Dateisicherung',
+      };
+      let page = Object.hasOwn(tabs, h) ? h : 'vms',
+        panel = ['list', 'overview', 'hosts', 'history', 'jobs', 'plans', 'files'].includes(h)
+          ? ''
+          : h === 'detail' || h === 'issues'
+            ? 'detail'
+            : h === 'dark'
+              ? 'points'
+              : 'restore',
+        dark = h === 'dark',
+        group = -1,
+        query = '',
+        s = 0,
+        t = 1,
+        vol = 0,
+        pt = 0,
+        name = 'erp-01-restore',
+        order = 0,
+        dir = 1,
+        job = 0,
+        planId = 0,
+        sim = 0;
+      let filter = 0,
+        collapsed = new Set(),
+        checked = new Set(),
+        fileSet = new Set(),
+        folder = 0;
+      if (h === 'files') fileSet = new Set([1, 2]);
+      const current = () => machines[s],
+        attention = () => machines.filter((m) => m.status);
+      const state = (m) =>
+        '<span class="status">' +
+        (m.status
+          ? '<span class="' +
+            (m.status === 1 ? 'bad' : 'warn') +
+            '">' +
+            ico(m.status === 2 ? 'clock' : 'alert') +
+            '</span>'
+          : '<i class="pin"></i>') +
+        statuses[m.status] +
+        '</span>';
+      const count = (n) => '<small>' + n + '</small>';
+      const logo =
+        '<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#165cb1" d="M1 4h7v5h5V4h6v5h5V4h7v23h-9v-6a6 6 0 0 0-12 0v6H1z"/><path fill="#ef982d" d="M13 21a3 3 0 0 1 6 0v6h-6Z"/></svg>';
+      function header() {
+        $('head').innerHTML =
+          iconBtn('toggle', 'menu', 'Navigation umschalten') +
+          '<div class="word">' +
+          logo +
+          'Bastion Backup</div><div class="flex crumb">Sicherung ' +
+          ico('right') +
+          ' <b>' +
+          tabs[page] +
+          '</b></div><div class="fill"></div><div class="search">' +
+          ico('search') +
+          '<input type="search" aria-label="VM oder Host suchen" id="search" placeholder="VM oder Host suchen" value="' +
+          esc(query) +
+          '"><kbd>/</kbd></div>' +
+          iconBtn('theme', dark ? 'sun' : 'moon', dark ? 'Helle Ansicht' : 'Dunkle Ansicht') +
+          '<span class="monogram">AD</span>';
+      }
+      // Gemeinsame Navigation für die elf Ansichten. Die Startansicht lässt sich über den URL-Hash wählen.
+      function navigation() {
+        const item = (k, label, ic, n, selected = page === k && !(k === 'vms' && group !== -1)) =>
+          button(
+            k,
+            '<span>' + label + '</span>' + (n === undefined ? '' : count(n)),
+            ic,
+            selected ? 'active' : '',
+            'title="' + label + '" aria-label="' + label + '"' + (selected ? ' aria-current="page"' : ''),
+          );
+        const section = (label) => '<div class="line"></div><div class="group">' + label + '</div>';
+        $('nav').innerHTML =
+          item('overview', 'Übersicht', 'home') +
+          item('issues', 'Handlungsbedarf', 'alert', attention().length) +
+          item('jobs', 'Aufträge', 'tasks') +
+          section('Sicherungen') +
+          item('vms', 'Alle VMs', 'vm', machines.length) +
+          item('hosts', 'Hosts und VMs', 'host') +
+          item('history', 'Verlauf', 'chart') +
+          item('files', 'Dateisicherung', 'folder') +
+          item('plans', 'Backup-Pläne', 'cal') +
+          section('Plattformen') +
+          platform
+            .map((p, i) =>
+              item('pf' + i, p, 'server', machines.filter((m) => m.p === i).length, page === 'vms' && group === i),
+            )
+            .join('') +
+          section('Speicherort') +
+          '<div class="footnote flex">' +
+          ico('db') +
+          ' NAS-01</div>';
+      }
+      const fill = '<div class="fill"></div>',
+        rule = '<span class="rule"></span>';
+      const menu = (content, body) =>
+        '<div class="tools">' +
+        content +
+        '</div><div class="main' +
+        (panel ? ' withpanel' : '') +
+        '">' +
+        body +
+        '</div>';
+      function changeVM(i) {
+        s = i;
+        pt = vol = 0;
+        name = current().vm + '-restore';
+        if (!current().snaps.length && panel === 'restore') panel = 'detail';
+      }
+      function visible() {
+        let a = machines.filter(
+          (m) =>
+            (page !== 'issues' || m.status) &&
+            (group < 0 || m.p === group) &&
+            (!filter || m.status === filter - 1) &&
+            [m.vm, sourceHost[m.p], platform[m.p]].some((x) => x.toLowerCase().includes(query.toLowerCase())),
+        );
+        if (order)
+          a.sort((m, n) => {
+            const val = (x) => [null, x.vm, x.p, x.status, x.snaps[0] || ''][order];
+            return dir * String(val(m)).localeCompare(String(val(n)), 'de', { numeric: true });
+          });
+        return a;
+      }
+      const grid = (titles, body, cls = '') =>
+        '<table class="' +
+        cls +
+        '"><thead><tr>' +
+        titles
+          .map((a) => {
+            const [label, cls] = Array.isArray(a) ? a : [a, ''];
+            const sorted = order && String(label).includes('data-do="sort' + order + '"');
+            const sortAttr = sorted ? ' aria-sort="' + (dir > 0 ? 'ascending' : 'descending') + '"' : '';
+            return '<th scope="col" class="' + cls + '"' + sortAttr + '>' + label + '</th>';
+          })
+          .join('') +
+        '</tr></thead><tbody>' +
+        body +
+        '</tbody></table>';
+      const row = (key, cells, selected = false, extra = '') =>
+        '<tr ' +
+        (key ? 'data-do="' + key + '" tabindex="0"' : '') +
+        ' class="' +
+        (selected ? 'selected ' : '') +
+        extra +
+        '">' +
+        cells
+          .map((v) => (Array.isArray(v) ? '<td class="' + v[1] + '">' + v[0] + '</td>' : '<td>' + v + '</td>'))
+          .join('') +
+        '</tr>';
+      const vmCell = (m) => '<span class="name">' + ico('vm') + m.vm + '</span>';
+      function eventMark(m, d) {
+        return m.status === 3 || (m.status === 2 && d > 14)
+          ? 'minus'
+          : (m.status === 1 && d === 18) ||
+              (m.id === 1 && d === 12) ||
+              (m.id === 9 && d === 15) ||
+              (m.id === 4 && d === 17) ||
+              (m.id === 11 && d === 13)
+            ? 'close'
+            : 'check';
+      }
+      function week(m) {
+        const days = [12, 13, 14, 15, 16, 17, 18];
+        const result = { minus: 'Keine Sicherung', close: 'Fehler', check: 'Erfolgreich' };
+        const description = days.map((d) => d + '. Dezember, ' + result[eventMark(m, d)]).join('. ');
+        return (
+          '<span class="spark" role="img" aria-label="' + description + '">' +
+          days
+            .map((d) => {
+              const v = eventMark(m, d);
+              return '<i class="' + v + '" title="' + d + '.12.2026 · ' + result[v] + '"></i>';
+            })
+            .join('') +
+          '</span>'
+        );
+      }
+      const actionRow = (m, sel) =>
+        row(
+          'vm' + m.id,
+          [
+            [
+              '<input type="checkbox" aria-label="' +
+                m.vm +
+                ' auswählen" data-mark="' +
+                m.id +
+                '" ' +
+                (checked.has(m.id) ? 'checked' : '') +
+                '>',
+              'check',
+            ],
+            vmCell(m),
+            platform[m.p],
+            ...(!panel ? [sourceHost[m.p], m.os] : []),
+            state(m),
+            [week(m), 'week'],
+            [m.snaps[0]?.replace('18.12.2026, ', 'Heute, ') || 'Noch nie', 'towide'],
+            ...(!panel ? [m.gb + ' GB', m.id === 13 ? '—' : plan(m)[0]] : []),
+          ],
+          sel,
+        );
+      function inventory() {
+        const list = visible(),
+          withRow = list.some((m) => m.id === s);
+        if (!withRow && list.length) changeVM(list[0].id);
+        const open = !!panel && list.length > 0;
+        const one = checked.size === 1 ? machines[[...checked][0]] : current();
+        const sort = (n, label) =>
+          button(
+            'sort' + n,
+            label + (order === n ? ' ' + ico(dir > 0 ? 'up' : 'down') : ''),
+            '',
+            '',
+            'title="Nach ' + label + ' sortieren"',
+          );
+        const fields = [
+          [
+            '<input id="all" type="checkbox" aria-label="Alle sichtbaren VMs auswählen" ' +
+              (list.length && list.every((m) => checked.has(m.id)) ? 'checked' : '') +
+              '>',
+            'check',
+          ],
+          sort(1, 'VM-Name'),
+          sort(2, 'Plattform'),
+          ...(!panel ? ['Quellhost', 'Gastsystem'] : []),
+          sort(3, 'Status'),
+          ['7 Tage', 'week'],
+          [sort(4, 'Letzte Sicherung'), 'towide'],
+          ...(!panel ? ['Platte', 'Backup-Plan'] : []),
+        ];
+        let body =
+          page === 'hosts'
+            ? platform
+                .map((p, i) => {
+                  let g = list.filter((m) => m.p === i);
+                  return g.length
+                    ? '<tr class="grouphead"><td colspan="' +
+                        fields.length +
+                        '">' +
+                        button(
+                          'fold' + i,
+                          sourceHost[i] + ' · ' + p + count(g.length),
+                          collapsed.has(i) ? 'right' : 'down',
+                        ) +
+                        '</td></tr>' +
+                        (collapsed.has(i) ? '' : g.map((m) => actionRow(m, m.id === s)).join(''))
+                    : '';
+                })
+                .join('')
+            : list.map((m) => actionRow(m, m.id === s)).join('');
+        const restore = button(
+          'restore',
+          'Wiederherstellen',
+          'restore',
+          'action',
+          !list.length || !one.snaps.length || checked.size > 1 ? 'disabled' : '',
+        );
+        const toolbar =
+          restore +
+          button(
+            'save',
+            'Sichern' + (checked.size ? ' (' + checked.size + ')' : ''),
+            'play',
+            '',
+            list.length ? '' : 'disabled',
+          ) +
+          rule +
+          (page === 'issues'
+            ? '<b>Offene Fälle</b>'
+            : '<select aria-label="Sicherungsstatus" id="status">' +
+              option(['Alle Status', ...statuses], filter) +
+              '</select>') +
+          fill +
+          '<span class="sub">' +
+          list.length +
+          ' von ' +
+          machines.length +
+          '</span>' +
+          iconBtn('export', 'save', 'CSV exportieren') +
+          iconBtn('panel', 'panel', open ? 'Vorschau schließen' : 'Vorschau öffnen', open ? 'on' : '');
+        return menu(
+          toolbar,
+          '<div class="grid">' +
+            grid(fields, body) +
+            (!list.length
+              ? '<div class="empty">Keine Treffer. ' + button('clear', 'Filter löschen', '', 'action') + '</div>'
+              : '') +
+            '</div>' +
+            (open ? preview() : ''),
+        );
+      }
+      const paneTitle = (title, desc, icon, closable = true) =>
+        '<div class="panelhead">' +
+        ico(icon) +
+        '<div><h1>' +
+        title +
+        '</h1><small>' +
+        desc +
+        '</small></div>' +
+        fill +
+        (closable ? iconBtn('close', 'close', 'Schließen') : '') +
+        '</div>';
+      const buttons = (a, b) => '<div class="buttons">' + a + b + '</div>';
+      const submit = (label) => '<button class="primary" type="submit">' + label + '</button>';
+      function preview() {
+        const m = current(),
+          has = m.snaps.length > 0;
+        const title = paneTitle(m.vm, platform[m.p] + ' · ' + sourceHost[m.p], 'vm');
+        const tab = (v, l) =>
+          button(
+            v,
+            l,
+            '',
+            panel === v || (panel === 'review' && v === 'restore') ? 'chosen' : '',
+            v === 'restore' && !has ? 'disabled' : '',
+          );
+        let body = '';
+        if (panel === 'detail') {
+          body =
+            '<div class="panelbody">' +
+            state(m) +
+            rows([
+              ['Gastsystem', m.os],
+              ['Quellhost', sourceHost[m.p]],
+              ['Backup-Plan', m.id === 13 ? 'Keiner' : plan(m)[0]],
+              ['Letzte Sicherung', m.snaps[0] || 'Noch nie'],
+              ['Plattengröße', m.gb + ' GB'],
+              ['Speicherort', 'NAS-01'],
+            ]) +
+            (m.status
+              ? note(
+                  [
+                    '',
+                    'Der Speicherort war beim letzten Versuch nicht erreichbar.',
+                    'Der letzte geplante Lauf ist ausgefallen.',
+                    'Es liegt keine Sicherung vor.',
+                  ][m.status],
+                  true,
+                )
+              : '') +
+            '<div class="kicker">Letzter Auftrag</div>' +
+            jobs
+              .filter((j) => j.vm === m.vm)
+              .slice(0, 1)
+              .map((j) => button('jobdetail' + j.id, '#' + j.id + ' · ' + j.result, 'tasks', 'action'))
+              .join('') +
+            (has ? '' : 'Noch kein Auftrag') +
+            '</div>' +
+            buttons(
+              button('save', 'Jetzt sichern', 'play', 'secondary'),
+              button('restore', 'Wiederherstellen', '', 'primary', has ? '' : 'disabled'),
+            );
+        } else if (panel === 'points') {
+          body =
+            '<div class="panelbody"><h3>NAS-01</h3>' +
+            m.snaps
+              .map(
+                (d, i) =>
+                  '<div class="strip" style="border-bottom:1px solid var(--rule);padding:11px 0">' +
+                  ico('clock') +
+                  '<div><b>' +
+                  d +
+                  '</b><br><small>VM-Sicherung · ' +
+                  m.gb +
+                  ' GB</small></div>' +
+                  fill +
+                  iconBtn('point' + i, 'restore', 'Stand vom ' + d + ' wiederherstellen') +
+                  '</div>',
+              )
+              .join('') +
+            (has ? '' : note('Keine Sicherungen verfügbar.')) +
+            '</div>';
+        } else if (panel === 'review') {
+          body =
+            '<div class="panelbody"><h2>Wiederherstellung prüfen</h2><div class="kicker">Sicherung auf NAS-01</div>' +
+            rows([
+              ['Quelle', platform[m.p] + ' · ' + m.vm],
+              ['Stand', m.snaps[pt]],
+              ['Gast', m.os],
+            ]) +
+            '<div class="kicker">Neue VM</div>' +
+            rows([
+              ['Ziel', platform[t] + ' · ' + hosts[t]],
+              ['Name', esc(name)],
+              ['Speicher', volumes[t][vol] + ' · ' + capacity[t][vol] + ' GB frei'],
+              ['Platte', m.gb + ' GB'],
+              ['Netzwerk', 'Getrennt'],
+              ['Start', 'Manuell'],
+            ]) +
+            note(
+              t === 2
+                ? 'VMware ESXi als direktes Ziel ist ein Entwurf. Die Simulation schreibt keine Daten.'
+                : 'Die Kopie bleibt ausgeschaltet. Vor dem Verbinden Treiber, Rechnername und IP-Adresse im Gast prüfen.',
+              t === 2,
+            ) +
+            '</div>' +
+            buttons(
+              button('restore', 'Zurück', '', 'secondary'),
+              button('confirm', 'Auftrag simulieren', '', 'primary'),
+            );
+        } else {
+          body =
+            '<form id="restoreForm"><div class="panelbody">' +
+            field('Sicherung auf NAS-01', 'snapshot', m.snaps, pt) +
+            field(
+              'Zielhost',
+              'target',
+              hosts.map((v, i) => platform[i] + '  /  ' + v + (i === 2 ? '  (Entwurf)' : '')),
+              t,
+            ) +
+            field(
+              'Speicher',
+              'storage',
+              volumes[t].map((v, i) => v + '  ·  ' + capacity[t][i] + ' GB frei'),
+              vol,
+            ) +
+            '<label>Name der neuen VM<input id="vmName" required maxlength="48" autocomplete="off" value="' +
+            esc(name) +
+            '"></label>' +
+            '<div class="strip"><span class="sub">Netzwerk</span>' +
+            fill +
+            'Getrennt</div>' +
+            (capacity[t][vol] < m.gb
+              ? note('Zu wenig freier Speicher. Die VM benötigt ' + m.gb + ' GB.', true)
+              : t === 2
+                ? note('ESXi ist als Ziel nur in diesem Entwurf verfügbar.', true)
+                : note('Die ursprüngliche VM bleibt unverändert.')) +
+            '</div>' +
+            buttons(button('detail', 'Abbrechen', '', 'secondary'), submit('Auftrag prüfen')) +
+            '</form>';
+        }
+        return (
+          '<aside>' +
+          title +
+          '<div class="tabs">' +
+          tab('detail', 'Details') +
+          tab('points', 'Sicherungen') +
+          tab('restore', 'Als neue VM') +
+          '</div>' +
+          body +
+          '</aside>'
+        );
+      }
+      const jobState = (j) =>
+        '<span class="status ' +
+        (j.result === 'Fehler'
+          ? 'bad'
+          : j.result === 'Ausgefallen'
+            ? 'warn'
+            : j.result === 'Simuliert'
+              ? 'dim'
+              : 'good') +
+        '">' +
+        ico(
+          j.result === 'Fehler'
+            ? 'alert'
+            : j.result === 'Ausgefallen'
+              ? 'clock'
+              : j.result === 'Simuliert'
+                ? 'info'
+                : 'check',
+        ) +
+        j.result +
+        '</span>';
+      function jobPage() {
+        const j = jobs[job];
+        return menu(
+          '<b>Auftragsverlauf</b>' +
+            fill +
+            count(jobs.length + ' Aufträge') +
+            iconBtn('export', 'save', 'CSV exportieren'),
+          '<div class="under"><div class="grid">' +
+            grid(
+              ['ID', 'Auftrag', 'VM-Name', 'Quelle', 'Ziel', 'Zeitpunkt', 'Ergebnis'],
+              jobs
+                .map((x, i) => row('job' + i, ['#' + x.id, x.kind, x.vm, x.from, x.to, x.time, jobState(x)], job === i))
+                .join(''),
+            ) +
+            '</div><div class="log"><h3>Protokoll &nbsp;·&nbsp; #' +
+            j.id +
+            ' &nbsp; ' +
+            j.vm +
+            '</h3><pre>' +
+            esc(j.time + '   ' + j.kind + '  /  ' + j.from + ' → ' + j.to + '\n' + j.msg) +
+            '</pre></div></div>',
+        );
+      }
+      function overview() {
+        const counts = statuses.map((st, i) => machines.filter((m) => m.status === i).length),
+          a = attention();
+        return menu(
+          '<b>Betriebsübersicht</b>' + fill + count(machines.length + ' virtuelle Maschinen'),
+          '<div class="plain"><h2>Sicherungsstatus</h2><div class="summary">' +
+            statuses
+              .map((st, i) => button('filter' + i, counts[i] + ' ' + st, '', i === 1 ? 'bad' : i ? 'warn' : 'good'))
+              .join('') +
+            '</div><div class="track">' +
+            counts
+              .map(
+                (n, i) =>
+                  '<span style="width:' +
+                  (n / machines.length) * 100 +
+                  '%;background:var(--' +
+                  ['positive', 'negative', 'warning', 'muted'][i] +
+                  ')"></span>',
+              )
+              .join('') +
+            '</div><h2>Handlungsbedarf</h2><div>' +
+            grid(
+              ['VM-Name', 'Plattform', 'Letzte Sicherung', 'Status', ''],
+              a
+                .map((m) =>
+                  row('open' + m.id, [vmCell(m), platform[m.p], m.snaps[0] || 'Noch nie', state(m), ico('right')]),
+                )
+                .join(''),
+            ) +
+            (a.length ? '' : '<p class="empty">Keine offenen Fälle.</p>') +
+            '</div><h2>Letzte Aufträge</h2><div>' +
+            grid(
+              ['ID', 'Auftrag', 'VM-Name', 'Zeitpunkt', 'Ergebnis'],
+              jobs
+                .slice(0, 6)
+                .map((j, i) => row('jobdetail' + j.id, ['#' + j.id, j.kind, j.vm, j.time, jobState(j)]))
+                .join(''),
+            ) +
+            '</div></div>',
+        );
+      }
+      function history() {
+        const days = Array.from({ length: 14 }, (_, i) => i + 5);
+        const mark = (m, d) => {
+          let val = eventMark(m, d);
+          return (
+            '<span class="' +
+            { minus: 'dim', close: 'bad', check: 'good' }[val] +
+            '" title="' +
+            { minus: 'Keine Sicherung', close: 'Fehler', check: 'Erfolgreich' }[val] +
+            '">' +
+            ico(val) +
+            '</span>'
+          );
+        };
+        return menu(
+          '<b class="period">05. – 18. Dezember 2026</b>' +
+            fill +
+            count('14 Tage') +
+            rule +
+            '<span class="status good">' +
+            ico('check') +
+            'Gesichert</span><span class="status bad">' +
+            ico('close') +
+            'Fehler</span><span class="status dim">' +
+            ico('minus') +
+            'Ohne Sicherung</span>',
+          '<div class="grid">' +
+            grid(
+              ['VM-Name', ...days.map((d) => String(d).padStart(2, '0')), 'Status'],
+              machines
+                .map((m) => row('open' + m.id, [vmCell(m), ...days.map((d) => mark(m, d)), statuses[m.status]]))
+                .join(''),
+              'history',
+            ) +
+            '</div>',
+        );
+      }
+      function planMembers(p) {
+        const list = machines.filter((m) => m.id !== 13 && plan(m) === p);
+        return (
+          '<div class="subheader"><b>Zugeordnete VMs</b>' +
+          count(list.length) +
+          '</div>' +
+          grid(
+            ['VM-Name', 'Plattform', 'Letzte Sicherung', 'Status'],
+            list.map((m) => row('open' + m.id, [vmCell(m), platform[m.p], m.snaps[0], state(m)])).join(''),
+          )
+        );
+      }
+      function plansPage() {
+        const p = plans[planId];
+        return menu(
+          '<b>Backup-Pläne</b><select class="mobile" id="mobilePlan" aria-label="Plan wechseln">' +
+            option(
+              plans.map((p) => p[0]),
+              planId,
+            ) +
+            '</select>' +
+            fill +
+            count(plans.length + ' Pläne'),
+          '<div class="grid">' +
+            grid(
+              ['Plan', 'Startzeit', 'Aufbewahrung', 'VMs'],
+              plans
+                .map((x, i) =>
+                  row(
+                    'plan' + i,
+                    [
+                      '<span class="name">' + ico('cal') + x[0] + '</span>',
+                      x[1] + ' UTC',
+                      x[2] + ' Tage',
+                      machines.filter((m) => m.id !== 13 && plan(m) === x).length,
+                    ],
+                    i === planId,
+                  ),
+                )
+                .join(''),
+            ) +
+            planMembers(p) +
+            '</div><aside>' +
+            paneTitle(p[0], 'Täglich · NAS-01', 'cal', false) +
+            '<form id="planForm"><div class="panelbody"><label>Startzeit (UTC)<input type="time" required id="start" value="' +
+            p[1] +
+            '"></label><label>Aufbewahrung in Tagen<input id="retention" type="number" min="1" max="3650" required value="' +
+            p[2] +
+            '"></label><div class="kicker">Nächste Ausführungen</div>' +
+            rows([19, 20, 21].map((d) => [d + '.12.2026', '<span class="nextRun">' + p[1] + '</span> UTC'])) +
+            note('Änderungen gelten nur für diese Sitzung.') +
+            '</div>' +
+            buttons(button('plans', 'Verwerfen', '', 'secondary'), submit('Speichern')) +
+            '</form></aside>',
+        );
+      }
+      const folders = [
+        ['Projekte', ['Netzplan.pdf', 'Inventar.xlsx', 'Protokoll.docx', 'Standorte.csv', 'Übergabe.pdf']],
+        ['Dokumentation', ['Betrieb.pdf', 'Wartung.docx', 'Notfallplan.pdf']],
+        ['Vorlagen', ['Protokoll.dotx', 'Antrag.docx']],
+      ];
+      function files() {
+        const f = folders[folder];
+        const all = [
+          ['1,87 MB', '542 KB', '1,24 MB', '68 KB', '3,18 MB'],
+          ['4,21 MB', '148 KB', '2,73 MB'],
+          ['88 KB', '125 KB', '97 KB'],
+        ];
+        const dates = [
+          '17.12.2026, 16:42',
+          '17.12.2026, 13:06',
+          '16.12.2026, 09:12',
+          '14.12.2026, 12:32',
+          '12.12.2026, 08:51',
+        ];
+        const picks = f[1]
+          .map((fn, i) =>
+            row(
+              'filePick' + i,
+              [
+                [
+                  '<input aria-label="' +
+                    fn +
+                    '" type="checkbox" data-file="' +
+                    i +
+                    '" ' +
+                    (fileSet.has(i) ? 'checked' : '') +
+                    '>',
+                  'check',
+                ],
+                '<span class="name">' + ico('file') + fn + '</span>',
+                dates[i],
+                all[folder][i],
+              ],
+              fileSet.has(i),
+            ),
+          )
+          .join('');
+        return menu(
+          '<b>files-01</b>' +
+            ico('right') +
+            'Dateisicherung<select class="mobile" id="mobileDir" aria-label="Ordner wechseln">' +
+            option(
+              folders.map((p) => p[0]),
+              folder,
+            ) +
+            '</select><span class="extra"> › 18.12.2026, 02:10</span>' +
+            fill +
+            count('NAS-01'),
+          '<div class="grid">' +
+            grid(
+              ['Daten (D:) / Technik', 'Dateien'],
+              folders
+                .map(([n, arr], i) =>
+                  row('dir' + i, ['<span class="name">' + ico('folder') + n + '</span>', arr.length], i === folder),
+                )
+                .join(''),
+            ) +
+            '<div class="subheader"><b>' +
+            f[0] +
+            '</b>' +
+            count(f[1].length + ' Dateien') +
+            '</div>' +
+            grid(['', 'Name', 'Geändert am', 'Größe'], picks) +
+            '</div><aside>' +
+            paneTitle('Dateien kopieren', 'files-01 · 18.12.2026, 02:10', 'restore', false) +
+            '<div class="panelbody"><div class="mobile">' +
+            f[1]
+              .map(
+                (fn, i) =>
+                  '<label class="strip"><input type="checkbox" data-file="' +
+                  i +
+                  '" ' +
+                  (fileSet.has(i) ? 'checked' : '') +
+                  '>' +
+                  fn +
+                  '</label>',
+              )
+              .join('') +
+            '</div><div class="kicker">Auswahl</div>' +
+            rows([
+              ['Ordner', f[0]],
+              ['Dateien', fileSet.size + ' von ' + f[1].length],
+              ['Zielordner', 'D:&#92;Restore'],
+              ['Bei Konflikten', 'Überspringen'],
+            ]) +
+            (fileSet.size
+              ? [...fileSet]
+                  .map((i) => '<div class="kv"><span>' + esc(f[1][i]) + '</span>' + all[folder][i] + '</div>')
+                  .join('')
+              : note('Wähle Dateien zur Wiederherstellung aus.')) +
+            '</div>' +
+            buttons(
+              button('clearFiles', 'Auswahl löschen', '', 'secondary', fileSet.size ? '' : 'disabled'),
+              button('fileRun', 'Kopie simulieren', '', 'primary', fileSet.size ? '' : 'disabled'),
+            ) +
+            '</aside>',
+        );
+      }
+      const inv = () => ['vms', 'issues', 'hosts'].includes(page);
+      function paint(keep = false) {
+        const previous = document.querySelector('.grid')?.scrollTop || 0;
+        document.documentElement.classList.toggle('dark', dark);
+        if (!keep) header();
+        navigation();
+        $('desk').innerHTML = inv()
+          ? inventory()
+          : { jobs: jobPage, overview, history, plans: plansPage, files }[page]();
+        if (keep && document.querySelector('.grid')) document.querySelector('.grid').scrollTop = previous;
+        $('foot').innerHTML =
+          '<i class="pin"></i>Lokale Simulation' +
+          fill +
+          '<span class="extra">' +
+          (inv()
+            ? checked.size
+              ? checked.size + ' ausgewählt'
+              : 'NAS-01 · ' + machines.reduce((sum, m) => sum + m.snaps.length, 0) + ' Sicherungspunkte'
+            : tabs[page]) +
+          '</span>' +
+          button('reset', 'Demo zurücksetzen');
+      }
+      function openPage(k) {
+        page = k;
+        panel = '';
+        group = -1;
+        filter = 0;
+        query = '';
+        checked.clear();
+        collapsed.clear();
+        $('shell').classList.remove('open');
+      }
+      // Simulation mit einer festen Uhrzeit, passend zu den Beispieldaten aus der Nacht.
+      function addJob(kind, vm, from, to, msg) {
+        jobs.unshift({
+          kind,
+          vm,
+          from,
+          to,
+          msg,
+          result: 'Simuliert',
+          time:
+            '18.12.2026, 08:' +
+            String(10 + (Math.floor(sim / 60) % 50)).padStart(2, '0') +
+            ':' +
+            String(sim++ % 60).padStart(2, '0'),
+          id: jobs[0].id + 1,
+        });
+        job = 0;
+      }
+      function act(key) {
+        let keep = false;
+        if (Object.hasOwn(tabs, key)) {
+          openPage(key);
+          if ((key === 'vms' || key === 'issues') && innerWidth > 880) panel = 'detail';
+          if (key === 'jobs') job = 0;
+        } else if (key === 'theme') {
+          dark = !dark;
+        } else if (key === 'toggle') {
+          $('shell').classList.toggle(innerWidth <= 1060 ? 'open' : 'thin');
+          return;
+        } else if (key === 'reset') {
+          location.reload();
+          return;
+        } else if (key === 'clear') {
+          openPage('vms');
+        } else if (key.startsWith('pf')) {
+          openPage('vms');
+          group = Number(key.slice(2));
+          panel = innerWidth > 880 ? 'detail' : '';
+        } else if (key.startsWith('filter')) {
+          openPage('vms');
+          filter = Number(key.slice(6)) + 1;
+        } else if (key.startsWith('sort')) {
+          let n = Number(key.slice(4));
+          dir = order === n ? -dir : 1;
+          order = n;
+        } else if (key.startsWith('fold')) {
+          const i = Number(key.slice(4));
+          collapsed.has(i) ? collapsed.delete(i) : collapsed.add(i);
+          keep = true;
+        } else if (key.startsWith('open')) {
+          openPage('vms');
+          changeVM(Number(key.slice(4)));
+          panel = 'detail';
+        } else if (key.startsWith('vm')) {
+          checked.clear();
+          changeVM(Number(key.slice(2)));
+          if (panel !== 'restore' || !current().snaps.length) panel = 'detail';
+          keep = true;
+        } else if (key === 'close' || key === 'panel') {
+          panel = key === 'panel' && !panel ? 'detail' : '';
+          keep = true;
+        } else if (['detail', 'restore', 'points'].includes(key)) {
+          if (key === 'restore' && checked.size === 1 && s !== [...checked][0]) changeVM([...checked][0]);
+          panel = key === 'restore' && !current().snaps.length ? 'detail' : key;
+          keep = true;
+        } else if (key.startsWith('point')) {
+          pt = Number(key.slice(5));
+          panel = 'restore';
+          keep = true;
+        } else if (key.startsWith('jobdetail')) {
+          job = jobs.findIndex((x) => x.id === Number(key.slice(9)));
+          openPage('jobs');
+        } else if (key.startsWith('job')) {
+          job = Number(key.slice(3));
+          keep = true;
+        } else if (key.startsWith('plan')) {
+          planId = Number(key.slice(4));
+        } else if (key.startsWith('dir')) {
+          folder = Number(key.slice(3));
+          fileSet.clear();
+        } else if (key === 'save') {
+          const selection = checked.size ? [...checked] : [s];
+          for (const id of selection) {
+            const m = machines[id];
+            addJob('VM-Sicherung', m.vm, sourceHost[m.p], 'NAS-01', 'Sicherung simuliert. Keine Daten übertragen.');
+            m.snaps.unshift(jobs[0].time);
+            m.status = 0;
+          }
+          pt = 0;
+          openPage('jobs');
+        } else if (key === 'confirm' && panel === 'review') {
+          const m = current();
+          addJob(
+            'Neue VM',
+            m.vm,
+            platform[m.p],
+            platform[t] + ' / ' + hosts[t],
+            'Sicherung vom ' +
+              m.snaps[pt] +
+              ' auf NAS-01\nZiel: ' +
+              name +
+              ' · ' +
+              volumes[t][vol] +
+              ' · Netzwerk getrennt\nSimulation. Keine VM angelegt.' +
+              (t === 2 ? ' ESXi als Ziel ist ein Entwurf.' : ''),
+          );
+          openPage('jobs');
+        } else if (key.startsWith('filePick')) {
+          const i = Number(key.slice(8));
+          fileSet.has(i) ? fileSet.delete(i) : fileSet.add(i);
+          keep = true;
+        } else if (key === 'clearFiles') {
+          fileSet.clear();
+        } else if (key === 'fileRun') {
+          addJob(
+            'Dateikopie',
+            'files-01',
+            'NAS-01',
+            'D:\\Restore',
+            'Simulation: ' + [...fileSet].map((i) => folders[folder][1][i]).join(', '),
+          );
+          fileSet.clear();
+          openPage('jobs');
+        } else if (key === 'export') {
+          const lines =
+            page === 'jobs'
+              ? [
+                  ['ID', 'VM', 'Auftrag', 'Quelle', 'Ziel', 'Ergebnis'],
+                  ...jobs.map((j) => [j.id, j.vm, j.kind, j.from, j.to, j.result]),
+                ]
+              : [
+                  ['VM', 'Plattform', 'Status', 'Letzte Sicherung'],
+                  ...visible().map((m) => [m.vm, platform[m.p], statuses[m.status], m.snaps[0] || '']),
+                ];
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(
+            new Blob(['\ufeff' + lines.map((r) => r.join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }),
+          );
+          a.download = 'Bastion-' + page + '.csv';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+          return;
+        }
+        paint(keep);
+      }
+      document.addEventListener('click', (e) => {
+        if (e.target.closest('input,select')) return;
+        const el = e.target.closest('[data-do]');
+        if (!el || el.disabled) return;
+        act(el.dataset.do);
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          if ($('shell').classList.contains('open')) $('shell').classList.remove('open');
+          else if (panel) act('close');
+          return;
+        }
+        if (e.target.matches('input,select')) return;
+        if (e.key === '/') {
+          e.preventDefault();
+          $('search').focus();
+        }
+        if (e.target.matches('tr[data-do]') && e.key === 'Enter') {
+          e.preventDefault();
+          act(e.target.dataset.do);
+        }
+      });
+      document.addEventListener('input', (e) => {
+        const el = e.target;
+        if (el.id === 'search') {
+          const value = el.value;
+          if (!inv() || innerWidth <= 880) openPage('vms');
+          query = value;
+          checked.clear();
+          if (panel === 'review') panel = 'restore';
+          $('head').querySelector('.crumb b').textContent = tabs[page];
+          paint(true);
+        }
+        if (el.id === 'start') document.querySelectorAll('.nextRun').forEach((n) => (n.textContent = el.value || '—'));
+        if (el.id === 'vmName') {
+          name = el.value;
+          el.setCustomValidity('');
+        }
+      });
+      document.addEventListener('change', (e) => {
+        const el = e.target,
+          n = Number(el.value);
+        if (el.id === 'snapshot') {
+          pt = n;
+          return;
+        } else if (el.id === 'mobilePlan') {
+          planId = n;
+        } else if (el.id === 'mobileDir') {
+          folder = n;
+          fileSet.clear();
+        } else if (el.id === 'target') {
+          t = n;
+          vol = 0;
+        } else if (el.id === 'storage') {
+          vol = n;
+        } else if (el.id === 'status') {
+          filter = n;
+          checked.clear();
+          if (panel === 'review') panel = 'detail';
+        } else if (el.id === 'all') {
+          checked = el.checked ? new Set(visible().map((m) => m.id)) : new Set();
+          if (checked.size > 1) panel = '';
+        } else if (el.hasAttribute('data-mark')) {
+          const i = Number(el.dataset.mark);
+          el.checked ? checked.add(i) : checked.delete(i);
+          if (checked.size > 1) panel = '';
+          if (checked.size === 1) {
+            changeVM([...checked][0]);
+            if (panel === 'review') panel = 'detail';
+          }
+        } else if (el.hasAttribute('data-file')) {
+          const i = Number(el.dataset.file);
+          el.checked ? fileSet.add(i) : fileSet.delete(i);
+        } else return;
+        paint(true);
+        if (el.id) $(el.id)?.focus({ preventScroll: true });
+      });
+      document.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (e.target.id === 'planForm') {
+          plans[planId][1] = $('start').value;
+          plans[planId][2] = $('retention').value;
+          addJob('Plan geändert', '—', plans[planId][0], 'NAS-01', 'Nur in dieser Sitzung gespeichert.');
+          openPage('jobs');
+          paint();
+          return;
+        }
+        if (e.target.id !== 'restoreForm') return;
+        const el = $('vmName');
+        name = el.value.trim();
+        let err = !/^[A-Za-z0-9][A-Za-z0-9-]{0,47}$/.test(name)
+          ? 'Buchstaben, Ziffern und Bindestriche verwenden.'
+          : machines.some((m) => m.vm.toLowerCase() === name.toLowerCase())
+            ? 'Dieser VM-Name ist bereits vergeben.'
+            : '';
+        if (err) {
+          el.setCustomValidity(err);
+          el.reportValidity();
+          return;
+        }
+        if (capacity[t][vol] < current().gb) {
+          $('storage').focus();
+          return;
+        }
+        panel = 'review';
+        paint(true);
+      });
+      if (innerWidth <= 880 && page === 'vms' && !h) panel = '';
+      paint();
+    </script>
+  </body>
+</html>
