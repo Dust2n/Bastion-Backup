@@ -1084,9 +1084,9 @@ export async function restoreVMDialog(snap, vmName, image = null, initialMode = 
           h('option', { value: '' }, 'Bridge wählen …'), bridges()), 'Nur für das Rettungssystem · DHCP und Bastion-Zugriff erforderlich.'),
         field(image ? 'Netzwerk nach Wiederherstellung' : 'Netzwerk', h('select', { name: 'network' }, none(), bridges())),
         h('div', { class: 'grid two' },
-          field('VM-ID', h('input', { name: 'vmid', type: 'number', min: 100, placeholder: 'nächste freie' })),
+          field('VM-ID', h('input', { name: 'vmid', type: 'number', min: 100, max: 999999999, placeholder: 'nächste freie' })),
           !image && field('Gastsystem', h('select', { name: 'os_type' }, h('option', { value: '' }, 'automatisch'), h('option', { value: 'windows' }, 'Windows'), h('option', { value: 'linux' }, 'Linux')),
-            'VMs aus Proxmox behalten ihre Hardware. VMs aus Hyper-V: Windows bekommt SATA-Platten und e1000-Netzwerkkarten, weil ihm die VirtIO-Treiber fehlen.')),
+            'Bei abweichender Hardware die Treiber für Datenträger und Netzwerk vor dem ersten Start prüfen.')),
         image && h('p', { class: 'small muted' }, 'Windows bekommt SATA-Platten und eine e1000-Netzwerkkarte, Linux VirtIO.'),
         image && imageWarn()));
     } else {

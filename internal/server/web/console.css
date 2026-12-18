@@ -276,7 +276,12 @@ main:has(> .vm-work) { padding: 0; max-width: none }
   .restore-source ~ .choices .ic { display:none }
 }
 
-.modal-box:has(.restore-source) .modal-actions { position:sticky; bottom:0; border-top:1px solid var(--border); padding-block:12px; border-radius:0 0 4px 4px }
+.modal-box:has(.restore-source) { display:flex; flex-direction:column; max-height:88dvh }
+.modal-box:has(.restore-source) .modal-body { min-height:0; overflow-y:auto; overscroll-behavior:contain }
+.modal-box:has(.restore-source) .modal-actions { position:static; border-top:1px solid var(--border); padding-block:12px; border-radius:0 0 4px 4px }
+@media(max-width:720px) {
+  .modal-box:has(.restore-source) { max-height:calc(100dvh - 24px) }
+}
 .modal-box:has(.restore-source) :is(input,select) { scroll-margin-block:72px }
 #modal:not(.open) { visibility:hidden }
 
