@@ -17,6 +17,7 @@ import (
 	"bastion/internal/client"
 	"bastion/internal/hyperv"
 	"bastion/internal/proto"
+	"bastion/internal/testutil"
 	"bastion/internal/vmware"
 )
 
@@ -31,8 +32,7 @@ func TestVMwareProxyEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Ende-zu-Ende-Test")
 	}
-	home := t.TempDir()
-	t.Setenv("BASTION_HOME", home)
+	home := testutil.AgentHome(t)
 	s := testServer(t)
 	ts := httptest.NewTLSServer(s.Handler())
 	defer ts.Close()
