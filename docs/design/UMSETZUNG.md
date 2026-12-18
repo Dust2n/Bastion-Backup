@@ -1,12 +1,12 @@
 # Bedienung und Umsetzung
 
-[Zum Konzept](README.md) · [Gestaltung und Maße](GESTALTUNG.md) · [Prototyp](prototyp.html)
+[Zum Konzept](README.md) · [Weitere Abläufe und Datenbanken](ABLAEUFE.md) · [Gestaltung und Maße](GESTALTUNG.md) · [Prototyp](prototyp.html)
 
 Dieses Dokument schlägt vor, wie sich die VM-Konsole schrittweise in das vorhandene Webfrontend einfügt. Die Bildschirmbilder zeigen die Gestaltung mit Beispieldaten. Maßgeblich für ausführbare Aktionen bleiben die Berechtigungen, die Sicherung und die vom Server gemeldeten Möglichkeiten des Zielhosts.
 
 ## 1. Maschinen finden und beurteilen
 
-**Alle VMs** ist eine gespeicherte Sicht auf die Maschinenliste. **Hosts und VMs** gruppiert dieselben Gäste nach ihrem Quellhost. **Handlungsbedarf** bündelt Maschinen mit fehlenden, veralteten oder beschädigten Ständen und fehlgeschlagenen Läufen. Eine betroffene VM zählt einmal, auch wenn mehrere Gründe zutreffen. Ein Klick auf eine Plattform links begrenzt diese Sicht auf die Quelle.
+**Alle VMs** ist eine gespeicherte Sicht auf die Maschinenliste. **Hosts und VMs** gruppiert dieselben Gäste nach ihrem Quellhost. Der Bereich **Handlungsbedarf** auf der Übersicht bündelt Maschinen mit fehlenden, veralteten oder beschädigten Ständen und fehlgeschlagenen Läufen. Eine betroffene VM zählt einmal, auch wenn mehrere Gründe zutreffen. Ein Klick auf eine Plattform links begrenzt diese Sicht auf die Quelle.
 
 | Eingabe | Reaktion |
 | --- | --- |
@@ -106,7 +106,7 @@ Beim VM-Auftrag bezeichnet die ID im Pfad den Snapshot, `agent_id` im Auftrag de
 
 ## 5. Reihenfolge und Abnahme
 
-**Erster Schritt** ist eine VM-Liste mit Vorschau auf Basis der bestehenden Daten und einem Einstieg in den bisherigen Wiederherstellungsdialog. **Danach** folgen die gemeinsame Tabellenkomponente für die übrigen Seiten, die Sammelauswahl und die Zielprüfung in der Vorschau. Tagesdaten pro VM und ESXi als direktes Ziel sind getrennte Erweiterungen mit eigenen Datenanforderungen.
+**Erster Schritt** ist eine VM-Liste mit Vorschau auf Basis der bestehenden Daten und einem Einstieg in den bisherigen Wiederherstellungsdialog. **Danach** folgen die gemeinsame Tabellenkomponente für die übrigen Seiten, die Sammelauswahl und die Zielprüfung in der Vorschau. Tagesdaten pro VM, ESXi als direktes Ziel und die [Zeitpunktwiederherstellung von Datenbanken](ABLAEUFE.md) sind getrennte Erweiterungen mit eigenen Datenanforderungen.
 
 | Prüffall | Erwartung |
 | --- | --- |
