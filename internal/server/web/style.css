@@ -714,14 +714,6 @@ th[aria-sort] .ic { opacity: 1; }
 .sidebar-foot { margin-inline:-12px; padding:15px 16px; }
 .live-ind { font-size:12px; }
 body.live .live-ind { display:none; }
-.global-search { display:flex; align-items:center; position:relative; width:min(580px,100%); }
-.global-search input { background:transparent; color:var(--text); border:0; padding:8px; width:100%; font-size:14px; }
-.global-search input:focus { box-shadow:none; outline:0; }
-.global-search:focus-within { color:var(--accent); }
-.search-results { position:absolute; inset:calc(100% + 6px) 0 auto; padding:8px; border:1px solid var(--border); background:var(--panel); box-shadow:var(--shadow-lg); border-radius:9px; max-height:72vh; overflow:auto; }
-.search-results a { display:flex; gap:10px; padding:10px; align-items:center; font-weight:500; overflow-wrap:anywhere; }
-.search-results a:hover, .search-results a:focus { background:var(--accent-soft); text-decoration:none; }
-.search-results small { margin-left:auto; color:var(--muted); }
 .card, .kpi, .login-card { box-shadow:0 1px 3px #1023420b, 0 1px 1px #10234205; }
 .btn { border-radius:6px; font-size:13px; }
 .btn.primary { box-shadow:0 1px 2px #123b8724; }

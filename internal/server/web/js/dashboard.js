@@ -102,21 +102,7 @@ export function forecast(storage, readings, at) {
   return { points, span, delta, ready, days };
 }
 
-export function capacityPanel(storages) {
-  const rows = storages.map(s => {
-    const used = s.total - s.free;
-    const known = s.online && s.total > 0;
-    return h('div', { class: 'capacity-item' },
-      h('div', { class: 'row-between' }, h('strong', { title: s.name }, s.name),
-        known ? bytes(used) + ' / ' + bytes(s.total) : badge(s.online ? 'warn' : 'bad', s.online ? 'Unbekannt' : 'Offline')),
-      known ? h('div', { class: 'row-between muted' }, meter(used, s.total), Math.round(100 * used / s.total) + ' %') : null);
-  });
-  return card(heading('Speicherorte', '#/storages', 'Verwalten'),
-    h('div', { class: 'capacity-list' }, rows.length ? rows : 'Kein Speicherort eingerichtet'));
-}
-
-export function storagePanel(storages, d, stats) {
-  const ratio = d.repo?.bytes ? d.logical_bytes / d.repo.bytes : 0;
+export function storagePanel(storages, stats) {
   return card(heading('Speicherorte', '#/storages', 'Verwalten'),
     storages.length ? storages.map(s => {
       const name = h('strong', {}, s.name);
@@ -125,20 +111,17 @@ export function storagePanel(storages, d, stats) {
       const { points, delta, days, ready } = forecast(s, stats.history[s.id] || [], stats.at);
       const estimate = days === 0 ? 'Kein freier Speicher' : days !== null ?
         days > 3650 ? 'Reichweite über 10 Jahre' : 'Bei gleichem Wachstum voll in ca. ' + days + (days === 1 ? ' Tag' : ' Tagen') :
-        ready ? 'Kein Nettowachstum im Messzeitraum' : 'Prognose nach mindestens 3 Tagen mit 4 Tagesmessungen.';
+        ready ? 'Kein Nettowachstum im Messzeitraum' : '';
       return h('div', { class: 'store-mini' },
         h('div', { class: 'row-between' }, name, badge(s.free / s.total < 0.1 ? 'bad' : 'info', bytes(s.free) + ' frei')),
         meter(s.total - s.free, s.total, bytes(s.total - s.free) + ' von ' + bytes(s.total) + ' belegt'),
         h('div', { class: 'capacity-note' }, points.length > 1 ? h('div', {}, 'Veränderung seit ', dt(points[0].at), ' · ', delta < 0 ? '−' : '+', bytes(Math.abs(delta))) : null,
-          h('strong', {}, estimate)),
+          estimate ? h('strong', { title: 'Änderung des freien Platzes auf dem ganzen Laufwerk über bis zu 30 Tage, einschließlich anderer Dateien und Bereinigungen' }, estimate) : null),
         points.length > 1 ? fold('Laufwerksbelegung · ' + points.length + ' Messtage',
           h('div', { class: 'capacity-history' }, points.slice().reverse().map(x => h('div', { class: 'capacity-day small' },
             dt(x.at), h('div', { class: 'progress' }, h('div', { style: 'width:' + (100 * (1 - x.free / x.total)) + '%' })),
             h('span', {}, bytes(x.total - x.free) + ' belegt'))))) : null);
-    }) : h('p', { class: 'muted' }, 'Noch kein Speicherort eingerichtet.'),
-    fold('Speicherdetails', h('p', { class: 'small' }, d.snapshots + ' Backups · ' + bytes(d.logical_bytes) + ' Inhalt',
-      ratio ? ' · ' + bytes(d.repo.bytes) + ' gespeichert · Deduplizierung ' + ratio.toFixed(1).replace('.', ',') + ' : 1' : ''),
-      h('p', { class: 'small muted' }, 'Die Prognose nutzt die Änderung des freien Platzes auf dem gesamten Laufwerk über bis zu 30 Tage, einschließlich anderer Dateien und Bereinigungen.')));
+    }) : h('p', { class: 'muted' }, 'Noch kein Speicherort eingerichtet.'));
 }
 
 export function calendarPanel(stats) {
