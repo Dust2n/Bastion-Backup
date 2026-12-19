@@ -5,7 +5,7 @@ import {
   confirmBox, formData, field, pageHead, card, fold, actionMenu, onPage, pager,
 } from './lib.js';
 
-import { summaries, healthPanel, healthBadge, backupActivity, capacityPanel, storagePanel, calendarPanel, forecast } from './dashboard.js';
+import { summaries, healthPanel, healthBadge, backupActivity, storagePanel, calendarPanel, forecast } from './dashboard.js';
 import { platform, machineType, machineKinds as types, machineLabel, inventoryRows, selectMachines, healthKinds, pageRange } from './fleet.js';
 export { machineType };
 
@@ -119,11 +119,9 @@ export async function pageDashboard() {
       can('admin') && !d.agents ? h('a', { class: 'btn primary', href: '#/rollout' }, icon('plus'), 'Maschine hinzufügen') :
         can('admin') ? h('a', { class: 'btn primary', href: '#/plans/new' }, icon('plus'), 'Backup-Plan erstellen') : null),
     summaries(d, health.count),
-    h('div', { class: 'grid overview-panels' }, backupActivity(stats.days.slice(-14)), capacityPanel(storages)),
+    h('div', { class: 'grid overview-panels' }, backupActivity(stats.days.slice(-14)), storagePanel(storages, stats)),
     card(sectionLink('Aktuelle Aufträge', '#/jobs?status=all', 'Alle anzeigen'), live),
     attention(d, storages, stats),
-    fold('Backup-Status · ' + health.count + ' Hinweise', h('div', { class: 'grid two dash-pair' }, health.summary, health.attention)),
-    fold('Speicherbelegung und Prognose', storagePanel(storages, d, stats)),
     fold('Geplante Backups', calendarPanel(stats)));
 }
 
