@@ -91,7 +91,7 @@ async function start() {
   $('#nav').replaceChildren(...nav.map(([label, items]) =>
     h('div', { class: 'nav-group' }, h('div', { class: 'nav-label' }, label),
       items.map(([k, ic, t]) => h('a', { href: '#/' + k, 'data-nav': k }, icon('nav-' + ic), h('span', {}, t))))));
-  $('#me').replaceChildren(icon('profile'), h('div', {}, h('b', {}, state.me.name), h('small', {}, state.me.role + ' · v' + state.me.version)), $('#logout'));
+  $('#me').replaceChildren(icon('profile'), h('div', {}, h('b', {}, state.me.name), h('small', {}, state.me.role + ' · v' + state.me.version)), $('#theme-btn'), $('#logout'));
   connectEvents();
   route();
 }
