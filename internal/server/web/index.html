@@ -1,43 +1,14 @@
 <!doctype html>
 <html lang="de">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bastion Backup</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z' fill='%234f6bed'/%3E%3Cpath d='m11 16 4 4 7-8' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
-<script type="module" src="js/app.js"></script>
-</head>
-<body>
-<div id="login" class="login hidden">
-  <form id="login-form" class="login-card">
-    <div class="login-logo"><span class="logo"></span></div>
-    <h1>Bastion Backup</h1>
-    <p class="muted">Melde dich zur Verwaltung deiner Backups an.</p>
-    <label class="field"><span>Benutzer</span><input name="name" autocomplete="username" required></label>
-    <label class="field"><span>Passwort</span><input name="password" type="password" autocomplete="current-password" required></label>
-    <div id="login-error" class="error" role="alert"></div>
-    <button class="btn primary block">Anmelden</button>
-  </form>
-</div>
-<div id="app" class="hidden">
-  <aside class="sidebar" id="sidebar">
-    <div class="brand"><span class="logo"></span><span>Bastion Backup</span></div>
-    <nav id="nav" aria-label="Hauptmenü"></nav>
-    <div class="sidebar-foot">
-      <div class="live-ind" role="status"><i></i><span>Verbindung wird aufgebaut</span></div>
-      <div id="me" class="me"></div>
-    </div>
-  </aside>
-  <button id="shade" aria-label="Menü schließen"></button>
-  <div class="main-wrap">
-    <button class="icon-btn menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false" aria-label="Menü">☰</button>
-    <button class="icon-btn" id="theme-btn" title="Hell/Dunkel"></button>
-    <button class="icon-btn" id="logout" title="Abmelden"></button>
-    <main id="main"></main>
-  </div>
-</div>
-<div id="modal" class="modal"><div class="modal-box" id="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1"></div></div>
-<div id="toast" class="toast" role="status"></div>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Bastion Backup</title>
+    <script type="module" crossorigin src="/assets/index-B1R7bxuS.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-H4uaaQsP.css">
+  </head>
+  <body style="margin: 0">
+    <div id="root"></div>
+  </body>
 </html>
