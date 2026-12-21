@@ -100,7 +100,7 @@ func (s *Server) enqueueLocked(agentID string, planID int64, typ string, params 
 	var seen int64
 	s.db.QueryRow(`SELECT last_seen FROM agents WHERE id=?`, agentID).Scan(&seen)
 	if now()-seen >= 120 {
-		msg = "wartet, bis der Rechner online ist"
+		msg = waitingMessage(typ)
 	}
 	if retry.due > 0 {
 		msg = fmt.Sprintf("Automatische Wiederholung %d nach Verbindungsabbruch", retry.attempt)

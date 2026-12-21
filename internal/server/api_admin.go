@@ -23,7 +23,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("POST /api/rescue/login", s.handleRescueLogin)
 	mux.HandleFunc("GET /api/me", s.admin("viewer", func(w http.ResponseWriter, r *http.Request, u *user) {
-		writeJSON(w, map[string]any{"name": u.Name, "role": u.Role, "version": proto.Version})
+		writeJSON(w, map[string]any{"name": u.Name, "role": u.Role, "version": proto.Version, "restore_queue_hours": restoreQueueHours})
 	}))
 	mux.HandleFunc("GET /api/dashboard", s.admin("viewer", s.handleDashboard))
 	mux.HandleFunc("GET /api/server/metrics", s.admin("viewer", s.handleServerMetrics))
@@ -637,9 +637,9 @@ func (s *Server) handlePlans(w http.ResponseWriter, r *http.Request, u *user) {
 		if err != nil {
 			continue
 		}
-		next := ""
+		var next int64 // unix seconds; 0 without a run ahead
 		if sch, err := cronParser.Parse(p.Schedule); err == nil && p.Enabled {
-			next = sch.Next(time.Now()).Format("02.01.2006 15:04")
+			next = sch.Next(time.Now()).Unix()
 		}
 		agents, guests := p.counts(inventory)
 		out = append(out, map[string]any{"plan": p, "agents": agents + guests, "guests": guests, "next": next})
@@ -917,6 +917,7 @@ type jobRow struct {
 	Bytes      int64          `json:"bytes"`
 	Total      int64          `json:"total"`
 	SnapshotID string         `json:"snapshot_id"`
+	SnapHost   string         `json:"snapshot_host,omitempty"` // machine whose backup a server job (restore check) works on
 	Created    int64          `json:"created"`
 	Started    int64          `json:"started"`
 	Finished   int64          `json:"finished"`
@@ -929,7 +930,8 @@ type jobRow struct {
 
 func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
 	rows, err := s.db.Query(`SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE '?' END),COALESCE(a.os,''),COALESCE(a.os_version,''),COALESCE(a.vm_target,'')<>'',j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,j.message,
-		j.files,j.bytes,j.total,j.snapshot_id,j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,COALESCE((SELECT id FROM jobs child WHERE child.retry_of=j.id AND child.retry_of>0),0)
+		j.files,j.bytes,j.total,j.snapshot_id,j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,COALESCE((SELECT id FROM jobs child WHERE child.retry_of=j.id AND child.retry_of>0),0),
+		CASE WHEN j.agent_id='' AND j.snapshot_id<>'' THEN COALESCE((SELECT sa.hostname FROM snapshots sn JOIN agents sa ON sa.id=sn.agent_id WHERE sn.id=j.snapshot_id),'') ELSE '' END
 		FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id LEFT JOIN plans p ON p.id=j.plan_id `+where+
 		fmt.Sprintf(` ORDER BY j.id DESC LIMIT %d`, limit), args...)
 	out := []jobRow{}
@@ -940,7 +942,7 @@ func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
 	for rows.Next() {
 		var j jobRow
 		if err := rows.Scan(&j.ID, &j.AgentID, &j.Hostname, &j.OS, &j.OSVersion, &j.Hypervisor, &j.PlanID, &j.PlanName, &j.Type, &j.Status, &j.Percent, &j.Message,
-			&j.Files, &j.Bytes, &j.Total, &j.SnapshotID, &j.Created, &j.Started, &j.Finished, &j.CreatedBy, &j.RetryOf, &j.NotBefore, &j.Updated, &j.Cancel, &j.RetryID); err != nil {
+			&j.Files, &j.Bytes, &j.Total, &j.SnapshotID, &j.Created, &j.Started, &j.Finished, &j.CreatedBy, &j.RetryOf, &j.NotBefore, &j.Updated, &j.Cancel, &j.RetryID, &j.SnapHost); err != nil {
 			s.log.Printf("Auftrag lesen: %v", err)
 			continue
 		}
@@ -1225,8 +1227,16 @@ func (s *Server) handleRestoreImage(w http.ResponseWriter, r *http.Request, u *u
 			return
 		}
 	}
+	msg := "" // dispatch replaces it once the machine fetches the job
+	if status == "queued" {
+		var seen int64
+		s.db.QueryRow(`SELECT last_seen FROM agents WHERE id=?`, req.AgentID).Scan(&seen)
+		if now()-seen >= 120 {
+			msg = waitingMessage(proto.JobRestoreImage)
+		}
+	}
 	res, err := s.db.Exec(`INSERT INTO jobs(agent_id,plan_id,type,params,status,created,created_by,message) VALUES(?,?,?,?,?,?,?,?)`,
-		req.AgentID, 0, proto.JobRestoreImage, "{}", status, now(), u.Name, "")
+		req.AgentID, 0, proto.JobRestoreImage, "{}", status, now(), u.Name, msg)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
 		return
