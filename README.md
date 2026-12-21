@@ -12,13 +12,13 @@
 
 Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Backups, siehst fehlende Sicherungen und holst einzelne Dateien oder ganze Systeme zurück. Die Agents sichern laufende Rechner über VSS unter Windows und über LVM oder btrfs unter Linux.
 
-**Einblick** · Anonymisierte Aufnahmen aus einer Testumgebung.
+**Einblick** · Aufnahmen der neuen Oberfläche mit Beispieldaten, enthalten ab der Vorabversion 0.5.1+webui3.
 
-[![Dashboard mit erreichbaren Agents, fehlenden Sicherungen und Backup-Verlauf](docs/images/dashboard.png)](docs/images/dashboard.png)
+[![Übersicht mit offenen Punkten, Infrastruktur, Speicherbelegung und Sicherungen der letzten 30 Tage](docs/images/dashboard.png)](docs/images/dashboard.png)
 
-| [Maschinen und VMs](docs/images/machines.png) | [Aufträge und Ergebnisse](docs/images/jobs.png) | [Starttest und Zeitplan](docs/images/restore.png) |
+| [Systeme und VMs](docs/images/machines.png) | [Aktivitäten](docs/images/jobs.png) | [Wiederherstellung](docs/images/restore.png) |
 |---|---|---|
-| [![Maschinen](docs/images/machines.png)](docs/images/machines.png) | [![Aufträge](docs/images/jobs.png)](docs/images/jobs.png) | [![Wiederherstellungstest](docs/images/restore.png)](docs/images/restore.png) |
+| [![Systeme](docs/images/machines.png)](docs/images/machines.png) | [![Aktivitäten](docs/images/jobs.png)](docs/images/jobs.png) | [![Wiederherstellung](docs/images/restore.png)](docs/images/restore.png) |
 
 ## Downloads
 
@@ -199,7 +199,9 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 
 ## Weboberfläche
 - Live-Aktualisierung ohne Neuladen (Server-Sent Events): Fortschritt mit Tempo und Restzeit, Rechner online/offline, Verteilung
-- Übersicht mit Diagramm der letzten 14 Tage und Belegung je Speicherort
+- Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Sicherungen der letzten 30 Tage
+- Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Sicherung und verfügbare Updates
+- Noch ohne eigene Seite sind einige Funktionen der alten Oberfläche, siehe [Handbuch](wiki.md#12-weboberfläche)
 - Hell/dunkel umschaltbar
 - Der Backup-Browser nutzt einen Index, der nach jedem Backup erzeugt wird:
   - Ordner öffnen sich in Millisekunden, auch bei Hunderttausenden Dateien.
