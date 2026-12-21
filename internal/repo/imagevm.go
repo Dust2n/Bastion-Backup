@@ -13,7 +13,7 @@ import (
 // or Linux enumerates the controllers in a different order.
 func (s *Snapshot) ImageDisks() ([]layout.Disk, error) {
 	if s.Kind != "image" || s.Layout == nil || (s.OS != "windows" && s.OS != "linux") {
-		return nil, fmt.Errorf("Windows- oder Linux-Image mit Datenträgerlayout erforderlich")
+		return nil, fmt.Errorf("Nur für Windows- oder Linux-Images mit gespeichertem Partitionslayout")
 	}
 	if s.Layout.Firmware != "uefi" && s.Layout.Firmware != "bios" {
 		return nil, fmt.Errorf("Firmware des Quellsystems unbekannt")

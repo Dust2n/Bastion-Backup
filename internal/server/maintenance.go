@@ -143,6 +143,7 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 	s.failStalledJobs()
 	s.scrubImportSecrets() // also of import jobs that were canceled or stalled
 	s.expireQueuedBackups()
+	s.expireQueuedRestores()
 	s.flushStores()
 	s.login.sweep()
 	s.codes.sweep()
@@ -219,6 +220,45 @@ func (s *Server) expireQueuedBackups() {
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue
 		}
+		s.publishJob(id)
+		s.bg("notifyFailure", func() { s.notifyFailure(id) })
+	}
+}
+
+// restoreQueueHours is how long a restore waits for its target machine.
+// One that starts days later would surprise whoever uses the machine then:
+// a live image restore reboots it and replaces the system disk. Restores
+// through the rescue media ('waiting') have their own 48 hour limit.
+const restoreQueueHours = 24
+
+// waitingMessage says why a queued job has not started yet. Boot tests
+// give up after one hour on their own (scheduledBootTests).
+func waitingMessage(typ string) string {
+	if isRestoreJob(typ) && typ != proto.JobBootTest {
+		return fmt.Sprintf("wartet, bis der Rechner online ist (verfällt nach %d Stunden)", restoreQueueHours)
+	}
+	return "wartet, bis der Rechner online ist"
+}
+
+// expireQueuedRestores closes restores the target never fetched and
+// revokes their restore tokens.
+func (s *Server) expireQueuedRestores() {
+	msg := fmt.Sprintf("Zielmaschine hat die Wiederherstellung %d Stunden lang nicht abgeholt (ausgeschaltet oder nicht erreichbar). Sie wurde nicht gestartet.", restoreQueueHours)
+	rows, err := s.db.Query(`UPDATE jobs SET status='failed',message=?,finished=? WHERE type IN (?,?,?) AND status='queued' AND created<? RETURNING id`,
+		msg, now(), proto.JobRestoreFiles, proto.JobRestoreImage, proto.JobRestoreVM, now()-restoreQueueHours*3600)
+	if err != nil {
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		s.db.Exec(`DELETE FROM restore_tokens WHERE job_id=?`, id)
 		s.publishJob(id)
 		s.bg("notifyFailure", func() { s.notifyFailure(id) })
 	}
