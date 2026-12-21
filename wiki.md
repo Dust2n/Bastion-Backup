@@ -451,14 +451,15 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 | Seite | Inhalt |
 |---|---|
-| Übersicht | Backup-Status je Maschine und VM, Erfolgsquote und Daten der letzten 30 Tage, Speicherprognose und Kalender |
-| Rechner | Liste mit Status, Filter (offline, ohne Backup, deinstalliert), Gruppen; Detail mit Datenträger, Backups, Aufträgen |
-| Backup-Pläne | Pläne anlegen, ändern, sofort ausführen |
-| Speicherorte | Ziele, Belegung, Verschieben |
-| Aufträge | Filter nach Status, Maschine, Typ und Erstellungsdatum, Live-Durchsatz, Restzeit, Protokoll, Abbrechen und Backup-Wiederholung |
-| Agent-Verteilung | PowerShell, zentrale Installation, weitere Methoden, Verlauf, Installationscodes |
-| Rettungssysteme | Status und Befehle für WinPE/Linux/PXE, ISO-Download |
-| Einstellungen | Server-Sicherung, Allgemein, E-Mail, PXE, Benutzer, Wartung, Audit-Protokoll |
+| Übersicht | Offene Punkte, Cluster und Nodes mit Zustand, Speicherbelegung, Sicherungen der letzten 30 Tage |
+| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (offline, Sicherung überfällig, Update verfügbar), System hinzufügen, Details |
+| Sicherungen | Aufträge anlegen, ändern und starten, Zeitplan |
+| Wiederherstellung | Sicherungsstände, durchgeführte Wiederherstellungen |
+| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, Abbrechen und Wiederholen |
+| Speicher | Speicherziele, Belegung |
+| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
+
+**Umbau der Oberfläche (ab 0.5.1+webui3):** Andere Kapitel nennen teilweise noch Menüpunkte der alten Oberfläche, zum Beispiel „Maschinen“ (jetzt „Systeme“) oder „Einstellungen“ (jetzt „Verwaltung“). Noch ohne eigene Seite sind Acronis-Import, Agent-Verteilung per Push, Starttests, PXE-Einrichtung, das Zusammenführen geklonter Maschinen sowie Build-Paket und Upload für Rettungssysteme. Der Server enthält diese Funktionen weiterhin.
 
 - Live-Aktualisierung über Server-Sent Events, kein Neuladen nötig.
 - Hell/dunkel umschaltbar.

@@ -12,13 +12,13 @@
 
 Run Bastion on your own server. Schedule backups, spot missing recovery points and restore individual files or entire machines from one web interface. Agents can take snapshots of running systems using VSS on Windows or LVM and btrfs on Linux.
 
-**Screenshots** · Anonymized screenshots from a test installation.
+**Screenshots** · The new interface with sample data, included from pre-release 0.5.1+webui3 onwards.
 
-[![Dashboard showing agent availability, missing backups and backup history](docs/images/dashboard.png)](docs/images/dashboard.png)
+[![Overview with open issues, infrastructure, storage usage and backups of the last 30 days](docs/images/dashboard.png)](docs/images/dashboard.png)
 
-| [Machines and VMs](docs/images/machines.png) | [Jobs and results](docs/images/jobs.png) | [Boot tests and schedules](docs/images/restore.png) |
+| [Systems and VMs](docs/images/machines.png) | [Activity](docs/images/jobs.png) | [Recovery](docs/images/restore.png) |
 |---|---|---|
-| [![Machines](docs/images/machines.png)](docs/images/machines.png) | [![Jobs](docs/images/jobs.png)](docs/images/jobs.png) | [![Recovery test](docs/images/restore.png)](docs/images/restore.png) |
+| [![Systems](docs/images/machines.png)](docs/images/machines.png) | [![Activity](docs/images/jobs.png)](docs/images/jobs.png) | [![Recovery](docs/images/restore.png)](docs/images/restore.png) |
 
 ## Downloads
 
