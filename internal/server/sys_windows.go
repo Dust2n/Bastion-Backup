@@ -4,6 +4,7 @@ package server
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"unsafe"
@@ -94,6 +95,14 @@ func listDrives() []dirEntry {
 func sameDisk(a, b string) bool {
 	va, vb := filepath.VolumeName(absPath(a)), filepath.VolumeName(absPath(b))
 	return va != "" && strings.EqualFold(va, vb)
+}
+
+// volumeID names the drive or network share of a path, "" if it is missing.
+func volumeID(path string) string {
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return strings.ToLower(filepath.VolumeName(absPath(path)))
 }
 
 func absPath(p string) string {

@@ -79,6 +79,8 @@ type Server struct {
 	trees *treeCache
 	codes *rateLimiter
 	login *rateLimiter
+
+	metrics metricsLog // load of this server, last hour
 }
 
 func (s *Server) path(p ...string) string {
@@ -289,6 +291,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	go s.scheduler(ctx)
 	s.bg("Speicherverlauf", func() { s.sampleVolumes(ctx) })
+	s.bg("Messwerte", func() { s.sampleMetrics(ctx) })
 	s.bg("Start", func() {
 		s.afterVersionChange()
 		s.importNewerSnapshots()
