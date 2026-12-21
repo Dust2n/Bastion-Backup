@@ -4,6 +4,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 
 	"golang.org/x/sys/unix"
 )
@@ -35,4 +36,13 @@ func sameDisk(a, b string) bool {
 		return false
 	}
 	return sa.Dev == sb.Dev
+}
+
+// volumeID names the file system of a path, "" if the path is missing.
+func volumeID(path string) string {
+	var st unix.Stat_t
+	if unix.Stat(path, &st) != nil {
+		return ""
+	}
+	return fmt.Sprintf("dev-%x", uint64(st.Dev))
 }

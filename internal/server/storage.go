@@ -36,9 +36,12 @@ type storageRow struct {
 	// Unplanned counts backups that belong to no plan (started by hand
 	// without one, or their plan was deleted). They do not follow a plan
 	// to another storage and are moved on their own.
-	Unplanned int    `json:"unplanned"`
-	Online    bool   `json:"online"`
-	Error     string `json:"error,omitempty"`
+	Unplanned int `json:"unplanned"`
+	// VolumeID is the same for storages on the same drive, so that their
+	// usage is not added up twice.
+	VolumeID string `json:"volume_id,omitempty"`
+	Online   bool   `json:"online"`
+	Error    string `json:"error,omitempty"`
 }
 
 // unplannedSQL selects snapshots without an existing plan.
@@ -255,6 +258,7 @@ func (s *Server) handleStorages(w http.ResponseWriter, r *http.Request, u *user)
 		} else {
 			row.Online = true
 			row.Free, row.Total = diskFree(row.Path)
+			row.VolumeID = volumeID(row.Path)
 		}
 		var st storageStats
 		json.Unmarshal([]byte(s.setting(fmt.Sprintf("storage_stats:%d", id), "{}")), &st)

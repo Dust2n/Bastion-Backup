@@ -26,6 +26,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 		writeJSON(w, map[string]any{"name": u.Name, "role": u.Role, "version": proto.Version})
 	}))
 	mux.HandleFunc("GET /api/dashboard", s.admin("viewer", s.handleDashboard))
+	mux.HandleFunc("GET /api/server/metrics", s.admin("viewer", s.handleServerMetrics))
 	mux.HandleFunc("GET /api/stats", s.admin("viewer", s.handleStats))
 	mux.HandleFunc("GET /api/events", s.admin("viewer", s.handleEvents))
 	mux.HandleFunc("GET /api/storages", s.admin("viewer", s.handleStorages))
@@ -175,6 +176,13 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, u *user
 	s.db.QueryRow(`SELECT COALESCE(SUM(status='success'),0), COALESCE(SUM(status='failed'),0) FROM jobs WHERE type='backup' AND finished>?`, now()-86400).Scan(&ok24, &failed24)
 	s.db.QueryRow(`SELECT COALESCE(SUM(status IN ('running','waiting')),0), COALESCE(SUM(status='queued'),0) FROM jobs`).Scan(&running, &queued)
 	s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(bytes),0) FROM snapshots WHERE deleted=0`).Scan(&snaps, &logical)
+	// machines as the list shows them: agents plus the VMs of the hosts
+	var guests int
+	var finished *int64 // NULL without a successful backup
+	s.db.QueryRow(`SELECT COUNT(*) FROM vms WHERE gone=0 AND agent_id IN (SELECT id FROM agents WHERE removed=0 AND imported=0)`).Scan(&guests)
+	s.db.QueryRow(`SELECT MAX(finished) FROM jobs WHERE type='backup' AND status='success'`).Scan(&finished)
+	d["systems_total"], d["last_backup_finished"] = agents+guests, finished
+	d["server_name"], _ = os.Hostname()
 	var stats repoStats
 	json.Unmarshal([]byte(s.setting("repo_stats", "{}")), &stats)
 	d["agents"], d["online"], d["ok24"], d["failed24"], d["running"], d["queued"] = agents, online, ok24, failed24, running, queued
