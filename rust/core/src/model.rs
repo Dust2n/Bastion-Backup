@@ -1,16 +1,34 @@
 //! Beschreibung einer Sicherung, als JSON gleich mit `internal/repo`.
 
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
-use std::{collections::BTreeMap, fmt};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::{self, BufRead, BufReader, Cursor, Read};
 
 /// SHA-256 des unverschlüsselten Inhalts.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Id(pub [u8; 32]);
 
 impl Id {
     pub fn of(b: &[u8]) -> Self {
         let d = ring::digest::digest(&ring::digest::SHA256, b);
         Self(d.as_ref().try_into().expect("SHA-256 hat 32 Byte"))
+    }
+}
+
+impl std::str::FromStr for Id {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut id = [0; 32];
+        if s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err("ungültige Blocknummer");
+        }
+        for (i, b) in id.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| "ungültige Blocknummer")?;
+        }
+        Ok(Self(id))
     }
 }
 
@@ -33,15 +51,7 @@ impl Serialize for Id {
 
 impl<'de> Deserialize<'de> for Id {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = std::borrow::Cow::<str>::deserialize(d)?;
-        let mut id = [0; 32];
-        if s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err(D::Error::custom("ungültige Blocknummer"));
-        }
-        for (i, b) in id.iter_mut().enumerate() {
-            *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(D::Error::custom)?;
-        }
-        Ok(Self(id))
+        std::borrow::Cow::<str>::deserialize(d)?.parse().map_err(D::Error::custom)
     }
 }
 
@@ -101,10 +111,21 @@ pub struct Snapshot {
     pub plan_id: i64,
     pub kind: String,
     pub time: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub parent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "zero")]
+    pub os_version: String,
     #[serde(deserialize_with = "nullable")]
     pub volumes: Vec<Volume>,
     #[serde(skip_serializing_if = "zero", deserialize_with = "nullable")]
     pub warnings: Vec<String>,
+    /// Programm, aus dem die Sicherung übernommen wurde.
+    #[serde(skip_serializing_if = "zero")]
+    pub imported: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -112,6 +133,17 @@ pub struct Snapshot {
 pub struct Volume {
     pub key: String,
     pub root: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub fs: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub label: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub uuid: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub size: i64,
+    #[serde(skip_serializing_if = "zero")]
+    pub used: i64,
+    #[serde(skip_serializing_if = "zero")]
     pub snapshot: String,
     #[serde(deserialize_with = "nullable")]
     pub tree: Vec<Id>,
@@ -162,6 +194,9 @@ pub struct Node {
     pub atime: i64,
     #[serde(rename = "ct", skip_serializing_if = "zero")]
     pub ctime: i64,
+    /// Erstellt (Windows).
+    #[serde(rename = "bt", skip_serializing_if = "zero")]
+    pub btime: i64,
     #[serde(rename = "u", skip_serializing_if = "zero")]
     pub uid: u32,
     #[serde(rename = "g", skip_serializing_if = "zero")]
@@ -170,6 +205,9 @@ pub struct Node {
     pub rdev: u64,
     #[serde(rename = "l", skip_serializing_if = "zero")]
     pub link: String,
+    /// Kurzer Dateiname (Windows).
+    #[serde(rename = "sn", skip_serializing_if = "zero")]
+    pub short: String,
     #[serde(rename = "fid", skip_serializing_if = "zero")]
     pub file_id: String,
     #[serde(rename = "x", skip_serializing_if = "zero", deserialize_with = "nullable")]
@@ -187,5 +225,64 @@ impl Node {
     /// Ordner und Name.
     pub fn split(&self) -> (&str, &str) {
         self.path.rsplit_once('/').unwrap_or(("", &self.path))
+    }
+}
+
+/// Größe eines Eintrags im Baum. Ein gefälschter Eintrag ohne Ende würde
+/// sonst den ganzen Speicher füllen. Reicht für Dateien bis etwa 16 TiB.
+const MAX_NODE: u64 = 1 << 30;
+
+/// Liest die Einträge eines Verzeichnisbaums (JSON-Zeilen) der Reihe nach.
+pub fn read_tree(r: impl Read, mut f: impl FnMut(Node) -> Result<()>) -> Result<()> {
+    let mut r = BufReader::with_capacity(1 << 20, r);
+    let mut line = vec![];
+    loop {
+        line.clear();
+        let n = r.by_ref().take(MAX_NODE).read_until(b'\n', &mut line)?;
+        ensure!((n as u64) < MAX_NODE, "Eintrag im Verzeichnisbaum ist zu groß");
+        if n == 0 {
+            return Ok(());
+        }
+        f(serde_json::from_slice(&line).context("Verzeichnisbaum lesen")?)?;
+    }
+}
+
+/// Liest den Inhalt einer Liste von Blöcken hintereinander.
+pub struct ChunkReader<'a, F> {
+    ids: std::slice::Iter<'a, Id>,
+    get: F,
+    cur: Cursor<Vec<u8>>,
+}
+
+impl<'a, F: FnMut(&Id) -> Result<Vec<u8>>> ChunkReader<'a, F> {
+    pub fn new(ids: &'a [Id], get: F) -> Self {
+        Self { ids: ids.iter(), get, cur: Cursor::default() }
+    }
+}
+
+impl<F: FnMut(&Id) -> Result<Vec<u8>>> Read for ChunkReader<'_, F> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.cur.read(b)?;
+            if n > 0 || b.is_empty() {
+                return Ok(n);
+            }
+            let Some(id) = self.ids.next() else { return Ok(0) };
+            self.cur = Cursor::new((self.get)(id).map_err(io::Error::other)?);
+        }
+    }
+}
+
+impl Snapshot {
+    /// Ruft `f` für jeden Block auf, den die Sicherung braucht.
+    pub fn refs(&self, get: impl Fn(&Id) -> Result<Vec<u8>>, mut f: impl FnMut(Id)) -> Result<()> {
+        for v in &self.volumes {
+            v.tree.iter().for_each(|id| f(*id));
+            read_tree(ChunkReader::new(&v.tree, &get), |n| {
+                n.chunks.into_iter().for_each(&mut f);
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 }

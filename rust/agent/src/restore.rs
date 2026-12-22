@@ -5,9 +5,9 @@
 //! der dort offen ist. Ein gefälschter Pfad (`../`, Verknüpfungen) kann
 //! nicht aus dem Ziel herausführen.
 
-use crate::bundle::Reader;
-use crate::model::{Id, Kind, Node, Volume};
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use bastion_core::bundle::Reader;
+use bastion_core::model::{Id, Kind, Node, Volume};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use rustix::fs::{
     AtFlags, FileType, Gid, Mode, OFlags, Timespec, Timestamps, Uid, XattrFlags, chownat, fchmod, fchown, fsetxattr, futimens, linkat,

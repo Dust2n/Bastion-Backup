@@ -1,9 +1,6 @@
-//! Probestück: Bastion-Sicherungen ohne Server in Rust.
+//! Bastion-Sicherungen ohne Server.
 
 mod backup;
-mod bundle;
-mod chunker;
-mod model;
 mod restore;
 mod walk;
 
@@ -32,7 +29,7 @@ fn run() -> Result<()> {
     match (cmd.to_str(), to, file) {
         (Some("backup"), Some(to), None) if !paths.is_empty() => println!("Fertig: {}", backup::run(&to, &paths, &pass)?.display()),
         (Some("restore"), Some(to), Some(f)) => restore::run(&f, &to, full, &pass)?,
-        (Some("check"), None, Some(f)) => println!("In Ordnung: {} Blöcke", bundle::Reader::open(&f, &pass)?.verify()?),
+        (Some("check"), None, Some(f)) => println!("In Ordnung: {} Blöcke", bastion_core::bundle::Reader::open(&f, &pass)?.verify()?),
         _ => bail!(HELP),
     }
     Ok(())

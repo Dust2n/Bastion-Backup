@@ -9,7 +9,7 @@ bastion-rs check DATEI
 bastion-rs restore DATEI --to ORDNER [--full]
 ```
 
-`cargo test` prüft Blockgrenzen und gefälschte Pfade. `kreuztest.py` lässt Go und Rust gegenseitig ihre Dateien lesen, `messen.py` misst beide. `vergleich` ist das Gegenstück in Go zum Zurückspielen.
+`cargo test` prüft Blockgrenzen und gefälschte Pfade. `kreuztest.py` lässt Go und Rust gegenseitig ihre Dateien lesen, `messen.py` misst beide. `kreuztest-speicher.sh` lässt beide abwechselnd im selben Blockspeicher arbeiten. In `vergleich` liegen die Gegenstücke in Go.
 
 ## Ergebnis (22.12.2026)
 

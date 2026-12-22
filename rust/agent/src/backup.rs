@@ -4,11 +4,11 @@
 //! Dateien und zerlegen sie, vier verdichten und verschlüsseln. Der Baum
 //! entsteht in der Reihenfolge des Durchlaufs.
 
-use crate::bundle::{Packer, Writer};
-use crate::chunker::{self, Chunker};
-use crate::model::{Blob, Id, Info, Kind, Node, Snapshot, Volume, Zone};
 use crate::walk::Walk;
 use anyhow::{Context, Result, bail, ensure};
+use bastion_core::bundle::{Packer, Writer};
+use bastion_core::chunker::{self, Chunker};
+use bastion_core::model::{Blob, Id, Info, Kind, Node, Snapshot, Volume, Zone};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use rustix::fs::{Mode, OFlags};
 use std::fs::{self, File, OpenOptions};
@@ -114,7 +114,7 @@ fn volume(root: &Path, skip: &Path, to: &Sink) -> Result<Volume> {
         for _ in 0..READERS {
             let todo = todo.clone();
             s.spawn(move || {
-                let mut ch = Chunker::new();
+                let mut ch = Chunker::default();
                 for mut j in todo {
                     let r = content(&mut j.node, &j.path, &mut ch, to);
                     let _ = j.done.send((j.node, r));

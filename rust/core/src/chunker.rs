@@ -53,11 +53,13 @@ pub struct Chunker {
     eof: bool,
 }
 
-impl Chunker {
-    pub fn new() -> Self {
+impl Default for Chunker {
+    fn default() -> Self {
         Self { buf: vec![0; 2 * MAX], start: 0, end: 0, eof: false }
     }
+}
 
+impl Chunker {
     /// Beginnt einen neuen Strom, von dem `head` schon gelesen ist.
     pub fn reset(&mut self, head: &[u8]) {
         self.buf[..head.len()].copy_from_slice(head);
@@ -104,7 +106,7 @@ mod tests {
     }
 
     fn lens(d: &[u8]) -> Vec<usize> {
-        let (mut c, mut r, mut out) = (Chunker::new(), d, vec![]);
+        let (mut c, mut r, mut out) = (Chunker::default(), d, vec![]);
         c.reset(&[]);
         while let Some(b) = c.next(&mut r).unwrap() {
             out.push(b.len());

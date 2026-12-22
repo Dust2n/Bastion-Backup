@@ -1,12 +1,12 @@
 //! Die Exportdatei (`*.bastion`). Aufbau siehe `internal/bundle/bundle.go`.
 
-use crate::model::{Id, Info, Node, Snapshot};
+use crate::model::{ChunkReader, Id, Info, Node, Snapshot, read_tree};
+use crate::{decompress, key, random};
 use anyhow::{Context, Result, bail, ensure};
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use ring::rand::{SecureRandom, SystemRandom};
+use ring::aead::{Aad, LessSafeKey, NONCE_LEN, Nonce};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, BufReader, Read, Write};
+use std::io::Write;
 use std::os::unix::fs::FileExt;
 use std::sync::Mutex;
 
@@ -19,24 +19,13 @@ const TAIL: usize = 16 + 16;
 const REC: usize = 4 + 32;
 const MAX_CHUNK: usize = 17 << 20;
 const MAX_PART: u64 = 4 << 30;
-const MAX_PLAIN: usize = 64 << 20;
 const DAMAGED: &str = "Exportdatei beschädigt";
 const INCOMPLETE: &str = "Exportdatei ist unvollständig (Kopieren abgebrochen?)";
-
-fn key(k: &[u8]) -> LessSafeKey {
-    LessSafeKey::new(UnboundKey::new(&AES_256_GCM, k).expect("Schlüssel hat 32 Byte"))
-}
 
 fn pass_key(pass: &str, salt: &[u8]) -> Result<LessSafeKey> {
     let mut k = [0; 32];
     scrypt::scrypt(pass.as_bytes(), salt, &scrypt::Params::new(16, 8, 1)?, &mut k)?;
     Ok(key(&k))
-}
-
-fn random<const N: usize>() -> Result<[u8; N]> {
-    let mut b = [0; N];
-    SystemRandom::new().fill(&mut b).ok().context("Zufallszahlen nicht verfügbar")?;
-    Ok(b)
 }
 
 fn chunk_role(id: &Id) -> [u8; 37] {
@@ -228,55 +217,21 @@ impl Reader {
         let mut b = vec![0; n as usize];
         self.f.read_exact_at(&mut b, off).context(INCOMPLETE)?;
         let z = open(&self.key, &mut b, &chunk_role(id))?;
-        let size = match zstd::zstd_safe::get_frame_content_size(z) {
-            Ok(Some(n)) => usize::try_from(n)?,
-            _ => MAX_PLAIN,
-        };
-        ensure!(size <= MAX_PLAIN, DAMAGED);
-        zstd::bulk::decompress(z, size).context(DAMAGED)
+        decompress(z).context(DAMAGED)
     }
 
     /// Ruft `f` für jeden Eintrag eines Verzeichnisbaums auf.
-    pub fn tree(&self, ids: &[Id], mut f: impl FnMut(Node) -> Result<()>) -> Result<()> {
-        let r = BufReader::with_capacity(1 << 20, ChunkReader { r: self, ids: ids.iter(), cur: io::Cursor::new(vec![]) });
-        for n in serde_json::Deserializer::from_reader(r).into_iter::<Node>() {
-            f(n.context("Verzeichnisbaum lesen")?)?;
-        }
-        Ok(())
+    pub fn tree(&self, ids: &[Id], f: impl FnMut(Node) -> Result<()>) -> Result<()> {
+        read_tree(ChunkReader::new(ids, |id| self.get(id)), f)
     }
 
     /// Liest alles einmal und vergleicht die Prüfsummen.
     pub fn verify(&self) -> Result<usize> {
         let mut need = HashSet::new();
-        for v in &self.snapshot.volumes {
-            need.extend(&v.tree);
-            self.tree(&v.tree, |n| {
-                need.extend(n.chunks);
-                Ok(())
-            })?;
-        }
+        self.snapshot.refs(|id| self.get(id), |id| _ = need.insert(id))?;
         for id in &need {
             ensure!(Id::of(&self.get(id)?) == *id, "Datenblock {id}: Prüfsumme falsch");
         }
         Ok(need.len())
-    }
-}
-
-struct ChunkReader<'a> {
-    r: &'a Reader,
-    ids: std::slice::Iter<'a, Id>,
-    cur: io::Cursor<Vec<u8>>,
-}
-
-impl Read for ChunkReader<'_> {
-    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        loop {
-            let n = self.cur.read(b)?;
-            if n > 0 || b.is_empty() {
-                return Ok(n);
-            }
-            let Some(id) = self.ids.next() else { return Ok(0) };
-            self.cur = io::Cursor::new(self.r.get(id).map_err(io::Error::other)?);
-        }
     }
 }

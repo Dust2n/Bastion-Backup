@@ -1,6 +1,6 @@
 //! Liest einen Ordner mit allen Angaben, die Linux dazu kennt.
 
-use crate::model::{Blob, Kind, Node};
+use bastion_core::model::{Blob, Kind, Node};
 use rustix::fs::{FileType, Stat, lgetxattr, lgetxattr_query, llistxattr, llistxattr_query, lstat};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;

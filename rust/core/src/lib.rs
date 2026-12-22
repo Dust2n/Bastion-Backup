@@ -1,0 +1,32 @@
+//! Datenformate und Blockspeicher von Bastion, gleich mit dem Go-Code.
+
+pub mod bundle;
+pub mod chunker;
+pub mod model;
+pub mod store;
+
+use anyhow::{Context, Result, ensure};
+use ring::aead::{AES_256_GCM, LessSafeKey, UnboundKey};
+use ring::rand::{SecureRandom, SystemRandom};
+
+/// Größter Inhalt eines Blocks nach dem Entpacken.
+const MAX_PLAIN: usize = 64 << 20;
+
+fn key(k: &[u8]) -> LessSafeKey {
+    LessSafeKey::new(UnboundKey::new(&AES_256_GCM, k).expect("Schlüssel hat 32 Byte"))
+}
+
+pub fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut b = [0; N];
+    SystemRandom::new().fill(&mut b).ok().context("Zufallszahlen nicht verfügbar")?;
+    Ok(b)
+}
+
+pub fn decompress(z: &[u8]) -> Result<Vec<u8>> {
+    let size = match zstd::zstd_safe::get_frame_content_size(z) {
+        Ok(Some(n)) => usize::try_from(n)?,
+        _ => MAX_PLAIN,
+    };
+    ensure!(size <= MAX_PLAIN, "Datenblock ist zu groß");
+    Ok(zstd::bulk::decompress(z, size)?)
+}

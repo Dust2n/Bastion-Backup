@@ -1,0 +1,19 @@
+[package]
+name = "bastion-core"
+description = "Datenformate und Blockspeicher von Bastion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+ring.workspace = true
+scrypt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zstd.workspace = true
