@@ -39,3 +39,6 @@ dialog.ext h4:first-child{margin-top:0}
 /* mit den zusätzlichen Reitern wird die Zeile sonst zu lang */
 .tabs[data-more]{flex-wrap:wrap;gap:0}
 .tabs[data-more] button{flex:none;padding-inline:8px;font-size:13px}
+
+/* logo in the middle of the sidebar */
+.brand { justify-content: center; padding-left: 0; }
