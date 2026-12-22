@@ -17,6 +17,9 @@ export function when(ts, now = new Date()) {
   return day + ', ' + clock;
 }
 
+// Dasselbe mitten im Satz: „seit heute, 08:15 Uhr“.
+export const whenInText = (ts, now) => when(ts, now).replace('Heute', 'heute');
+
 export const days = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 export const scheduleText = (rule) => rule ? (rule.day === -1 ? 'Täglich' : days[rule.day]) + ', ' + rule.clock + ' Uhr' : 'Kein Zeitplan';
 
