@@ -149,7 +149,7 @@ func (s *Server) handleDiscoverLDAP(w http.ResponseWriter, r *http.Request, u *u
 	}
 	if err != nil {
 		if fp := seen(); fp != "" {
-			httpErr(w, 502, "Zertifikat von %s ist nicht vertrauenswürdig (%v). SHA-256-Fingerabdruck des vorgelegten Zertifikats: %s – nach Prüfung unter Einstellungen → „AD: vertraute Zertifikate“ eintragen. Es wurde kein Passwort gesendet.", req.Server, err, fp)
+			httpErr(w, 502, "Zertifikat von %s ist nicht vertrauenswürdig (%v). SHA-256-Fingerabdruck des vorgelegten Zertifikats: %s – nach Prüfung unter Verwaltung → Benutzer → Active Directory als vertrautes Zertifikat eintragen. Es wurde kein Passwort gesendet.", req.Server, err, fp)
 			return
 		}
 		httpErr(w, 502, "Verschlüsselte Verbindung zu %s nicht möglich: %v. Es wurde kein Passwort gesendet.", req.Server, err)

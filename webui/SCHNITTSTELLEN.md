@@ -20,6 +20,7 @@ Vertragsstand 4, Grundlage ist der Go-Server nach 0.6.0. Neue optionale Felder b
 
 | Route | Ergänzung |
 |---|---|
+| `GET /manual` | `html`: das Handbuch. Verweise darin haben die Form `#Handbuch/sprungmarke` |
 | `GET /me` | `source` (leer = lokal, `ad`), `delete_approval` |
 | `GET /snapshots` | `locked_until`: vorher löscht niemand die Sicherung |
 | `GET /users` | `source` |

@@ -183,7 +183,7 @@ export default function RestoreWizard({
         </p>
         <output className="code">{code}</output>
         <Note>
-          Rettungsmedien stehen unter Verwaltung, Updates und Wartung bereit.
+          Rettungsmedien stehen unter Verwaltung, Rettungssysteme bereit.
         </Note>
         <div className="actions">
           <button type="button" onClick={() => go("Aktivitäten")}>

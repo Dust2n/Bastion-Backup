@@ -1,14 +1,17 @@
 # Bastion Backup – Wiki
 
-Handbuch für Betrieb, Administration und Notfall. Stand: Version 0.3.0.
+Handbuch für Betrieb, Administration und Notfall. In der Weboberfläche steht unter **Handbuch** immer die Fassung zur installierten Version.
 
 **Inhalt**
+
+[Im Notfall](#im-notfall)
+
 1. [Überblick](#1-überblick)
 2. [Architektur](#2-architektur)
 3. [Installation des Servers](#3-installation-des-servers)
 4. [Agents verteilen](#4-agents-verteilen)
-5. [Speicherorte](#5-speicherorte)
-6. [Backup-Pläne](#6-backup-pläne)
+5. [Speicherziele](#5-speicherziele)
+6. [Sicherungsaufträge](#6-sicherungsaufträge)
 7. [Wie ein Backup abläuft](#7-wie-ein-backup-abläuft)
 8. [Wiederherstellung](#8-wiederherstellung)
 9. [Rettungssystem (WinPE / Linux / PXE)](#9-rettungssystem-winpe--linux--pxe)
@@ -22,7 +25,21 @@ Handbuch für Betrieb, Administration und Notfall. Stand: Version 0.3.0.
 17. [Wartung und Updates](#17-wartung-und-updates)
 18. [Fehlerbehebung](#18-fehlerbehebung)
 19. [Grenzen](#19-grenzen)
-20. [Entwicklung](#20-entwicklung)
+20. [Überwachung von außen](#20-überwachung-von-außen)
+
+---
+
+## Im Notfall
+
+| Was ist passiert? | Was tun? |
+|---|---|
+| Eine Datei oder ein Ordner fehlt | [Dateien und Ordner](#dateien-und-ordner) zurückholen |
+| Ein Rechner ist defekt oder startet nicht mehr | [Rettungssystem](#bedienung) starten und das [ganze System](#ganzes-system) wiederherstellen |
+| Eine VM ist verloren | Als [neue virtuelle Maschine](#virtuelle-maschine) wiederherstellen |
+| Der Rechner erreicht den Bastion-Server nicht | Mit einer [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) wiederherstellen |
+| Der Bastion-Server selbst ist verloren | [Server neu aufbauen](#notfall-server-neu-aufbauen). Dafür braucht es die Server-Sicherung und ihr Passwort |
+
+Läuft der Server nicht mehr, ist auch das Handbuch in der Weboberfläche weg. Deshalb rechtzeitig drucken oder als PDF ablegen (**Handbuch → Drucken**), zusammen mit der Serveradresse und einem Hinweis, wo die Passwörter liegen.
 
 ---
 
@@ -32,23 +49,23 @@ Bastion ist eine selbst gehostete, zentral verwaltete Backup-Lösung für Window
 
 | Funktion | Kurz |
 |---|---|
-| Zentrale Verwaltung | Weboberfläche für Rechner, Pläne, Speicherorte, Aufträge, Verteilung |
+| Zentrale Verwaltung | Weboberfläche für Systeme, Sicherungsaufträge, Speicherziele, Wiederherstellung und Verteilung |
 | Agent | ein Programm (~10 MB), Windows-Dienst bzw. systemd-Dienst, erscheint unter „Installierte Apps“ |
 | Backups im laufenden Betrieb | Windows: VSS **mit Writern** (anwendungskonsistent), Linux: LVM/btrfs |
 | Image-Backups | bootfähig, Wiederherstellung auch auf **kleinere** oder größere Festplatten |
 | Image-Restore per Klick | Rechner startet selbst in WinPE/Linux im RAM, spielt das Image ein, startet neu |
 | Datei-Restore | an den Originalort, anderswohin, oder Download im Browser |
 | Agent-Verteilung | PowerShell, AD-Suche, IP-Scan, Push per SMB/WinRM/SSH, Vorab-Prüfung, automatische Wiederholung |
-| Speicher | Deduplizierung, zstd, AES-256-GCM, mehrere Speicherorte (lokal, SMB) |
+| Speicher | Deduplizierung, zstd, AES-256-GCM, mehrere Speicherziele (lokal, SMB) |
 | Restore-Prüfung | liest Backups vollständig und prüft Startfähigkeit, auch automatisch |
-| Server-Sicherung | Datenbank + Schlüssel verschlüsselt in jeden Speicherort, Wiederherstellung per Befehl |
+| Server-Sicherung | Datenbank + Schlüssel verschlüsselt in jedes Speicherziel, Wiederherstellung per Befehl |
 
 ---
 
 ## 2. Architektur
 
 ```
- Rechner (Agent) ──HTTPS, Zertifikat gepinnt──► Bastion-Server ──► Speicherort(e)
+ Rechner (Agent) ──HTTPS, Zertifikat gepinnt──► Bastion-Server ──► Speicherziel(e)
    Windows: VSS + BackupRead                     Weboberfläche, API      Chunks (dedupliziert,
    Linux:   LVM/btrfs-Snapshot                   Zeitplanung, Rollout    komprimiert, verschlüsselt)
                                                  SQLite-Datenbank        snapshots/*.json
@@ -59,9 +76,9 @@ Bastion ist eine selbst gehostete, zentral verwaltete Backup-Lösung für Window
 - **Datenformat:**
   - Dateien werden mit FastCDC in inhaltsabhängige Blöcke (Chunks) zerlegt.
   - Ein Chunk wird über seinen SHA-256 identifiziert, mit zstd komprimiert und mit AES-256-GCM verschlüsselt.
-  - Gleiche Blöcke speichert ein Speicherort nur einmal, auch über alle Rechner hinweg.
+  - Gleiche Blöcke speichert ein Speicherziel nur einmal, auch über alle Rechner hinweg.
 - **Verzeichnisbaum:** Jedes Volume wird als JSONL-Baum mit allen Metadaten gespeichert, selbst wieder in Chunks.
-- **Snapshot-Beschreibung:** Ein Backup ist eine JSON-Beschreibung (Rechner, Zeit, Partitionslayout, Volumes, Baum-Chunks). Sie liegt in der Datenbank **und** als Datei im Speicherort (`snapshots/<id>.json`).
+- **Snapshot-Beschreibung:** Ein Backup ist eine JSON-Beschreibung (Rechner, Zeit, Partitionslayout, Volumes, Baum-Chunks). Sie liegt in der Datenbank **und** als Datei im Speicherziel (`snapshots/<id>.json`).
 
 ### Warum dateibasierte Images?
 Ein Sektor-Image passt nicht auf eine kleinere Festplatte. Bastion sichert deshalb jedes Volume aus dem Snapshot mit allen Metadaten, dazu das Partitionslayout:
@@ -76,12 +93,12 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 
 | Pfad | Inhalt |
 |---|---|
-| `bastion.db` | SQLite-Datenbank (Rechner, Pläne, Aufträge, Backups, Benutzer, Einstellungen) |
+| `bastion.db` | SQLite-Datenbank (Systeme, Aufträge, Vorgänge, Sicherungen, Benutzer, Einstellungen) |
 | `keys\repo.key` | **Schlüssel aller Backups** |
 | `keys\signing.key` | Signaturschlüssel für Agent-Updates |
 | `keys\vault.key` | Schlüssel für gespeicherte Zugangsdaten |
 | `tls\cert.pem`, `tls\key.pem` | Server-Zertifikat (Agents pinnen den Fingerabdruck) |
-| `repo\` | Standard-Speicherort |
+| `repo\` | Standard-Speicherziel |
 | `agents\<os>-<arch>\` | Agent-Programme für Verteilung und Updates |
 | `rescue\` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, ISO, Linux-Kernel/initrd |
 | `pxe\` | iPXE und wimboot |
@@ -93,14 +110,6 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 
 ## 3. Installation des Servers
 
-### Bauen
-Benötigt Go ≥ 1.26.11 (Go ab 1.21 lädt diese Version bei Bedarf selbst nach).
-```powershell
-.\build.ps1 -Version 0.3.0
-.\build.ps1 -Version 0.3.0 -Publish C:\BastionData   # zusätzlich Agents für Verteilung/Updates bereitstellen
-```
-Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)`, `VERSION`.
-
 ### Einrichten
 ```powershell
 # Windows (als Administrator)
@@ -111,9 +120,9 @@ Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)`, 
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
-**Debian/Ubuntu: Paket** `bastion-server_<Version>_<amd64|arm64>.deb` aus dem Release (baut `release.ps1`, einzeln: `go run ./tools/mkdeb -version x.y.z -arch amd64`):
+**Debian/Ubuntu:** Paket `bastion-server_<Version>_<amd64|arm64>.deb` aus dem Release:
 ```bash
-sudo apt install ./bastion-server_0.3.0_amd64.deb
+sudo apt install ./bastion-server_<Version>_amd64.deb
 ```
 
 | Pfad | Inhalt |
@@ -132,17 +141,17 @@ sudo apt install ./bastion-server_0.3.0_amd64.deb
 
 Danach:
 1. Weboberfläche öffnen: `https://<server>:8443`. Benutzer `admin`, Passwort aus `initial-admin-password.txt`, danach ändern.
-2. **Einstellungen → Server-Adresse für Agents** eintragen (z. B. `https://backup01.firma.local:8443`).
-3. **Einstellungen → Server-Sicherung:** Passwort festlegen (siehe [Kapitel 11](#11-server-sicherung-und-notfall-wiederherstellung-des-servers)). **Nicht überspringen.**
-4. **Speicherorte** anlegen, mindestens einen auf einem anderen Gerät (NAS).
+2. **Verwaltung → Allgemein → Adresse für Agenten** eintragen (z. B. `https://backup01.firma.local:8443`).
+3. **Verwaltung → Updates und Wartung → Sicherung des Backup-Servers:** Passphrase festlegen (siehe [Kapitel 11](#11-server-sicherung-und-notfall-wiederherstellung-des-servers)). **Nicht überspringen.**
+4. Unter **Speicher** Speicherziele anlegen, mindestens eines auf einem anderen Gerät (NAS).
 5. Rettungssysteme bauen ([Kapitel 9](#9-rettungssystem-winpe--linux--pxe)).
-6. Agents verteilen und Pläne anlegen.
+6. [Agents verteilen](#4-agents-verteilen) und [Aufträge anlegen](#6-sicherungsaufträge).
 
 **Domänenzertifikat für die Weboberfläche**
 
 1. Einen eigenen DNS-Namen wie `backup.firma.local` auf die Server-IP zeigen lassen. Für Agents und Rettungsmedien die bisherige Adresse beibehalten.
 2. Ein Zertifikat für Serverauthentifizierung mit diesem DNS-Namen im SAN ausstellen lassen. Als PFX oder P12 mit privatem Schlüssel und Zwischenzertifikaten exportieren. Die Clients müssen der ausstellenden CA vertrauen.
-3. Über eine geprüfte HTTPS-Verbindung am Bastion-Server als Administrator anmelden. Unter **Einstellungen → Webzertifikat** den Namen ohne Port eingeben, Datei auswählen (maximal 1 MiB) und Passwort eingeben. **Zertifikat prüfen** öffnet die Vorschau. Nach **Aktivieren** gilt es für neue Verbindungen zu diesem Namen, etwa `https://backup.firma.local:8443`.
+3. Über eine geprüfte HTTPS-Verbindung am Bastion-Server als Administrator anmelden. Unter **Verwaltung → Zertifikate** den Namen ohne Port eingeben, Datei auswählen (maximal 1 MiB) und Passwort eingeben. **Zertifikat prüfen** zeigt die Vorschau. Nach **Zertifikat übernehmen** gilt es für neue Verbindungen zu diesem Namen, etwa `https://backup.firma.local:8443`.
 4. Das Webzertifikat lässt sich dort ersetzen und entfernen. Bastion speichert den privaten Schlüssel verschlüsselt in der Datenbank. Das Importpasswort wird verworfen. Bei TLS-Terminierung an einem Reverse Proxy verwaltet der Proxy das sichtbare Zertifikat.
 
 Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP und andere Namen aktiv. Bereits verteilte Agents prüfen dessen Fingerabdruck.
@@ -153,34 +162,32 @@ Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP un
 
 ## 4. Agents verteilen
 
-Einzelne Systeme fügst du als Administrator unter **Systeme → System hinzufügen** hinzu, mehrere auf einmal unter **Verwaltung → Agent-Verteilung**.
+Einzelne Systeme unter **Systeme → System hinzufügen** anbinden, mehrere auf einmal unter **Verwaltung → Agent-Verteilung**. Beides dürfen nur Administratoren.
 
-### Eine Windows-Maschine per PowerShell hinzufügen
+### Ein System hinzufügen
 
-1. Im Reiter **PowerShell** bei Bedarf **Gruppe und Backup-Plan** öffnen und die Zuordnung wählen.
-2. **Befehl erstellen** und anschließend **Befehl kopieren** wählen. Falls der Browser die Zwischenablage blockiert, den markierten Befehl mit Strg+C kopieren.
-3. Auf der neuen Windows-Maschine (x64) PowerShell **als Administrator** starten. Den Befehl einfügen und Enter drücken.
-4. Bastion bestätigt die Registrierung auf der geöffneten Seite. Unter **Maschinen** prüfen, ob der Agent online ist.
+1. **Systeme → System hinzufügen** öffnen und Windows, Linux, Windows GPO, Proxmox, Hyper-V oder VMware ESXi wählen. Für VMware siehe [VMware ESXi](docs/VMWARE.md).
+2. Gültigkeit und Zahl der Installationen festlegen, **Befehl erzeugen** und **Befehl kopieren**. Blockiert der Browser die Zwischenablage, den Befehl markieren und mit Strg+C kopieren.
+3. Den Befehl auf dem Zielsystem ausführen: unter Windows in PowerShell **als Administrator**, unter Linux im Terminal. Bei einem Cluster auf jedem Host.
+4. Das System erscheint kurz darauf unter **Systeme**.
 
-Die Maschine muss die angezeigte HTTPS-Adresse erreichen. Der Befehl verwendet `curl.exe` mit `--pinnedpubkey`, prüft zusätzlich die SHA-256-Prüfsumme und installiert den Agent als Windows-Dienst.
+Das Zielsystem muss die Adresse im Befehl erreichen. Unter Windows verwendet der Befehl `curl.exe` mit `--pinnedpubkey`, prüft zusätzlich die SHA-256-Prüfsumme und installiert den Agent als Dienst.
 
-Der Befehl enthält einen vertraulichen Einmalcode, der nach 24 Stunden abläuft. Er lässt sich nach dem Verlassen der Seite nicht erneut anzeigen. Unter **Verwaltung → Agent-Verteilung → Installationscodes** kannst du einen ungenutzten Code widerrufen und anschließend einen neuen erstellen.
+Der Befehl enthält einen vertraulichen Installationscode und lässt sich nach dem Schließen nicht erneut anzeigen. Ungenutzte Codes stehen unter **Verwaltung → Agent-Verteilung → Installationscodes** und lassen sich dort widerrufen.
 
 ### Zentral installieren
-1. **Zugangsdaten** anlegen: Windows (Domänen-Admin oder lokaler Admin) bzw. Linux (SSH mit Passwort oder Schlüssel).
-2. **Rechner finden:** Active Directory (Domänencontroller, optional OU als Basis-DN) oder IP-Bereich (bis /20).
-   - Die AD-Suche meldet sich mit einem Domänenkonto an. Das Passwort geht nur über eine verschlüsselte Verbindung (StartTLS) an einen Domänencontroller, dessen Zertifikat geprüft ist: entweder kennt Windows bzw. das Betriebssystem des Servers die ausstellende CA, oder der SHA-256-Fingerabdruck des Zertifikats steht in den Einstellungen unter **„Server und Agents → Vertraute Zertifikate der Domänencontroller“**.
+1. **Zugangsdaten hinzufügen:** Windows (Domänen-Admin oder lokaler Admin) bzw. Linux (SSH mit Passwort oder Schlüssel).
+2. **Systeme auswählen:** Namen oder IP-Adressen eintragen oder suchen lassen, **im Netzwerk** (IP-Bereich bis /20) oder **im Active Directory** (Domänencontroller, optional OU als Suchbereich).
+   - Die AD-Suche meldet sich mit einem Domänenkonto an. Das Passwort geht nur über eine verschlüsselte Verbindung (StartTLS) an einen Domänencontroller, dessen Zertifikat geprüft ist: entweder kennt Windows bzw. das Betriebssystem des Servers die ausstellende CA, oder der SHA-256-Fingerabdruck des Zertifikats steht unter **Verwaltung → Benutzer → Active Directory → Vertraute Zertifikate**. Das kann nur ein Superadministrator eintragen.
    - Ist das Zertifikat unbekannt, bricht die Suche ab, **ohne das Passwort zu senden**, und nennt den Fingerabdruck des vorgelegten Zertifikats. Diesen am Domänencontroller gegenprüfen (`certutil -store My` bzw. Zertifikat-Snap-In) und eintragen.
    - `ldap_insecure = 1` schaltet die Prüfung ab (verschlüsselt, aber ohne Echtheitsprüfung wie bis 0.3.2). Nicht empfohlen.
-3. Rechner auswählen.
-4. **„Vorab prüfen“** – zeigt je Rechner ✓/✗ für:
+3. Zugangsdaten wählen, bei Bedarf unter **Methode, Auftrag und Gruppe** mehr festlegen. Für Hyper-V-Hosts die Rolle **Hyper-V-Host** wählen.
+4. **Prüfen und installieren** zeigt je System, ob es bereit ist:
    - Namensauflösung, offene Ports (SMB 445, WinRM 5986/5985, SSH 22)
    - SMB: Anmeldung, ADMIN$-Zugriff, Dienststeuerung
    - WinRM: Anmeldung, Adminrechte, **Verbindung vom Rechner zum Server**
    - SSH: Anmeldung, Agent-Programm für die Architektur, sudo, Verbindung zum Server
-   
-   Danach lassen sich direkt nur die bereiten Rechner installieren.
-5. **Alle installieren** oder nur die bereiten Maschinen installieren. Über **Direkt installieren** lässt sich die Vorabprüfung überspringen.
+5. **Auf … Systemen installieren** startet nur auf den bereiten Systemen. **Ohne Prüfung installieren** überspringt die Prüfung.
 
 | Methode | Voraussetzung |
 |---|---|
@@ -198,38 +205,44 @@ reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v LocalA
 | Status | Bedeutung |
 |---|---|
 | geplant / läuft | in Arbeit |
-| **wartet** | Rechner war nicht erreichbar (aus, nicht im Netz). Neuer Versuch alle 15 Min. für 24 Std. (einstellbar). „Jetzt versuchen“ startet sofort. |
+| **wartet** | Rechner war nicht erreichbar (aus, nicht im Netz). Neuer Versuch alle 15 Min. für 24 Std. (einstellbar). „Erneut versuchen“ startet sofort. |
 | fertig | Agent installiert und am Server angemeldet |
 | fehlgeschlagen | Fehler, der einen Eingriff braucht (Passwort, Rechte, Firewall zum Server). Die Meldung nennt die Ursache. |
 
 Schlägt die Anmeldung des Agents fehl, diagnostiziert der Installer selbst: DNS, TCP-Verbindung zum Server, TLS/Proxy, Zertifikats-Fingerabdruck.
 
 ### Manuell, GPO, Intune
-Unter **Weitere Methoden** eine Bezeichnung, die Zahl der Verwendungen und die Gültigkeit wählen. **Installationscode erstellen** zeigt den Code und Befehle für Linux, Windows, GPO und Intune. Für eine vorhandene Agent-Datei unter Windows sieht der Befehl beispielsweise so aus.
+**System hinzufügen → Windows GPO** erzeugt einen Befehl mit längerer Gültigkeit für ein Startskript. Er passt auch für Intune oder eine Installation von Hand:
 ```
 bastion-agent.exe install --server https://backup01:8443 --token XXXX-XXXX-XXXX --fingerprint <sha256>
 ```
 
 ### Deinstallation
-- In der Weboberfläche **Maschinen → Maschine auswählen → Mehr → Agent deinstallieren** öffnen
+- In der Weboberfläche **Systeme → Menü des Systems → System entfernen → Agent deinstallieren**
 - Am Rechner: **Einstellungen → Apps → Installierte Apps → Bastion Backup Agent → Deinstallieren** oder `bastion-agent uninstall`
 
-Der Agent meldet sich dabei beim Server ab. Der Rechner erscheint dann als **„deinstalliert“** (Filter in der Rechnerliste), nimmt an keinen Plänen mehr teil, seine Backups bleiben erhalten. Wird der Agent erneut verteilt, ist der Rechner mit seiner Historie wieder aktiv.
+Der Agent meldet sich dabei beim Server ab. Das System nimmt an keinen Aufträgen mehr teil, seine Sicherungen bleiben erhalten. Wird der Agent erneut verteilt, ist es mit seinem Verlauf wieder aktiv.
+
+### Neu installierte und geklonte Systeme
+
+Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Liste unter **Systeme** ein Hinweis. Bei einer Neuinstallation übernimmt **Verlauf übernehmen** Sicherungen, Aufträge und Gruppe des bisherigen Eintrags.
 
 ---
 
-## 5. Speicherorte
+## 5. Speicherziele
 
-Seite **Speicherorte**.
+Unter **Speicher → Speicherziel hinzufügen**:
 
-- **Lokal:** Laufwerk/Ordner des Servers (Ordnerauswahl, freier Platz wird angezeigt)
-- **SMB:** Netzwerkfreigabe (NAS) mit Benutzer und Passwort
+- **Lokal:** Laufwerk oder Ordner des Servers. Unter Linux gehören dazu auch eingehängte NFS- und CIFS-Freigaben.
+- **SMB/CIFS:** Netzwerkfreigabe (NAS) mit Benutzer und Passwort, wenn der Server unter Windows läuft
 
-Jeder Plan wählt seinen Speicherort. Deduplizierung gilt **je Speicherort**.
+Jeder Auftrag wählt sein Speicherziel. Gleiche Daten werden **je Speicherziel** nur einmal gespeichert.
 
-Inhalt eines Speicherorts:
+**Empfehlung:** Mindestens ein Speicherziel auf einem **anderen Gerät** als dem Server betreiben.
+
+Inhalt eines Speicherziels:
 ```
-<Speicherort>\
+<Speicherziel>\
   packs\xx\*.pack       Packdateien: viele Chunks (verschlüsselt) je Datei, etwa 64 MB
   packs\xx\*.idx        Verzeichnis der Chunks eines Packs
   chunks\xx\xx\…        Chunks im Format bis 0.3.2 (eine Datei pro Chunk), siehe unten
@@ -248,40 +261,36 @@ Inhalt eines Speicherorts:
 
 **Bereinigung mit Packs.** Ein Pack ohne benötigten Chunk wird gelöscht. Ein Pack, das zu mehr als 30 % aus nicht mehr benötigten Chunks besteht, wird umgepackt. Einzelne nicht mehr benötigte Chunks in einem sonst gebrauchten Pack bleiben bis dahin liegen; der freigegebene Platz kann deshalb etwas später erscheinen als früher.
 
-**Verschieben:** Wird der Speicherort eines Plans geändert, bietet Bastion an, vorhandene Backups zu verschieben. Backups, die zu keinem Plan gehören (von Hand ohne Plan gestartet oder Plan gelöscht), folgen keinem Plan; sie lassen sich auf der Seite Speicherorte mit **„Backups ohne Plan hierher“** verschieben. Daten werden kopiert, im Ziel geprüft und erst dann umgestellt; den alten Platz gibt die nächste Bereinigung frei.
+**Verschieben:** Beim Wechsel des Speicherziels in einem Auftrag bietet Bastion an, vorhandene Sicherungen mitzunehmen. Außerdem geht es über **Speicher → Menü des Speicherziels → Sicherungen verschieben**, dort auch für Sicherungen ohne Auftrag. Daten werden kopiert, im Ziel geprüft und erst dann umgestellt. Den alten Platz gibt die nächste Bereinigung frei.
 
-**Speicherort fehlt:** Ist eine Freigabe oder Platte nicht eingehängt, schreibt Bastion nichts in den leeren Ordner. Backups dorthin schlagen mit einer Meldung fehl und laufen weiter, sobald die Daten wieder da sind. Sind sie verloren, die Backups dieses Speicherorts löschen; danach legt Bastion ihn neu an.
-
-**Empfehlung:** Mindestens einen Speicherort auf einem **anderen Gerät** als dem Server betreiben.
+**Speicherziel fehlt:** Ist eine Freigabe oder Platte nicht eingehängt, schreibt Bastion nichts in den leeren Ordner. Sicherungen dorthin schlagen mit einer Meldung fehl und laufen weiter, sobald die Daten wieder da sind. Sind sie verloren, die Sicherungen dieses Speicherziels löschen. Danach legt Bastion es neu an.
 
 ---
 
-## 6. Backup-Pläne
+## 6. Sicherungsaufträge
 
-Unter **Backup-Pläne** nach Plan, Maschine oder Speicherort suchen. Mit **Neuer Plan** einen Plan erstellen.
+Unter **Sicherungen → Auftrag erstellen** führt ein Assistent durch die Schritte:
 
-1. Für ganze PCs, Server und Hyper-V-VMs **Image** wählen. Eine VM kann mit anderen Maschinen im selben Plan stehen. Den Host selbst nur auswählen, wenn auch sein eigenes Image gesichert werden soll. Es enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
-2. Unter **Maschinen auswählen** nach Name, IP-Adresse oder Host suchen und nach Typ und Gruppe filtern. Bei gleichnamigen VMs auf den angezeigten Host achten.
-3. **Alle Treffer wählen** übernimmt die aktuellen Treffer über alle Seiten hinweg. Mit **Nur Auswahl** die gewählten Ziele prüfen. Vorher die Suchfilter leeren, um alle gewählten Ziele zu sehen.
-4. Über **Gruppen und neue Maschinen automatisch einschließen** bei Bedarf eine Regel ergänzen. Gruppen und alle Agents erfassen Maschinen mit installiertem Agent. Für alle aktuellen und künftigen VMs eines Hosts die entsprechende VM-Regel wählen.
-5. Zeitplan, Speicherort und Aufbewahrung festlegen und speichern.
+1. **Systeme:** Name vergeben und Systeme oder einzelne VMs auswählen. Bei einem Host nimmt **Alle VMs, auch künftige** jede neue VM von selbst auf. Den Host selbst nur auswählen, wenn auch sein eigenes System gesichert werden soll. Das enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
+2. **Speicherziel:** Wohin gesichert wird.
+3. **Zeitplan:** manuell, einmalig, stündlich bis monatlich, nach einem anderen Auftrag oder als Cron-Ausdruck (`0 22 * * *` = täglich 22:00). Es gilt die Zeit des Servers.
+4. **Aufbewahrung:** eine feste Anzahl oder das GFS-Prinzip mit täglichen, wöchentlichen und monatlichen Ständen. Ohne Anzahl bleiben alle Sicherungen erhalten.
+5. **Erweitert:** Bandbreite je System, Momentaufnahme und Volumes, die ausgelassen werden.
+6. **Übersicht:** prüfen und anlegen.
 
-Bastion fasst die ausgewählten VMs je Hyper-V-Host in einem Auftrag zusammen. Ein zusätzlich gewähltes Host-Image erhält einen eigenen Auftrag mit getrennter Aufbewahrung. Die VM-Sicherung verwendet weiterhin Hyper-V-Checkpoints. Ältere Pläne mit dynamischer Namensauswahl behalten ihre Host- und Namensregeln.
+- Der Assistent legt **Vollbackups** ganzer Systeme und VMs an. Einzelne Dateien lassen sich daraus jederzeit zurückholen. Vorhandene Aufträge für einzelne Ordner laufen weiter und lassen sich bearbeiten.
+- Auslagerungsdatei, Ruhezustand, temporäre Dateien und Update-Cache werden automatisch ausgelassen, beim Backup-Server selbst auch die lokalen Speicherziele.
+- Bastion sichert die VMs eines Hosts in einem Vorgang. Ein zusätzlich gewählter Host bekommt einen eigenen Vorgang mit getrennter Aufbewahrung.
+- Ist ein Rechner zur geplanten Zeit aus, versucht der Server **Wake-on-LAN**. Sonst läuft die Sicherung, sobald er online ist.
+- **Gleichzeitige Sicherungen** (Verwaltung → Allgemein) begrenzt die Last auf dem Server.
+- Sofort sichern: **Jetzt starten** im Menü eines Auftrags oder **Sicherung starten** im Menü eines Systems.
+- Unter **Wiederherstellung** nimmt **Dauerhaft aufbewahren** eine Sicherung von der Aufbewahrung aus.
 
-| Feld | Hinweis |
-|---|---|
-| Art | **Image** für PCs, Server und Hyper-V-VMs oder **Dateien und Ordner** für Maschinen mit eigenem Agent |
-| Zeitplan | Voreinstellung oder Cron (`0 22 * * *` = täglich 22:00) |
-| Aufbewahrung | letzte / tägliche / wöchentliche / monatliche |
-| Speicherort | Ziel der Backups |
-| Bandbreite | KB/s je Rechner, 0 = unbegrenzt |
-| Ausschlüsse | Muster; bei Images werden Auslagerungsdatei, Ruhezustand, Temp, Update-Cache automatisch ausgelassen. Beim Backup-Server selbst kommen die lokalen Speicherorte und der Index-Cache automatisch dazu |
-| Snapshot | für Datei-Backups abschaltbar; Images immer mit Snapshot |
-| Ziele | Einzelne Maschinen, Gruppen, alle Agents oder alle VMs eines Hosts |
+### Fehlgeschlagene Sicherungen
 
-- Ist ein Rechner zur Backup-Zeit aus, versucht der Server **Wake-on-LAN**; sonst läuft das Backup, sobald er online ist.
-- „Gleichzeitige Backups“ (Einstellungen) begrenzt die Last auf dem Server.
-- Ein einzelnes Backup lässt sich jederzeit über „Jetzt sichern“ starten; mit „Behalten“ wird ein Backup von der Aufbewahrung ausgenommen.
+Unter **Aktivitäten → Verlauf** startet **Wiederholen** eine fehlgeschlagene Sicherung erneut, mit den aktuellen Einstellungen des Auftrags. Der neue Vorgang hat eine eigene Nummer.
+
+Nach einem Verbindungsabbruch, einem Neustart des Agents oder einer Zeitüberschreitung wiederholt Bastion die Sicherung selbst: nach fünf, dann zehn, dann fünfzehn Minuten. Wie oft, steht unter **Verwaltung → Allgemein → Wiederholungen nach Fehlern**. Wiederherstellungen und abgebrochene Sicherungen wiederholt Bastion nicht von selbst.
 
 ---
 
@@ -296,29 +305,32 @@ Bastion fasst die ausgewählten VMs je Hyper-V-Host in einem Auftrag zusammen. E
      - Sind die Writer nicht nutzbar, fällt Bastion auf einen Snapshot ohne Writer zurück und schreibt eine **Warnung** (Datenbanken dann nur absturzkonsistent).
    - **Linux:** LVM- oder btrfs-Snapshot; ohne beides läuft das Backup ohne Snapshot mit Warnung.
 3. **Lesen:** Unveränderte Dateien (Größe und Zeitstempel gleich) werden aus dem vorherigen Backup übernommen, ohne sie zu lesen. Nur geänderte Dateien werden gelesen und in Chunks zerlegt.
-4. **Übertragen:** Der Agent fragt, welche Chunks dem Speicherort fehlen, und lädt nur diese hoch.
+4. **Übertragen:** Der Agent fragt, welche Chunks dem Speicherziel fehlen, und lädt nur diese hoch.
 5. **Abschluss:** Snapshot-Beschreibung an den Server, Index für den Backup-Browser wird erzeugt, Snapshot wird freigegeben.
 
 ---
 
 ## 8. Wiederherstellung
 
+Unter **Wiederherstellung** im Menü einer Sicherung **Wiederherstellen** wählen, dann die Art. Die Rechte dafür stehen unter [Rollen](#rollen).
+
 ### Dateien und Ordner
-Backup öffnen → Dateien auswählen → **„Auswahl wiederherstellen“**.
-- Ziel: Originalort oder anderer Ordner, auch auf einem anderen Rechner.
+**Einzelne Dateien und Ordner** wählen, Dateien suchen oder im Verzeichnis anklicken.
+- Ziel: ursprünglicher Ort oder ein anderer Ordner, auch auf einem anderen System.
+- Für vorhandene Dateien festlegen: beide behalten, vorhandene behalten oder überschreiben.
 - Verknüpfungen, die im Ziel schon liegen, werden nicht durchschrieben. Die betroffenen Dateien stehen als Fehler im Protokoll.
 - In einem anderen Ordner entfallen unter Linux SUID-/SGID-Rechte, Gerätedateien und Sicherheitsattribute (`security.*`), und der Zielordner behält seine eigenen Rechte.
 - Geöffnete Dateien ersetzt Bastion beim nächsten Neustart.
 - Einzelne Dateien und Ordner (als ZIP) lassen sich direkt herunterladen.
-- Suche über das ganze Backup: `rechnung`, `*.pdf`.
+- Die Suche geht über das ganze Volume: `rechnung`, `*.pdf`.
 
-### Ganzes Daten-Volume
-„Ganzes Volume wiederherstellen“ mit Option „vorher formatieren“: Das Volume wird im laufenden Betrieb ausgehängt, formatiert und zurückgespielt.
+### Ganzes System
+**Ganzes System** wählen, dann den Weg:
 
-### Ganzes System (Image)
-Rechner → Backup → **„Image wiederherstellen“**.
+- **Rettungsmedium:** für neue Hardware oder wenn der Rechner nicht mehr startet. Nach dem Start zeigt Bastion einen Code, der am [Rettungssystem](#bedienung) eingegeben wird.
+- **Laufendes System zurücksetzen:** Der Rechner startet selbst in das Rettungssystem und wird überschrieben. Neustart und Hinweis für angemeldete Benutzer sind einstellbar.
 
-**Im laufenden Betrieb:**
+**Ablauf im laufenden Betrieb:**
 1. Der Agent lädt WinPE, bindet Netzwerk- und Speichertreiber des Rechners ein und richtet einen **einmaligen** Start ein (Windows: BCD-Ramdisk + `bootsequence`, Linux: `grub-reboot`).
 2. Der Agent speichert dabei die **aktuellen Netzwerkeinstellungen** (IP, Präfix, Gateway, DNS je Netzwerkkarte) im Auftrag.
 3. Nach der Vorwarnzeit startet der Rechner neu in die Rettungsumgebung (läuft im RAM).
@@ -328,13 +340,18 @@ Rechner → Backup → **„Image wiederherstellen“**.
    - Ist der Server trotzdem nicht erreichbar: Menü mit „Netzwerk einstellen“, „Erneut verbinden“, „Neustart in das bisherige System“. Die Festplatte ist bis dahin unverändert.
 5. Partitionieren, Image einspielen, bootfähig machen, Neustart. Fortschritt live in der Weboberfläche.
 
-**Mit USB-Stick, ISO oder PXE** (Rechner startet nicht mehr, neue Festplatte): siehe [Kapitel 9](#9-rettungssystem-winpe--linux--pxe).
-
-**Andere Plattengröße:** Die Backup-Seite zeigt die Mindestgröße (belegte Daten + 10 % Reserve, mind. 1 GB, + Boot-Partitionen). Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst.
+**Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst.
 
 **Tipp:** Ist der Zielrechner ein Klon eines noch laufenden Systems, vor dem ersten Start das Netzwerk trennen (gleicher Name/IP).
 
----
+### Virtuelle Maschine
+**Als neue virtuelle Maschine** wählen, dann Zielhost, Namen, Speicher und Netzwerk:
+
+- **Test:** ohne Netzwerk
+- **Neue Maschine:** Das Original bleibt in Betrieb.
+- **Original ersetzen:** Das Original muss seit zehn Minuten aus sein.
+
+Ziel ist ein Hyper-V- oder Proxmox-Host mit Agent. Auch ein gesichertes physisches System lässt sich so als VM starten. Welche Quelle zu welchem Ziel passt: [VMs und Systemabbilder](docs/WIEDERHERSTELLUNG.md).
 
 ### Exportdatei: Sicherung ohne Verbindung zum Server
 
@@ -365,7 +382,7 @@ Eine Exportdatei (`*.bastion`) enthält eine Sicherung vollständig und verschl�
 
 Der Bau braucht Internet (Windows ADK bzw. Debian-Paketquellen), der Bastion-Server nicht:
 
-1. **Rettungssysteme** → „Build-Paket herunterladen“ (Windows oder Linux). Das Paket enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
+1. **Verwaltung → Rettungssysteme** → „Build-Paket herunterladen“ (Windows oder Linux). Das Paket enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
 2. Auf einen PC mit Internet bringen. Er muss den Bastion-Server nicht erreichen. Entpacken und nach `LIESMICH.txt` bauen:
    - Windows (ADK + WinPE-Add-on): `bauen.cmd` als Administrator. Treiber (z. B. VirtIO, RAID/NVMe) vorher in den Ordner `treiber` legen.
    - Debian/Ubuntu: `sudo bash bauen.sh`
@@ -379,11 +396,11 @@ Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers
 |---|---|---|
 | Windows | `rescue\winpe\build.ps1 -Server … -Fingerprint … -Agent dist\windows-amd64\bastion-agent.exe -Out <data>\rescue` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, `bastion-rescue-winpe.iso` |
 | Linux | `sudo rescue/linux/build.sh --server … --fingerprint … --agent dist/linux-amd64/bastion-agent --out <data>/rescue` | Kernel, initrd, ISO |
-| PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann in den Einstellungen aktivieren | iPXE-Menü per proxyDHCP |
+| PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann unter **Rettungssysteme** einschalten | iPXE-Menü per proxyDHCP |
 
 - WinPE braucht Windows ADK + WinPE-Add-on. Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
 - **Nach jedem Agent-Update das WinPE neu bauen**, damit Rettungsprogramm und Agent zusammenpassen.
-- **Bauen auf dem Server:** Ist auf dem (Windows-)Server das ADK mit WinPE-Add-on installiert, baut die Seite **Rettungssysteme** das WinPE per Knopf („Auf dem Server neu bauen“) als Auftrag mit Protokoll. Nach einem Server-Update geschieht das automatisch, wenn bereits ein WinPE vorhanden ist (Einstellung `auto_rescue_build`). Zusätzliche Treiber (z. B. VirtIO für virtuelle Maschinen) aus `<data>\rescue\drivers` werden eingebunden. Die vorhandenen Dateien werden erst nach einem vollständigen Bau ersetzt.
+- **Bauen auf dem Server:** Ist auf dem (Windows-)Server das ADK mit WinPE-Add-on installiert, baut die Seite **Rettungssysteme** das WinPE per Knopf („Auf dem Server erstellen“) als Vorgang mit Protokoll. Nach einem Server-Update geschieht das automatisch, wenn bereits ein WinPE vorhanden ist (Einstellung `auto_rescue_build`). Zusätzliche Treiber (z. B. VirtIO für virtuelle Maschinen) aus `<data>\rescue\drivers` werden eingebunden. Die vorhandenen Dateien werden erst nach einem vollständigen Bau ersetzt.
 - Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch.
 
 ### Bedienung
@@ -393,7 +410,7 @@ Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf
 |---|---|
 | Von Datenträger wiederherstellen | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) von einer Platte dieses Rechners, ohne Netzwerk. Der Datenträger mit der Datei wird nicht als Ziel angeboten |
 | Backup auswählen | als Bastion-Administrator anmelden, Rechner und Image wählen |
-| Wiederherstellungs-Code | 8-stelligen Code aus der Weboberfläche (Image wiederherstellen → USB/ISO/PXE) eingeben |
+| Wiederherstellungs-Code | 8-stelligen Code aus der Weboberfläche ([Ganzes System](#ganzes-system) → Rettungsmedium) eingeben |
 | Netzwerk einstellen | DHCP oder statisch (IP/Präfix, Gateway, DNS) |
 | Server-Adresse ändern | falls der Server umgezogen ist |
 | Tastatur umschalten | DE ↔ US |
@@ -407,7 +424,7 @@ Vor dem Start: Zusammenfassung mit neuem Partitionsplan und rote Sicherheitsabfr
 
 Beantwortet die Frage „Lässt sich dieses Backup im Ernstfall wirklich zurückspielen?“, ohne etwas zu schreiben.
 
-Ablauf (auf dem Server, als Auftrag „Restore-Prüfung“):
+Ablauf (auf dem Server, als eigener Vorgang):
 1. Alle Verzeichnisbäume werden gelesen.
 2. **Jeder** Datenblock wird gelesen, entschlüsselt und gegen seine Prüfsumme geprüft.
 3. Bei Image-Backups zusätzlich:
@@ -416,16 +433,16 @@ Ablauf (auf dem Server, als Auftrag „Restore-Prüfung“):
    - Linux: `/etc/fstab`, Kernel `/boot/vmlinuz*`
 
 Ergebnis:
-- Badge **„geprüft“** bzw. **„Prüfung fehlgeschlagen“** in der Backup-Liste, Details auf der Backup-Seite
+- **Geprüft**, **Nicht geprüft** oder **Beschädigt** unter **Wiederherstellung → Sicherungsstände**, Einzelheiten nach einem Klick auf die Sicherung
 - bei Fehlern E-Mail-Benachrichtigung (wie bei fehlgeschlagenen Backups)
 
 Starten:
-- manuell: Backup öffnen → **„Wiederherstellbarkeit prüfen“**
-- automatisch: täglich um `verify_time` (Standard 04:30) wird das **neueste Backup jedes Rechners** geprüft, wenn dessen letzte Prüfung älter als `verify_days` (Standard 7) ist. `verify_days = 0` schaltet das ab.
+- von Hand: **Wiederherstellung** → Menü der Sicherung → **Integrität prüfen**
+- automatisch: täglich um `verify_time` (Standard 04:30) wird das **neueste Backup jedes Rechners** geprüft, wenn dessen letzte Prüfung älter als `verify_days` (Standard 7) ist. `verify_days = 0` schaltet das ab. Beides steht unter **Verwaltung → Updates und Wartung**.
 
-Dauer: etwa 1,5 Minuten für ein 13-GB-Image (abhängig von Speicherort und CPU). Es läuft immer nur eine Prüfung gleichzeitig.
+Dauer: etwa 1,5 Minuten für ein 13-GB-Image (abhängig von Speicherziel und CPU). Es läuft immer nur eine Prüfung gleichzeitig.
 
-Die tägliche **Integritätsprüfung** (Einstellung `scrub_time`) prüft dagegen alle Chunks eines Speicherorts, unabhängig von einzelnen Backups.
+**Gesamten Speicher prüfen** (Verwaltung → Updates und Wartung) liest dagegen alle Chunks aller Speicherziele, unabhängig von einzelnen Sicherungen. Täglich läuft das mit der [Einstellung](#13-einstellungen-referenz) `scrub_time`.
 
 ---
 
@@ -443,21 +460,21 @@ Eine Datei `bastion-server-JJJJMMTT-hhmmss.bsb` mit:
 Die Datei ist mit einem **eigenen Passwort** verschlüsselt (scrypt + AES-256-GCM).
 
 ### Einrichten
-**Einstellungen → Server-Sicherung**:
-1. Passwort festlegen (mind. 12 Zeichen). **Getrennt vom Server aufbewahren** (Passwort-Safe, Tresor). Ohne dieses Passwort ist die Sicherung nutzlos.
+**Verwaltung → Updates und Wartung → Sicherung des Backup-Servers**:
+1. Passphrase festlegen (mind. 12 Zeichen). **Getrennt vom Server aufbewahren** (Passwort-Safe, Tresor). Ohne sie ist die Sicherung nutzlos.
 2. Uhrzeit wählen (Standard 02:15).
 3. „Jetzt sichern“ für eine erste Sicherung.
 
-Danach wird täglich in **jeden** Speicherort unter `server-backup\` geschrieben; die letzten 14 bleiben erhalten. Die Statuszeile warnt, wenn alle Kopien nur auf dem Server selbst liegen. „Herunterladen“ liefert eine aktuelle Sicherung zum Ablegen an einem weiteren Ort.
+Danach wird täglich in **jedes** Speicherziel unter `server-backup\` geschrieben; die letzten 14 bleiben erhalten. Bastion warnt, wenn alle Kopien nur auf dem Server selbst liegen. „Herunterladen“ liefert eine aktuelle Sicherung zum Ablegen an einem weiteren Ort.
 
 ### Notfall: Server neu aufbauen
 1. Neuen Server installieren, möglichst mit **derselben IP-Adresse bzw. demselben DNS-Namen**.
-2. Speicherorte erreichbar machen (NAS-Freigabe, Laufwerke unter denselben Pfaden/Laufwerksbuchstaben).
+2. Speicherziele erreichbar machen (NAS-Freigabe, Laufwerke unter denselben Pfaden/Laufwerksbuchstaben).
 3. `bastion-server.exe` kopieren und als Administrator ausführen:
    ```powershell
    bastion-server.exe restore -from "\\NAS\Backups\Bastion" -data C:\BastionData
    ```
-   - `-from`: Ordner eines Speicherorts (die neueste Sicherung wird gewählt) oder eine `.bsb`-Datei
+   - `-from`: Ordner eines Speicherziels (die neueste Sicherung wird gewählt) oder eine `.bsb`-Datei
    - Passwort wird abgefragt (oder Umgebungsvariable `BASTION_RESTORE_PASSPHRASE`)
    - `-force`: vorhandene Daten überschreiben (alte Dateien werden in `*.before-restore-*` umbenannt)
    - Bei SMB-Freigaben vorher ggf. `net use \\NAS\Backups /user:…` ausführen
@@ -465,8 +482,8 @@ Danach wird täglich in **jeden** Speicherort unter `server-backup\` geschrieben
    ```powershell
    bastion-server.exe -install-service -data C:\BastionData
    ```
-5. Beim ersten Start übernimmt der Server automatisch alle Backups, die **nach** der Server-Sicherung entstanden sind (aus `snapshots\*.json` der Speicherorte, nur wenn alle Datenblöcke vorhanden sind).
-6. Agent-Programme bereitstellen (`build.ps1 -Publish`) und WinPE neu bauen.
+5. Beim ersten Start übernimmt der Server automatisch alle Backups, die **nach** der Server-Sicherung entstanden sind (aus `snapshots\*.json` der Speicherziele, nur wenn alle Datenblöcke vorhanden sind).
+6. Agent-Programme bereitstellen und WinPE neu bauen. Das Debian-Paket bringt die Agent-Programme mit, unter Windows übernimmt sie `bastion-server.exe update` ([Kapitel 17](#17-wartung-und-updates)).
 
 Die Agents verbinden sich von selbst wieder, sobald der Server unter der alten Adresse erreichbar ist (gleicher Zertifikats-Fingerabdruck).
 
@@ -479,20 +496,20 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 | Seite | Inhalt |
 |---|---|
-| Übersicht | Offene Punkte, Cluster und Nodes mit Zustand, Speicherbelegung, Sicherungen der letzten 30 Tage |
-| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (offline, Sicherung überfällig, Update verfügbar), System hinzufügen, Details |
+| Übersicht | Was zu erledigen ist, Cluster und Nodes mit Zustand, Speicherbelegung, Sicherungen der letzten 30 Tage |
+| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (offline, Sicherung überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
 | Sicherungen | Aufträge anlegen, ändern und starten, Zeitplan |
 | Wiederherstellung | Sicherungsstände, durchgeführte Wiederherstellungen, Tests, Acronis-Import |
-| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, Abbrechen und Wiederholen |
+| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen |
 | Speicher | Speicherziele, Belegung |
-| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Agent-Verteilung, Rettungssysteme (Build-Paket, Upload, PXE) |
+| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Agent-Verteilung, Rettungssysteme |
+| Handbuch | Dieses Handbuch mit Suche, zum Drucken oder Speichern als PDF |
 
-**Umbau der Oberfläche (ab 0.6.0):** Andere Kapitel nennen teilweise noch Menüpunkte der alten Oberfläche, zum Beispiel „Maschinen“ (jetzt „Systeme“) oder „Einstellungen“ (jetzt „Verwaltung“). Neu installierte und geklonte Systeme meldet ein Hinweis über der Liste unter **Systeme**; dort lässt sich der Verlauf des bisherigen Eintrags übernehmen.
-
-**Aufbau im Quellcode:** Die Oberfläche liegt in `webui` (React, TypeScript). `internal/server/web` ist der fertige Build daraus und wird mit jedem Build ganz ersetzt. Die Seiten Tests, Acronis-Import, Agent-Verteilung und Rettungssysteme sowie die Hinweise zu Klonen liegen als einfache Module in `internal/server/webext`. Der Server bindet sie beim Ausliefern der Startseite ein, ein neuer Build ändert daran nichts.
-
-- Live-Aktualisierung über Server-Sent Events, kein Neuladen nötig.
-- Hell/dunkel umschaltbar.
+- Die Seiten aktualisieren sich von selbst.
+- Ein Klick auf einen Namen zeigt die Einzelheiten, das Dreipunktmenü die möglichen Aktionen.
+- Das Suchfeld oben findet Seiten, Systeme und Aufträge.
+- Unter **Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache.
+- Ein System gilt als **Sicherung überfällig**, wenn die letzte Sicherung älter ist als unter **Verwaltung → Benachrichtigungen** eingestellt. Eine aktuelle Sicherung ist noch kein Beweis, dass sie sich zurückspielen lässt. Dafür gibt es die [Restore-Prüfung](#10-restore-prüfung) und die [Tests](#wiederherstellungstest-je-system).
 
 ### Rollen
 
@@ -524,18 +541,9 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 - **Freigabe durch eine zweite Person** (eingeschaltet): Wer eine Sicherung von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Dafür sind zwei Administratorkonten nötig. Ein lokales Konto, das jünger ist als der Antrag, darf nicht genehmigen.
 - **Sperrfrist** (aus): Neue Sicherungen lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Sicherungen.
 - Aufbewahrungsregeln löschen ohne Freigabe.
-- Der Schutz gilt in Bastion. Wer Zugriff auf den Server selbst oder den Speicherort hat, kann Dateien weiterhin löschen.
+- Der Schutz gilt in Bastion. Wer Zugriff auf den Server selbst oder das Speicherziel hat, kann Dateien weiterhin löschen.
 
----
-
-### Dashboard lesen
-
-- **Backup-Status** zeigt den neuesten vorhandenen Sicherungsstand pro Agent und pro gemeldeter VM. Eine VM-Sicherung zählt nur für die enthaltenen Gäste. „Aktuell“ beschreibt das Alter und ist keine Wiederherstellungsgarantie. Die Warnschwelle steht unter **Einstellungen → Benachrichtigungen**. „Prüffehler“ markiert beschädigte oder bei der Prüfung durchgefallene Sicherungen.
-- **Erfolgsquote** zählt erfolgreiche Backup-Aufträge geteilt durch erfolgreiche und fehlgeschlagene Versuche in 30 Kalendertagen einschließlich heute. Wiederholungen zählen einzeln. Bei leerem Verlauf erscheint ein Strich.
-- **Neue Daten** summiert die in den noch erfassten Backup-Metadaten angegebenen neuen Bytes pro Tag. Die Laufwerksbelegung erfasst dagegen auch Bereinigungen und fremde Dateien. Bastion misst beim Start und stündlich, behält den letzten Messwert je Tag und zeigt bis zu 30 Tage. Nach mindestens vier Messtagen über mindestens 72 Stunden schätzt Bastion die Restlaufzeit aus der durchschnittlichen Nettozunahme seit Messbeginn im Fenster. Nach Größenänderungen beginnt die Berechnung neu.
-- **Geplante Backups** zeigt aktive automatische Pläne für heute ab jetzt und die folgenden sechs Tage in Serverzeit. Mehrere Starts pro Plan und Tag sind mit erstem und letztem Termin zusammengefasst.
-
-### Wiederherstellungstest je Maschine
+### Wiederherstellungstest je System
 
 Unter **Wiederherstellung → Tests** wählen Administratoren System und Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest die neueste Sicherung der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Sicherungen steht der Starttest am jeweiligen Gast zur Verfügung.
 
@@ -548,48 +556,44 @@ Unter **Wiederherstellung → Tests** („VM starten“) können Administratoren
 1. Einen Online-Testhost mit aktualisiertem Agent auswählen. Für Proxmox zusätzlich den Plattenspeicher festlegen. Hyper-V verwendet den lokalen Standardpfad ohne Clusterrolle.
 2. **Jetzt testen** oder **Zeitplan anlegen** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GiB Reserve.
 3. Der Agent stellt die gesicherten Platten in einer neuen VM mit zufälligem Namen unter `btest-` ohne Netzwerkkarten wieder her. Nach dem Start wartet er höchstens fünf Minuten auf eine Antwort des QEMU-Gastagenten oder den Hyper-V-Heartbeat. Ein fehlender Gastdienst kann auch bei einem laufenden Betriebssystem zu einem negativen Ergebnis führen. Anwendungen und Netzwerkdienste werden dabei nicht geprüft.
-4. Der Agent entfernt die Testkopie nach dem Versuch auch bei Abbruch oder Fehler. Nach einem Ausfall des Hosts oder des Agenten den im Protokoll genannten Namen und die Testplatten kontrollieren. Unter **Aktivitäten** stehen Status und Protokoll. Ein Test der neuesten Sicherung ersetzt keinen Backup-Zeitplan.
+4. Der Agent entfernt die Testkopie nach dem Versuch auch bei Abbruch oder Fehler. Nach einem Ausfall des Hosts oder des Agents den im Protokoll genannten Namen und die Testplatten kontrollieren. Status und Protokoll stehen unter **Aktivitäten**.
+
+---
 
 ## 13. Einstellungen (Referenz)
 
-**Aufträge wiederholen**
+Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein Administrator setzt sie über die Schnittstelle (`PUT /api/settings`).
 
-Unter **Aufträge → Fehlgeschlagen** können Operatoren und Administratoren ein fehlgeschlagenes Backup öffnen und mit **Backup wiederholen** erneut einplanen. Der Folgeauftrag hat eine eigene Nummer und verweist auf den ursprünglichen Auftrag. Planbasierte Backups verwenden die aktuellen Planeinstellungen. Einmalige VM-Backups behalten ihre VM-Auswahl.
-
-Nach einem erkannten Verbindungsabbruch, einem Agent-Neustart während des Backups oder einem Agent-Zeitlimit wartet der erste automatische Versuch mindestens fünf Minuten. Bei weiteren Versuchen erhöht sich die Wartezeit auf zehn und dann fünfzehn Minuten. Die Anzahl ist unter **Einstellungen → Backups und Aufträge** einstellbar. Ein geplanter Versuch kann unter **Aktiv** abgebrochen werden. Für Wiederherstellungen, abgebrochene Backups und Aufträge mit bereits gespeichertem Snapshot gibt es keine automatische Wiederholung.
-
-Die Detailansicht zeigt während der Übertragung bis zu 60 Durchsatzmessungen. Die Restzeit erscheint, sobald Datenrate und Gesamtgröße bekannt sind.
-
-| Schlüssel | Standard | Bedeutung |
-|---|---|---|
-| `public_url` | automatisch | Adresse, unter der Agents den Server erreichen |
-| `max_parallel_backups` | 10 | gleichzeitige Backups |
-| `bandwidth_kbps` | 0 | Bandbreite je Rechner |
-| `backup_retries` | 1 | Automatische Backup-Wiederholungen, 0 bis 3 (0 = aus) |
-| `job_stall_minutes` | 30 | laufender Auftrag gilt als fehlgeschlagen, wenn sich der Rechner so lange nicht meldet; 0 = nie |
-| `keep_jobs_days` | 180 | abgeschlossene Aufträge samt Protokoll löschen; 0 = nie |
-| `keep_audit_days` | 730 | Audit-Protokoll löschen; 0 = nie |
-| `monitor_token` | leer | Token für `GET /api/monitor` (mindestens 16 Zeichen); leer = Endpunkt aus |
-| `skip_offline_days` | 30 | Zeitplan überspringt Rechner, die so lange offline sind (nur bei Ziel „alle“ oder Gruppe); 0 = nie |
-| `queue_expire_hours` | 24 | nicht abgeholtes geplantes Backup gilt danach als fehlgeschlagen; 0 = nie |
-| `session_idle_minutes` | 30 | Abmeldung ohne Eingabe; 0 = erst nach zwölf Stunden |
-| `delete_approval` | 1 | Löschen von Hand braucht eine [zweite Person](#löschschutz) |
-| `lock_days` | 0 | Sperrfrist neuer Sicherungen in Tagen; 0 = aus |
-| `ad_*` | leer | [Anmeldung mit Active Directory](#anmeldung-mit-active-directory) |
-| `ldap_fingerprints` | leer | vertraute Zertifikate von Domänencontrollern (SHA-256, durch Leerzeichen getrennt) |
-| `ldap_insecure` | 0 | 1 = AD-Suche ohne Zertifikatsprüfung; gilt nicht für die Anmeldung |
-| `auto_update_agents` | 0 | 1 = nach einem Server-Update erhalten alle Agents die neue Version |
-| `auto_rescue_build` | 1 | nach einem Server-Update ein vorhandenes WinPE-Rettungssystem neu bauen; 0 = aus |
-| `gc_time` | 03:30 | tägliche Bereinigung (nicht mehr benötigte Chunks löschen) |
-| `scrub_time` | aus | tägliche Integritätsprüfung aller Chunks |
-| `verify_time` | 04:30 | Uhrzeit der automatischen Restore-Prüfung |
-| `verify_days` | 7 | Prüfabstand je Rechner, 0 = aus |
-| `rollout_retry_minutes` | 15 | Abstand der Wiederholungen bei der Verteilung |
-| `rollout_retry_hours` | 24 | Zeitraum der Wiederholungen, 0 = keine |
-| `notify_*`, `smtp_*` | – | E-Mail-Benachrichtigung |
-| `notify_stale_days` | 3 | Warnung bei Rechnern ohne Backup |
-| `pxe_*` | aus | PXE-Dienste |
-| Server-Sicherung | 02:15 | Passwort und Uhrzeit, eigene Karte in den Einstellungen |
+| Schlüssel | Standard | Bedeutung | Unter **Verwaltung** |
+|---|---|---|---|
+| `public_url` | automatisch | Adresse, unter der Agents den Server erreichen | Allgemein |
+| `max_parallel_backups` | 10 | gleichzeitige Backups | Allgemein |
+| `bandwidth_kbps` | 0 | Bandbreite je System in KB/s, 0 = unbegrenzt | Allgemein |
+| `backup_retries` | 1 | Automatische Backup-Wiederholungen, 0 bis 3 (0 = aus) | Allgemein |
+| `job_stall_minutes` | 30 | laufender Auftrag gilt als fehlgeschlagen, wenn sich der Rechner so lange nicht meldet; 0 = nie |  |
+| `keep_jobs_days` | 180 | abgeschlossene Aufträge samt Protokoll löschen; 0 = nie |  |
+| `keep_audit_days` | 730 | Audit-Protokoll löschen; 0 = nie | Allgemein |
+| `monitor_token` | leer | Token für `GET /api/monitor` (mindestens 16 Zeichen); leer = Endpunkt aus |  |
+| `skip_offline_days` | 30 | Zeitplan überspringt Rechner, die so lange offline sind (nur bei Ziel „alle“ oder Gruppe); 0 = nie |  |
+| `queue_expire_hours` | 24 | nicht abgeholtes geplantes Backup gilt danach als fehlgeschlagen; 0 = nie | Allgemein |
+| `session_idle_minutes` | 30 | Abmeldung ohne Eingabe; 0 = erst nach zwölf Stunden | Allgemein |
+| `delete_approval` | 1 | Löschen von Hand braucht eine [zweite Person](#löschschutz) | Freigaben |
+| `lock_days` | 0 | Sperrfrist neuer Sicherungen in Tagen; 0 = aus | Freigaben |
+| `ad_*` | leer | [Anmeldung mit Active Directory](#anmeldung-mit-active-directory) | Benutzer |
+| `ldap_fingerprints` | leer | vertraute Zertifikate von Domänencontrollern (SHA-256, durch Leerzeichen getrennt) | Benutzer |
+| `ldap_insecure` | 0 | 1 = AD-Suche ohne Zertifikatsprüfung; gilt nicht für die Anmeldung |  |
+| `auto_update_agents` | 0 | 1 = nach einem Server-Update erhalten alle Agents die neue Version | Updates und Wartung |
+| `auto_rescue_build` | 1 | nach einem Server-Update ein vorhandenes WinPE-Rettungssystem neu bauen; 0 = aus |  |
+| `gc_time` | 03:30 | tägliche Bereinigung (nicht mehr benötigte Chunks löschen) | Updates und Wartung |
+| `scrub_time` | aus | tägliche Integritätsprüfung aller Chunks |  |
+| `verify_time` | 04:30 | Uhrzeit der automatischen Restore-Prüfung | Updates und Wartung |
+| `verify_days` | 7 | Prüfabstand je Rechner, 0 = aus | Updates und Wartung |
+| `rollout_retry_minutes` | 15 | Abstand der Wiederholungen bei der Verteilung |  |
+| `rollout_retry_hours` | 24 | Zeitraum der Wiederholungen, 0 = keine |  |
+| `notify_*`, `smtp_*` | – | E-Mail-Benachrichtigung | Benachrichtigungen |
+| `notify_stale_days` | 3 | Warnung bei Rechnern ohne Backup | Benachrichtigungen |
+| `pxe_*` | aus | PXE-Dienste | Rettungssysteme |
+| Server-Sicherung | 02:15 | [Passphrase und Uhrzeit](#einrichten-1) | Updates und Wartung |
 
 ---
 
@@ -640,7 +644,7 @@ Agent-Dateien:
 | Server → Clients | UDP 9 (Broadcast) | Wake-on-LAN |
 | Clients → Server | UDP 67, 69, 4011, TCP 8080 | PXE (optional) |
 | Server → DC | TCP 389/636 | AD-Suche und Anmeldung (optional) |
-| Server → NAS | TCP 445 | SMB-Speicherorte |
+| Server → NAS | TCP 445 | SMB-Speicherziele |
 
 ---
 
@@ -661,11 +665,12 @@ Agent-Dateien:
 ## 17. Wartung und Updates
 
 **Server aktualisieren**
+
+Unter Windows das Release-Archiv entpacken und als Administrator ausführen:
 ```powershell
-.\build.ps1 -Version x.y.z
-.\dist\windows-amd64\bastion-server.exe update -from .\dist
+.\bastion-server.exe update -from <Ordner>
 ```
-`update` nimmt den Ordner aus `build.ps1` oder ein entpacktes Release-Archiv und erledigt alles in einem Schritt:
+`update` erledigt alles in einem Schritt:
 
 1. Agent-Pakete aller Plattformen nach `<data>\agents` (der Server bietet sie danach zum Update an)
 2. Rettungsskripte und Dokumentation neben das Server-Programm
@@ -679,12 +684,12 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 
 **Server aus dem Debian-Paket:** einfach das neue Paket installieren (`sudo apt install ./bastion-server_x.y.z_amd64.deb`). Es stellt die neuen Agents bereit und startet den Dienst neu; `/etc/default/bastion-server` bleibt erhalten. `bastion-server update` lehnt eine Paket-Installation ab, weil dpkg sonst nichts von den geänderten Dateien weiß (`-force` überschreibt trotzdem).
 
-**Agents von Hand aktualisieren:** Rechner → „Alle aktualisieren“ (oder je Rechner im ⋯-Menü).
+**Agents von Hand aktualisieren:** **Verwaltung → Updates und Wartung → Veraltete jetzt aktualisieren** oder je System im Menü unter **Systeme**.
 
 **Regelmäßig:**
-- Status der Server-Sicherung in den Einstellungen ansehen
-- Badges der Restore-Prüfung in den Backup-Listen
-- Belegung der Speicherorte (Übersicht)
+- **Übersicht** ansehen: offene Punkte und Belegung der Speicherziele
+- Status der Server-Sicherung unter **Verwaltung → Updates und Wartung** ansehen
+- Beschädigte Sicherungen suchen: **Wiederherstellung → Sicherungsstände**, Filter **Beschädigt**
 - Notfall-Wiederherstellung des Servers einmal im Jahr testen
 
 ---
@@ -695,16 +700,16 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 |---|---|
 | Verteilung: „kein Zugriff auf ADMIN$“ | Remote-UAC, siehe [Kapitel 4](#4-agents-verteilen) |
 | Verteilung: „erreicht 172.16.50.10:8443 nicht“ | Firewall auf dem Server (eingehend TCP 8443; Ubuntu: `sudo ufw allow 8443/tcp`) oder im Netz |
-| Verteilung: „kann den Namen … nicht auflösen“ | Server-Adresse fehlt oder ist ein Name ohne DNS-Eintrag: unter Einstellungen „Server-Adresse für Agents“ mit IP-Adresse oder DNS-Namen eintragen |
-| Backup bleibt auf „geplant“ | Der Auftrag nennt den Grund: Rechner offline, Grenze „Gleichzeitige Backups“ erreicht, Bereinigung oder Verschieben läuft. Steht nichts da, holt der Agent nicht ab: `agent.log` lesen |
+| Verteilung: „kann den Namen … nicht auflösen“ | Server-Adresse fehlt oder ist ein Name ohne DNS-Eintrag: unter **Verwaltung → Allgemein** die „Adresse für Agenten“ mit IP-Adresse oder DNS-Namen eintragen |
+| Backup bleibt auf „geplant“ | Der Auftrag nennt den Grund: Rechner offline, Grenze „Gleichzeitige Sicherungen“ erreicht, Bereinigung oder Verschieben läuft. Steht nichts da, holt der Agent nicht ab: `agent.log` lesen |
 | Backup startet eine bzw. zwei Stunden zu spät | Server steht auf UTC; Zeitpläne laufen in Serverzeit. Linux: `sudo timedatectl set-timezone Europe/Berlin`, dann Dienst neu starten |
 | Einstellungen lassen sich nicht speichern | Die Meldung nennt das Feld. Leer = Standardwert; Uhrzeiten als HH:MM, Server-Adresse vollständig mit `https://` und Port |
-| Verteilung bleibt auf „wartet“ | Rechner aus/nicht erreichbar; läuft automatisch weiter, „Jetzt versuchen“ für sofort |
+| Verteilung bleibt auf „wartet“ | Rechner aus/nicht erreichbar; läuft automatisch weiter, „Erneut versuchen“ für sofort |
 | Backup-Warnung „VSS-Writer nicht nutzbar“ | `vssadmin list writers` prüfen (Writer in Fehlerzustand → Dienst neu starten); Schattenkopie-Speicher prüfen (`vssadmin list shadowstorage`) |
 | „es läuft bereits ein anderer Snapshot“ | anderes Backup-Programm gleichzeitig; Zeitplan verschieben |
 | WinPE: keine IP-Adresse | Rettungssystem übernimmt die alte IP; sonst Menü „Netzwerk einstellen“. Keine Netzwerkkarte → Treiber fehlt (VM: e1000 statt virtio) |
 | Image-Restore startet nicht in WinPE | Secure Boot / BitLocker-Abfrage am Rechner prüfen; Auftrag zeigt nach dem Neustart „Wiederherstellungsumgebung wurde nicht ausgeführt“ |
-| Restore-Prüfung fehlgeschlagen: Datenblöcke fehlen | Speicherort beschädigt oder Dateien gelöscht; Integritätsprüfung laufen lassen, neues Backup erstellen |
+| Restore-Prüfung fehlgeschlagen: Datenblöcke fehlen | Speicherziel beschädigt oder Dateien gelöscht. **Gesamten Speicher prüfen** laufen lassen, neue Sicherung erstellen |
 | Agent dauerhaft offline | Dienst `BastionAgent` läuft? `C:\ProgramData\Bastion\agent.log` lesen |
 | Server startet nicht | `<data>\server.log` lesen |
 
@@ -723,39 +728,15 @@ Protokolle:
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
 - **EFS-Dateien** werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
-- **Speicherorte:** lokal und SMB; kein S3 / unveränderlicher Speicher.
-- **Restore-Prüfung** prüft Daten und Startdateien, bootet das System aber nicht tatsächlich.
+- **Speicherziele:** lokal und SMB; kein S3 / unveränderlicher Speicher.
+- **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).
 - Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk, also etwa 1 GB je 10 TB Repository bei 1 MB mittlerer Chunk-Größe). Sehr große Umgebungen (> 200 Rechner) brauchen außerdem eine externe Datenbank.
 
 ---
 
-## 20. Entwicklung
+## 20. Überwachung von außen
 
-```powershell
-go test ./...
-go vet ./...
-```
-
-| Verzeichnis | Inhalt |
-|---|---|
-| `cmd/bastion-server`, `cmd/bastion-agent` | Programme |
-| `internal/chunker` | FastCDC |
-| `internal/repo` | Chunk-Speicher, Snapshot- und Baumformat |
-| `internal/layout` | Partitionslayout und Skalierung |
-| `internal/fsx` | Dateisystem mit allen Metadaten |
-| `internal/platform` | VSS (COM mit Writern), LVM, btrfs, Layout-Erfassung |
-| `internal/transfer` | Upload mit Deduplizierung, paralleler Download |
-| `internal/agent` | Agent-Dienst, Backup, Restore, Image-Staging, Netzwerkdaten |
-| `internal/rescue` | Rettungsprogramm (TUI, Netzwerk, Partitionierung) |
-| `internal/tui` | Vollbild-Textoberfläche |
-| `internal/server` | API, Weboberfläche (`web`: Build, `webext`: Zusatzseiten), Zeitplanung, Rollout, Restore-Prüfung, Server-Sicherung, PXE |
-| `rescue/` | Build-Skripte für WinPE, Linux, PXE |
-| `webui/` | Quellcode der Weboberfläche, siehe `webui/README.md` |
-
-
-## Überwachung von außen
-
-`GET /api/monitor` liefert den Stand als JSON, für Checkmk, Nagios oder eigene Skripte. Der Endpunkt existiert nur, wenn in den Einstellungen ein Monitoring-Token (mindestens 16 Zeichen) gesetzt ist. Das Token erlaubt nur diese Abfrage.
+`GET /api/monitor` liefert den Stand als JSON, für Checkmk, Nagios oder eigene Skripte. Der Endpunkt existiert nur, wenn die [Einstellung](#13-einstellungen-referenz) `monitor_token` gesetzt ist. Das Token erlaubt nur diese Abfrage.
 
 ```
 curl -fsSk --pinnedpubkey 'sha256//…' -H "Authorization: Bearer monitor:<Token>" https://<server>:8443/api/monitor
@@ -765,8 +746,8 @@ curl -fsSk --pinnedpubkey 'sha256//…' -H "Authorization: Bearer monitor:<Token
 |---|---|
 | `ok`, `problems` | Gesamtstand und Liste der Probleme im Klartext |
 | `agents[]` | je Rechner: `online`, `last_backup`, `backup_age` (Sekunden, -1 = keins), `last_status`, `stale` |
-| `storages[]` | je Speicherort: `online`, `free`, `total`, `free_percent`, `used` |
+| `storages[]` | je Speicherziel: `online`, `free`, `total`, `free_percent`, `used` |
 | `failed_24h`, `running`, `damaged_backups` | fehlgeschlagene Backups der letzten 24 Stunden, laufende Aufträge, beschädigte Backups |
 | `last_cleanup`, `last_server_backup` | Zeitpunkt der letzten Bereinigung und Server-Sicherung |
 
-Als Problem gelten: Rechner ohne Backup oder mit zu altem Backup (`notify_stale_days`), letztes Backup fehlgeschlagen, Speicherort nicht erreichbar oder unter 10 % frei, beschädigte Backups, Server-Sicherung nicht eingerichtet, fehlgeschlagen oder älter als drei Tage.
+Als Problem gelten: Rechner ohne Backup oder mit zu altem Backup (`notify_stale_days`), letztes Backup fehlgeschlagen, Speicherziel nicht erreichbar oder unter 10 % frei, beschädigte Backups, Server-Sicherung nicht eingerichtet, fehlgeschlagen oder älter als drei Tage.

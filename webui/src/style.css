@@ -1737,6 +1737,205 @@ legend {
   white-space: nowrap;
 }
 
+/* Handbuch: Kapitel links, Text rechts */
+.book {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.contents {
+  display: flex;
+  flex: 0 0 290px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 12px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--soft);
+}
+.contents input {
+  flex: none;
+  margin-bottom: 10px;
+}
+.contents a {
+  padding: 7px 11px;
+  border-radius: 8px;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.contents a:hover {
+  background: var(--hover);
+  color: var(--link);
+}
+.contents a[aria-current] {
+  background: var(--tint);
+  color: var(--link);
+  font-weight: 620;
+}
+.contents small {
+  display: block;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.contents p {
+  padding: 0 11px;
+}
+.book article {
+  flex: 1;
+  min-width: 0;
+  padding: 26px 34px 60px;
+  overflow: auto;
+}
+.book article > div {
+  max-width: 900px;
+  color: var(--body);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.book article :is(h2, h3, h4) {
+  color: var(--text);
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  scroll-margin-top: 20px;
+}
+.book article h2 {
+  display: block;
+  margin: 46px 0 14px;
+  font-size: 22px;
+}
+.book article h2:first-child {
+  margin-top: 0;
+}
+.book article h3 {
+  margin: 30px 0 10px;
+  font-size: 17px;
+}
+.book article h4 {
+  margin: 22px 0 8px;
+  font-size: 14px;
+}
+.book article :is(p, li, blockquote) {
+  color: inherit;
+  line-height: 1.6;
+}
+.book article :is(ul, ol) {
+  padding-left: 22px;
+}
+.book article ul {
+  list-style: disc;
+}
+.book article ol {
+  list-style: decimal;
+}
+.book article li {
+  margin: 4px 0;
+}
+.book article :is(b, strong) {
+  color: var(--text);
+  font-weight: 620;
+}
+.book article a {
+  color: var(--link);
+}
+.book article hr {
+  display: none;
+}
+.book article blockquote {
+  margin: 14px 0;
+  padding-left: 14px;
+  border-left: 3px solid var(--line);
+}
+.book article code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.book article pre {
+  padding: 13px 16px;
+  overflow: auto;
+  border-radius: 9px;
+  background: var(--fill);
+  line-height: 1.5;
+}
+.book article pre code {
+  padding: 0;
+  background: none;
+  overflow-wrap: normal;
+}
+.book article table {
+  margin: 14px 0;
+}
+.book article :is(th, td) {
+  position: static;
+  height: auto;
+  padding: 9px 12px;
+  line-height: 1.5;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+/* Gedruckt wird nur der Text, vollständig und immer hell */
+@media print {
+  :root[data-mode] {
+    --bg: #fff;
+    --card: #fff;
+    --soft: #fff;
+    --fill: #f2f3f5;
+    --text: #000;
+    --body: #222;
+    --muted: #444;
+    --line: #bbb;
+    --link: #222;
+    color-scheme: light;
+  }
+  body:has(.book) {
+    min-width: 0;
+  }
+  body:has(.book) :is(aside, header, .contents, .manual > h2) {
+    display: none;
+  }
+  .app:has(.book) {
+    padding: 0;
+  }
+  .panel.list.manual {
+    display: block;
+    height: auto;
+    max-width: none;
+    padding: 0;
+  }
+  .book,
+  .book article {
+    display: block;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    box-shadow: none;
+  }
+  .book article > div {
+    max-width: none;
+    font-size: 10.5pt;
+  }
+  .book article pre {
+    white-space: pre-wrap;
+  }
+  .book article :is(h2, h3, h4) {
+    break-after: avoid;
+  }
+  .book article :is(tr, pre) {
+    break-inside: avoid;
+  }
+}
+
 /* Verwaltung */
 .blocks {
   display: grid;

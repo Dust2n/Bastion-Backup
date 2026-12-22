@@ -47,6 +47,13 @@ const snapshot = {
   plan_name: "Nachts",
 };
 const answers = {
+  manual: {
+    html:
+      '<h2 id="im-notfall">Im Notfall</h2><p><a href="#Handbuch/löschschutz">Löschschutz im Text</a></p>' +
+      "<p>Zeile</p>".repeat(60) +
+      '<h2 id="2-schutz">2. Schutz</h2><h3 id="löschschutz">Löschschutz</h3><ul><li>Sperrfrist</li><li>Tage</li></ul>' +
+      "<p>Zeile</p>".repeat(60),
+  },
   dashboard: {
     snapshots: 77,
     systems_total: 5,
@@ -921,6 +928,44 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
     { snapshots: [{ ...snapshot, locked_until: 4e9 }] },
   );
+  flow("Handbuch", "viewer", async ({ p, page }) => {
+    await page("Handbuch");
+    await p.getByRole("heading", { name: "Im Notfall" }).waitFor();
+    const top = (name) =>
+      p
+        .getByRole("heading", { name })
+        .evaluate(
+          (h) =>
+            h.getBoundingClientRect().top -
+            h.closest("article").getBoundingClientRect().top,
+        );
+    // Verweis im Text, auch ein zweites Mal
+    for (let i = 0; i < 2; i++) {
+      await p.locator("article").evaluate((a) => (a.scrollTop = 0));
+      await p.getByRole("link", { name: "Löschschutz im Text" }).click();
+      await p.waitForFunction(
+        () => document.querySelector("article").scrollTop > 200,
+      );
+      assert.ok(Math.abs(await top("Löschschutz")) < 40);
+    }
+    assert.equal(
+      await p.locator(".contents [aria-current]").innerText(),
+      "2. Schutz",
+    );
+    await p.getByLabel("Handbuch durchsuchen").fill("sperrfrist tage");
+    const hits = p.locator(".contents a");
+    assert.equal(await hits.count(), 1);
+    assert.match(await hits.innerText(), /Löschschutz[^]*Sperrfrist/);
+    await p.getByLabel("Handbuch durchsuchen").fill("gibtesnicht");
+    await p.getByText("Keine Treffer.").waitFor();
+    // Gedruckt wird nur der Text, und zwar ganz
+    await p.emulateMedia({ media: "print" });
+    assert.equal(await p.locator("aside").isVisible(), false);
+    assert.equal(await p.locator(".contents").isVisible(), false);
+    assert.ok(
+      await p.locator("article").evaluate((a) => a.clientHeight > 1500),
+    );
+  });
   flow("Verwaltung", "admin", async ({ p, click, said, page, sent }) => {
     await page("Verwaltung");
     await p.getByLabel("Gleichzeitige Sicherungen").fill("4");

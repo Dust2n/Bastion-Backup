@@ -239,7 +239,7 @@ function General({ system }: { system: () => void }) {
               },
               {
                 key: "bandwidth_kbps",
-                label: "Bandbreite gesamt (Mbit/s)",
+                label: "Bandbreite je System (Mbit/s)",
                 type: "mbit",
                 hint: "0 = unbegrenzt",
                 fallback: "0",
@@ -1146,7 +1146,7 @@ function Maintenance() {
               key: "auto_update_agents",
               label: "Agenten automatisch aktualisieren",
               type: "check",
-              fallback: "1",
+              fallback: "0",
             },
           ]}
           extra={

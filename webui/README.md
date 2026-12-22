@@ -35,6 +35,7 @@ Achtung: Alle Aktionen wirken dort sofort, auch das Löschen von Sicherungen.
 | Aktivitäten | Laufend mit Fortschritt und Restzeit, Verlauf, abbrechen und wiederholen |
 | Speicher | Ziele anlegen, bearbeiten, prüfen, entfernen, Sicherungen verschieben |
 | Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
+| Handbuch | Inhalt aus `wiki.md` und `docs`, Suche, Drucken |
 
 Funktionen, die der Server noch nicht kennt, sind im Serverbetrieb gekennzeichnet und in der Demo bedienbar. Die Liste steht in [SCHNITTSTELLEN.md](SCHNITTSTELLEN.md).
 

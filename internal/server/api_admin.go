@@ -123,6 +123,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 		writeJSON(w, map[string]string{"ok": "1"})
 	}))
 
+	mux.HandleFunc("GET /api/manual", s.admin("viewer", handleManual))
 	mux.HandleFunc("GET /api/settings", s.admin("admin", s.handleSettings))
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		mux.HandleFunc(method+" /api/settings/web-certificate", s.admin("admin", s.handleWebCertificate))
