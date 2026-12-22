@@ -60,7 +60,7 @@ func (s *Server) monitorStatus() monitorStatus {
 	rows, err := s.db.Query(`SELECT a.id,a.hostname,a.last_seen,
 		COALESCE((SELECT MAX(time) FROM snapshots sn WHERE sn.agent_id=a.id AND sn.deleted=0 AND sn.damaged=0),0),
 		COALESCE((SELECT status FROM jobs j WHERE j.agent_id=a.id AND j.type='backup' AND j.status IN ('success','failed','canceled') ORDER BY j.id DESC LIMIT 1),'')
-		FROM agents a WHERE a.removed=0 ORDER BY a.hostname`)
+		FROM agents a WHERE a.removed=0 AND a.imported=0 ORDER BY a.hostname`)
 	if err != nil {
 		st.Problems = append(st.Problems, "Datenbank: "+err.Error())
 	} else {

@@ -202,7 +202,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, u *user
 		cutoff = now() - int64(stale)*86400
 	}
 	rows, _ := s.db.Query(`SELECT a.id,a.hostname,a.last_seen,COALESCE(MAX(sn.time),0) FROM agents a
-		LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0 WHERE a.removed=0 GROUP BY a.id HAVING COALESCE(MAX(sn.time),0) < ? ORDER BY a.hostname`, cutoff)
+		LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0 WHERE a.removed=0 AND a.imported=0 GROUP BY a.id HAVING COALESCE(MAX(sn.time),0) < ? ORDER BY a.hostname`, cutoff)
 	var problems []map[string]any
 	for rows.Next() {
 		var id, host string
@@ -259,7 +259,7 @@ func layoutVolumes(stored string) []layout.VolumeInfo {
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
-	rows, err := s.db.Query(`SELECT a.id,a.hostname,a.os,a.os_version,a.arch,a.version,a.ips,a.grp,a.last_seen,
+	rows, err := s.db.Query(`SELECT a.id,a.hostname,a.os,a.os_version,a.arch,COALESCE(a.version,''),a.ips,a.grp,a.last_seen,
 		COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT COUNT(*) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
 		COALESCE((SELECT status FROM jobs WHERE agent_id=a.id AND type='backup' AND status NOT IN ('queued','running') ORDER BY id DESC LIMIT 1),''),
@@ -277,7 +277,9 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request, u *user) {
 	for rows.Next() {
 		var a agentRow
 		var ips, lay string
-		rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor, &lay, &a.Imported, &a.Proxy, &a.ProxyHost)
+		if err := rows.Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &a.Group, &a.LastSeen, &a.LastBackup, &a.Snapshots, &a.LastStatus, &a.Running, &a.Removed, &a.MachineType, &a.Hypervisor, &lay, &a.Imported, &a.Proxy, &a.ProxyHost); err != nil {
+			s.log.Printf("Rechner %s lesen: %v", a.ID, err)
+		}
 		json.Unmarshal([]byte(ips), &a.IPs)
 		a.Volumes = layoutVolumes(lay)
 		a.Online = now()-a.LastSeen < 120 && a.Removed == 0
@@ -334,7 +336,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request, u *user) {
 	var a agentRow
 	var ips, macs, lay, replaces string
 	var enrolled int64
-	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,version,ips,macs,grp,last_seen,layout,enrolled,removed,replaces,machine_type,COALESCE(vm_target,'')<>'',COALESCE(imported,0)<>0,
+	err := s.db.QueryRow(`SELECT id,hostname,os,os_version,arch,COALESCE(version,''),ips,macs,grp,last_seen,layout,enrolled,removed,replaces,machine_type,COALESCE(vm_target,'')<>'',COALESCE(imported,0)<>0,
 		proxy,COALESCE((SELECT hostname FROM agents p WHERE p.id=agents.proxy),'') FROM agents WHERE id=?`, id).
 		Scan(&a.ID, &a.Hostname, &a.OS, &a.OSVersion, &a.Arch, &a.Version, &ips, &macs, &a.Group, &a.LastSeen, &lay, &enrolled, &a.Removed, &replaces, &a.MachineType, &a.Hypervisor, &a.Imported, &a.Proxy, &a.ProxyHost)
 	if err != nil {
@@ -546,7 +548,7 @@ func (s *Server) handleAgentBackup(w http.ResponseWriter, r *http.Request, u *us
 
 func (s *Server) updateJob(agentID, by string) (int64, error) {
 	var osName, arch, ver string
-	if err := s.db.QueryRow(`SELECT os,arch,version FROM agents WHERE id=?`, agentID).Scan(&osName, &arch, &ver); err != nil {
+	if err := s.db.QueryRow(`SELECT os,arch,COALESCE(version,'') FROM agents WHERE id=?`, agentID).Scan(&osName, &arch, &ver); err != nil {
 		return 0, fmt.Errorf("Agent nicht gefunden")
 	}
 	b, ok := agentBinaryFor(osName, arch)

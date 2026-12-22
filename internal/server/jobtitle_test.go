@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"io/fs"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -48,5 +50,29 @@ func TestWebScriptShowsTitle(t *testing.T) {
 	path, js := webScript(sub)
 	if n := bytes.Count(js, []byte(".title||")); path == "" || n < 1 || !bytes.Contains(js, []byte("t=>t.title||")) {
 		t.Fatalf("Auftragstitel fehlt in %q", path)
+	}
+}
+
+// A machine that only exists through an import has no agent version.
+func TestImportedMachineListed(t *testing.T) {
+	s := testServer(t)
+	s.db.Exec(`INSERT INTO agents(id,hostname,os,arch,secret_hash,enrolled,imported) VALUES('imp','ALT-PC','windows','amd64','',1,1)`)
+	s.db.Exec(`INSERT INTO snapshots(id,agent_id,kind,time,data) VALUES('s1','imp','image',10,'{}')`)
+	w := httptest.NewRecorder()
+	s.handleAgents(w, httptest.NewRequest("GET", "/api/agents", nil), &user{})
+	var list []agentRow
+	json.Unmarshal(w.Body.Bytes(), &list)
+	if len(list) != 1 || !list[0].Imported || list[0].LastBackup != 10 || list[0].Snapshots != 1 || list[0].Update {
+		t.Errorf("Rechnerliste: %s", w.Body)
+	}
+	r := httptest.NewRequest("GET", "/api/agents/imp", nil)
+	r.SetPathValue("id", "imp")
+	w = httptest.NewRecorder()
+	s.handleAgent(w, r, &user{})
+	if w.Code != 200 {
+		t.Errorf("Detailseite: %d %s", w.Code, w.Body)
+	}
+	if st := s.monitorStatus(); len(st.Agents) != 0 {
+		t.Errorf("Monitoring überwacht einen importierten Rechner: %+v", st.Agents)
 	}
 }
