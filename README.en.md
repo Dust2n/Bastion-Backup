@@ -88,10 +88,15 @@ Passed in the lab:
 - [x] Boot test of a Linux system image on Proxmox VE.
 - [x] Scheduled boot test of a Windows system image on Hyper-V, including the guest heartbeat and removal of the temporary VM.
 - [x] Bare-metal restore of a Windows Server 2025 image from the WinPE rescue media to a smaller disk (UEFI, Secure Boot, SATA instead of VirtIO, different network card). From 0.5.1 on, registry changes made shortly before the backup are restored as well.
+- [x] Rebuilding a lost Bastion server from its server backup.
+- [x] SQL Server backed up under write load and restored without errors.
+- [x] Network boot (PXE) of the rescue systems with BIOS and UEFI.
+- [x] System images of a Hyper-V cluster node and a Proxmox VE host, started as VMs.
+- [x] Boot test of a Windows system image on Proxmox VE.
 
 Still pending:
 
-- [ ] Boot test of a Windows system image on Proxmox VE.
+- [ ] Long-term operation over several weeks and restores to physical hardware.
 
 ## Documentation in German
 

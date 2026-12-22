@@ -89,10 +89,15 @@ Im Labor bestanden:
 - [x] Starttest eines Linux-Systemabbilds auf Proxmox VE.
 - [x] Automatischer Starttest eines Windows-Systemabbilds auf Hyper-V, mit Rückmeldung des Gastbetriebssystems über den Heartbeat und Entfernen der Testkopie.
 - [x] Bare-Metal-Wiederherstellung eines Windows-Server-2025-Abbilds mit dem WinPE-Rettungsmedium auf eine kleinere Platte (UEFI, Secure Boot, SATA statt VirtIO, andere Netzwerkkarte). Ab 0.5.1 kommen dabei auch Registry-Änderungen kurz vor dem Backup mit.
+- [x] Neuaufbau eines verlorenen Bastion-Servers aus der Server-Sicherung.
+- [x] SQL Server unter Schreiblast gesichert und fehlerfrei zurückgeholt.
+- [x] Netzwerkstart (PXE) der Rettungssysteme mit BIOS und UEFI.
+- [x] Systemabbild eines Hyper-V-Cluster-Knotens und eines Proxmox-VE-Hosts, als VM gestartet.
+- [x] Starttest eines Windows-Systemabbilds auf Proxmox VE.
 
 Noch offen:
 
-- [ ] Starttest eines Windows-Systemabbilds auf Proxmox VE.
+- [ ] Dauerbetrieb über mehrere Wochen und Wiederherstellung auf echter Hardware.
 
 ## Dokumentation
 
@@ -253,7 +258,7 @@ Farbige Vollbild-Oberfläche, Bedienung mit Pfeiltasten, Enter und Esc:
 
 | | Befehl | Ergebnis |
 |---|---|---|
-| Windows | `rescue\winpe\build.ps1 -Server … -Fingerprint … -Agent dist\windows-amd64\bastion-agent.exe -Out <data>\rescue` | `winpe.wim`, `bastion-rescue-winpe.iso` |
+| Windows | `rescue\winpe\build.ps1 -Server … -Fingerprint … -Agent dist\windows-amd64\bastion-agent.exe -Out <data>\rescue` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, `bastion-rescue-winpe.iso` |
 | Linux | `sudo rescue/linux/build.sh --server … --fingerprint … --agent dist/linux-amd64/bastion-agent --out <data>/rescue` | `linux-vmlinuz`, `linux-initrd.img`, `bastion-rescue-linux.iso` |
 | PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann PXE in den Einstellungen aktivieren | iPXE-Menü über proxyDHCP |
 
