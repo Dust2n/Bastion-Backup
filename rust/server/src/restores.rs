@@ -3,7 +3,8 @@
 use crate::auth::User;
 use crate::db::now;
 use crate::http::{App, Reply, Req, json};
-use crate::state::Server;
+use crate::jobs::local;
+use crate::state::{Server, human};
 use anyhow::Result;
 use rusqlite::{ToSql, params};
 use serde_json::{Value, json};
@@ -60,12 +61,7 @@ impl Server {
              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             params![id, now(), typ, user, snapshot, source, os, time, target, message, report.to_string(), info.to_string()],
         )?;
-        let what = match typ {
-            "restore_files" => "Dateien",
-            "restore_image" => "Image",
-            "restore_vm" => "VM",
-            _ => typ,
-        };
+        let what = kind(typ);
         let to = report["target"].as_str().filter(|t| !t.is_empty() && *t != target).map(|t| format!(" · {t}")).unwrap_or_default();
         self.db.audit(&user, "restore_done", &format!("Auftrag {id}: {what} von {source} → {target}{to}"));
         Ok(())
@@ -85,6 +81,101 @@ pub fn records(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Res
             "message": r.get::<_, String>(10)?, "report": value(r.get(11)?),
             "source_info": Some(value(r.get(12)?)).filter(|i| i["name"].is_string())}))
     })?)
+}
+
+fn kind(typ: &str) -> &str {
+    match typ {
+        "restore_files" => "Dateien",
+        "restore_image" => "Systemabbild",
+        "restore_vm" => "VM",
+        "test_vm" => "Starttest",
+        _ => typ,
+    }
+}
+
+const HARDWARE: [&str; 11] =
+    ["Hersteller", "Modell", "Seriennummer", "UUID", "BIOS", "Firmware", "Virtualisierung", "CPU", "Threads", "RAM", "Datenträger"];
+
+fn size(v: &Value) -> String {
+    v.as_i64().filter(|n| *n > 0).map(human).unwrap_or_default()
+}
+
+fn hardware(h: &Value) -> Vec<String> {
+    let text = |k: &str| h[k].as_str().unwrap_or("").to_owned();
+    let disk = |d: &Value| {
+        let parts = ["name", "model", "serial"].map(|k| d[k].as_str().unwrap_or("").to_owned());
+        [&parts[..], &[size(&d["size"])]].concat().join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let disks: Vec<_> = h["disks"].as_array().into_iter().flatten().map(disk).collect();
+    let threads = h["threads"].as_i64().filter(|n| *n > 0).map(|n| n.to_string()).unwrap_or_default();
+    let mut out: Vec<_> = ["manufacturer", "model", "serial", "uuid", "bios", "firmware", "virtual", "cpu"].map(text).into();
+    out[5] = out[5].to_uppercase();
+    out.extend([threads, size(&h["memory"]), disks.join(" | ")]);
+    out
+}
+
+/// Eine Zeile für Excel. Ein Feld, das wie eine Formel beginnt, bekäme dort
+/// ein Eigenleben, deshalb steht davor ein Hochkomma.
+fn line(fields: &[String]) -> String {
+    let field = |f: &String| {
+        let f = if f.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{f}") } else { f.clone() };
+        if f.contains([';', '"', '\n', '\r']) || f.starts_with(' ') { format!("\"{}\"", f.replace('"', "\"\"")) } else { f }
+    };
+    fields.iter().map(field).collect::<Vec<_>>().join(";") + "\n"
+}
+
+/// Das Protokoll als Tabelle zum Ablegen.
+pub fn csv(s: &App, _: &Req, _: &User) -> Reply {
+    let words = |l: &[&str]| l.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+    let head = [
+        words(&["Zeit", "Auftrag", "Art", "Benutzer", "Quelle", "Quell-System", "Stand des Backups", "Backup"]),
+        HARDWARE.map(|h| format!("Quelle {h}")).into(),
+        words(&["Quelle Host", "Quelle Host-Hardware", "Quelle Hardware aktuell statt zum Backup"]),
+        words(&["Inhalt", "Dateien", "Datenmenge", "Ziel", "Software", "Umgebung"]),
+        HARDWARE.map(|h| format!("Ziel {h}")).into(),
+        words(&["Ziel Host", "Ziel Host-Hardware", "Ziel Host-System", "Erster Start", "Erster Start Rechner", "Erster Start System"]),
+        words(&["Erster Start Hardware", "Erster Start zugeordnet", "Meldung"]),
+    ];
+    let time = |v: &Value| v.as_i64().filter(|t| *t > 0).map(|t| local(t, "%d.%m.%Y %H:%M:%S")).unwrap_or_default();
+    // Mit dieser Kennung liest Excel die Umlaute richtig
+    let mut out = String::from("\u{feff}") + &line(&head.concat());
+    for x in records(s, "", &[], 100_000)? {
+        let (rp, src) = (&x["report"], &x["source_info"]);
+        let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
+        let host = |h: &Value| if h.is_object() { format!("{} ({})", text(&h["name"]), text(&h["kind"])) } else { String::new() };
+        let yes = |v: &Value| if v == true { "ja".to_owned() } else { String::new() };
+        let items: Vec<_> = rp["items"].as_array().into_iter().flatten().map(text).collect();
+        let boot = &rp["first_boot"];
+        let booted = if boot.is_object() { format!("{} ({})", text(&boot["hostname"]), text(&boot["agent_id"])) } else { String::new() };
+        let target = format!("{} {}", text(&x["target_host"]), text(&rp["target"])).trim().to_owned();
+        let row = [
+            vec![
+                time(&x["time"]),
+                x["job_id"].to_string(),
+                kind(x["type"].as_str().unwrap_or("")).into(),
+                text(&x["user"]),
+                text(&x["source"]),
+            ],
+            vec![text(&x["source_os"]), time(&x["snapshot_time"]), text(&x["snapshot_id"])],
+            hardware(&src["hardware"]),
+            vec![host(&src["host"]), hardware_line(&src["host"]["hardware"]), yes(&src["current"]), items.join(", ")],
+            vec![
+                rp["files"].as_i64().unwrap_or(0).to_string(),
+                size(&rp["bytes"]),
+                target,
+                text(&rp["software"]),
+                text(&rp["environment"]),
+            ],
+            hardware(&rp["hardware"]),
+            vec![host(&rp["host"]), hardware_line(&rp["host"]["hardware"]), text(&rp["host"]["environment"])],
+            vec![time(&boot["time"]), booted, text(&boot["environment"]), hardware_line(&boot["hardware"]), yes(&boot["guessed"])],
+            vec![text(&x["message"])],
+        ];
+        out += &line(&row.concat());
+    }
+    let mut r = crate::files::send(&local(now(), "bastion-wiederherstellungen-%Y-%m-%d.csv"), out.into_bytes())?;
+    r.headers_mut().insert("content-type", axum::http::HeaderValue::from_static("text/csv; charset=utf-8"));
+    Ok(r)
 }
 
 pub fn all(s: &App, r: &Req, _: &User) -> Reply {

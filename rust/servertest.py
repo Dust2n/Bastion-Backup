@@ -7,59 +7,11 @@ ORDNER darf es noch nicht geben. Der Test legt darin alles an und beendet
 nur Programme, die er selbst gestartet hat. Mit GO-SERVER öffnet danach auch
 der Go-Server denselben Datenordner und umgekehrt.
 """
-import json, os, signal, subprocess, sys, time, urllib.error, urllib.request
+import os, signal, subprocess, time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "tools"))
-import praxistest as p
+from hilfen import *
 
-root, server, go_agent = map(os.path.abspath, sys.argv[1:4])
-go_server = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else None
-os.makedirs(root)
-PORT = 18443
-p.BASE, p.WORK, p.DATA = f"https://127.0.0.1:{PORT}", root, root + "/server"
-p.SRC, p.STORE = root + "/daten", root + "/speicher"
-running = []
-
-
-def start(name, *cmd, **env):
-    log = open(f"{root}/{name}.log", "a")
-    x = subprocess.Popen(cmd, stdout=log, stderr=log, env={**os.environ, **env})
-    running.append(x)
-    return x
-
-
-def stop(x, sig=signal.SIGTERM):
-    x.send_signal(sig)
-    running.remove(x)
-    return x.wait(20)
-
-
-def start_server(program=server):
-    return start("server", program, "-data", p.DATA, "-listen", f":{PORT}")
-
-
-def start_agent():
-    return start("agent", go_agent, "run", BASTION_HOME=root + "/agent")
-
-
-def refused(code, s, method, path, body=None, head=None):
-    """Die Anfrage muss mit diesem Code scheitern. Liefert den Text."""
-    req = urllib.request.Request(p.BASE + path, method=method, headers={"X-Bastion": "1", **(head or {})},
-                                 data=None if method == "GET" else json.dumps(body or {}).encode())
-    try:
-        s.web.open(req, timeout=30)
-    except urllib.error.HTTPError as e:
-        text = e.read().decode()
-        assert e.code == code, f"{method} {path}: {e.code} statt {code}: {text}"
-        return text
-    raise SystemExit(f"FEHLER: {method} {path} wurde nicht abgelehnt")
-
-
-def job(s, want, id, seconds=90):
-    j = p.until(f"Auftrag {id} {want}", lambda: (j := s.get(f"/api/jobs/{id}"))["status"] in ("success", "failed", "canceled") and j, seconds)
-    assert j["status"] == want, f"{j['status']} statt {want}: {j['message']}\n{j['log']}"
-    return j
+port(18443)
 
 
 def newest(s):
@@ -85,12 +37,8 @@ def main():
     assert b"/ext/main.js" in s.call("GET", "/", raw=True)
     p.step("Ohne Anmeldung kein Zugriff, Oberfläche wird ausgeliefert")
 
-    t = s.call("POST", "/api/tokens", {"label": "Test", "days": 1, "uses": 1})
-    cmd = t["commands"]["linux"].split()
-    fingerprint = cmd[cmd.index("--fingerprint") + 1].rstrip(";")
-    enroll = [go_agent, "enroll", "--server", p.BASE, "--token", t["token"], "--fingerprint", fingerprint]
-    p.sh(*enroll, env={**os.environ, "BASTION_HOME": root + "/agent"})
-    again = subprocess.run(enroll, capture_output=True, text=True, env={**os.environ, "BASTION_HOME": root + "/agent2"})
+    cmd = enroll(s)
+    again = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "BASTION_HOME": root + "/agent2"})
     assert again.returncode, "Einmal-Code ging zweimal"
     agent = start_agent()
     a = s.agent()
@@ -197,7 +145,7 @@ def main():
     p.step(f"Gelöscht nach Freigabe durch zweite Person. {note}")
 
     for page in ("dashboard", "stats?days=30", "agents?health=1", f"agents/{a['id']}", "plan-machines", "plans", "storages", "tokens",
-                 "install-info", "settings", "settings/web-certificate", "server-backup", "rescue-status", "users", "audit",
+                 "install-info", "settings", "settings/web-certificate", "server-backup", "identity-notices", "server/metrics", "manual", "rescue-status", "users", "audit",
                  "deletion-requests", f"snapshots/{snap1}", "jobs?status=failed&limit=300"):
         s.get("/api/" + page)
     p.step("Alle Seiten der Oberfläche bekommen ihre Daten")
@@ -226,8 +174,4 @@ def main():
     p.step("Fertig, alles bestanden")
 
 
-try:
-    main()
-finally:
-    for x in running:
-        x.kill()
+run(main)

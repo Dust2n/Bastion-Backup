@@ -93,6 +93,9 @@ fn tick(s: &Arc<Server>, last: &ZonedDateTime, cur: &ZonedDateTime) {
     if due("verify_time", "04:30") {
         report("Restore-Prüfung", scheduled_verify(s));
     }
+    if !s.db.setting("dr_passphrase", "").is_empty() && due("dr_time", "02:15") {
+        background("Server-Sicherung", |s| s.back_up_server("Zeitplan").map(drop));
+    }
     report("Offline-Meldung", gone_offline(s));
     report("Aufträge", expire(s));
     s.flush_stores();
@@ -270,7 +273,11 @@ pub fn clean(s: &Server, by: &str) -> Result<()> {
     }
     let _cleaning = Cleaning(s);
     let start = now();
-    while s.db.count("SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image','import_file') AND status='running'", [])? > 0 {
+    while s
+        .db
+        .count("SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image','import_file','storage_move') AND status='running'", [])?
+        > 0
+    {
         ensure!(now() - start < 7200, "Bereinigung übersprungen: Backups laufen seit über 2 Stunden");
         ensure!(!s.stopping(), "Server wurde beendet");
         std::thread::sleep(Duration::from_secs(2));

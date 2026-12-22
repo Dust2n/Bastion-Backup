@@ -1,7 +1,7 @@
 //! Live-Anzeige der Oberfläche und Geschwindigkeit laufender Aufträge.
 
 use crate::auth::Right;
-use crate::http::{App, Fail, blocking, split};
+use crate::http::{App, Fail, Parts, blocking, split};
 use crate::jobs;
 use crate::state::{Server, lock};
 use axum::body::Body;
@@ -45,7 +45,7 @@ pub async fn stream(State(s): State<App>, req: Request) -> Result<Response, Fail
         }
     };
     check().await?;
-    let (tx, rx) = tokio::sync::mpsc::channel::<String>(16);
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
     let mut events = s.events.subscribe();
     tokio::spawn(async move {
         let mut ping = tokio::time::interval(Duration::from_secs(20));
@@ -53,7 +53,7 @@ pub async fn stream(State(s): State<App>, req: Request) -> Result<Response, Fail
         let mut text = "retry: 3000\n\n".to_owned();
         loop {
             // endet auch, wenn der Browser die Verbindung schließt
-            if tx.send(text).await.is_err() {
+            if tx.send(Ok(text.into())).await.is_err() {
                 return;
             }
             text = tokio::select! {
@@ -71,22 +71,7 @@ pub async fn stream(State(s): State<App>, req: Request) -> Result<Response, Fail
         }
     });
     let head = [(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-store")];
-    Ok((head, [("x-accel-buffering", "no")], Body::new(Lines(rx))).into_response())
-}
-
-/// Reicht Textstücke als Antwort weiter.
-struct Lines(tokio::sync::mpsc::Receiver<String>);
-
-impl axum::body::HttpBody for Lines {
-    type Data = axum::body::Bytes;
-    type Error = std::convert::Infallible;
-
-    fn poll_frame(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
-        self.0.poll_recv(cx).map(|t| t.map(|t| Ok(http_body::Frame::data(t.into()))))
-    }
+    Ok((head, [("x-accel-buffering", "no")], Body::new(Parts(rx))).into_response())
 }
 
 // ---------- Geschwindigkeit ----------

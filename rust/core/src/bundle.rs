@@ -2,13 +2,16 @@
 
 use crate::model::{ChunkReader, Id, Info, Node, Snapshot, read_tree};
 use crate::{decompress, key, random};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use ring::aead::{Aad, LessSafeKey, NONCE_LEN, Nonce};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Write;
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 use std::sync::Mutex;
+
+/// Wer die Datei findet, kann in Ruhe Passwörter probieren.
+pub const MIN_PASS: usize = 12;
 
 const MAGIC: &[u8; 16] = b"BASTION-EXPORT-1";
 const END: &[u8; 16] = b"BASTION-EXPORT-E";
@@ -19,6 +22,8 @@ const TAIL: usize = 16 + 16;
 const REC: usize = 4 + 32;
 const MAX_CHUNK: usize = 17 << 20;
 const MAX_PART: u64 = 4 << 30;
+/// Ab hier könnte die Grenze eines FAT32-Datenträgers der Grund sein.
+const FAT32: u64 = 0xfc00_0000;
 const DAMAGED: &str = "Exportdatei beschädigt";
 const INCOMPLETE: &str = "Exportdatei ist unvollständig (Kopieren abgebrochen?)";
 
@@ -43,24 +48,27 @@ fn open<'a>(k: &LessSafeKey, b: &'a mut [u8], role: &[u8]) -> Result<&'a mut [u8
 
 // ---------- Schreiben ----------
 
-pub struct Writer {
+pub struct Writer<W> {
     key: LessSafeKey,
-    inner: Mutex<Inner>,
+    inner: Mutex<Inner<W>>,
 }
 
-struct Inner {
-    f: File,
+struct Inner<W> {
+    f: W,
     off: u64,
     nonce: u64,
     seen: HashSet<Id>,
     order: Vec<u8>,
 }
 
-impl Inner {
+impl<W: Write> Inner<W> {
     fn write(&mut self, b: &[u8]) -> Result<()> {
-        self.f.write_all(b).context("Exportdatei schreiben")?;
+        let r = self.f.write_all(b);
         self.off += b.len() as u64;
-        Ok(())
+        r.with_context(|| match self.off {
+            FAT32..=0x1_0400_0000 => "Exportdatei schreiben. Der Datenträger ist vermutlich mit FAT32 formatiert, das keine Dateien über 4 GB erlaubt. Bitte NTFS oder exFAT verwenden",
+            _ => "Exportdatei schreiben",
+        })
     }
 
     /// Der Schlüssel gilt nur für diese Datei, deshalb genügt ein Zähler.
@@ -92,9 +100,11 @@ impl Packer {
     }
 }
 
-impl Writer {
-    pub fn new(f: File, pass: &str, info: &Info) -> Result<Self> {
-        ensure!(pass.chars().count() >= 12, "das Passwort braucht mindestens 12 Zeichen");
+const START: usize = REC + NONCE_LEN;
+
+impl<W: Write> Writer<W> {
+    pub fn new(f: W, pass: &str, info: &Info) -> Result<Self> {
+        ensure!(pass.chars().count() >= MIN_PASS, "das Passwort braucht mindestens {MIN_PASS} Zeichen");
         let (salt, file_key, n) = (random::<16>()?, random::<32>()?, random::<NONCE_LEN>()?);
         let mut sealed = file_key.to_vec();
         pass_key(pass, &salt)?
@@ -108,7 +118,7 @@ impl Writer {
         Ok(Self { key, inner: Mutex::new(inner) })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner<W>> {
         self.inner.lock().expect("ein anderer Arbeiter ist abgestürzt")
     }
 
@@ -119,34 +129,53 @@ impl Writer {
 
     /// Schreibt einen angemeldeten Block und liefert seine Größe in der Datei.
     pub fn put(&self, p: &mut Packer, id: Id, plain: &[u8]) -> Result<usize> {
-        const START: usize = REC + NONCE_LEN;
         p.buf.resize(START + zstd::zstd_safe::compress_bound(plain.len()) + TAG, 0);
         let z = p.z.compress_to_buffer(plain, &mut p.buf[START..])?;
+        self.seal(id, &mut p.buf, z)?;
+        Ok(z)
+    }
+
+    /// Wie `put`, für einen schon verdichteten Block.
+    pub fn put_compressed(&self, id: Id, z: &[u8]) -> Result<()> {
+        let mut b = Vec::with_capacity(START + z.len() + TAG);
+        b.resize(START, 0);
+        b.extend_from_slice(z);
+        b.resize(START + z.len() + TAG, 0);
+        self.seal(id, &mut b, z.len())
+    }
+
+    /// Verschlüsselt `z` Byte ab `START` und schreibt sie.
+    fn seal(&self, id: Id, buf: &mut [u8], z: usize) -> Result<()> {
         let end = START + z;
         ensure!(z + OVERHEAD <= MAX_CHUNK, "Datenblock {id} ist zu groß");
         let nonce = self.lock().nonce();
         let tag = self
             .key
-            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::from(chunk_role(&id)), &mut p.buf[START..end])
+            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::from(chunk_role(&id)), &mut buf[START..end])
             .ok()
             .context("Verschlüsseln")?;
         let len = (z + OVERHEAD) as u32;
-        p.buf[..4].copy_from_slice(&len.to_be_bytes());
-        p.buf[4..REC].copy_from_slice(&id.0);
-        p.buf[REC..START].copy_from_slice(&nonce);
-        p.buf[end..end + TAG].copy_from_slice(tag.as_ref());
+        buf[..4].copy_from_slice(&len.to_be_bytes());
+        buf[4..REC].copy_from_slice(&id.0);
+        buf[REC..START].copy_from_slice(&nonce);
+        buf[end..end + TAG].copy_from_slice(tag.as_ref());
 
         let mut w = self.lock();
         let off = w.off + REC as u64;
-        w.write(&p.buf[..end + TAG])?;
+        w.write(&buf[..end + TAG])?;
         w.order.extend_from_slice(&id.0);
         w.order.extend_from_slice(&off.to_be_bytes());
         w.order.extend_from_slice(&len.to_be_bytes());
-        Ok(z)
+        Ok(())
+    }
+
+    /// Bisher geschriebene Byte.
+    pub fn size(&self) -> u64 {
+        self.lock().off
     }
 
     /// Schließt die Datei ab. Ohne das nimmt sie kein Programm an.
-    pub fn finish(self, s: &Snapshot) -> Result<()> {
+    pub fn finish(self, s: &Snapshot) -> Result<W> {
         let mut w = self.inner.into_inner().expect("ein anderer Arbeiter ist abgestürzt");
         w.write(&[0; 4])?;
         let snapshot = w.off;
@@ -155,7 +184,8 @@ impl Writer {
         let order = std::mem::take(&mut w.order);
         w.part(&self.key, order, "index")?;
         w.write(&[&snapshot.to_be_bytes()[..], &index.to_be_bytes(), END].concat())?;
-        w.f.sync_all().context("Exportdatei schreiben")
+        w.f.flush().context("Exportdatei schreiben")?;
+        Ok(w.f)
     }
 }
 
@@ -172,37 +202,92 @@ fn array<const N: usize>(b: &[u8]) -> [u8; N] {
     b.try_into().expect("Länge steht fest")
 }
 
-/// Liest einen Abschnitt und liefert auch die Stelle dahinter.
-fn part(f: &File, k: &LessSafeKey, off: u64, role: &str, limit: u64) -> Result<(Vec<u8>, u64)> {
+/// Liest genau so viel, wie in `b` passt.
+fn fill(r: &mut impl Read, b: &mut [u8]) -> Result<()> {
+    r.read_exact(b).map_err(ended)
+}
+
+fn ended(e: io::Error) -> anyhow::Error {
+    if e.kind() == ErrorKind::UnexpectedEof { anyhow!(INCOMPLETE) } else { e.into() }
+}
+
+fn part(r: &mut impl Read, k: &LessSafeKey, role: &str, limit: u64) -> Result<Vec<u8>> {
     let mut n = [0; 8];
-    f.read_exact_at(&mut n, off).context(INCOMPLETE)?;
+    fill(r, &mut n)?;
     let n = u64::from_be_bytes(n);
-    // die Länge ist noch nicht geprüft: nicht mehr Speicher holen, als da ist
-    let left = f.metadata()?.len().saturating_sub(off + 8);
     ensure!(n <= limit, DAMAGED);
-    ensure!(n <= left, INCOMPLETE);
-    let mut b = vec![0; n as usize];
-    f.read_exact_at(&mut b, off + 8).context(INCOMPLETE)?;
+    // Die Länge ist noch nicht geprüft: Speicher wächst nur mit dem, was da ist
+    let mut b = vec![];
+    ensure!(r.take(n).read_to_end(&mut b)? as u64 == n, INCOMPLETE);
     let len = open(k, &mut b, role.as_bytes())?.len();
     b.copy_within(NONCE_LEN..NONCE_LEN + len, 0);
     b.truncate(len);
-    Ok((b, off + 8 + n))
+    Ok(b)
+}
+
+/// Liest den Anfang einer Exportdatei.
+fn begin(r: &mut impl Read, pass: &str) -> Result<(LessSafeKey, Info)> {
+    let mut head = [0; HEAD];
+    ensure!(fill(r, &mut head).is_ok() && head.starts_with(MAGIC), "keine Bastion-Exportdatei");
+    let (salt, sealed) = head[16..].split_at_mut(16);
+    let k = key(open(&pass_key(pass, salt)?, sealed, b"key").ok().context("Passwort falsch")?);
+    let info = part(r, &k, "info", 1 << 20)?;
+    Ok((k, serde_json::from_slice(&info).context(DAMAGED)?))
+}
+
+/// Liest eine Exportdatei vom Anfang bis zum Ende, zum Beispiel beim Hochladen.
+pub struct Scanner<R> {
+    pub info: Info,
+    r: R,
+    key: LessSafeKey,
+}
+
+impl<R: Read> Scanner<R> {
+    pub fn new(mut r: R, pass: &str) -> Result<Self> {
+        let (key, info) = begin(&mut r, pass)?;
+        Ok(Self { info, r, key })
+    }
+
+    /// Ruft `f` mit jedem verdichteten Block auf und liefert die Sicherung.
+    pub fn chunks(mut self, mut f: impl FnMut(Id, &[u8]) -> Result<()>) -> Result<Snapshot> {
+        let mut buf = vec![];
+        loop {
+            let mut n = [0; 4];
+            fill(&mut self.r, &mut n)?;
+            let n = u32::from_be_bytes(n) as usize;
+            if n == 0 {
+                break;
+            }
+            ensure!(n <= MAX_CHUNK, DAMAGED);
+            let mut id = Id([0; 32]);
+            fill(&mut self.r, &mut id.0)?;
+            buf.resize(n, 0);
+            fill(&mut self.r, &mut buf)?;
+            f(id, open(&self.key, &mut buf, &chunk_role(&id))?)?;
+        }
+        let snap = part(&mut self.r, &self.key, "snapshot", MAX_PART)?;
+        // Auch der Rest muss da sein, sonst ließe sich die Datei ohne Server
+        // nicht zurückspielen
+        part(&mut self.r, &self.key, "index", MAX_PART)?;
+        let mut tail = [0; TAIL];
+        fill(&mut self.r, &mut tail)?;
+        ensure!(tail.ends_with(END), INCOMPLETE);
+        serde_json::from_slice(&snap).context(DAMAGED)
+    }
 }
 
 impl Reader {
     pub fn open(path: &str, pass: &str) -> Result<Self> {
-        let f = File::open(path).with_context(|| path.to_owned())?;
-        let mut head = [0; HEAD];
-        ensure!(f.read_exact_at(&mut head, 0).is_ok() && head.starts_with(MAGIC), "keine Bastion-Exportdatei");
-        let (salt, sealed) = head[16..].split_at_mut(16);
-        let k = key(open(&pass_key(pass, salt)?, sealed, b"key").ok().context("Passwort falsch")?);
-        part(&f, &k, HEAD as u64, "info", 1 << 20)?;
-
+        let mut f = File::open(path).with_context(|| path.to_owned())?;
+        let (k, _) = begin(&mut f, pass)?;
         let size = f.metadata()?.len();
         let mut tail = [0; TAIL];
         ensure!(size > TAIL as u64 && f.read_exact_at(&mut tail, size - TAIL as u64).is_ok() && tail.ends_with(END), INCOMPLETE);
-        let (snap, _) = part(&f, &k, u64::from_be_bytes(array(&tail[..8])), "snapshot", MAX_PART)?;
-        let (idx, _) = part(&f, &k, u64::from_be_bytes(array(&tail[8..16])), "index", MAX_PART)?;
+        let mut at = |off: &[u8], role| {
+            f.seek(SeekFrom::Start(u64::from_be_bytes(array(off))))?;
+            part(&mut f, &k, role, MAX_PART)
+        };
+        let (snap, idx) = (at(&tail[..8], "snapshot")?, at(&tail[8..16], "index")?);
         let index = idx
             .chunks_exact(44)
             .map(|e| (Id(array(&e[..32])), (u64::from_be_bytes(array(&e[32..40])), u32::from_be_bytes(array(&e[40..])))))
@@ -233,5 +318,42 @@ impl Reader {
             ensure!(Id::of(&self.get(id)?) == *id, "Datenblock {id}: Prüfsumme falsch");
         }
         Ok(need.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_back_and_forth() {
+        let (a, b) = (b"erster Block".repeat(90), b"zweiter".to_vec());
+        let info = Info { snapshot_id: "s1".into(), hostname: "pc:1".into(), bytes: 7, ..Info::default() };
+        let w = Writer::new(vec![], "geheimes Passwort", &info).unwrap();
+        for x in [&a, &b] {
+            assert!(w.claim(Id::of(x)));
+            w.put_compressed(Id::of(x), &zstd::bulk::compress(x, 3).unwrap()).unwrap();
+        }
+        let file = w.finish(&Snapshot { id: "s1".into(), ..Snapshot::default() }).unwrap();
+
+        let read = |file: &[u8]| -> Result<(Vec<Vec<u8>>, String)> {
+            let (s, mut out) = (Scanner::new(file, "geheimes Passwort")?, vec![]);
+            assert_eq!((&*s.info.snapshot_id, s.info.bytes), ("s1", 7));
+            let snap = s.chunks(|id, z| {
+                out.push(decompress(z)?);
+                ensure!(Id::of(&out[out.len() - 1]) == id);
+                Ok(())
+            })?;
+            Ok((out, snap.id))
+        };
+        assert_eq!(read(&file).unwrap(), (vec![a, b], "s1".into()));
+        assert!(Scanner::new(&file[..], "falsches Passwort").err().unwrap().to_string().contains("Passwort"));
+        for cut in [HEAD + 20, file.len() / 2, file.len() - 1] {
+            assert_eq!(read(&file[..cut]).unwrap_err().to_string(), INCOMPLETE, "{cut}");
+        }
+        let mut bad = file;
+        let at = bad.len() - 200;
+        bad[at] ^= 1;
+        assert!(read(&bad).is_err());
     }
 }

@@ -9,17 +9,25 @@ mod db;
 mod deletion;
 mod events;
 mod explore;
+mod exports;
+mod files;
 mod http;
 mod jobs;
 mod machines;
+mod manual;
+mod metrics;
+mod monitor;
+mod moves;
 mod plans;
 mod restores;
 mod schedule;
+mod serverbackup;
 mod snapshots;
 mod state;
+mod tasks;
 
 use anyhow::{Context, Result, bail};
-use auth::Right::{Admin, Files, Operator, Viewer};
+use auth::Right::{Admin, Files, Operator, Restore, Viewer};
 use axum::Router;
 use axum::extract::{Extension, Request};
 use axum::middleware::{Next, from_fn};
@@ -27,13 +35,15 @@ use axum::response::Response;
 use axum::routing::{MethodFilter as M, get, post};
 use axum_server::Handle;
 use axum_server::tls_rustls::RustlsConfig;
-use http::{App, Tls, admin as a, agent, agent_chunk, agent_or_restore as either, public};
+use http::{App, Tls, admin as a, agent, agent_chunk, agent_or_restore as either, public, upload};
 use state::Server;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Übliches Datenverzeichnis.
+pub const DATA: &str = "/var/lib/bastion-server";
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-rust");
 
 fn routes(s: App) -> Router {
@@ -62,6 +72,9 @@ fn routes(s: App) -> Router {
         .route("/api/events", get(events::stream))
         .route("/api/dashboard", a(M::GET, Viewer, admin::dashboard))
         .route("/api/stats", a(M::GET, Viewer, admin::stats))
+        .route("/api/server/metrics", a(M::GET, Viewer, metrics::show))
+        .route("/api/manual", a(M::GET, Viewer, manual::show))
+        .route("/api/monitor", public(M::GET, monitor::show))
         // Rechner
         .route("/api/agents", a(M::GET, Viewer, machines::all))
         .route(
@@ -71,18 +84,28 @@ fn routes(s: App) -> Router {
         .route("/api/agents/{id}/browse", get(explore::browse))
         .route("/api/agents/{id}/backup", a(M::POST, Operator, machines::backup))
         .route("/api/agents/{id}/update", a(M::POST, Admin, machines::update))
+        .route("/api/agents/{id}/merge", a(M::POST, Admin, machines::merge))
+        .route("/api/identity-notices", a(M::GET, Admin, machines::notices))
         .route("/api/agents/{id}/uninstall", a(M::POST, Admin, machines::uninstall))
         // Pläne und Aufträge
         .route("/api/plan-machines", a(M::GET, Viewer, plans::machines))
         .route("/api/plans", a(M::GET, Viewer, plans::all).merge(a(M::POST, Admin, plans::save)))
         .route("/api/plans/{id}", a(M::PUT, Admin, plans::save).merge(a(M::DELETE, Admin, plans::delete)))
+        .route("/api/plans/{id}/move", a(M::POST, Admin, moves::plan))
         .route("/api/plans/{id}/run", a(M::POST, Operator, plans::run))
         .route("/api/jobs", a(M::GET, Viewer, jobs::all))
         .route("/api/jobs/{id}", a(M::GET, Viewer, jobs::one))
         .route("/api/jobs/{id}/retry", a(M::POST, Operator, jobs::retry))
         .route("/api/jobs/{id}/cancel", a(M::POST, Files, jobs::cancel))
         .route("/api/restores", a(M::GET, Viewer, restores::all))
+        .route("/api/restores.csv", a(M::GET, Viewer, restores::csv))
         // Sicherungen
+        .route("/api/snapshots/{id}/ls", a(M::GET, Files, files::list))
+        .route("/api/snapshots/{id}/search", a(M::GET, Files, files::search))
+        .route("/api/snapshots/{id}/download", a(M::GET, Files, files::fetch))
+        .route("/api/snapshots/{id}/export", a(M::POST, Restore, exports::create))
+        .route("/api/exports/{token}", a(M::GET, Restore, exports::fetch))
+        .route("/api/import-file", upload(M::POST, Admin, exports::import))
         .route("/api/snapshots", a(M::GET, Viewer, snapshots::all))
         .route("/api/snapshots/{id}", a(M::GET, Viewer, snapshots::one).merge(a(M::DELETE, Admin, deletion::delete_snapshot)))
         .route("/api/snapshots/{id}/keep", a(M::POST, Operator, snapshots::keep))
@@ -94,14 +117,16 @@ fn routes(s: App) -> Router {
         // Verwaltung
         .route("/api/storages", a(M::GET, Viewer, admin::storages).merge(a(M::POST, Admin, admin::storage_create)))
         .route("/api/storages/browse", a(M::GET, Admin, admin::storage_browse))
-        .route("/api/storages/{id}", a(M::PUT, Admin, admin::storage_update))
+        .route("/api/storages/{id}", a(M::PUT, Admin, admin::storage_update).merge(a(M::DELETE, Admin, admin::storage_delete)))
         .route("/api/tokens", a(M::GET, Admin, admin::tokens).merge(a(M::POST, Admin, admin::token_create)))
         .route("/api/tokens/{hash}", a(M::DELETE, Admin, admin::token_delete))
         .route("/api/install-info", a(M::GET, Viewer, admin::install_info))
         .route("/api/agent-binaries/rescan", a(M::POST, Admin, admin::rescan))
         .route("/api/settings", a(M::GET, Admin, admin::settings).merge(a(M::PUT, Admin, admin::settings_save)))
         .route("/api/settings/web-certificate", a(M::GET, Admin, admin::certificate))
-        .route("/api/server-backup", a(M::GET, Admin, admin::server_backup))
+        .route("/api/server-backup", a(M::GET, Admin, serverbackup::show).merge(a(M::PUT, Admin, serverbackup::save)))
+        .route("/api/server-backup/run", a(M::POST, Admin, serverbackup::run))
+        .route("/api/server-backup/download", a(M::GET, Admin, serverbackup::fetch))
         .route("/api/rescue-status", a(M::GET, Viewer, admin::rescue_status))
         .route("/api/users", a(M::GET, Admin, admin::users).merge(a(M::POST, Admin, admin::user_create)))
         .route("/api/users/{id}", a(M::DELETE, Admin, admin::user_delete))
@@ -136,7 +161,7 @@ fn address(s: &str) -> Result<SocketAddr> {
 }
 
 fn options() -> Result<Options> {
-    let mut o = Options { data: "/var/lib/bastion-server".into(), listen: address(":8443")?, http: None };
+    let mut o = Options { data: DATA.into(), listen: address(":8443")?, http: None };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = || args.next().with_context(|| format!("Wert für {a} fehlt"));
@@ -148,7 +173,9 @@ fn options() -> Result<Options> {
                 println!("{VERSION}");
                 std::process::exit(0);
             }
-            _ => bail!("Verwendung: bastion-server [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080] [-version]"),
+            _ => bail!(
+                "Verwendung: bastion-server [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080] [-version]\n        bastion-server restore -from DATEI|SPEICHERORT [-data ORDNER] [-force]"
+            ),
         }
     }
     Ok(o)
@@ -181,11 +208,15 @@ async fn serve(o: Options) -> Result<()> {
 
     let s1 = s.clone();
     let scheduler = std::thread::spawn(move || schedule::run(&s1));
+    tasks::background(&s, "Messwerte", |s| metrics::run(s));
+    tasks::background(&s, "Übernahme nach Wiederherstellung", |s| {
+        let taken = serverbackup::import_newer(s);
+        schedule::update_stats(s)?;
+        s.index_missing()?;
+        taken
+    });
     let s1 = s.clone();
     std::thread::spawn(move || {
-        if let Err(e) = schedule::update_stats(&s1) {
-            eprintln!("Belegung zählen: {e:#}");
-        }
         for i in 0u64.. {
             if i % 3600 == 0 {
                 if let Err(e) = admin::record_volumes(&s1) {
@@ -219,6 +250,9 @@ async fn serve(o: Options) -> Result<()> {
 
 fn main() {
     let run = || -> Result<()> {
+        if std::env::args().nth(1).as_deref() == Some("restore") {
+            return serverbackup::restore(std::env::args().skip(2));
+        }
         let o = options()?;
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
         rt.block_on(serve(o))

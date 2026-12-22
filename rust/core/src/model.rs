@@ -87,12 +87,63 @@ pub fn zero<T: Default + PartialEq>(v: &T) -> bool {
 #[serde(default)]
 pub struct Info {
     pub snapshot_id: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub agent_id: String,
     pub hostname: String,
     pub os: String,
     pub kind: String,
     pub time: String,
+    /// Die eine VM aus der Sicherung eines Hosts.
+    #[serde(skip_serializing_if = "zero")]
+    pub volume: String,
+    /// 0: Beim Beginn der Datei noch nicht bekannt.
+    #[serde(skip_serializing_if = "zero")]
+    pub bytes: i64,
+    /// Damit zeigt das Rettungssystem Zeiten wie der gesicherte Rechner.
     #[serde(skip_serializing_if = "zero", deserialize_with = "nullable")]
     pub zones: Vec<Zone>,
+}
+
+impl Info {
+    pub fn of(s: &Snapshot) -> Self {
+        Self {
+            snapshot_id: s.id.clone(),
+            agent_id: s.agent_id.clone(),
+            hostname: s.hostname.clone(),
+            os: s.os.clone(),
+            kind: s.kind.clone(),
+            time: s.time.clone(),
+            volume: String::new(),
+            bytes: s.volumes.iter().map(|v| v.bytes).sum(),
+            zones: zones(&jiff::ZonedDateTime::now()),
+        }
+    }
+
+    /// Der Rechner oder die VM.
+    pub fn name(&self) -> &str {
+        if self.volume.is_empty() { &self.hostname } else { &self.volume }
+    }
+
+    /// Zeitpunkt der Sicherung in der Zeitzone dieses Rechners.
+    pub fn local_time(&self) -> jiff::ZonedDateTime {
+        self.time.parse::<jiff::Timestamp>().unwrap_or_default().to_zoned_datetime(jiff::tz::TimeZone::system())
+    }
+
+    /// Vorschlag für den Dateinamen.
+    pub fn file_name(&self) -> String {
+        let name: String = self.name().chars().map(|c| if c < ' ' || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+        format!("{name}_{}.bastion", self.local_time().strftime("%Y-%m-%d_%H%M"))
+    }
+}
+
+fn zones(now: &jiff::ZonedDateTime) -> Vec<Zone> {
+    let tz = now.time_zone();
+    let mut z: Vec<_> =
+        tz.preceding(now.timestamp()).take(20).map(|t| Zone { from: t.timestamp().as_second(), offset: t.offset().seconds() }).collect();
+    if z.is_empty() {
+        z.push(Zone { from: 0, offset: now.offset().seconds() });
+    }
+    z
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -284,5 +335,18 @@ impl Snapshot {
             })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_file_name() {
+        let mut i = Info { hostname: "pc".into(), time: "2026-12-22T21:15:00Z".into(), ..Info::default() };
+        assert!(i.file_name().starts_with("pc_2026-12-2") && i.file_name().ends_with("15.bastion"));
+        i.volume = "Büro: a/b".into();
+        assert!(i.file_name().starts_with("Büro_ a_b_"));
     }
 }

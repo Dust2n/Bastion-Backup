@@ -8,6 +8,7 @@ use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::ONLINE;
 use crate::schedule::{clock, scrub};
 use crate::state::{Server, disk_free, hostname, lock};
+use crate::tasks::background;
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -242,6 +243,23 @@ pub fn storage_update(s: &App, r: &Req, u: &User) -> Reply {
         s.db.exec("UPDATE storages SET is_default=(id=?)", [id])?;
     }
     s.db.audit(&u.name, "storage_update", &id.to_string());
+    ok()
+}
+
+/// Vergisst einen Speicherort. Seine Dateien bleiben liegen.
+pub fn storage_delete(s: &App, r: &Req, u: &User) -> Reply {
+    let x = s.storage(r.id()).code(404)?;
+    if x.default {
+        return fail(400, "Der Standard-Speicherort kann nicht entfernt werden");
+    }
+    let backups = s.db.count("SELECT COUNT(*) FROM snapshots WHERE storage_id=?", [x.id])?;
+    let plans = s.db.count("SELECT COUNT(*) FROM plans WHERE storage_id=?", [x.id])?;
+    if backups + plans > 0 {
+        return fail(409, format!("Speicherort wird noch von {plans} Plänen und {backups} Backups verwendet"));
+    }
+    s.db.exec("DELETE FROM storages WHERE id=?", [x.id])?;
+    s.forget_store(x.id)?;
+    s.db.audit(&u.name, "storage_delete", &format!("{} (Dateien bleiben in {})", x.name, x.path.display()));
     ok()
 }
 
@@ -485,13 +503,9 @@ pub fn settings_save(s: &App, r: &Req, u: &User) -> Reply {
     ok()
 }
 
-/// Diese drei Seiten zeigen, dass noch nichts eingerichtet ist.
+/// Diese beiden Seiten zeigen, dass noch nichts eingerichtet ist.
 pub fn certificate(_: &App, _: &Req, _: &User) -> Reply {
     json(&json!({}))
-}
-
-pub fn server_backup(s: &App, _: &Req, _: &User) -> Reply {
-    json(&json!({"passphrase_set": false, "time": s.db.setting("dr_time", "02:15"), "last": null}))
 }
 
 pub fn rescue_status(s: &App, _: &Req, _: &User) -> Reply {
@@ -567,22 +581,15 @@ pub fn audit(s: &App, _: &Req, _: &User) -> Reply {
 
 // ---------- Wartung ----------
 
-fn background(s: &App, u: &User, what: &'static str, f: fn(&Server, &str) -> Result<()>) {
-    let (s, by) = (s.clone(), u.name.clone());
-    std::thread::spawn(move || {
-        if let Err(e) = f(&s, &by) {
-            eprintln!("{what}: {e:#}");
-        }
-    });
-}
-
 pub fn run_clean(s: &App, _: &Req, u: &User) -> Reply {
-    background(s, u, "Bereinigung", crate::schedule::clean);
+    let by = u.name.clone();
+    background(s, "Bereinigung", move |s| crate::schedule::clean(s, &by));
     json(&json!({"ok": "Bereinigung gestartet"}))
 }
 
 pub fn run_scrub(s: &App, _: &Req, u: &User) -> Reply {
-    background(s, u, "Integritätsprüfung", scrub);
+    let by = u.name.clone();
+    background(s, "Integritätsprüfung", move |s| scrub(s, &by));
     json(&json!({"ok": "Integritätsprüfung gestartet"}))
 }
 

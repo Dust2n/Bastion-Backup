@@ -20,14 +20,16 @@ Fertig im Server:
 - Aufträge mit Zeitplan, Aufbewahrung, Wiederholung und Abbruch
 - Prüfen, Bereinigen, beschädigte Blöcke erkennen und ersetzen
 - Löschen mit Freigabe durch eine zweite Person, Benutzer, Protokoll
+- In Sicherungen blättern und suchen, Dateien und Ordner herunterladen
+- Export und Import als verschlüsselte Datei, Sicherungen an einen anderen Speicherort verschieben
+- Sicherung des Servers und `bastion-server restore`
+- Auslastung, Handbuch, Überwachung von außen, Protokoll als CSV, neu installierte Rechner zusammenführen
 
 Fehlt noch (der Server antwortet mit 501 und sagt es):
 
 - VMs, VMware, Proxmox, Hyper-V, Acronis, Boot-Tests, ganze Systeme zurückspielen
 - Rettungssystem, Netzwerkstart, Verteilen und Aktualisieren der Agents
-- Sicherung des Servers, Export und Import, einzelne Dateien suchen und herunterladen
-- Mail, Anmeldung über AD, eigenes Zertifikat, SMB-Speicher, Speicherorte löschen
-- Auslastung, Handbuch
+- Mail, Anmeldung über AD, eigenes Zertifikat, `bastion-server update`
 - Agent in Rust, auch für Windows
 
 Reihenfolge: Rest des Servers, Windows-Agent und Rettungssystem, zuletzt Hyper-V, Proxmox, VMware und Acronis.
@@ -38,6 +40,7 @@ Reihenfolge: Rest des Servers, Windows-Agent und Rettungssystem, zuletzt Hyper-V
 |---|---|
 | `cargo test` | einzelne Bausteine |
 | `servertest.py` | Server mit echtem Go-Agent: sichern, zurückspielen, Abstürze, beschädigter Block, Wechsel zum Go-Server und zurück |
+| `dateitest.py` | blättern, herunterladen, Export und Import mit dem Go-Server als Gegenprobe, verschieben, Server neu aufsetzen |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |
 | `kreuztest-speicher.sh` | Go und Rust arbeiten abwechselnd im selben Blockspeicher |
 | `messen.py` | Zeit, Rechenzeit und Arbeitsspeicher von beiden |

@@ -11,7 +11,7 @@ use bastion_core::{model::Id, random};
 use ring::signature::Ed25519KeyPair;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -46,6 +46,11 @@ pub struct Server {
     pub machines: Mutex<()>,
     pub refs: Mutex<HashMap<(String, bool), Arc<crate::agents::Refs>>>,
     pub binaries: Mutex<HashMap<String, Binary>>,
+    pub indexes: crate::files::Indexes,
+    pub exports: Mutex<HashMap<String, crate::exports::Order>>,
+    /// Pläne, deren Sicherungen gerade umziehen.
+    pub moving: Mutex<HashSet<i64>>,
+    pub metrics: Mutex<VecDeque<serde_json::Value>>,
     stores: Mutex<HashMap<i64, Arc<Store>>>,
     agent_store: Mutex<HashMap<String, i64>>,
     wake: Mutex<HashMap<String, Arc<Notify>>>,
@@ -170,6 +175,10 @@ impl Server {
             machines: Mutex::default(),
             refs: Mutex::default(),
             binaries: Mutex::default(),
+            indexes: Default::default(),
+            exports: Mutex::default(),
+            moving: Mutex::default(),
+            metrics: Mutex::default(),
             stores: Mutex::default(),
             agent_store: Mutex::default(),
             wake: Mutex::default(),
@@ -328,6 +337,15 @@ impl Server {
         let s = Arc::new(Store::open(&row.path, &self.repo_key).with_context(|| row.name)?);
         stores.insert(id, s.clone());
         Ok(s)
+    }
+
+    /// Schließt einen Speicherort, der gelöscht wurde.
+    pub fn forget_store(&self, id: i64) -> Result<()> {
+        lock(&self.stores).remove(&id).map_or(Ok(()), |s| s.seal())
+    }
+
+    pub fn repo_key(&self) -> &[u8; 32] {
+        &self.repo_key
     }
 
     pub fn plan_storage(&self, plan: i64) -> Result<i64> {

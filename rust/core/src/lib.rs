@@ -4,6 +4,7 @@ pub mod bundle;
 pub mod chunker;
 pub mod model;
 pub mod store;
+pub mod winstream;
 
 use anyhow::{Context, Result, ensure};
 use ring::aead::{AES_256_GCM, LessSafeKey, UnboundKey};

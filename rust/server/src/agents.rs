@@ -13,7 +13,7 @@ use axum::extract::{Request, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use bastion_core::model::{Id, Snapshot, nullable};
-use bastion_core::store::{Missing, Store, write_durable};
+use bastion_core::store::{Missing, Store};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -676,13 +676,7 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     if n == 0 {
         return twice();
     }
-    // Auch als Datei, damit sich der Speicherort ohne Datenbank lesen lässt
-    let name = format!("{}.json", snap.id);
-    for f in [s.path(&["snapshots", &name]), st.dir().join("snapshots").join(&name)] {
-        if let Err(e) = write_durable(&f, data.as_bytes()) {
-            eprintln!("{}: {e:#}", f.display());
-        }
-    }
+    s.save_snapshot_file(st.dir(), &snap.id, &data);
     let quarantine = s.db.setting_int("quarantine_at", 0);
     if quarantine > 0 && quarantine >= started {
         // Während des Laufs wurden Blöcke aussortiert: noch einmal prüfen
@@ -692,11 +686,15 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
             s.mark_damaged(&snap.id, &msg)?;
         }
     }
+    crate::tasks::background(s, "Verzeichnis", move |s| {
+        s.build_index(&snap.id);
+        Ok(())
+    });
     empty()
 }
 
 /// Zählt Blöcke der Sicherung, die nicht im Speicher sind.
-fn missing_chunks(snap: &Snapshot, st: &Store) -> Result<usize> {
+pub fn missing_chunks(snap: &Snapshot, st: &Store) -> Result<usize> {
     let (mut seen, mut missing) = (HashSet::new(), 0);
     snap.refs(|id| st.get(id), |id| missing += usize::from(seen.insert(id) && !st.has(&id)))?;
     Ok(missing)

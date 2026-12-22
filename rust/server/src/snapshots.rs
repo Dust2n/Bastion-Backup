@@ -5,6 +5,7 @@ use crate::db::now;
 use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::{RESTORE_FILES, local};
 use crate::state::{Server, lock};
+use crate::tasks::Task;
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::model::{ChunkReader, Id, nullable, read_tree};
 use rusqlite::ToSql;
@@ -12,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Value>> {
     let sql = format!(
@@ -113,46 +114,28 @@ pub fn verify(s: &App, r: &Req, u: &User) -> Reply {
 fn start_verify(s: &App, snapshot: &str, by: &str) -> Result<i64> {
     let sql = "SELECT COALESCE(a.hostname,'?') FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0";
     let host: String = s.db.get(sql, [snapshot])?.context("Backup nicht gefunden")?;
-    let params = json!({"snapshot": snapshot, "hostname": host, "source": "", "vm": ""}).to_string();
-    let job = s.db.insert(
-        "INSERT INTO jobs(agent_id,plan_id,type,params,status,created,started,created_by,message,snapshot_id) VALUES('',0,'verify',?,'running',?,?,?,?,?)",
-        (params, now(), now(), by, format!("Prüfung von {host} wartet"), snapshot),
-    )?;
-    s.publish_job(job);
+    let params = json!({"snapshot": snapshot, "hostname": host, "source": "", "vm": ""});
+    let task = Task::new(s, 0, "verify", &params, by, &format!("Prüfung von {host} wartet"), snapshot)?;
     let (s, snapshot) = (s.clone(), snapshot.to_owned());
-    tokio::task::spawn_blocking(move || {
+    Ok(task.start(move |t| {
         // Immer nur eine: Sie liest sehr viele Daten
         let _one = lock(&s.verifying);
-        let result = check(&s, job, &snapshot, &host);
-        let good = result.is_ok();
-        let msg = result.unwrap_or_else(|e| format!("{e:#}"));
-        let end = || -> Result<()> {
-            log(&s, job, &msg)?;
-            let sql =
-                "UPDATE jobs SET status=?1,message=?2,finished=?3,percent=CASE WHEN ?1='success' THEN 100 ELSE percent END WHERE id=?4";
-            s.db.exec(sql, (if good { "success" } else { "failed" }, &msg, now(), job))?;
-            s.db.exec("UPDATE snapshots SET verified=?,verify_ok=?,verify_msg=? WHERE id=?", (now(), good, &msg, &snapshot))?;
-            Ok(())
-        };
-        if let Err(e) = end() {
-            eprintln!("Prüfung {job}: {e:#}");
+        let r = check(&s, t, &snapshot, &host);
+        // Ein Abbruch sagt nichts über die Sicherung
+        if t.check().is_ok() {
+            let msg = r.as_ref().map_or_else(|e| format!("{e:#}"), Clone::clone);
+            s.db.exec("UPDATE snapshots SET verified=?,verify_ok=?,verify_msg=? WHERE id=?", (now(), r.is_ok(), msg, &snapshot))?;
         }
-        s.speeds.forget(job);
-        s.publish_job(job);
-    });
-    Ok(job)
+        r
+    }))
 }
 
-fn log(s: &Server, job: i64, line: &str) -> Result<()> {
-    s.append_log(job, &[format!("{} {line}", local(now(), "%H:%M:%S"))])
-}
-
-fn check(s: &Server, job: i64, snapshot: &str, host: &str) -> Result<String> {
-    s.db.exec("UPDATE jobs SET message=? WHERE id=?", (format!("Prüfe Backup von {host}"), job))?;
-    s.publish_job(job);
+fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
+    t.check()?;
+    t.progress(0.0, 0, 0, &format!("Prüfe Backup von {host}"))?;
     let snap = s.snapshot(snapshot)?.context("Backup nicht gefunden")?;
     let store = s.store(s.snapshot_storage(snapshot)?).context("Speicherort nicht verfügbar")?;
-    log(s, job, &format!("Prüfe Backup {snapshot} von {host} ({}, {})", snap.kind, local(s.snapshot_time(snapshot)?, "%d.%m.%Y %H:%M")))?;
+    t.log(&format!("Prüfe Backup {snapshot} von {host} ({}, {})", snap.kind, local(s.snapshot_time(snapshot)?, "%d.%m.%Y %H:%M")))?;
 
     // 1. Dateilisten lesbar?
     let mut ids: HashSet<Id> = HashSet::new();
@@ -169,10 +152,10 @@ fn check(s: &Server, job: i64, snapshot: &str, host: &str) -> Result<String> {
         });
         read.with_context(|| format!("Verzeichnisbaum von {} nicht lesbar", v.key))?;
     }
-    log(s, job, &format!("{} Datenblöcke zu prüfen", ids.len()))?;
+    t.log(&format!("{} Datenblöcke zu prüfen", ids.len()))?;
 
     // 2. Jeder Block entschlüsselbar und unverändert?
-    let (start, mut last) = (Instant::now(), Instant::now());
+    let start = Instant::now();
     let (mut bad, mut first) = (0, String::new());
     for (n, id) in ids.iter().enumerate() {
         if let Err(e) = store.verify(id) {
@@ -181,16 +164,12 @@ fn check(s: &Server, job: i64, snapshot: &str, host: &str) -> Result<String> {
                 first = format!("{e:#}");
             }
         }
-        if last.elapsed() > Duration::from_secs(2) {
-            last = Instant::now();
-            ensure!(!s.stopping(), "Server wurde beendet");
+        if t.due()? {
             let msg = format!("Prüfe Backup von {host}: {} von {} Blöcken", n + 1, ids.len());
-            let percent = (n + 1) as f64 * 95.0 / ids.len() as f64;
-            s.db.exec("UPDATE jobs SET percent=?,files=?,message=? WHERE id=?", (percent, n as i64 + 1, msg, job))?;
-            s.publish_job(job);
+            t.progress((n + 1) as f64 * 95.0 / ids.len() as f64, 0, n as i64 + 1, &msg)?;
         }
     }
-    s.db.exec("UPDATE jobs SET files=? WHERE id=?", (ids.len() as i64, job))?;
+    t.progress(95.0, 0, ids.len() as i64, "")?;
     if bad > 0 {
         bail!("{bad} von {} Datenblöcken fehlen oder sind beschädigt (z. B. {first}) – Wiederherstellung wäre unvollständig", ids.len());
     }
@@ -199,7 +178,7 @@ fn check(s: &Server, job: i64, snapshot: &str, host: &str) -> Result<String> {
     if snap.kind == "image" {
         ensure!(snap.layout.is_some(), "Image ohne Datenträger-Layout – Wiederherstellung auf leere Festplatte nicht möglich");
         boot_check(&snap.os, &boot)?;
-        log(s, job, "Startdateien vorhanden, Datenträger-Layout vollständig")?;
+        t.log("Startdateien vorhanden, Datenträger-Layout vollständig")?;
     }
     Ok(format!("Backup vollständig wiederherstellbar: {} Datenblöcke geprüft in {}s", ids.len(), start.elapsed().as_secs()))
 }

@@ -35,7 +35,7 @@ pub fn agent_id() -> Result<String> {
 }
 
 /// Vergleicht, ohne über die Dauer etwas zu verraten.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
@@ -68,7 +68,6 @@ pub enum Right {
     Viewer,
     Files,
     Operator,
-    #[allow(dead_code, reason = "für ganze Systeme, folgt")]
     Restore,
     Admin,
     Super,
@@ -145,6 +144,10 @@ impl Limiter {
         self.hits.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn blocked(&self, key: &str) -> bool {
+        self.recent(key) >= self.max
+    }
+
     fn recent(&self, key: &str) -> usize {
         let mut hits = self.lock();
         let Some(h) = hits.get_mut(key) else { return 0 };
@@ -156,7 +159,7 @@ impl Limiter {
         n
     }
 
-    fn add(&self, key: String) {
+    pub fn add(&self, key: String) {
         self.lock().entry(key).or_default().push(Instant::now());
     }
 
@@ -262,7 +265,7 @@ impl Server {
         }
         let l: Login = r.json()?;
         let (ip, account) = (format!("ip:{}", r.client_ip()), format!("user:{}", l.name.to_lowercase()));
-        if self.login.recent(&ip) >= self.login.max {
+        if self.login.blocked(&ip) {
             return fail(429, "zu viele Anmeldeversuche, bitte später erneut versuchen");
         }
         let over = (self.login.recent(&account) + 1).saturating_sub(self.login.max * 3);
@@ -331,7 +334,6 @@ impl Server {
         Ok([&nonce[..], &b].concat())
     }
 
-    #[allow(dead_code, reason = "für Mailversand und Freigaben, folgt")]
     pub fn unseal(&self, b: &[u8]) -> Result<String> {
         let (nonce, data) = b.split_first_chunk::<NONCE_LEN>().context("Daten beschädigt")?;
         let mut data = data.to_vec();

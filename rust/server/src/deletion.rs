@@ -21,8 +21,12 @@ impl Server {
 
     /// Bis dahin lässt sich eine Sicherung von jetzt nicht löschen.
     pub fn lock_until(&self) -> i64 {
+        self.lock_from(now())
+    }
+
+    pub fn lock_from(&self, time: i64) -> i64 {
         match self.db.setting_int("lock_days", 0) {
-            d if d > 0 => now() + d * 86400,
+            d if d > 0 => time + d * 86400,
             _ => 0,
         }
     }

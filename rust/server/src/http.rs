@@ -6,14 +6,19 @@
 
 use crate::auth::{Principal, Right, User};
 use crate::state::Server;
+use anyhow::Result as Any;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{ConnectInfo, Extension, FromRequestParts, RawPathParams, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, on};
+use http_body_util::BodyExt;
 use serde::{Serialize, de::DeserializeOwned};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
 
 pub type App = Arc<Server>;
 pub type Reply = Result<Response, Fail>;
@@ -85,7 +90,7 @@ pub struct Req {
 }
 
 /// Löst `%41` und `+` in einer Adresse auf.
-fn unescape(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
     while i < b.len() {
         let hex = |i: usize| b.get(i).and_then(|c| (*c as char).to_digit(16));
@@ -114,6 +119,10 @@ impl Req {
 
     pub fn query(&self, name: &str) -> &str {
         self.query.iter().find(|p| p.0 == name).map_or("", |p| &p.1)
+    }
+
+    pub fn has_query(&self, name: &str) -> bool {
+        self.query.iter().any(|p| p.0 == name)
     }
 
     pub fn header(&self, name: &str) -> &str {
@@ -222,6 +231,136 @@ pub fn agent_chunk(m: MethodFilter, f: fn(&App, &Req, &Principal) -> Reply) -> M
 /// Agent oder Rettungssystem.
 pub fn agent_or_restore(m: MethodFilter, f: fn(&App, &Req, &Principal) -> Reply) -> MethodRouter<App> {
     endpoint(m, MAX_JSON, Server::agent_auth, f)
+}
+
+// ---------- Große Antworten und Anfragen ----------
+
+/// Antwort in Teilen. Ein Fehler trennt die Verbindung, damit niemand das
+/// bisher Übertragene für vollständig hält.
+pub struct Parts(pub mpsc::Receiver<io::Result<Bytes>>);
+
+impl axum::body::HttpBody for Parts {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<io::Result<http_body::Frame<Bytes>>>> {
+        self.0.poll_recv(cx).map(|p| p.map(|p| p.map(http_body::Frame::data)))
+    }
+}
+
+struct Pipe {
+    tx: mpsc::Sender<io::Result<Bytes>>,
+    buf: Vec<u8>,
+}
+
+impl Write for Pipe {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.buf.extend_from_slice(b);
+        if self.buf.len() >= 64 << 10 {
+            self.flush()?;
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let part = std::mem::take(&mut self.buf).into();
+        self.tx.blocking_send(Ok(part)).map_err(|_| io::Error::new(ErrorKind::BrokenPipe, "Empfänger hat die Verbindung getrennt"))
+    }
+}
+
+/// Datei zum Herunterladen, deren Inhalt erst beim Senden entsteht.
+pub fn download(name: &str, size: Option<u64>, what: String, f: impl FnOnce(&mut dyn Write) -> Any<()> + Send + 'static) -> Reply {
+    let (tx, rx) = mpsc::channel(8);
+    tokio::task::spawn_blocking(move || {
+        let mut out = Pipe { tx, buf: vec![] };
+        if let Err(e) = f(&mut out).and_then(|()| Ok(out.flush()?)) {
+            eprintln!("{what} abgebrochen: {e:#}");
+            let _ = out.tx.blocking_send(Err(io::Error::other("abgebrochen")));
+        }
+    });
+    let mut r = Response::new(Body::new(Parts(rx)));
+    attachment(&mut r, name)?;
+    if let Some(n) = size {
+        r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
+    }
+    Ok(r)
+}
+
+/// Kennzeichnet eine Antwort als Datei mit diesem Namen.
+pub fn attachment(r: &mut Response, name: &str) -> Any<()> {
+    let safe = |c: u8| c.is_ascii_alphanumeric() || b"-._~".contains(&c);
+    let name: String = name.bytes().map(|c| if safe(c) { char::from(c).to_string() } else { format!("%{c:02X}") }).collect();
+    let h = r.headers_mut();
+    h.entry(header::CONTENT_TYPE).or_insert(HeaderValue::from_static("application/octet-stream"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{name}").parse()?);
+    Ok(())
+}
+
+/// Inhalt einer Anfrage, der beim Lesen erst ankommt.
+pub struct Upload {
+    rx: mpsc::Receiver<io::Result<Bytes>>,
+    cur: Bytes,
+}
+
+impl Read for Upload {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        while self.cur.is_empty() {
+            match self.rx.blocking_recv() {
+                Some(p) => self.cur = p?,
+                None => return Ok(0),
+            }
+        }
+        let n = b.len().min(self.cur.len());
+        b[..n].copy_from_slice(&self.cur.split_to(n));
+        Ok(n)
+    }
+}
+
+/// So lange darf eine Übertragung stillstehen.
+const STALLED: Duration = Duration::from_secs(120);
+
+/// Wie `admin`, für Dateien, die nicht in den Speicher passen.
+pub fn upload(m: MethodFilter, right: Right, f: fn(&App, &Req, &User, Upload) -> Reply) -> MethodRouter<App> {
+    on(m, move |State(s): State<App>, req: Request| async move {
+        let (mut req, mut body) = split(&s, req).await?;
+        let s1 = s.clone();
+        let (user, req) = blocking(move || Ok((s1.admin(&req, right)?, std::mem::take(&mut req)))).await?;
+        let (tx, rx) = mpsc::channel(16);
+        let mut pump = tokio::spawn(async move {
+            let mut wanted = true;
+            loop {
+                let part = match tokio::time::timeout(STALLED, body.frame()).await {
+                    Ok(None) => return,
+                    Ok(Some(Ok(f))) => match f.into_data() {
+                        Ok(d) => Ok(d),
+                        Err(_) => continue,
+                    },
+                    Ok(Some(Err(e))) => Err(io::Error::new(ErrorKind::ConnectionAborted, format!("Übertragung abgebrochen: {e}"))),
+                    Err(_) => Err(io::Error::new(ErrorKind::TimedOut, "Übertragung steht seit 2 Minuten still")),
+                };
+                let last = part.is_err();
+                wanted = wanted && tx.send(part).await.is_ok();
+                if last {
+                    return;
+                }
+            }
+        });
+        let r = blocking(move || f(&s, &req, &user, Upload { rx, cur: Bytes::new() })).await;
+        // Wer noch sendet, liest die Antwort nicht. Nach einer Ablehnung nimmt
+        // der Server den Rest deshalb noch kurz an und verwirft ihn.
+        if tokio::time::timeout(Duration::from_secs(10), &mut pump).await.is_err() {
+            pump.abort();
+        }
+        r
+    })
 }
 
 // ---------- Weboberfläche ----------

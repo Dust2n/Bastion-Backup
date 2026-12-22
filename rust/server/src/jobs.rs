@@ -174,7 +174,7 @@ impl Server {
             let _one = lock(&self.enqueue);
             let storage = match &*typ {
                 BACKUP => {
-                    if let Some(why) = self.backup_waits()? {
+                    if let Some(why) = self.backup_waits(plan)? {
                         self.hold(id, &why)?;
                         continue;
                     }
@@ -218,7 +218,10 @@ impl Server {
         Ok(None)
     }
 
-    fn backup_waits(&self) -> Result<Option<String>> {
+    fn backup_waits(&self, plan: i64) -> Result<Option<String>> {
+        if lock(&self.moving).contains(&plan) {
+            return Ok(Some("wartet, bis die Backups dieses Plans verschoben sind".into()));
+        }
         if self.cleaning.load(SeqCst) {
             return Ok(Some("wartet, bis die Bereinigung fertig ist".into()));
         }

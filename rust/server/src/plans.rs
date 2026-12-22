@@ -263,6 +263,7 @@ pub fn save(s: &App, r: &Req, u: &User) -> Reply {
         p.enabled,
         p.storage_id
     ];
+    let before = if r.id() == 0 { 0 } else { s.plan_storage(r.id())? };
     let mut c = s.db.conn()?;
     let tx = c.transaction()?;
     let cols = COLS.trim_start_matches("id,");
@@ -285,7 +286,15 @@ pub fn save(s: &App, r: &Req, u: &User) -> Reply {
     tx.commit()?;
     drop(c);
     s.db.audit(&u.name, "plan_save", &format!("{id} {}", p.name));
-    json(&json!({"id": id}))
+    let mut out = json!({"id": id});
+    let storage = s.plan_storage(id)?;
+    if before != 0 && storage != before && r.query("move") == "1" {
+        match crate::moves::start(s, id, storage, &u.name) {
+            Ok(job) => out["move_job"] = json!(job),
+            Err(e) => out["move_error"] = json!(format!("{e:#}")),
+        }
+    }
+    json(&out)
 }
 
 pub fn delete(s: &App, r: &Req, u: &User) -> Reply {

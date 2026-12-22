@@ -8,6 +8,7 @@ use crate::plans::list;
 use crate::state::{Binary, Server, lock};
 use anyhow::{Context, Result, bail};
 use bastion_core::model::{Volume, nullable};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -331,6 +332,73 @@ pub fn delete(s: &App, r: &Req, u: &User) -> Reply {
     drop(c);
     s.db.audit(&u.name, "agent_delete", id);
     json(&reply)
+}
+
+/// Systeme, die einen Blick brauchen: neu installiert, als Kopie erkannt, mit
+/// der Kennung eines anderen unterwegs oder mit unbestätigtem Zertifikat.
+pub fn notices(s: &App, _: &Req, _: &User) -> Reply {
+    let sql = "SELECT a.id,a.hostname,p.id,p.hostname,p.last_seen,(SELECT COUNT(*) FROM snapshots WHERE agent_id=p.id AND deleted=0)
+        FROM agents a JOIN agents p ON p.id=a.replaces WHERE a.removed=0 ORDER BY a.hostname";
+    let mut out = s.db.rows(sql, [], |r| {
+        let other = json!({"id": r.get::<_, String>(2)?, "hostname": r.get::<_, String>(3)?, "last_seen": r.get::<_, i64>(4)?, "snapshots": r.get::<_, i64>(5)?});
+        Ok(json!({"kind": "replaces", "id": r.get::<_, String>(0)?, "hostname": r.get::<_, String>(1)?, "other": other}))
+    })?;
+    let sql = "SELECT a.id,a.hostname,a.enrolled,COALESCE(a.hardware,''),o.id,o.hostname
+        FROM agents a JOIN agents o ON o.id=a.clone_of WHERE a.removed=0 AND a.enrolled>? ORDER BY a.enrolled DESC";
+    out.extend(s.db.rows(sql, [now() - 7 * 86400], |r| {
+        let hw = crate::restores::hardware_line(&serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default());
+        Ok(json!({"kind": "clone", "id": r.get::<_, String>(0)?, "hostname": r.get::<_, String>(1)?, "time": r.get::<_, i64>(2)?, "hardware": hw,
+            "other": {"id": r.get::<_, String>(4)?, "hostname": r.get::<_, String>(5)?}}))
+    })?);
+    let sql = "SELECT id,hostname,clone_seen,COALESCE(clone_info,'') FROM agents WHERE removed=0 AND clone_seen>? ORDER BY hostname";
+    out.extend(s.db.rows(sql, [now() - 86400], |r| {
+        let info: Value = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
+        Ok(json!({"kind": "unsplit", "id": r.get::<_, String>(0)?, "hostname": r.get::<_, String>(1)?, "time": r.get::<_, i64>(2)?, "ips": info["ips"]}))
+    })?);
+    let sql = "SELECT id,hostname,COALESCE(json_extract(remote,'$.host'),''),json_extract(remote,'$.unconfirmed') FROM agents
+        WHERE removed=0 AND proxy<>'' AND COALESCE(json_extract(remote,'$.unconfirmed'),'')<>'' ORDER BY hostname";
+    out.extend(s.db.rows(sql, [], |r| {
+        Ok(json!({"kind": "vmware_cert", "id": r.get::<_, String>(0)?, "hostname": r.get::<_, String>(1)?, "address": r.get::<_, String>(2)?,
+            "thumbprint": r.get::<_, String>(3)?}))
+    })?);
+    json(&out)
+}
+
+/// Übernimmt die Geschichte des Rechners, den ein neu installierter ersetzt:
+/// Sicherungen, Aufträge, Pläne und Gruppe. Der alte Eintrag verschwindet.
+pub fn merge(s: &App, r: &Req, u: &User) -> Reply {
+    let id = r.param("id");
+    let mut c = s.db.conn()?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let old: Option<String> = tx.query_row("SELECT replaces FROM agents WHERE id=?", [id], |r| r.get(0)).optional()?;
+    let Some(old) = old.filter(|o| !o.is_empty()) else { return fail(404, "kein Vorgänger zum Übernehmen") };
+    let sql = "SELECT COUNT(*) FROM jobs WHERE agent_id IN (?,?) AND status IN ('running','waiting')";
+    if tx.query_row(sql, [id, &old], |r| r.get::<_, i64>(0))? > 0 {
+        return fail(409, "Erst nach Ende der laufenden Aufträge möglich");
+    }
+    for sql in [
+        "UPDATE snapshots SET agent_id=?1 WHERE agent_id=?2",
+        "UPDATE jobs SET agent_id=?1 WHERE agent_id=?2",
+        "UPDATE restore_tokens SET agent_id=?1 WHERE agent_id=?2",
+        // Was der neue Agent an VMs schon gemeldet hat, gilt
+        "UPDATE OR IGNORE vms SET agent_id=?1 WHERE agent_id=?2",
+        "DELETE FROM vms WHERE ?1<>?2 AND agent_id=?2",
+        "INSERT OR IGNORE INTO plan_targets(plan_id,target) SELECT plan_id,'agent:'||?1 FROM plan_targets WHERE target='agent:'||?2",
+        "INSERT OR IGNORE INTO plan_targets(plan_id,target)
+         SELECT plan_id,'vm:'||?1||substr(target,length('vm:'||?2)+1) FROM plan_targets WHERE instr(target,'vm:'||?2||':')=1",
+        "DELETE FROM plan_targets WHERE ?1<>?2 AND (target='agent:'||?2 OR instr(target,'vm:'||?2||':')=1)",
+        "UPDATE agents SET grp=CASE WHEN COALESCE(grp,'')='' THEN (SELECT grp FROM agents WHERE id=?2) ELSE grp END,
+         machine_type=CASE WHEN machine_type='' THEN COALESCE((SELECT machine_type FROM agents WHERE id=?2),'') ELSE machine_type END,
+         replaces='' WHERE id=?1",
+        "UPDATE agents SET replaces=?1 WHERE replaces=?2",
+        "DELETE FROM agents WHERE ?1<>?2 AND id=?2",
+    ] {
+        tx.execute(sql, [id, &old])?;
+    }
+    tx.commit()?;
+    drop(c);
+    s.db.audit(&u.name, "agent_merge", &format!("{old} → {id}"));
+    ok()
 }
 
 pub fn backup(s: &App, r: &Req, u: &User) -> Reply {

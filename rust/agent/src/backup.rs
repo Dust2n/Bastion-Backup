@@ -8,7 +8,7 @@ use crate::walk::Walk;
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::bundle::{Packer, Writer};
 use bastion_core::chunker::{self, Chunker};
-use bastion_core::model::{Blob, Id, Info, Kind, Node, Snapshot, Volume, Zone};
+use bastion_core::model::{Blob, Id, Info, Kind, Node, Snapshot, Volume};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use rustix::fs::{Mode, OFlags};
 use std::fs::{self, File, OpenOptions};
@@ -25,7 +25,7 @@ const INLINE: usize = 4096;
 
 /// Nimmt Blöcke an und schreibt sie im Hintergrund.
 struct Sink<'a> {
-    w: &'a Writer,
+    w: &'a Writer<File>,
     queue: Sender<(Id, Vec<u8>)>,
     failed: &'a AtomicBool,
 }
@@ -160,16 +160,6 @@ fn volume(root: &Path, skip: &Path, to: &Sink) -> Result<Volume> {
     Ok(vol)
 }
 
-fn zones(now: &jiff::ZonedDateTime) -> Vec<Zone> {
-    let tz = now.time_zone();
-    let mut z: Vec<_> =
-        tz.preceding(now.timestamp()).take(20).map(|t| Zone { from: t.timestamp().as_second(), offset: t.offset().seconds() }).collect();
-    if z.is_empty() {
-        z.push(Zone { from: 0, offset: now.offset().seconds() });
-    }
-    z
-}
-
 /// Sichert `paths` in eine neue Datei im Ordner `to`.
 pub fn run(to: &Path, paths: &[PathBuf], pass: &str) -> Result<PathBuf> {
     let to = fs::canonicalize(to).with_context(|| format!("Zielordner {}", to.display()))?;
@@ -178,21 +168,14 @@ pub fn run(to: &Path, paths: &[PathBuf], pass: &str) -> Result<PathBuf> {
     let host = rustix::system::uname().nodename().to_string_lossy().into_owned();
     let mut snap = Snapshot {
         id: format!("{}-{rnd}", now.timestamp().strftime("%Y%m%dT%H%M%S")),
-        hostname: host.clone(),
+        hostname: host,
         os: "linux".into(),
         kind: "files".into(),
         time: now.timestamp().to_string(),
         ..Snapshot::default()
     };
-    let info = Info {
-        snapshot_id: snap.id.clone(),
-        hostname: host.clone(),
-        os: snap.os.clone(),
-        kind: snap.kind.clone(),
-        time: snap.time.clone(),
-        zones: zones(&now),
-    };
-    let file = to.join(format!("{host}_{}.bastion", now.strftime("%Y-%m-%d_%H%M")));
+    let info = Info::of(&snap);
+    let file = to.join(info.file_name());
     let part = PathBuf::from(format!("{}.teil", file.display()));
     let f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).with_context(|| part.display().to_string())?;
     let r = store(f, &part, paths, pass, &info, &mut snap).and_then(|()| Ok(fs::rename(&part, &file)?));
@@ -246,5 +229,5 @@ fn store(f: File, part: &Path, paths: &[PathBuf], pass: &str, info: &Info, snap:
     v.new_bytes = new.into_inner();
     let (files, bytes): (i64, i64) = snap.volumes.iter().map(|v| (v.files, v.bytes)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     println!("{files} Dateien, {} MiB", bytes >> 20);
-    w.finish(snap)
+    w.finish(snap)?.sync_all().context("Exportdatei schreiben")
 }
