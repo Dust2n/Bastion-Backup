@@ -1,6 +1,7 @@
 //! Zustand des Servers: Schlüssel, Zertifikat und Speicherorte.
 
 use crate::auth::{Limiter, Principal};
+use crate::certificate::{Certificates, certified};
 use crate::db::{Db, now};
 use crate::events::Speeds;
 use anyhow::{Context, Result, bail, ensure};
@@ -46,6 +47,7 @@ pub struct Server {
     pub machines: Mutex<()>,
     pub refs: Mutex<HashMap<(String, bool), Arc<crate::agents::Refs>>>,
     pub binaries: Mutex<HashMap<String, Binary>>,
+    pub certificates: Arc<Certificates>,
     pub indexes: crate::files::Indexes,
     pub exports: Mutex<HashMap<String, crate::exports::Order>>,
     /// Pläne, deren Sicherungen gerade umziehen.
@@ -153,14 +155,17 @@ impl Server {
             _ => load_key(&keys.join("repo.key"))?,
         };
         let sign_key = Ed25519KeyPair::from_seed_unchecked(&load_key(&keys.join("signing.key"))?).ok().context("signing.key")?;
+        let cert = load_cert(&dir.join("tls/cert.pem"), &dir.join("tls/key.pem")).context("TLS")?;
+        let key = PrivateKeyDer::from_pem_file(dir.join("tls/key.pem")).context("tls/key.pem")?;
         let s = Self {
+            certificates: Arc::new(Certificates::new(certified(vec![cert.clone()], &key).context("TLS")?)),
             dir: dir.to_owned(),
             port,
             db,
             vault: load_key(&keys.join("vault.key"))?,
             repo_key,
             sign_key,
-            cert: load_cert(&dir.join("tls/cert.pem"), &dir.join("tls/key.pem")).context("TLS")?,
+            cert,
             login: Limiter::new(10, Duration::from_secs(300)),
             codes: Limiter::new(10, Duration::from_secs(60)),
             events: broadcast::channel(256).0,
@@ -186,6 +191,10 @@ impl Server {
         s.init_storages().context("Speicherorte")?;
         s.ensure_admin()?;
         s.scan_binaries()?;
+        // Ohne dieses Zertifikat geht die Oberfläche über die andere Adresse
+        if let Err(e) = s.load_web_certificate() {
+            eprintln!("Zertifikat für die Weboberfläche nicht geladen: {e:#}");
+        }
         Ok(s)
     }
 
@@ -194,11 +203,10 @@ impl Server {
     }
 
     pub fn tls_config(&self) -> Result<rustls::ServerConfig> {
-        let key = PrivateKeyDer::from_pem_file(self.path(&["tls", "key.pem"]))?;
         let mut c = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
-            .with_single_cert(vec![self.cert.clone()], key)?;
+            .with_cert_resolver(self.certificates.clone());
         c.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         Ok(c)
     }

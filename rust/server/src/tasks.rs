@@ -103,6 +103,9 @@ impl Task {
         }
         self.s.speeds.forget(self.id);
         self.s.publish_job(self.id);
+        if status == "failed" {
+            crate::mail::failed(&self.s, vec![self.id]);
+        }
         r
     }
 

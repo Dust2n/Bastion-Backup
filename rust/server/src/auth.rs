@@ -1,6 +1,7 @@
 //! Anmeldung von Personen, Agents und Rettungssystemen.
 
 use crate::db::now;
+use crate::directory::{self, Denied};
 use crate::http::{App, Code, Fail, Reply, Req, fail, json, ok};
 use crate::state::Server;
 use anyhow::{Context, Result, ensure};
@@ -276,12 +277,29 @@ impl Server {
             if check_password(&pw, &l.password) {
                 return Ok(User { id, name: l.name, role, source: String::new() });
             }
+        } else if self.directory_on() {
+            match self.directory_login(&l.name, &l.password) {
+                Ok(u) => return Ok(u),
+                Err(Denied::Password) => {}
+                Err(Denied::NoRole) => {
+                    self.db.audit(&l.name, failed, &format!("{}: keine Gruppe", r.client_ip()));
+                    return fail(403, directory::NO_ROLE);
+                }
+                // Einzelheiten nur ins Protokoll, noch ist niemand angemeldet
+                Err(Denied::Error(e)) => {
+                    eprintln!("Anmeldung von {}: {e:#}", l.name);
+                    return fail(
+                        503,
+                        "Active Directory ist gerade nicht erreichbar oder falsch eingerichtet. Lokale Konten funktionieren weiter.",
+                    );
+                }
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
         self.db.audit(&l.name, failed, &r.client_ip());
         self.login.add(ip);
         self.login.add(account);
-        fail(401, "Name oder Passwort falsch")
+        fail(401, directory::WRONG)
     }
 
     // ---------- Agents ----------

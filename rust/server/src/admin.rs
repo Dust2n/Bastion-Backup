@@ -71,6 +71,9 @@ fn warnings(s: &Server) -> Result<Vec<String>> {
     if ZonedDateTime::now().offset().seconds() == 0 && ZonedDateTime::now().strftime("%Z").to_string() == "UTC" {
         out.push("Die Uhr des Servers steht auf UTC. Zeitpläne laufen in Serverzeit, ein Backup um 22:00 startet in Deutschland also erst um 23:00 bzw. 24:00 Uhr. Zeitzone einstellen: sudo timedatectl set-timezone Europe/Berlin, danach den Dienst neu starten.".into());
     }
+    if s.db.setting("dr_passphrase", "").is_empty() {
+        out.push("Die Server-Sicherung ist nicht eingerichtet. Ohne sie lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.".into());
+    }
     Ok(out)
 }
 
@@ -501,11 +504,6 @@ pub fn settings_save(s: &App, r: &Req, u: &User) -> Reply {
     }
     s.db.audit(&u.name, "settings", &changed.join(", "));
     ok()
-}
-
-/// Diese beiden Seiten zeigen, dass noch nichts eingerichtet ist.
-pub fn certificate(_: &App, _: &Req, _: &User) -> Reply {
-    json(&json!({}))
 }
 
 pub fn rescue_status(s: &App, _: &Req, _: &User) -> Reply {

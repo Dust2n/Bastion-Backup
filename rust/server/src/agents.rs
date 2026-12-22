@@ -423,6 +423,9 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
     }
     s.speeds.forget(j.id);
     s.publish_job(j.id);
+    if status == "failed" {
+        crate::mail::failed(s, vec![j.id]);
+    }
     if status == "success" && j.typ == BACKUP {
         s.apply_retention(&snapshot)?;
     }
@@ -438,6 +441,7 @@ pub fn stale(s: &App, r: &Req, p: &Principal) -> Reply {
         s.db.exec("UPDATE jobs SET status='failed',message=?,finished=? WHERE id=?", (message, now(), j.id))?;
         s.db.exec("DELETE FROM restore_tokens WHERE job_id=?", [j.id])?;
         s.publish_job(j.id);
+        crate::mail::failed(s, vec![j.id]);
     }
     ok()
 }

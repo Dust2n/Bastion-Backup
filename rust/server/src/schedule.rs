@@ -96,6 +96,10 @@ fn tick(s: &Arc<Server>, last: &ZonedDateTime, cur: &ZonedDateTime) {
     if !s.db.setting("dr_passphrase", "").is_empty() && due("dr_time", "02:15") {
         background("Server-Sicherung", |s| s.back_up_server("Zeitplan").map(drop));
     }
+    if crossed(last, cur, "08:00") {
+        background("E-Mail", crate::mail::stale);
+    }
+    report("Verteilung", crate::rollout::due(s));
     report("Offline-Meldung", gone_offline(s));
     report("Aufträge", expire(s));
     s.flush_stores();
@@ -124,13 +128,14 @@ fn gone_offline(s: &Server) -> Result<()> {
 
 // ---------- Aufträge, die niemand beendet ----------
 
-fn expire(s: &Server) -> Result<()> {
+fn expire(s: &Arc<Server>) -> Result<()> {
     let t = now();
     let announce = |ids: Vec<i64>| {
-        for id in ids {
-            s.speeds.forget(id);
-            s.publish_job(id);
+        for id in &ids {
+            s.speeds.forget(*id);
+            s.publish_job(*id);
         }
+        crate::mail::failed(s, ids);
     };
     let hours = s.db.setting_int("queue_expire_hours", 24);
     if hours > 0 {

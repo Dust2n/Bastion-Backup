@@ -62,7 +62,7 @@ pub fn delete_snapshot(s: &App, r: &Req, u: &User) -> Reply {
     ok()
 }
 
-pub fn request(s: &Server, kind: &str, id: &str, title: &str, u: &User) -> Result<()> {
+pub fn request(s: &App, kind: &str, id: &str, title: &str, u: &User) -> Result<()> {
     let sql = "INSERT INTO deletion_requests(kind,ref,title,user_id,user,time) VALUES(?,?,?,?,?,?)";
     if let Err(e) = s.db.exec(sql, (kind, id, title, u.id, &u.name, now())) {
         if s.db.count("SELECT COUNT(*) FROM deletion_requests WHERE kind=? AND ref=? AND state='open'", [kind, id])? > 0 {
@@ -71,6 +71,11 @@ pub fn request(s: &Server, kind: &str, id: &str, title: &str, u: &User) -> Resul
         return Err(e.into());
     }
     s.db.audit(&u.name, &format!("{kind}_delete_request"), title);
+    let (subject, name, title) = (format!("[Bastion] Freigabe nötig: {title}"), u.name.clone(), title.to_owned());
+    crate::tasks::background(s, "E-Mail zur Freigabe", move |s| {
+        let where_to = "Ein anderer Administrator entscheidet unter Verwaltung → Freigaben:";
+        s.mail(&subject, &format!("{name} beantragt: {title}\n\n{where_to}\n{}", s.public_url()))
+    });
     Ok(())
 }
 

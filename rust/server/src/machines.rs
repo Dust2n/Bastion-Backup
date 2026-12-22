@@ -446,7 +446,7 @@ pub fn backup(s: &App, r: &Req, u: &User) -> Reply {
 }
 
 impl Server {
-    fn queue_update(&self, agent: &str, by: &str) -> Result<i64> {
+    pub fn queue_update(&self, agent: &str, by: &str) -> Result<i64> {
         let sql = "SELECT COALESCE(os,''),COALESCE(arch,''),COALESCE(version,'') FROM agents WHERE id=?";
         let row = self.db.row(sql, [agent], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
         let (os, arch, version) = row.context("Agent nicht gefunden")?;

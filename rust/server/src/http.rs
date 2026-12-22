@@ -86,7 +86,7 @@ pub struct Req {
     params: Vec<(String, String)>,
     query: Vec<(String, String)>,
     peer: SocketAddr,
-    tls: bool,
+    pub tls: bool,
 }
 
 /// Löst `%41` und `+` in einer Adresse auf.

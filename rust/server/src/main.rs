@@ -4,9 +4,11 @@
 mod admin;
 mod agents;
 mod auth;
+mod certificate;
 mod cron;
 mod db;
 mod deletion;
+mod directory;
 mod events;
 mod explore;
 mod exports;
@@ -14,20 +16,27 @@ mod files;
 mod http;
 mod jobs;
 mod machines;
+mod mail;
 mod manual;
 mod metrics;
 mod monitor;
 mod moves;
+mod ntlm;
 mod plans;
 mod restores;
+mod rollout;
 mod schedule;
 mod serverbackup;
+mod service;
 mod snapshots;
+mod ssh;
 mod state;
 mod tasks;
+mod trust;
+mod winrm;
 
 use anyhow::{Context, Result, bail};
-use auth::Right::{Admin, Files, Operator, Restore, Viewer};
+use auth::Right::{Admin, Files, Operator, Restore, Super, Viewer};
 use axum::Router;
 use axum::extract::{Extension, Request};
 use axum::middleware::{Next, from_fn};
@@ -123,7 +132,20 @@ fn routes(s: App) -> Router {
         .route("/api/install-info", a(M::GET, Viewer, admin::install_info))
         .route("/api/agent-binaries/rescan", a(M::POST, Admin, admin::rescan))
         .route("/api/settings", a(M::GET, Admin, admin::settings).merge(a(M::PUT, Admin, admin::settings_save)))
-        .route("/api/settings/web-certificate", a(M::GET, Admin, admin::certificate))
+        .route(
+            "/api/settings/web-certificate",
+            a(M::GET, Admin, certificate::show).merge(a(M::POST, Admin, certificate::save)).merge(a(M::DELETE, Admin, certificate::delete)),
+        )
+        .route("/api/settings/test-mail", a(M::POST, Admin, mail::test))
+        .route("/api/settings/test-directory", a(M::POST, Super, directory::test))
+        .route("/api/credentials", a(M::GET, Admin, rollout::credentials).merge(a(M::POST, Admin, rollout::credential_create)))
+        .route("/api/credentials/{id}", a(M::DELETE, Admin, rollout::credential_delete))
+        .route("/api/discover/ldap", a(M::POST, Admin, directory::discover))
+        .route("/api/discover/scan", a(M::POST, Admin, rollout::scan))
+        .route("/api/rollouts", a(M::GET, Viewer, rollout::list).merge(a(M::POST, Admin, rollout::create)))
+        .route("/api/rollouts/check", a(M::POST, Admin, rollout::check))
+        .route("/api/rollouts/{id}", a(M::DELETE, Admin, rollout::delete))
+        .route("/api/rollouts/{id}/retry", a(M::POST, Admin, rollout::retry))
         .route("/api/server-backup", a(M::GET, Admin, serverbackup::show).merge(a(M::PUT, Admin, serverbackup::save)))
         .route("/api/server-backup/run", a(M::POST, Admin, serverbackup::run))
         .route("/api/server-backup/download", a(M::GET, Admin, serverbackup::fetch))
@@ -174,7 +196,7 @@ fn options() -> Result<Options> {
                 std::process::exit(0);
             }
             _ => bail!(
-                "Verwendung: bastion-server [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080] [-version]\n        bastion-server restore -from DATEI|SPEICHERORT [-data ORDNER] [-force]"
+                "Verwendung: bastion-server [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080] [-version]\n        bastion-server restore -from DATEI|SPEICHERORT [-data ORDNER] [-force]\n        bastion-server update -from ORDNER [-data ORDNER] [-exe PROGRAMM] [-no-restart] [-force]\n        bastion-server -install-service [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080]"
             ),
         }
     }
@@ -208,6 +230,7 @@ async fn serve(o: Options) -> Result<()> {
 
     let s1 = s.clone();
     let scheduler = std::thread::spawn(move || schedule::run(&s1));
+    tasks::background(&s, "Neue Version", |s| service::after_update(s));
     tasks::background(&s, "Messwerte", |s| metrics::run(s));
     tasks::background(&s, "Übernahme nach Wiederherstellung", |s| {
         let taken = serverbackup::import_newer(s);
@@ -250,8 +273,12 @@ async fn serve(o: Options) -> Result<()> {
 
 fn main() {
     let run = || -> Result<()> {
-        if std::env::args().nth(1).as_deref() == Some("restore") {
-            return serverbackup::restore(std::env::args().skip(2));
+        let rest = std::env::args().skip(2);
+        match std::env::args().nth(1).as_deref() {
+            Some("restore") => return serverbackup::restore(rest),
+            Some("update") => return service::update(rest),
+            Some("-install-service" | "--install-service") => return service::install(&rest.collect::<Vec<_>>()),
+            _ => {}
         }
         let o = options()?;
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
