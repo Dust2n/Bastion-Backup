@@ -7,7 +7,7 @@ Benötigt Go in der Version aus `go.mod` (Go ab 1.21 lädt sie bei Bedarf selbst
 .\build.ps1 -Version x.y.z
 .\build.ps1 -Version x.y.z -Publish C:\BastionData   # zusätzlich Agents für Verteilung und Updates bereitstellen
 ```
-Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)`, `VERSION`. Die Debian-Pakete baut `release.ps1`, einzeln: `go run ./tools/mkdeb -version x.y.z -arch amd64`.
+Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)`, `VERSION`. Alle Pakete für ein Release baut unter Linux `tools/release.sh x.y.z`, unter Windows `release.ps1` (dort zusätzlich mit Installer).
 
 ## Prüfen
 
@@ -33,5 +33,13 @@ go vet ./...
 | `internal/server` | API, Weboberfläche (`web`: Build, `webext`: Zusatzseiten), Zeitplanung, Rollout, Restore-Prüfung, Server-Sicherung, PXE |
 | `rescue/` | Build-Skripte für WinPE, Linux, PXE |
 | `webui/` | Quellcode der Weboberfläche, siehe `webui/README.md` |
+
+## Veröffentlichen
+
+**Release:** Auf GitHub unter **Actions → CI → Run workflow** die Version eintragen, zum Beispiel `0.7.0`. Sind alle Prüfungen bestanden, legt die CI Tag und Release an, mit allen Paketen, Prüfsummen und den Änderungen seit der letzten stabilen Version. Mit Zusatz (`0.7.0+test1`) wird es eine Vorabversion. Als Entwurf lässt sich der Text vor dem Veröffentlichen bearbeiten. Ein von Hand angelegtes Release mit einem Tag wie `v0.7.0` ergänzt die CI um die Pakete.
+
+**Zwischenstand:** Nach jeder Änderung an `main` liegen die Pakete 14 Tage beim jeweiligen Lauf unter **Actions**, ganz unten bei „Artifacts“. Ihre Version liegt zwischen dem letzten und dem nächsten Release, das nächste Release lässt sich also normal darüber installieren.
+
+## Handbuch
 
 `manual.go` bettet das Handbuch (`wiki.md` und die Anleitungen aus `docs`) in den Server ein. Dort steht auch, welche Anleitungen dazugehören.

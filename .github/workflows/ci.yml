@@ -3,6 +3,15 @@ name: CI
 on:
   push:
   pull_request:
+  # Release: auf der Seite „Actions“ über „Run workflow“ mit einer Version
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, zum Beispiel 0.7.0 (mit Zusatz wie 0.7.0+test1 eine Vorabversion)
+        required: true
+      draft:
+        description: Nur als Entwurf anlegen, um den Text vorher zu bearbeiten
+        type: boolean
 
 permissions:
   contents: read
@@ -61,36 +70,52 @@ jobs:
 
   deb:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Programme bauen
+      - name: Version bestimmen
+        id: version
         env:
-          CGO_ENABLED: "0"
+          INPUT: ${{ inputs.version }}
         run: |
-          for t in linux/amd64 linux/arm64 windows/amd64; do
-            os=${t%/*}; arch=${t#*/}; dir=dist/$os-$arch; ext=""
-            [ $os = windows ] && ext=.exe
-            mkdir -p $dir
-            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X bastion/internal/proto.Version=0.0.1" -o $dir/bastion-agent$ext ./cmd/bastion-agent
-            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X bastion/internal/proto.Version=0.0.1" -o $dir/bastion-server$ext ./cmd/bastion-server
-            echo 0.0.1 > $dir/VERSION
-          done
+          release=true
+          case $GITHUB_REF in
+            refs/tags/v*) v=${GITHUB_REF_NAME#v} ;;
+            *) v=${INPUT#v} ;;
+          esac
+          if [ -z "$v" ]; then
+            # Zwischenstand: höher als das letzte Release, niedriger als das nächste
+            release=false
+            last=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            last=${last#v}
+            v=${last:-0.0.0}+dev$(TZ=UTC0 git log -1 --date=format-local:%Y%m%d%H%M --format=%cd).g$(git rev-parse --short HEAD)
+          else
+            echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.]+)?$' || { echo "::error::Ungültige Version. Beispiel: 0.7.0"; exit 1; }
+            git merge-base --is-ancestor HEAD origin/main || { echo "::error::Releases entstehen nur aus main"; exit 1; }
+            tag=$(git rev-parse -q --verify "refs/tags/v$v^{commit}" || true)
+            [ -z "$tag" ] || [ "$tag" = "$(git rev-parse HEAD)" ] || { echo "::error::v$v gibt es schon"; exit 1; }
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Version $v" >> "$GITHUB_STEP_SUMMARY"
       - name: Pakete bauen
-        run: |
-          go run ./tools/mkdeb -version 0.0.1 -arch amd64 -dist dist -out out
-          go run ./tools/mkdeb -version 0.0.1 -arch arm64 -dist dist -out out
-          dpkg-deb --info out/bastion-server_0.0.1_amd64.deb
-          dpkg-deb --contents out/bastion-server_0.0.1_amd64.deb
+        env:
+          V: ${{ steps.version.outputs.version }}
+        run: tools/release.sh "$V"
       - name: lintian (nur Hinweise)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq lintian >/dev/null
-          lintian --no-tag-display-limit out/bastion-server_0.0.1_amd64.deb || true
+          lintian --no-tag-display-limit out/*_amd64.deb || true
       - name: Installieren, Dienst prüfen, entfernen
         run: |
-          sudo apt-get install -y ./out/bastion-server_0.0.1_amd64.deb
+          sudo apt-get install -y ./out/*_amd64.deb
           systemctl is-active bastion-server
           for i in $(seq 1 20); do curl -ksf https://localhost:8443/ >/dev/null && break; sleep 1; done
           curl -ksf https://localhost:8443/ >/dev/null
@@ -100,3 +125,53 @@ jobs:
           sudo apt-get purge -y bastion-server
           if systemctl is-active --quiet bastion-server; then echo "Dienst läuft noch"; exit 1; fi
           sudo test -f /var/lib/bastion-server/bastion.db
+      - name: Pakete aufheben
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || steps.version.outputs.release == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: bastion-${{ steps.version.outputs.version }}
+          path: out/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Veröffentlicht genau die Dateien, die der Job deb gebaut und installiert hat
+  release:
+    needs: [test, webui, govulncheck, deb]
+    if: needs.deb.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.deb.outputs.version }}
+      DRAFT: ${{ inputs.draft }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: bastion-${{ needs.deb.outputs.version }}
+          path: out
+      - name: Veröffentlichen
+        run: |
+          (cd out && sha256sum -c SHA256SUMS.txt)
+          # Auf GitHub von Hand angelegtes Release: Text behalten, Dateien ergänzen.
+          # Vorhandene Dateien ersetzt der Befehl nicht, er bricht dann ab.
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" out/*
+            exit
+          fi
+          last=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "v$V" | sort -V | tail -1)
+          {
+            echo "## Änderungen seit $last"
+            echo
+            git log --reverse --format='- %s' "$last..HEAD"
+            echo
+            echo "## Update"
+            echo
+            echo "Vorher die Server-Sicherung prüfen. Der Ablauf steht im [Handbuch](https://github.com/$GITHUB_REPOSITORY/blob/v$V/wiki.md#17-wartung-und-updates)."
+          } > notes.md
+          pre=; case $V in *+*) pre=--prerelease ;; esac
+          draft=; [ "$DRAFT" = true ] && draft=--draft
+          gh release create "v$V" out/* --target "$GITHUB_SHA" --title "Bastion Backup $V" --notes-file notes.md $pre $draft
