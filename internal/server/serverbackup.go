@@ -412,10 +412,10 @@ func RestoreServerBackup(file, dataDir, pass string, force bool, out io.Writer) 
 
 // importNewerSnapshots runs once after a restore: backups made after the
 // server backup exist only as snapshots/*.json in the storages. They are
-// added if all their chunks are present.
+// added if all their chunks are present. The time of a backup does not tell:
+// it is the start, and an imported backup keeps its old one.
 func (s *Server) importNewerSnapshots() {
-	var since int64
-	if _, err := fmt.Sscan(s.setting("restore_import_after", ""), &since); err != nil || since == 0 {
+	if s.setting("restore_import_after", "") == "" {
 		return
 	}
 	n := 0
@@ -432,7 +432,7 @@ func (s *Server) importNewerSnapshots() {
 				continue
 			}
 			var snap repo.Snapshot
-			if json.Unmarshal(b, &snap) != nil || snap.ID == "" || snap.Time.Unix() <= since {
+			if json.Unmarshal(b, &snap) != nil || snap.ID == "" {
 				continue
 			}
 			var exists int
