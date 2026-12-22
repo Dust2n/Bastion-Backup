@@ -2,9 +2,9 @@
 
 Ergebnis einer Code-Durchsicht von Bastion Backup 0.3.0 (November 2026). Die Punkte stammen aus dem Lesen des Codes; reproduziert wurden nur die behobenen, und zwar mit den unten genannten Tests.
 
-Funktions- und Dateiangaben beziehen sich auf den Stand nach Commit `71067e0`.
+Funktions- und Dateiangaben beziehen sich auf den Stand vom 10.11.2026.
 
-## Behoben (Commit `71067e0`)
+## Behoben (10.11.2026)
 
 | # | Problem | Lösung | Test |
 |---|---|---|---|
