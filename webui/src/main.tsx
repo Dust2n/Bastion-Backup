@@ -54,6 +54,7 @@ import Systems, {
   RemoveDialog,
   SystemDetails,
 } from "./Systems";
+import { ExportDialog, ImportDialog } from "./Transfer";
 import { Confirm, Facts, Modal, Note } from "./ui";
 
 const pages = [
@@ -431,6 +432,10 @@ function Window({
       return <PlanDetails id={x.id} />;
     case "snapshot":
       return <SnapshotDetails snapshot={x.snapshot} />;
+    case "export":
+      return <ExportDialog snapshot={x.snapshot} />;
+    case "import":
+      return <ImportDialog />;
     case "volume":
       return <StoreDetails id={x.id} />;
     case "plan":

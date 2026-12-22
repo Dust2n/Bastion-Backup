@@ -341,6 +341,8 @@ const titles: Record<string, string> = {
   restore_vm: "VM wiederherstellen",
   verify: "Integritätsprüfung",
   storage_move: "Backups verschieben",
+  export_file: "Sicherung exportieren",
+  import_file: "Exportdatei importieren",
   update: "Agent-Update",
   uninstall: "Agent entfernen",
   test_vm: "Starttest",

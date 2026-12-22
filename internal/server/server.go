@@ -74,6 +74,7 @@ type Server struct {
 	wake      map[string]chan struct{}
 
 	bgRunning sync.WaitGroup // tasks started with bg
+	exports   sync.Map       // token → *exportOrder
 
 	gcMu      sync.Mutex
 	gcRunning bool
@@ -284,6 +285,9 @@ func logRequests(l *log.Logger, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if v := recover(); v != nil {
+				if v == http.ErrAbortHandler {
+					panic(v) // cuts the connection: the answer is incomplete
+				}
 				l.Printf("panic %s %s: %v", r.Method, r.URL.Path, v)
 				http.Error(w, "interner Fehler", 500)
 			}
@@ -293,9 +297,9 @@ func logRequests(l *log.Logger, h http.Handler) http.Handler {
 		// "Expect: 100-continue" (e.g. PowerShell), breaking keep-alive.
 		// Chunk uploads are read by their handler after the agent has been
 		// authenticated (and come from agents, which do not use Expect);
-		// everything else is small JSON, except the upload of a rescue
-		// system, which its handler streams to disk after checking the
-		// admin login. So nobody without a login can make the server hold
+		// everything else is small JSON, except the uploads of a rescue
+		// system and of an export file, which their handlers stream to disk
+		// after checking the admin login. So nobody without a login can make the server hold
 		// more than maxJSONBody per connection.
 		if r.Body != nil && r.ContentLength != 0 && !streamedBody(r) {
 			if r.ContentLength > maxJSONBody {
@@ -316,7 +320,7 @@ func logRequests(l *log.Logger, h http.Handler) http.Handler {
 // streamedBody tells the requests whose handlers read the body themselves.
 func streamedBody(r *http.Request) bool {
 	return (r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/agent/chunks/")) ||
-		(r.Method == "POST" && r.URL.Path == "/api/rescue/upload")
+		(r.Method == "POST" && (r.URL.Path == "/api/rescue/upload" || r.URL.Path == "/api/import-file"))
 }
 
 // Run serves HTTPS and starts background tasks until ctx ends.

@@ -1,4 +1,4 @@
-import { request, server } from "./api";
+import { request, server, upload } from "./api";
 import { demoDetail, demoFiles, demoTargets, nextRun, planRow } from "./demo";
 import {
   date,
@@ -513,6 +513,56 @@ export function createActions(
         return send("Prüfung eingereiht", `snapshots/${s.id}/verify`, "POST");
       queue({ type: "verify", hostname: "Server", snapshot_host: s.hostname });
       return "Prüfung gestartet";
+    },
+    async exportFile(
+      s: Snapshot,
+      options: { passphrase: string; volume: string; folder: string },
+    ) {
+      if (!server) {
+        queue({
+          type: "export_file",
+          hostname: "Server",
+          snapshot_host: s.hostname,
+        });
+        return "Export gestartet";
+      }
+      const { url } = await request<{ url?: string }>(
+        `snapshots/${s.id}/export`,
+        "POST",
+        options,
+      );
+      if (!url) {
+        await refresh();
+        return "Export gestartet";
+      }
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "";
+      link.click();
+      return "Download gestartet";
+    },
+    async importFile(
+      from: File | string,
+      password: string,
+      target: string,
+      progress: (percent: number) => void,
+    ) {
+      if (!server) {
+        queue({ type: "import_file", hostname: "Server" });
+        return "Import gestartet";
+      }
+      const path = typeof from === "string";
+      if (!path)
+        await upload("import-file?check=1", from.slice(0, 1 << 21), password);
+      await upload(
+        "import-file?" +
+          new URLSearchParams(path ? { path: from, target } : { target }),
+        path ? undefined : from,
+        password,
+        progress,
+      );
+      await refresh();
+      return path ? "Import gestartet" : "Sicherung importiert";
     },
     async keep(s: Snapshot, keep: boolean) {
       const text = keep

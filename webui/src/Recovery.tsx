@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Download,
+  FileDown,
   History,
   Lock,
   LockOpen,
@@ -20,11 +21,21 @@ export default function Recovery({ tab }: { tab: string }) {
     <section className="panel list">
       <h2>
         Wiederherstellung
-        {can("files") && (
-          <button className="primary" onClick={() => open({ name: "restore" })}>
-            Wiederherstellen
-          </button>
-        )}
+        <div className="tools">
+          {can("admin") && (
+            <button onClick={() => open({ name: "import" })}>
+              Datei importieren
+            </button>
+          )}
+          {can("files") && (
+            <button
+              className="primary"
+              onClick={() => open({ name: "restore" })}
+            >
+              Wiederherstellen
+            </button>
+          )}
+        </div>
       </h2>
       <Tabs
         tabs={recoveryTabs}
@@ -65,6 +76,11 @@ function useSnapshotActions() {
       name: "Integrität prüfen",
       icon: ShieldCheck,
       run: () => void run(() => act.verify(s)),
+    },
+    can("restore") && {
+      name: "Exportieren",
+      icon: FileDown,
+      run: () => open({ name: "export", snapshot: s }),
     },
     can("operator") && {
       name: s.keep ? "Aufbewahrung aufheben" : "Dauerhaft aufbewahren",

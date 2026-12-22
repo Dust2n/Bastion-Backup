@@ -53,6 +53,10 @@ type session struct {
 	ui     ui
 	prog   progressView
 	srv    serverState
+	// restore from an export file: no server takes part, and fileDisks
+	// are never offered as a target
+	fromFile  bool
+	fileDisks []string
 	// restore record: disks written, volumes restored
 	written []proto.HardwareDisk
 	items   []string
@@ -162,7 +166,9 @@ func Run(auto bool) error {
 		s.startStatusChecker()
 	}
 	s.ticket = *t
-	s.c = client.New(t.Server, t.Fingerprint, "restore:"+t.Token)
+	if !s.fromFile {
+		s.c = client.New(t.Server, t.Fingerprint, "restore:"+t.Token)
+	}
 	if t.ImageVM {
 		s.auto = true
 	}
@@ -171,7 +177,7 @@ func Run(auto bool) error {
 	}
 
 	ctx := context.Background()
-	for {
+	for !s.fromFile {
 		p := s.ui.progress("Verbinde mit dem Server")
 		for attempt := 0; attempt < 10; attempt++ {
 			if _, err = s.c.JSON(ctx, "GET", "/api/rescue/info", nil, &s.info); err == nil {
@@ -364,7 +370,7 @@ func (s *session) restore(ctx context.Context) error {
 		return beforeWipe{err}
 	}
 	adapted := adaptToFirmware(layout.WithBackupSizes(*src, volumeBytes(snap)), firmware(), snap.OS)
-	disks, err := listDisks()
+	disks, err := s.disks()
 	if err != nil {
 		return beforeWipe{fmt.Errorf("Datenträger auflisten: %w", err)}
 	}
@@ -426,7 +432,7 @@ func (s *session) restore(ctx context.Context) error {
 		return fmt.Errorf("Bootloader: %w", err)
 	}
 	s.markRestored(mounted, adapted, snap)
-	return nil
+	return flushVolumes(mounted)
 }
 
 // agentDir is the folder of the agent configuration in the restored system.
@@ -483,7 +489,7 @@ func (s *session) guestIdentity(ctx context.Context, mounted Mounted, d layout.D
 // server tells it apart from the original machine.
 func (s *session) markRestored(mounted Mounted, d layout.Disk, snap *repo.Snapshot) {
 	dir := agentDir(mounted, d, snap)
-	if dir == "" {
+	if dir == "" || s.fromFile { // no server knows of this restore
 		return
 	}
 	if _, err := os.Stat(filepath.Join(dir, "agent.json")); err != nil {

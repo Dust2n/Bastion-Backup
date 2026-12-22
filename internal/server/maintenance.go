@@ -405,7 +405,7 @@ func (s *Server) runGC(by string) (string, error) {
 	// new backups are held back while gcRunning is set; wait for running ones
 	for i := 0; ; i++ {
 		var n int
-		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image') AND status='running'`).Scan(&n)
+		s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image','import_file') AND status='running'`).Scan(&n)
 		if n == 0 {
 			break
 		}
@@ -838,7 +838,7 @@ func mimeHeader(s string) string {
 var jobNames = map[string]string{
 	proto.JobBootTest: "VM-Starttest", proto.JobBackup: "Backup", proto.JobRestoreFiles: "Datei-Wiederherstellung", proto.JobRestoreImage: "Image-Wiederherstellung", proto.JobRestoreVM: "VM-Wiederherstellung",
 	proto.JobUpdate: "Agent-Update", proto.JobUninstall: "Deinstallation",
-	jobStorageMove: "Backups verschieben", jobVerify: "Restore-Prüfung",
+	jobStorageMove: "Backups verschieben", jobVerify: "Restore-Prüfung", jobExportFile: "Export", jobImportFile: "Import",
 }
 
 func (s *Server) notifyFailure(jobID int64) {

@@ -33,6 +33,14 @@ func setClock(st proto.ServerTime) {
 	clock.skew = time.Until(time.Unix(st.Now, 0))
 }
 
+// setZones takes over the time zone of a machine from its export file, for
+// the time of the backup. The clock stays as it is: nobody is there to ask.
+func setZones(z []proto.ZoneOffset) {
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	clock.zones = z
+}
+
 // serverTime returns t in the time zone of the server.
 func serverTime(t time.Time) time.Time {
 	clock.mu.Lock()

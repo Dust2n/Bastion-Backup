@@ -53,6 +53,8 @@ Vertragsstand 4, Grundlage ist der Go-Server nach 0.6.0. Neue optionale Felder b
 | Über Antrag entscheiden | `POST /deletion-requests/{id}/approve`, `POST /deletion-requests/{id}/reject` (eigener Antrag: zurückziehen) | admin |
 | Dateien zurückspielen | `POST /snapshots/{id}/restore` | files |
 | System oder VM wiederherstellen | `POST /snapshots/{id}/restore-image`, `POST /snapshots/{id}/restore-vm` | restore |
+| Sicherung exportieren | `POST /snapshots/{id}/export` mit `passphrase`, `volume`, `folder` (admin). Ohne `folder` kommt `url` für den Download zurück: einmalig, 5 Minuten gültig | restore |
+| Exportdatei importieren | `POST /import-file?path=&target=`, Passwort als Base64 in `X-Bastion-Passphrase`, ohne `path` ist der Inhalt der Anfrage die Datei | admin |
 | Verwaltung | `users`, `password`, `settings`, `settings/web-certificate`, `server-backup`, `maintenance/gc`, `maintenance/scrub`, `rescue/build` | admin (eigenes Passwort: alle) |
 | Active Directory testen | `POST /settings/test-directory` mit `name`, `password` | super |
 

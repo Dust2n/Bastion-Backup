@@ -161,6 +161,72 @@ func listDisks() ([]TargetDisk, error) {
 	return out, nil
 }
 
+const mediaRoot = "/run/bastion-media"
+
+// findBundles looks for export files on all file systems. One that holds
+// some stays mounted, read-only.
+func findBundles() []bundleFile {
+	devs, err := lsblk()
+	if err != nil {
+		return nil
+	}
+	var out []bundleFile
+	var walk func(bs []blk)
+	walk = func(bs []blk) {
+		for _, b := range bs {
+			walk(b.Children)
+			typ, opts := b.FSType, "ro"
+			switch b.FSType {
+			case "ntfs":
+				typ = "ntfs3"
+			case "xfs":
+				opts += ",norecovery"
+			case "vfat", "exfat", "ext2", "ext3", "ext4", "btrfs", "iso9660", "udf":
+			default:
+				continue
+			}
+			dir := filepath.Join(mediaRoot, filepath.Base(b.Path))
+			sh("umount", dir) // from an earlier look
+			os.MkdirAll(dir, 0o700)
+			if _, err := sh("mount", "-t", typ, "-o", opts, b.Path, dir); err != nil {
+				continue
+			}
+			list := bundlesIn(dir)
+			if len(list) == 0 {
+				sh("umount", dir)
+				continue
+			}
+			disks := disksBelow(b.Path)
+			for i := range list {
+				list[i].disks = disks
+			}
+			out = append(out, list...)
+		}
+	}
+	walk(devs)
+	return out
+}
+
+// disksBelow names what a file system lies on: its disk, or several with
+// LVM or RAID in between.
+func disksBelow(dev string) []string {
+	out, err := sh("lsblk", "-snrp", "-o", "PATH,TYPE", dev)
+	if err != nil {
+		return nil
+	}
+	return parseDisks(out)
+}
+
+func parseDisks(out string) []string {
+	var disks []string
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(l); len(f) == 2 && (f[1] == "disk" || f[1] == "rom") {
+			disks = append(disks, f[0])
+		}
+	}
+	return disks
+}
+
 func partDev(disk string, n int) string {
 	last := disk[len(disk)-1]
 	if last >= '0' && last <= '9' {
@@ -314,6 +380,22 @@ func mountLinuxVolumes(entries []mountEntry) (Mounted, error) {
 		mounted[e.mount] = dir
 	}
 	return mounted, nil
+}
+
+// flushVolumes writes everything to the disks. Until then the last files
+// exist in memory only, and "done" would invite somebody to switch off.
+func flushVolumes(mounted Mounted) error {
+	for name, dir := range mounted {
+		f, err := os.Open(dir)
+		if err == nil {
+			err = unix.Syncfs(int(f.Fd()))
+			f.Close()
+		}
+		if err != nil {
+			return fmt.Errorf("%s nicht vollständig geschrieben: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func unmountAll(Mounted) {

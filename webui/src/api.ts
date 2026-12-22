@@ -50,6 +50,39 @@ export async function request<T>(
     throw Error("Keine JSON-Antwort. API-Verbindung prüfen.");
   return res.json();
 }
+// Datei als Inhalt der Anfrage. fetch kennt keinen Fortschritt beim Senden
+export const upload = (
+  path: string,
+  file: Blob | undefined,
+  password: string,
+  progress?: (percent: number) => void,
+) =>
+  new Promise<void>((done, fail) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/" + path);
+    x.setRequestHeader("X-Bastion", "1");
+    x.setRequestHeader("X-Bastion-Active", "1");
+    // Kopfzeilen fassen keine Umlaute
+    x.setRequestHeader(
+      "X-Bastion-Passphrase",
+      btoa(String.fromCharCode(...new TextEncoder().encode(password))),
+    );
+    if (progress)
+      x.upload.onprogress = (e) =>
+        progress(Math.floor((e.loaded / e.total) * 100));
+    x.onload = () => {
+      if (x.status < 300) return done();
+      const html = x.getResponseHeader("content-type")?.includes("html");
+      fail(
+        new ApiError(
+          x.status,
+          (!html && x.responseText.trim()) || "API-Fehler " + x.status,
+        ),
+      );
+    };
+    x.onerror = () => fail(Error("Übertragung abgebrochen."));
+    x.send(file);
+  });
 export const login = (name: string, password: string) =>
   request("login", "POST", { name, password });
 export const logout = () => request("logout", "POST");

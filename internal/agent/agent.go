@@ -69,6 +69,8 @@ type Agent struct {
 	layAt  time.Time
 	vmAt   time.Time
 	job    int64
+	// snapID names the backup when it goes into a file (see offline.go)
+	snapID string
 	// machineID identifies the hardware (read once); restored is the note
 	// of the rescue system, sent with the first poll after an image restore
 	machineID  string

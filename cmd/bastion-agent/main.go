@@ -25,6 +25,9 @@ Verwendung:
   bastion-agent uninstall
   bastion-agent run                 Agent im Vordergrund ausführen (sonst als Dienst)
   bastion-agent status
+  bastion-agent backup-file [--to ORDNER] [--path PFAD]...
+                                    ohne Server in eine Exportdatei sichern (ganzes System oder nur PFAD)
+  bastion-agent check-file DATEI    Exportdatei vollständig lesen und prüfen
   bastion-agent rescue [--auto]     Image-Wiederherstellung im Rettungssystem
   bastion-agent version
 `
@@ -108,6 +111,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Fehler:", err)
 			os.Exit(1)
 		}
+	case "backup-file":
+		backupFile(args)
+	case "check-file":
+		checkFile(args)
 	case "version":
 		fmt.Println(proto.Version)
 	default:

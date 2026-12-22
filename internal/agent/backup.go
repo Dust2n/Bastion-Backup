@@ -52,8 +52,12 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 	}
 
 	host, _ := os.Hostname()
+	id := a.snapID
+	if id == "" {
+		id = newSnapshotID()
+	}
 	snap := &repo.Snapshot{
-		ID: newSnapshotID(), AgentID: a.cfg.AgentID, Hostname: host, OS: runtime.GOOS,
+		ID: id, AgentID: a.cfg.AgentID, Hostname: host, OS: runtime.GOOS,
 		PlanID: p.PlanID, Kind: p.Kind, Time: time.Now().UTC(), Parent: p.Parent,
 	}
 	snap.Machine, snap.OSVersion = machineNow()

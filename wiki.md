@@ -336,6 +336,29 @@ Rechner → Backup → **„Image wiederherstellen“**.
 
 ---
 
+### Exportdatei: Sicherung ohne Verbindung zum Server
+
+Eine Exportdatei (`*.bastion`) enthält eine Sicherung vollständig und verschlüsselt. Sie hilft überall, wo Rechner und Bastion-Server nicht miteinander sprechen können, und eignet sich zum Weglegen, zum Beispiel auf Band.
+
+| Aufgabe | So geht es |
+|---|---|
+| Sicherung in eine Datei schreiben | **Wiederherstellung** → Menü der Sicherung → „Exportieren“. Ziel ist der Browser-Download oder ein Ordner des Servers, etwa eine USB-Platte (nur Administratoren). Bei der Sicherung eines Hosts lässt sich eine einzelne VM wählen |
+| System daraus wiederherstellen | Datei ins Hauptverzeichnis einer Platte oder in einen Ordner darin legen, Rechner vom [Rettungssystem](#bedienung) starten, „Von Datenträger wiederherstellen“. Netzwerk und Server sind nicht nötig |
+| Rechner ohne Verbindung sichern | Agent-Programm auf eine USB-Platte kopieren und auf dem Rechner als Administrator bzw. root `bastion-agent backup-file --to E:\` ausführen. Eine Installation ist nicht nötig. Mit `--path` werden nur einzelne Ordner gesichert |
+| Datei auf einen Server übernehmen | **Wiederherstellung** → „Datei importieren“, vom eigenen Computer oder von einem Pfad auf dem Server. Danach verhält sie sich wie jede andere Sicherung |
+| Datei prüfen | `bastion-agent check-file DATEI` liest alles und vergleicht die Prüfsummen |
+
+- **Das Passwort steht nirgends auf dem Server.** Ohne es ist die Datei wertlos. Mindestens 12 Zeichen.
+- Die Datei enthält immer alles, was zur Sicherung gehört, auch bei einer Folgesicherung.
+- FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
+- Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.
+- Beim Import ordnet Bastion die Sicherung dem bekannten System zu. Kennt es das System nicht, legt es einen Eintrag ohne Agent an. Eine Sicherung, die schon vorhanden ist, wird nicht doppelt importiert.
+- Rettungsmedien aus 0.6.0 und älter kennen den Menüpunkt noch nicht. Bitte neu bauen.
+- USB-Platten gehören nie zur Sicherung des Systems, interne Platten schon.
+- Dateisicherungen lassen sich nur über einen Server zurückholen, das Rettungssystem stellt ganze Systeme und VMs wieder her.
+
+---
+
 ## 9. Rettungssystem (WinPE / Linux / PXE)
 
 ### Erstellen auf einem anderen PC (Server ohne Internet)
@@ -368,6 +391,7 @@ Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf
 
 | Menüpunkt | Zweck |
 |---|---|
+| Von Datenträger wiederherstellen | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) von einer Platte dieses Rechners, ohne Netzwerk. Der Datenträger mit der Datei wird nicht als Ziel angeboten |
 | Backup auswählen | als Bastion-Administrator anmelden, Rechner und Image wählen |
 | Wiederherstellungs-Code | 8-stelligen Code aus der Weboberfläche (Image wiederherstellen → USB/ISO/PXE) eingeben |
 | Netzwerk einstellen | DHCP oder statisch (IP/Präfix, Gateway, DNS) |
@@ -476,7 +500,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 |---|---|
 | Auditor | alles ansehen, nichts ändern |
 | Backup-Operator | sichern, prüfen, Dateien wiederherstellen |
-| Restore-Operator | Dateien, Systeme und VMs wiederherstellen, Sicherungen prüfen |
+| Restore-Operator | Dateien, Systeme und VMs wiederherstellen, Sicherungen prüfen und exportieren |
 | Administrator | alles außer den Punkten der nächsten Zeile |
 | Superadministrator | zusätzlich Administratoren anlegen und entfernen, Active Directory, Löschschutz, Abmeldezeit |
 
@@ -587,9 +611,13 @@ bastion-agent enroll  --server URL --token TOKEN [--fingerprint SHA256]   nur an
 bastion-agent uninstall
 bastion-agent run          im Vordergrund (Diagnose)
 bastion-agent status
+bastion-agent backup-file [--to ORDNER] [--path PFAD]...   ohne Server in eine Exportdatei sichern
+bastion-agent check-file DATEI                             Exportdatei prüfen
 bastion-agent rescue [--auto]
 bastion-agent version
 ```
+
+`backup-file` und `check-file` fragen das Passwort ab. Skripte übergeben es in der Umgebungsvariable `BASTION_FILE_PASSPHRASE`.
 
 Agent-Dateien:
 
@@ -623,6 +651,7 @@ Agent-Dateien:
 - **Rettungsumgebung:** einmaliges Token, 48 Stunden gültig, nur für ein Backup.
 - **Repository:** AES-256-GCM je Chunk (Chunk-ID als Zusatzdaten), Manipulationen fallen beim Lesen auf.
 - **Server-Sicherung:** scrypt-abgeleiteter Schlüssel + AES-256-GCM; Passwort verschlüsselt in der Datenbank (für die tägliche Sicherung).
+- **Exportdatei:** scrypt-abgeleiteter Schlüssel + AES-256-GCM, eigener Zufallsschlüssel je Datei. Nur der Dateiname verrät Rechner und Zeitpunkt.
 - **Weboberfläche:** Argon2id-Passwörter, Brute-Force-Schutz, CSRF-Schutz, Audit-Protokoll, [Rollen](#rollen) und [Löschschutz](#löschschutz).
 - **Zugangsdaten für die Verteilung:** verschlüsselt mit `vault.key`.
 - Empfehlung: Server nicht in der Domäne betreiben bzw. mit eigenem Admin-Konto, NAS-Freigabe nur für das Bastion-Konto beschreibbar.
