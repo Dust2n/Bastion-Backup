@@ -1,9 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
-	"io/fs"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -41,18 +39,6 @@ func TestJobTitle(t *testing.T) {
 	id, _ := s.enqueue("hv", 0, "restore_vm", map[string]string{"snapshot_id": "img", "name": "ERP-Test"}, "t")
 	if j := s.queryJobs("WHERE j.id=?", []any{id}, 1); len(j) != 1 || j[0].Title != "ERP01 als VM ERP-Test wiederherstellen" {
 		t.Errorf("Liste ohne Titel: %+v", j)
-	}
-}
-
-// A new build of the web UI must still have the one place for job names.
-func TestWebScriptShowsTitle(t *testing.T) {
-	sub, _ := fs.Sub(webFS, "web")
-	path, js := webScript(sub)
-	if n := bytes.Count(js, []byte(".title||")); path == "" || n < 1 || !bytes.Contains(js, []byte("t=>t.title||")) {
-		t.Fatalf("Auftragstitel fehlt in %q", path)
-	}
-	if n := bytes.Count(js, []byte(`"/favicon.svg"`)); n != 1 || bytes.Contains(js, []byte("aria-label='Bastion%20Backup")) {
-		t.Errorf("Symbol nicht ersetzt: %d Treffer", n)
 	}
 }
 

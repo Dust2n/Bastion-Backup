@@ -1,0 +1,13 @@
+Proxmox — Simple Icons via Iconify, CC0 1.0, Farbe #e57000
+https://github.com/simple-icons/simple-icons/blob/develop/icons/proxmox.svg
+https://creativecommons.org/publicdomain/zero/1.0/
+Hyper-V — Devicon via Iconify, MIT, siehe LICENSE-devicon.txt
+https://github.com/devicons/devicon/tree/master/icons/hyperv
+VMware ESXi — Dashboard Icons, Bjorn Lammers, siehe LICENSE-dashboard-icons.txt
+https://dashboardicons.com/icons/vmware-esxi
+https://github.com/homarr-labs/dashboard-icons/blob/main/svg/vmware-esxi.svg
+Die Marken gehören ihren jeweiligen Inhabern.
+
+Betriebssysteme — Devicon via @iconify-json/devicon 1.2.94, MIT, siehe LICENSE-devicon.txt
+https://github.com/devicons/devicon/tree/master/icons
+windows11, ubuntu, debian, linux, redhat, fedora, centos, opensuse, rockylinux, almalinux, archlinux, apple

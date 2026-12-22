@@ -1,0 +1,367 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowRightLeft,
+  FolderSearch,
+  Pencil,
+  PlugZap,
+  Star,
+  Trash2,
+} from "lucide-react";
+import { server } from "./api";
+import { useApp, useQuick } from "./app";
+import { kinds, number, share, size, used, warnAt, type Volume } from "./model";
+import {
+  Bar,
+  Choice,
+  Facts,
+  Field,
+  Form,
+  List,
+  Menu,
+  Modal,
+  Note,
+  Online,
+  Two,
+} from "./ui";
+
+function useStoreActions() {
+  const { d, act, can, open, go } = useApp();
+  const run = useQuick();
+  const admin = can("admin");
+  return (v: Volume) => [
+    {
+      name: "Verbindung testen",
+      icon: PlugZap,
+      run: () => void run(() => act.test(v)),
+    },
+    {
+      name: "Sicherungen anzeigen",
+      icon: FolderSearch,
+      run: () => go("Wiederherstellung"),
+    },
+    admin && {
+      name: "Bearbeiten",
+      icon: Pencil,
+      run: () => open({ name: "store", store: v }),
+    },
+    admin && {
+      name: "Als Standard festlegen",
+      icon: Star,
+      off: v.is_default && "Ist bereits Standard",
+      run: () => void run(() => act.standard(v)),
+    },
+    admin && {
+      name: "Sicherungen verschieben",
+      icon: ArrowRightLeft,
+      off: d.stores.length < 2 && "Kein weiteres Speicherziel",
+      run: () => open({ name: "move", store: v }),
+    },
+    admin && {
+      name: "Entfernen",
+      icon: Trash2,
+      danger: true,
+      off: v.is_default
+        ? "Das Standardziel kann nicht entfernt werden"
+        : v.snapshots > 0 && "Enthält noch Sicherungen",
+      run: () =>
+        open({
+          name: "confirm",
+          title: "Speicherziel entfernen",
+          text: `${v.name} aus Bastion Backup entfernen? Dateien unter ${v.path} bleiben erhalten.`,
+          label: "Entfernen",
+          danger: true,
+          run: () => act.removeStore(v),
+        }),
+    },
+  ];
+}
+const occupied = (v: Volume) => {
+  const u = used(v);
+  return u === null ? "–" : size(u) + " von " + size(v.total);
+};
+export default function Storage() {
+  const { d, can, open } = useApp();
+  const items = useStoreActions();
+  return (
+    <section className="panel list">
+      <h2>
+        Speicher
+        {can("admin") && (
+          <button className="primary" onClick={() => open({ name: "store" })}>
+            Speicherziel hinzufügen
+          </button>
+        )}
+      </h2>
+      <List
+        heads={["Name", "Belegung", "Backups", "Status", "Aktionen"]}
+        find={(q) =>
+          d.stores.filter((v) =>
+            (v.name + " " + v.path).toLowerCase().includes(q),
+          )
+        }
+        empty="Noch kein Speicherziel eingerichtet."
+        row={(v) => (
+          <tr key={v.id}>
+            <td>
+              <Two
+                a={
+                  <button onClick={() => open({ name: "volume", id: v.id })}>
+                    {v.name}
+                  </button>
+                }
+                b={v.is_default ? "Standard" : ""}
+              />
+            </td>
+            <td className="progress">
+              {used(v) === null ? (
+                "–"
+              ) : (
+                <div>
+                  <Bar value={share(v)!} warn={warnAt(v)} />
+                  <span>{occupied(v)}</span>
+                </div>
+              )}
+            </td>
+            <td>{number(v.snapshots)}</td>
+            <td>
+              <Online on={v.online} />
+            </td>
+            <td>
+              <Menu label={"Aktionen " + v.name} items={items(v)} />
+            </td>
+          </tr>
+        )}
+      />
+    </section>
+  );
+}
+export function StoreDetails({ id }: { id: number }) {
+  const { d } = useApp();
+  const items = useStoreActions();
+  const v = d.stores.find((x) => x.id === id);
+  if (!v)
+    return (
+      <Modal side title="Speicherziel">
+        <p>Dieses Speicherziel ist nicht mehr vorhanden.</p>
+      </Modal>
+    );
+  return (
+    <Modal side title={v.name}>
+      <div className="summary">
+        <Online on={v.online} />
+        <Menu label={"Weitere Aktionen " + v.name} items={items(v)} />
+      </div>
+      {v.error && <Note tone="bad">{v.error}</Note>}
+      <Facts
+        rows={[
+          ["Typ", kinds[v.kind] ?? v.kind],
+          ["Pfad", v.path],
+          [
+            "Frei",
+            used(v) === null ? "–" : size(v.free) + " von " + size(v.total),
+          ],
+          ["Warnung ab", warnAt(v) + " %"],
+          ["Backups", number(v.snapshots)],
+          !!v.is_default && ["Verwendung", "Standard für neue Aufträge"],
+        ]}
+      />
+    </Modal>
+  );
+}
+const types = [
+  ["local", "Lokal", "Festplatte oder Ordner"],
+  ["smb", "SMB/CIFS", "Windows-Freigabe"],
+  ["nfs", "NFS", "Netzwerkfreigabe"],
+];
+export function StoreDialog({ store }: { store?: Volume }) {
+  const { act } = useApp();
+  const [kind, pick] = useState(store?.kind ?? "local"),
+    [path, write] = useState(store?.path ?? ""),
+    [browsing, browse] = useState(false);
+  return (
+    <Modal
+      title={store ? store.name + " bearbeiten" : "Speicherziel hinzufügen"}
+    >
+      <Form
+        label={store ? "Speichern" : "Hinzufügen"}
+        submit={(f) =>
+          act.saveStore({
+            id: store?.id,
+            name: f.name,
+            kind,
+            path: path.trim(),
+            username: f.username ?? "",
+            password: f.password ?? "",
+            warn: Number(f.warn) || 85,
+          })
+        }
+      >
+        {!store && (
+          <div className="grid three">
+            {types.map(([key, name, hint]) => (
+              <Choice
+                key={key}
+                on={kind === key}
+                title={name}
+                hint={hint}
+                off={server && key === "nfs" && "Als lokalen Ordner einhängen"}
+                pick={() => pick(key)}
+              />
+            ))}
+          </div>
+        )}
+        <Field label="Name">
+          <input
+            name="name"
+            required
+            maxLength={80}
+            defaultValue={store?.name}
+            placeholder="NAS 01"
+          />
+        </Field>
+        <Field
+          label={kind === "local" ? "Pfad auf dem Server" : "Netzwerkpfad"}
+          hint={
+            store && server
+              ? "Der Pfad lässt sich nachträglich nicht ändern."
+              : kind === "smb" && server
+                ? "Unter Linux die Freigabe per CIFS einhängen und als lokalen Ordner eintragen."
+                : undefined
+          }
+        >
+          <span className="join">
+            <input
+              name="path"
+              required
+              disabled={!!store && server}
+              value={path}
+              onChange={(e) => write(e.target.value)}
+              placeholder={
+                { local: "/mnt/backup", smb: "\\\\nas01\\backup" }[kind] ??
+                "nas02:/data"
+              }
+            />
+            {server && !store && kind === "local" && (
+              <button type="button" onClick={() => browse(!browsing)}>
+                Durchsuchen
+              </button>
+            )}
+          </span>
+        </Field>
+        {browsing && kind === "local" && <Folders path={path} pick={write} />}
+        {kind === "smb" && !store && (
+          <div className="grid">
+            <Field label="Benutzer">
+              <input name="username" autoComplete="off" />
+            </Field>
+            <Field label="Passwort">
+              <input
+                name="password"
+                type="password"
+                autoComplete="new-password"
+              />
+            </Field>
+          </div>
+        )}
+        {!server && (
+          <Field label="Warnen ab Belegung (%)">
+            <input
+              name="warn"
+              type="number"
+              min={1}
+              max={100}
+              defaultValue={store?.warn ?? 85}
+              required
+            />
+          </Field>
+        )}
+      </Form>
+    </Modal>
+  );
+}
+function Folders({ path, pick }: { path: string; pick: (p: string) => void }) {
+  const { act } = useApp();
+  const [data, load] = useState<Awaited<ReturnType<typeof act.browse>>>(),
+    [error, fail] = useState("");
+  async function show(p: string) {
+    fail("");
+    try {
+      const r = await act.browse(p);
+      load(r);
+      if (p) pick(r.path);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  }
+  useEffect(() => {
+    void show(path.startsWith("/") ? path : "");
+  }, []);
+  return (
+    <div className="folders">
+      {error && <Note tone="bad">{error}</Note>}
+      {data?.path && (
+        <button type="button" onClick={() => show(data.parent ?? "")}>
+          ↑ Übergeordneter Ordner
+        </button>
+      )}
+      {data?.entries.map((e) => (
+        <button type="button" key={e.path} onClick={() => show(e.path)}>
+          {e.name}
+        </button>
+      ))}
+      {data && !data.entries.length && <p>Keine Unterordner</p>}
+    </div>
+  );
+}
+export function MoveDialog({ store }: { store: Volume }) {
+  const { d, act } = useApp();
+  const fallback = d.stores.find((s) => s.is_default) ?? d.stores[0];
+  const plans = d.plans.filter(
+    (p) => (p.plan.storage_id || fallback?.id) === store.id,
+  );
+  const others = d.stores.filter((s) => s.id !== store.id);
+  // Backups ohne Auftrag verschiebt der Server nur gesammelt
+  const loose = !!store.unplanned;
+  return (
+    <Modal title="Sicherungen verschieben">
+      <Form
+        label="Verschieben"
+        off={!plans.length && !loose}
+        submit={(f) =>
+          act.move(
+            plans.find((p) => String(p.plan.id) === f.plan)?.plan ?? null,
+            Number(f.to),
+          )
+        }
+      >
+        <Field label={"Sicherungen auf " + store.name}>
+          <select name="plan">
+            {plans.map(({ plan }) => (
+              <option key={plan.id} value={plan.id}>
+                {plan.name}
+              </option>
+            ))}
+            {loose && <option value="0">Sicherungen ohne Auftrag</option>}
+          </select>
+        </Field>
+        <Field label="Neues Speicherziel">
+          <select name="to">
+            {others.map((s) => (
+              <option key={s.id} value={s.id} disabled={!s.online}>
+                {s.name} · {size(s.free)} frei
+              </option>
+            ))}
+          </select>
+        </Field>
+        {!plans.length && !loose ? (
+          <Note>Kein Auftrag verwendet dieses Speicherziel.</Note>
+        ) : (
+          <Note>
+            Der Auftrag sichert künftig auf das neue Ziel. Vorhandene
+            Sicherungen werden im Hintergrund übertragen.
+          </Note>
+        )}
+      </Form>
+    </Modal>
+  );
+}

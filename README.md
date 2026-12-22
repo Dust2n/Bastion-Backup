@@ -312,5 +312,6 @@ go vet ./...
 | `internal/agent` | Agent-Dienst, Backup, Wiederherstellung, Image-Staging |
 | `internal/rescue` | Programm in der Rettungsumgebung |
 | `internal/server` | API, Weboberfläche, Zeitplanung, Rollout, PXE |
+| [`webui`](webui/README.md) | Quellcode der Weboberfläche (React, TypeScript) |
 
 </details>
