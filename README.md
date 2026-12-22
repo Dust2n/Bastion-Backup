@@ -94,6 +94,7 @@ Im Labor bestanden:
 - [x] Netzwerkstart (PXE) der Rettungssysteme mit BIOS und UEFI.
 - [x] Systemabbild eines Hyper-V-Cluster-Knotens und eines Proxmox-VE-Hosts, als VM gestartet.
 - [x] Starttest eines Windows-Systemabbilds auf Proxmox VE.
+- [x] Linux und Windows 11 ohne Server in eine Exportdatei gesichert und daraus auf einem leeren Rechner ohne Netzwerk wiederhergestellt.
 
 Noch offen:
 
@@ -239,6 +240,8 @@ Bricht etwas ab, **bevor** die Festplatte verändert wurde (z. B. Server nicht e
 1. Den Modus „USB / ISO / PXE“ wählen. Die Weboberfläche zeigt einen 8-stelligen Code.
 2. Den Rechner vom Rettungsmedium starten und den Code eingeben.
 
+**Ohne Verbindung zum Server:** Die Sicherung als verschlüsselte Datei exportieren und im Rettungssystem „Von Datenträger wiederherstellen“ wählen. Umgekehrt lässt sich ein Rechner ohne Verbindung in eine Datei sichern und am Server importieren. [Ablauf](wiki.md#exportdatei-sicherung-ohne-verbindung-zum-server)
+
 **Kleinere Festplatte:**
 - Die Seite eines Backups zeigt, wie groß die Zielplatte mindestens sein muss: belegte Daten + 10 % (mind. 1 GB) Reserve + Boot-Partitionen.
 - Ist die Platte größer als das Original, wächst die Systempartition entsprechend mit.
@@ -306,6 +309,7 @@ go vet ./...
 |---|---|
 | `internal/chunker` | FastCDC (inhaltsabhängige Blöcke) |
 | `internal/repo` | Chunk-Speicher, Snapshot- und Verzeichnisbaum-Format |
+| `internal/bundle` | Exportdatei `*.bastion` |
 | `internal/layout` | Partitionslayout und Skalierung auf andere Plattengrößen |
 | `internal/fsx` | Dateisystem lesen/schreiben mit allen Metadaten |
 | `internal/platform` | VSS, LVM, btrfs, Layout-Erfassung |

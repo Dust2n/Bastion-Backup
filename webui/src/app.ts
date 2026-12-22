@@ -11,6 +11,8 @@ export type Dialog =
   | { name: "restore"; agent?: Agent; snapshot?: Snapshot }
   | { name: "planinfo"; id: number }
   | { name: "snapshot"; snapshot: Snapshot }
+  | { name: "export"; snapshot: Snapshot }
+  | { name: "import" }
   | { name: "volume"; id: number }
   | { name: "plan"; row?: PlanRow; agents?: Agent[] }
   | { name: "assign"; agents: Agent[] }

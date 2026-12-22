@@ -90,6 +90,27 @@ func listDisks() ([]TargetDisk, error) {
 	return disks, nil
 }
 
+// findBundles looks for export files on all drives.
+func findBundles() []bundleFile {
+	var out []bundleFile
+	for l := byte('C'); l <= 'Z'; l++ {
+		if l == 'X' { // the rescue system itself
+			continue
+		}
+		list := bundlesIn(string(l) + `:\`)
+		if len(list) == 0 {
+			continue
+		}
+		if n, _, err := volumeLocation(l); err == nil {
+			for i := range list {
+				list[i].disks = []string{fmt.Sprintf(`\\.\PhysicalDrive%d`, n)}
+			}
+		}
+		out = append(out, list...)
+	}
+	return out
+}
+
 type partInfo struct {
 	Number uint32
 	Offset uint64

@@ -720,6 +720,7 @@ const events: Record<string, [string, string]> = {
     "Abschalten der Freigabe abgelehnt",
   ],
   approval_off_delete_withdrawn: ["Verwaltung", "Antrag zurückgezogen"],
+  snapshot_export: ["Sicherung", "Sicherung exportiert"],
   snapshot_verify: ["Sicherung", "Prüfung gestartet"],
   snapshot_damaged: ["Sicherung", "Beschädigte Sicherung gefunden"],
   verify: ["Sicherung", "Sicherung geprüft"],

@@ -97,7 +97,7 @@ func (s *session) restoreVM(ctx context.Context) error {
 	say("VM %s von %s, Generation %d, %d Platte(n)", meta.VM.Name, meta.Host, meta.VM.Generation, len(disks))
 
 	// one target disk per virtual disk; the boot disk first
-	targets, err := listDisks()
+	targets, err := s.disks()
 	if err != nil {
 		return beforeWipe{fmt.Errorf("Datenträger auflisten: %w", err)}
 	}

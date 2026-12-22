@@ -238,6 +238,34 @@ func partitionGuestDisks(targets []TargetDisk, src []layout.Disk, plans [][]layo
 
 func unmountAll(Mounted) {}
 
+// flushVolumes writes everything to the disks. Until then the last files
+// exist in memory only, and "done" would invite somebody to switch off.
+func flushVolumes(mounted Mounted) error {
+	letters := map[byte]bool{}
+	for _, wp := range lastParts { // the boot partition too
+		if wp.letter != 0 {
+			letters[wp.letter] = true
+		}
+	}
+	for _, dst := range mounted {
+		if len(dst) > 1 && dst[1] == ':' {
+			letters[dst[0]] = true
+		}
+	}
+	for l := range letters {
+		h, err := windows.CreateFile(windows.StringToUTF16Ptr(`\\.\`+string(rune(l))+":"), windows.GENERIC_READ|windows.GENERIC_WRITE,
+			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+		if err == nil {
+			err = windows.FlushFileBuffers(h)
+			windows.CloseHandle(h)
+		}
+		if err != nil {
+			return fmt.Errorf("%c: nicht vollständig geschrieben: %w", l, err)
+		}
+	}
+	return nil
+}
+
 func makeBootable(t *TargetDisk, src layout.Disk, plan []layout.Planned, mounted Mounted, snap *repo.Snapshot) error {
 	var sys, boot byte
 	for _, wp := range lastParts {

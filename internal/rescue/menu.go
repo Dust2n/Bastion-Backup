@@ -244,7 +244,8 @@ func (s *session) statusBar() (string, string) {
 func (s *session) menu() *proto.RestoreTicket {
 	s.srv.cfg = loadConfig()
 	s.startStatusChecker()
-	if !hasIPv4() {
+	files := findBundles()
+	if !hasIPv4() && len(files) == 0 { // a file needs no network
 		p := s.ui.progress("Netzwerk wird eingerichtet")
 		p.set(0, "Warte auf eine IP-Adresse per DHCP (bis zu 25 Sekunden) …")
 		ok := waitForNetwork(25 * time.Second)
@@ -260,6 +261,7 @@ func (s *session) menu() *proto.RestoreTicket {
 			lines = append(lines, "", "Zuletzt: "+l)
 		}
 		items := []tui.Item{
+			fileItem(files),
 			{Label: "Backup auswählen", Desc: "Mit einem Bastion-Administrator anmelden, Rechner und Backup wählen"},
 			{Label: "Wiederherstellungs-Code eingeben", Desc: "Code aus der Weboberfläche (Image wiederherstellen → USB/ISO/PXE)"},
 			{Label: "Netzwerk einstellen", Desc: "DHCP oder statische IP-Adresse"},
@@ -272,12 +274,15 @@ func (s *session) menu() *proto.RestoreTicket {
 		var err error
 		switch s.ui.menu("Bastion Wiederherstellung", lines, items) {
 		case 0:
-			t, err = s.chooseBackup()
+			files = findBundles() // a disk may have been plugged in since
+			t, err = s.chooseFile(files)
 		case 1:
-			t, err = s.ticketFromCode()
+			t, err = s.chooseBackup()
 		case 2:
-			s.networkMenu()
+			t, err = s.ticketFromCode()
 		case 3:
+			s.networkMenu()
+		case 4:
 			if v, ok := s.ui.input("Server-Adresse", []string{"Adresse des Bastion-Servers, z. B. https://172.16.50.10:8443"}, "Adresse:", s.srv.cfg.Server); ok {
 				s.srv.mu.Lock()
 				s.srv.cfg.Server = strings.TrimRight(v, "/")
@@ -292,16 +297,16 @@ func (s *session) menu() *proto.RestoreTicket {
 				s.srv.mu.Unlock()
 				go func() { st := serverStatus(s.srv.cfg); s.srv.mu.Lock(); s.srv.status = st; s.srv.mu.Unlock() }()
 			}
-		case 4:
+		case 5:
 			if keyboardName() == "DE" {
 				setKeyboard("us")
 			} else {
 				setKeyboard("de")
 			}
-		case 5:
+		case 6:
 			s.ui.close()
 			reboot()
-		case 6, -1:
+		case 7, -1:
 			if s.ui.confirm("Beenden", []string{"Das Wiederherstellungsprogramm wird beendet.", "Neustart später mit: wpeutil reboot"}, "JA") {
 				return nil
 			}

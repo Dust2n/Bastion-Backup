@@ -94,6 +94,12 @@ func (s *Server) jobTitle(typ, agentID, params string) string {
 		} else if name != "" {
 			return "VMware-Host " + name + " trennen"
 		}
+	case jobExportFile:
+		if what != "" {
+			return what + stand + " exportieren"
+		}
+	case jobImportFile:
+		return "Import " + short(p.Name)
 	case jobStorageMove:
 		var name string
 		s.db.QueryRow(`SELECT name FROM storages WHERE id=?`, p.To).Scan(&name)

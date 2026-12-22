@@ -105,5 +105,5 @@ func (s *session) restoreGuest(ctx context.Context, snap *repo.Snapshot) error {
 		return err
 	}
 	s.markRestored(mounted, src[0], snap)
-	return nil
+	return flushVolumes(mounted)
 }

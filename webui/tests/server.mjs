@@ -177,7 +177,9 @@ const flow = (name, role, run, change = {}) =>
         assert.equal(req.headers()["x-bastion"], "1");
         writes.push([
           req.method() + " " + path + url.search,
-          JSON.parse(req.postData() || "{}"),
+          path === "import-file"
+            ? req.postData()
+            : JSON.parse(req.postData() || "{}"),
         ]);
         if (path === "login") logged = true;
         if (path === "logout") logged = false;
@@ -567,6 +569,61 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       sent("PUT storages/2", { is_default: true });
     },
   );
+  const transfers = {
+    snapshots: [{ ...snapshot, kind: "vm" }],
+    "snapshots/s1": { volumes: [{ key: "VM-A", bytes: 5e9 }] },
+  };
+  flow(
+    "Sicherung als Datei exportieren und importieren",
+    "admin",
+    async ({ p, click, page, said, sent }) => {
+      const secret = "Müller geheim";
+      const words = async (second) => {
+        await p.locator("[name=password]").fill(secret);
+        await p.locator("[name=password2]").fill(second);
+      };
+      await page("Wiederherstellung");
+      await p.getByRole("button", { name: /^Aktionen linux1/ }).click();
+      await p.getByRole("menuitem", { name: "Exportieren" }).click();
+      await p.getByLabel("Umfang").selectOption("VM-A");
+      await words("etwas anderes");
+      await click("Exportieren");
+      await p.getByText("stimmen nicht überein").waitFor();
+      await p.getByLabel("Ziel").selectOption("folder");
+      await p.locator("[name=folder]").fill("/mnt/usb");
+      await words(secret);
+      await click("Exportieren");
+      await said("Export gestartet");
+      sent("POST snapshots/s1/export", {
+        passphrase: secret,
+        volume: "VM-A",
+        folder: "/mnt/usb",
+      });
+      await click("Datei importieren");
+      await p.locator("[type=file]").setInputFiles({
+        name: "pc.bastion",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from("Inhalt der Datei"),
+      });
+      await p.locator("[name=password]").fill(secret);
+      const asked = p.waitForRequest(/import-file/);
+      await click("Importieren");
+      const head = (await asked).headers()["x-bastion-passphrase"];
+      assert.equal(Buffer.from(head, "base64").toString(), secret);
+      await said("Sicherung importiert");
+      sent("POST import-file?target=");
+      // Vorher prüft der Server Passwort und Anfang der Datei
+      sent("POST import-file?check=1");
+      await click("Datei importieren");
+      await p.getByLabel("Quelle").selectOption("path");
+      await p.locator("[name=path]").fill("/mnt/usb/pc.bastion");
+      await p.locator("[name=password]").fill(secret);
+      await click("Importieren");
+      await said("Import gestartet");
+      sent("POST import-file?path=%2Fmnt%2Fusb%2Fpc.bastion&target=");
+    },
+    transfers,
+  );
   flow(
     "Vorgänge und Wiederherstellung",
     "admin",
@@ -851,7 +908,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       const names = await p.getByRole("menuitem").allInnerTexts();
       assert.deepEqual(
         names.map((n) => n.trim()),
-        ["Wiederherstellen", "Integrität prüfen"],
+        ["Wiederherstellen", "Integrität prüfen", "Exportieren"],
       );
       await p.getByRole("menuitem", { name: "Wiederherstellen" }).click();
       // Ganze Systeme darf diese Rolle ebenfalls zurückspielen

@@ -1180,6 +1180,20 @@ article form p,
 article > .actions {
   margin: 15px 0;
 }
+.offline {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.offline summary {
+  cursor: pointer;
+}
+.offline > pre,
+.offline > a {
+  margin-top: 12px;
+}
 .actions small {
   margin-right: auto;
 }
