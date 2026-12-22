@@ -228,11 +228,25 @@ func (s *Server) Handler() http.Handler {
 	s.adminRoutes(mux)
 	sub, _ := fs.Sub(webFS, "web")
 	static := http.FileServer(http.FS(sub))
+	extSub, _ := fs.Sub(webextFS, "webext")
+	ext := http.StripPrefix("/ext/", http.FileServer(http.FS(extSub)))
+	index := webIndex(sub)
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:")
-		static.ServeHTTP(w, r)
+		switch {
+		case r.URL.Path == "/":
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write(index)
+		case strings.HasPrefix(r.URL.Path, "/ext/"):
+			// no hash in these names: a server update must reach the browser
+			w.Header().Set("Cache-Control", "no-cache")
+			ext.ServeHTTP(w, r)
+		default:
+			static.ServeHTTP(w, r)
+		}
 	}))
 	return logRequests(s.log, mux)
 }

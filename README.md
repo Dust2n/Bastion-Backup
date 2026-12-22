@@ -201,7 +201,7 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 - Live-Aktualisierung ohne Neuladen (Server-Sent Events): Fortschritt mit Tempo und Restzeit, Rechner online/offline, Verteilung
 - Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Sicherungen der letzten 30 Tage
 - Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Sicherung und verfügbare Updates
-- Noch ohne eigene Seite sind einige Funktionen der alten Oberfläche, siehe [Handbuch](wiki.md#12-weboberfläche)
+- Agent-Verteilung, Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche)
 - Hell/dunkel umschaltbar
 - Der Backup-Browser nutzt einen Index, der nach jedem Backup erzeugt wird:
   - Ordner öffnen sich in Millisekunden, auch bei Hunderttausenden Dateien.
