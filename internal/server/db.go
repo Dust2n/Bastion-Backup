@@ -88,6 +88,7 @@ var migrations = []struct{ table, column, def string }{
 	{"jobs", "retry_attempt", "INTEGER DEFAULT 0"},
 	{"jobs", "not_before", "INTEGER DEFAULT 0"},
 	{"jobs", "updated", "INTEGER DEFAULT 0"},
+	{"jobs", "storage_id", "INTEGER DEFAULT 0"}, // storage a running job works with
 	{"agents", "vm_target", "TEXT DEFAULT ''"},
 	{"agents", "machine_type", "TEXT NOT NULL DEFAULT ''"},
 	{"plans", "skip_volumes", "TEXT DEFAULT '[]'"},

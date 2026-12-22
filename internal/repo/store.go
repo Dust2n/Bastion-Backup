@@ -432,13 +432,25 @@ func (s *Store) appendBlob(id ID, blob []byte, move bool) error {
 	return nil
 }
 
+// Exists reports whether dir holds a repository.
+func Exists(dir string) bool {
+	for _, d := range []string{"packs", "chunks"} {
+		if fi, err := os.Stat(filepath.Join(dir, d)); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) newPack() error {
 	var id packID
 	if _, err := rand.Read(id[:]); err != nil {
 		return err
 	}
 	p := s.packPath(id)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	// not MkdirAll: when the storage is gone (share not mounted), nothing
+	// may be written into the empty mount point
+	if err := os.Mkdir(filepath.Dir(p), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)

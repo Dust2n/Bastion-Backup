@@ -69,8 +69,15 @@ func (s *Server) initStorages() error {
 	}
 	// backups from 0.1 have no storage yet: they live in the standard one
 	s.db.Exec(`UPDATE snapshots SET storage_id=? WHERE storage_id=0`, def)
-	_, err := s.storeByID(def)
-	return err
+	if _, err := s.storeByID(def); err != nil {
+		if n == 0 {
+			return err
+		}
+		// a share that is not mounted: the server starts all the same, so
+		// the web interface can show it and the other storages work
+		s.log.Printf("Standard-Speicherort nicht verfügbar: %v", err)
+	}
+	return nil
 }
 
 func (s *Server) defaultStorage() int64 {
@@ -95,6 +102,16 @@ func (s *Server) storageRow(id int64) (*storageRow, string, error) {
 }
 
 // storeByID opens (once) the repository of a storage; 0 = standard.
+func errStorageGone(path string) error {
+	return fmt.Errorf("unter %s liegen keine Bastion-Daten mehr. Ist das Laufwerk oder die Freigabe eingehängt? Sind die Daten verloren, die Backups dieses Speicherorts löschen, dann legt Bastion ihn neu an", path)
+}
+
+// storageUsed reports whether backups are registered in a storage.
+func (s *Server) storageUsed(id int64) (used bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM snapshots WHERE storage_id=? AND deleted=0)`, id).Scan(&used)
+	return used, err
+}
+
 func (s *Server) storeByID(id int64) (*repo.Store, error) {
 	if id == 0 {
 		id = s.defaultStorage()
@@ -102,16 +119,33 @@ func (s *Server) storeByID(id int64) (*repo.Store, error) {
 	s.storeMu.Lock()
 	st, ok := s.stores[id]
 	s.storeMu.Unlock()
-	if ok {
+	if ok && repo.Exists(st.Dir()) {
 		return st, nil
 	}
 	row, pass, err := s.storageRow(id)
 	if err != nil {
 		return nil, err
 	}
+	if ok {
+		// gone while the server runs, e.g. a share unmounted meanwhile
+		if used, err := s.storageUsed(id); err != nil || used {
+			return nil, errors.Join(err, fmt.Errorf("%s: %w", row.Name, errStorageGone(row.Path)))
+		}
+		s.storeMu.Lock()
+		delete(s.stores, id)
+		s.storeMu.Unlock()
+		st.Close()
+	}
 	if row.Kind == "smb" {
 		if err := connectShare(row.Path, row.Username, pass); err != nil {
 			return nil, fmt.Errorf("%s: %w", row.Name, err)
+		}
+	}
+	// A storage with backups can not be empty: its share is not mounted.
+	// Opening it would start a new repository on the disk below.
+	if !repo.Exists(row.Path) {
+		if used, err := s.storageUsed(id); err != nil || used {
+			return nil, errors.Join(err, fmt.Errorf("%s: %w", row.Name, errStorageGone(row.Path)))
 		}
 	}
 	st, err = repo.Open(row.Path, s.repoKey)
@@ -221,6 +255,13 @@ func (s *Server) storeFor(p *principal) (*repo.Store, int64, error) {
 		s.storeMu.Lock()
 		id = s.agentStore[p.AgentID]
 		s.storeMu.Unlock()
+		if id == 0 {
+			// the server was restarted while the job runs
+			s.db.QueryRow(`SELECT storage_id FROM jobs WHERE agent_id=? AND status='running' AND storage_id>0 ORDER BY id DESC LIMIT 1`, p.AgentID).Scan(&id)
+			if id != 0 {
+				s.setAgentStore(p.AgentID, id)
+			}
+		}
 	}
 	if id == 0 {
 		id = s.defaultStorage()

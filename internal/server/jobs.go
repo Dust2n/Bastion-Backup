@@ -276,7 +276,7 @@ func (s *Server) dispatch(agentID string) (*proto.Job, error) {
 			json.Unmarshal([]byte(c.params), &rp)
 			storage = s.snapStorage(rp.SnapshotID)
 		}
-		res, err := s.db.Exec(`UPDATE jobs SET status='running',started=?,updated=?,params=?,message='' WHERE id=? AND status='queued'`, now(), now(), params, c.id)
+		res, err := s.db.Exec(`UPDATE jobs SET status='running',started=?,updated=?,params=?,storage_id=?,message='' WHERE id=? AND status='queued'`, now(), now(), params, storage, c.id)
 		if err != nil {
 			return nil, err
 		}
