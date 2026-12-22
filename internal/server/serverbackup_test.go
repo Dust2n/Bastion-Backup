@@ -44,7 +44,8 @@ func TestServerBackupRestore(t *testing.T) {
 	tw.Write(&repo.Node{Path: "b.txt", Type: repo.TypeFile, Size: 7, Chunks: []repo.ID{fid}})
 	tw.Flush()
 	tid, _ := nasStore.Put(tree.Bytes())
-	snapB := repo.Snapshot{ID: "snapB", AgentID: "a1", Kind: "files", Time: time.Now().Add(time.Minute),
+	// started before the server backup, finished after it
+	snapB := repo.Snapshot{ID: "snapB", AgentID: "a1", Kind: "files", Time: time.Now().Add(-time.Hour),
 		Volumes: []repo.Volume{{Key: "D:", Tree: []repo.ID{tid}, Files: 1, Bytes: 7}}}
 	os.MkdirAll(filepath.Join(ext, "snapshots"), 0o700)
 	os.WriteFile(filepath.Join(ext, "snapshots", "snapB.json"), []byte(jsonStr(snapB)), 0o600)
