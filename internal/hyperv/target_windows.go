@@ -41,7 +41,7 @@ func validName(n string) error {
 	if strings.TrimSpace(n) == "" {
 		return fmt.Errorf("Name der VM fehlt")
 	}
-	if strings.ContainsAny(n, "[]") || !filepath.IsLocal(n) || strings.TrimSpace(n) != n || strings.ContainsAny(n, `\/:*?"<>|`) || strings.HasSuffix(n, ".") || len(n) > 100 {
+	if strings.ContainsFunc(n, func(r rune) bool { return !nameRune(r) }) || !filepath.IsLocal(n) || strings.TrimSpace(n) != n || strings.ContainsAny(n, `\/:*?"<>|`) || strings.HasSuffix(n, ".") || len(n) > 100 {
 		return fmt.Errorf("Name %q ist als VM-Name nicht möglich", n)
 	}
 	return nil

@@ -163,33 +163,119 @@ type Writer struct {
 	Overwrite     string // always (default) | never | rename
 	DelayLocked   bool   // unused on Linux: files are replaced atomically
 	PendingReboot bool
-	dt            dirTimes
-	guard         pathGuard
+	// Restricted is set for a restore into another folder: the backup may
+	// come from another machine, so nothing in it may grant rights here.
+	// Set-ID bits, device files, security attributes (capabilities) and the
+	// owner and mode of the target folder itself are left out.
+	Restricted bool
+	dt         dirTimes
+	guard      pathGuard
+	parent     *dirHandle // folder of the last node: most nodes share it
 }
 
 func NewWriter(root string) *Writer { return &Writer{Root: root} }
+
+// dirHandle is an open folder below the root. Names are resolved relative
+// to it, so nobody can redirect a restore by exchanging a folder for a
+// link, neither before nor during the restore.
+type dirHandle struct {
+	fd  int
+	rel string
+}
+
+func (d *dirHandle) join(name string) string { return fmt.Sprintf("/proc/self/fd/%d/%s", d.fd, name) }
+func (d *dirHandle) close()                  { unix.Close(d.fd) }
+
+const dirFlags = unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC
+
+// openDir opens the folder rel below the root without following links and
+// creates missing folders.
+func (w *Writer) openDir(rel string) (*dirHandle, error) {
+	fd, err := unix.Open(w.Root, dirFlags, 0) // the root is the administrator's choice
+	if err != nil {
+		return nil, fmt.Errorf("Zielordner %s: %w", w.Root, err)
+	}
+	if rel == "" {
+		return &dirHandle{fd: fd}, nil
+	}
+	for _, name := range strings.Split(rel, "/") {
+		next, err := unix.Openat(fd, name, dirFlags|unix.O_NOFOLLOW, 0)
+		if errors.Is(err, unix.ENOENT) {
+			if err = unix.Mkdirat(fd, name, 0o755); err == nil || errors.Is(err, unix.EEXIST) {
+				next, err = unix.Openat(fd, name, dirFlags|unix.O_NOFOLLOW, 0)
+			}
+		}
+		unix.Close(fd)
+		if errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+			return nil, fmt.Errorf("%q: %s ist im Zielordner kein Ordner, sondern z. B. eine Verknüpfung", rel, name)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", rel, err)
+		}
+		fd = next
+	}
+	return &dirHandle{fd: fd, rel: rel}, nil
+}
+
+// folderOf returns the open folder a node lies in.
+func (w *Writer) folderOf(n *repo.Node) (*dirHandle, error) {
+	rel := n.Dir()
+	if w.parent != nil && w.parent.rel == rel {
+		return w.parent, nil
+	}
+	d, err := w.openDir(rel)
+	if err != nil {
+		return nil, err
+	}
+	w.closeParent()
+	w.parent = d
+	return d, nil
+}
+
+func (w *Writer) closeParent() {
+	if w.parent != nil {
+		w.parent.close()
+		w.parent = nil
+	}
+}
 
 func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 	w.dt.visit(n.Path, setDir)
 	if err := w.guard.check(n.Path); err != nil {
 		return err
 	}
-	if n.Type == repo.TypeHardlink {
-		if err := w.guard.check(n.Link); err != nil {
+	if n.Path == "" {
+		if err := os.MkdirAll(w.Root, 0o700); err != nil {
 			return err
 		}
+		if !w.Restricted && n.Type == repo.TypeDir {
+			w.meta(filepath.Join(w.Root, "."), n, false)
+			c := *n
+			c.Path = w.Root
+			w.dt.push(n.Path, &c)
+		}
+		return nil
 	}
-	p := filepath.Join(w.Root, filepath.FromSlash(n.Path))
+	dir, err := w.folderOf(n)
+	if err != nil {
+		return err
+	}
+	p := dir.join(n.Name())
 	switch n.Type {
 	case repo.TypeDir:
-		if err := os.Mkdir(p, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			if err := os.MkdirAll(p, 0o700); err != nil {
+		if err := os.Mkdir(p, 0o700); err != nil {
+			if !errors.Is(err, os.ErrExist) {
 				return err
+			}
+			if st, err := os.Lstat(p); err != nil {
+				return err
+			} else if !st.IsDir() {
+				return fmt.Errorf("%q: im Zielordner liegt dort bereits eine Datei oder Verknüpfung", n.Path)
 			}
 		}
 		w.meta(p, n, false)
 		c := *n
-		c.Path = p
+		c.Path = filepath.Join(w.Root, filepath.FromSlash(n.Path))
 		w.dt.push(n.Path, &c)
 		return nil
 	case repo.TypeFile:
@@ -202,9 +288,9 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 				p = strings.TrimSuffix(p, ext) + ".restored-" + time.Now().Format("20060102-150405") + ext
 			}
 		}
-		os.MkdirAll(filepath.Dir(p), 0o755)
 		tmp := p + ".bastion-tmp"
-		f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		os.Remove(tmp) // left over from an interrupted restore
+		f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
@@ -216,26 +302,39 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 			}
 		}
 		if err := f.Close(); err != nil {
+			os.Remove(tmp)
 			return err
 		}
 		if err := os.Rename(tmp, p); err != nil {
+			os.Remove(tmp)
 			return err
 		}
 		w.meta(p, n, true)
 	case repo.TypeSymlink:
 		os.Remove(p)
-		os.MkdirAll(filepath.Dir(p), 0o755)
 		w.guard.addLink(n.Path)
 		if err := os.Symlink(n.Link, p); err != nil {
 			return err
 		}
 		w.meta(p, n, true)
 	case repo.TypeHardlink:
+		if err := w.guard.check(n.Link); err != nil {
+			return err
+		}
+		first := &repo.Node{Path: n.Link}
+		from, err := w.openDir(first.Dir())
+		if err != nil {
+			return err
+		}
+		defer from.close()
 		os.Remove(p)
-		return os.Link(filepath.Join(w.Root, filepath.FromSlash(n.Link)), p)
+		return os.Link(from.join(first.Name()), p)
 	case repo.TypeChar, repo.TypeBlock, repo.TypeFifo:
+		if w.Restricted && n.Type != repo.TypeFifo {
+			return errors.New("Gerätedatei, in einem anderen Zielordner nicht wiederhergestellt")
+		}
 		os.Remove(p)
-		mode := n.Mode & 07777
+		mode := uint32(0o600)
 		switch n.Type {
 		case repo.TypeChar:
 			mode |= unix.S_IFCHR
@@ -255,14 +354,35 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 func (w *Writer) meta(p string, n *repo.Node, times bool) {
 	unix.Lchown(p, int(n.UID), int(n.GID))
 	if n.Type != repo.TypeSymlink {
-		unix.Chmod(p, n.Mode&07777) // after chown, which clears setuid bits
+		mode := n.Mode & 07777
+		if w.Restricted {
+			mode &^= unix.S_ISUID | unix.S_ISGID
+		}
+		chmod(p, mode) // after chown, which clears setuid bits
 	}
 	for k, v := range n.Xattrs {
+		if w.Restricted && strings.HasPrefix(k, "security.") {
+			continue
+		}
 		unix.Lsetxattr(p, k, v, 0)
 	}
 	if times {
 		setTimes(p, n)
 	}
+}
+
+// chmod sets the mode of p itself; unlike chmod(2) it never follows a link.
+func chmod(p string, mode uint32) {
+	fd, err := unix.Open(p, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return
+	}
+	unix.Chmod(fmt.Sprintf("/proc/self/fd/%d", fd), mode)
 }
 
 func setTimes(p string, n *repo.Node) {
@@ -271,6 +391,7 @@ func setTimes(p string, n *repo.Node) {
 }
 
 func (w *Writer) Finish() error {
+	w.closeParent()
 	w.dt.finish(setDir)
 	return nil
 }

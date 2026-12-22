@@ -60,7 +60,8 @@ func main() {
 		install := func() error { return agent.Install(*server, *token, *fp, *force) }
 		if cmd == "svc-install" {
 			// started by the server as a temporary Windows service (push install)
-			logf, _ := os.Create(filepath.Join(os.TempDir(), "bastion-install.log"))
+			self, _ := os.Executable() // the server reads the log next to the program
+			logf, _ := os.Create(filepath.Join(filepath.Dir(self), "bastion-install.log"))
 			if logf != nil {
 				os.Stdout = logf
 				os.Stderr = logf

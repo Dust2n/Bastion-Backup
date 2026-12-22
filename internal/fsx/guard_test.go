@@ -9,7 +9,8 @@ func TestPathGuard(t *testing.T) {
 			t.Errorf("%q abgelehnt: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"..", "../x", "a/../../x", "/etc/passwd", "a/\x00b"} {
+	for _, bad := range []string{"..", "../x", "a/../../x", "/etc/passwd", "a/\x00b",
+		"a/../lib/evil", "./x", "a//b", "a/./b", "a/", "."} {
 		if err := g.check(bad); err == nil {
 			t.Errorf("%q angenommen", bad)
 		}

@@ -3,6 +3,7 @@ package proto
 
 import (
 	"encoding/json"
+	"time"
 
 	"bastion/internal/hwinfo"
 	"bastion/internal/hyperv"
@@ -388,4 +389,31 @@ type RestoreInfo struct {
 	Token    string         `json:"token"`
 	Snapshot *repo.Snapshot `json:"snapshot"`
 	Volume   string         `json:"volume,omitempty"` // VM backup: the VM to restore
+}
+
+// ServerTime lets the rescue system show times as the server does.
+type ServerTime struct {
+	Now   int64        `json:"now"`
+	Zones []ZoneOffset `json:"zones"` // newest first
+}
+
+// ZoneOffset is the offset to UTC in seconds that applies from a time on.
+type ZoneOffset struct {
+	From   int64 `json:"from"`
+	Offset int   `json:"offset"`
+}
+
+// ZoneOffsets returns the offsets of the ten years or so before t.
+func ZoneOffsets(t time.Time) []ZoneOffset {
+	var out []ZoneOffset
+	for len(out) < 20 {
+		start, _ := t.ZoneBounds()
+		_, off := t.Zone()
+		if start.IsZero() {
+			return append(out, ZoneOffset{Offset: off})
+		}
+		out = append(out, ZoneOffset{From: start.Unix(), Offset: off})
+		t = start.Add(-time.Second)
+	}
+	return out
 }

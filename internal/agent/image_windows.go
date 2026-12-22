@@ -16,6 +16,7 @@ import (
 
 	"bastion/internal/platform"
 	"bastion/internal/proto"
+	"bastion/internal/secdir"
 )
 
 // Image restore while Windows is running: the WinPE rescue system is put
@@ -23,6 +24,15 @@ import (
 // boot only. WinPE then restores the full image and reboots.
 
 func recoveryDir() string { return filepath.Join(os.Getenv("SystemDrive")+`\`, "BastionRecovery") }
+
+// readBCDState reads the boot entry noted by an image restore. Any user can
+// create folders on C:, so a folder this agent did not make is ignored.
+func readBCDState() ([]byte, error) {
+	if !secdir.Secured(recoveryDir()) {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadFile(filepath.Join(recoveryDir(), "bcd.json"))
+}
 
 type bcdState struct {
 	Loader  string `json:"loader"`
@@ -46,10 +56,9 @@ func (a *Agent) stageImageRestore(ctx context.Context, rep *reporter, jobID int6
 	dir := recoveryDir()
 	a.removeBootEntry()
 	os.RemoveAll(dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := secdir.Create(dir); err != nil {
 		return proto.JobResult{Message: err.Error()}
 	}
-	secureDir(dir)
 	fail := func(err error) proto.JobResult {
 		a.removeBootEntry()
 		os.RemoveAll(dir)
@@ -181,7 +190,7 @@ func addBootEntry(dir string) (*bcdState, error) {
 }
 
 func (a *Agent) removeBootEntry() {
-	b, err := os.ReadFile(filepath.Join(recoveryDir(), "bcd.json"))
+	b, err := readBCDState()
 	if err != nil {
 		return
 	}
@@ -201,7 +210,7 @@ func (a *Agent) removeBootEntry() {
 // (aborted before touching the disk, or never started).
 func (a *Agent) afterImageRestore(ctx context.Context) {
 	dir := recoveryDir()
-	b, err := os.ReadFile(filepath.Join(dir, "bcd.json"))
+	b, err := readBCDState()
 	if err != nil {
 		return
 	}

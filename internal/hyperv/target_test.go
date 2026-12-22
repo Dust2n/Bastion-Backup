@@ -19,6 +19,21 @@ func TestBootDisksIDE(t *testing.T) {
 	}
 }
 
+func TestPSQ(t *testing.T) {
+	for in, want := range map[string]string{
+		"a'b":                   "'a''b'",
+		"x\u2019; calc; \u2018": "'x\u2019\u2019; calc; \u2018\u2018'",
+		"\u201a\u201b":          "'\u201a\u201a\u201b\u201b'",
+	} {
+		if got := psq(in); got != want {
+			t.Errorf("%q: %q, erwartet %q", in, got, want)
+		}
+	}
+	if got := DiskBaseName("C:\\VMs\\a\u2019;$(calc)`.vhdx"); got != "a___(calc)_" {
+		t.Errorf("DiskBaseName: %q", got)
+	}
+}
+
 func TestDiskBaseName(t *testing.T) {
 	for in, want := range map[string]string{
 		`E:\VMs\GUEST01.vhdx`:           "GUEST01",

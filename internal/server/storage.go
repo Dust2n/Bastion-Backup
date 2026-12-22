@@ -427,9 +427,7 @@ func (s *Server) handleStorageBrowse(w http.ResponseWriter, r *http.Request, u *
 	p := r.URL.Query().Get("path")
 	out := []dirEntry{}
 	if p == "" {
-		for _, d := range listDrives() {
-			out = append(out, d)
-		}
+		out = append(out, listDrives()...)
 		writeJSON(w, map[string]any{"path": "", "entries": out})
 		return
 	}

@@ -110,11 +110,13 @@ if ($LASTEXITCODE -ne 0) { throw "DISM Unmount fehlgeschlagen" }
 Copy-Item $wim "$Out\winpe.wim" -Force
 Write-Host "Erzeuge ISO"
 # Unattended boot in generation 1 and 2 VMs.
-$noPrompt = "$work\fwfiles\efisys_noprompt.bin"
+# the folder is called bootbins since the ADK for Windows 11 24H2
+$bins = if (Test-Path "$work\bootbins") { "$work\bootbins" } else { "$work\fwfiles" }
+$noPrompt = "$bins\efisys_noprompt.bin"
 if (!(Test-Path $noPrompt)) {
     $noPrompt = "$adk\Deployment Tools\amd64\Oscdimg\efisys_noprompt.bin"
 }
-Copy-Item $noPrompt "$work\fwfiles\efisys.bin" -Force -ErrorAction Stop
+Copy-Item $noPrompt "$bins\efisys.bin" -Force -ErrorAction Stop
 Remove-Item "$work\media\Boot\bootfix.bin" -Force -ErrorAction SilentlyContinue
 # MakeWinPEMedia (oscdimg) writes its progress to stderr. Redirected inside cmd,
 # so a caller running with $ErrorActionPreference = 'Stop' is not aborted by it;

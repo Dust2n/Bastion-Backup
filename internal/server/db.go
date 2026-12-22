@@ -135,6 +135,23 @@ func openDB(path string) (*sql.DB, error) {
 	if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS jobs_retry ON jobs(retry_of) WHERE retry_of>0"); err != nil {
 		return nil, err
 	}
+	for _, q := range []string{
+		`CREATE INDEX IF NOT EXISTS snapshots_job ON snapshots(job_id)`,
+		`CREATE INDEX IF NOT EXISTS restore_tokens_job ON restore_tokens(job_id)`,
+		// the overview, the machine list and the scheduler (every few
+		// seconds) must not read the whole history with its logs
+		`CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, type)`,
+		`CREATE INDEX IF NOT EXISTS jobs_type ON jobs(type, status, finished)`,
+		`CREATE INDEX IF NOT EXISTS jobs_agent_type ON jobs(agent_id, type)`,
+		`CREATE INDEX IF NOT EXISTS snapshots_live ON snapshots(agent_id, time, deleted, kind, bytes)`,
+		`CREATE INDEX IF NOT EXISTS snapshots_time ON snapshots(time, new_bytes)`,
+		// 0.5.1 and older wrote the rescue code into the message
+		`UPDATE jobs SET message='Wartet auf Rettungsmedium' WHERE type='restore_image' AND message LIKE 'Wartet auf Rettungsmedium (Code %'`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			return nil, err
+		}
+	}
 	// 0.2.0 and older could mark a successful rollout as failed
 	db.Exec(`UPDATE rollouts SET status='done',message='Agent installiert und angemeldet' WHERE agent_id<>'' AND status='failed'`)
 	// rollouts interrupted by a server restart are retried

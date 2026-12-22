@@ -58,6 +58,13 @@ func parseCPU(stat string) (busy, total uint64, ok bool) {
 	return busy, total, true
 }
 
+// totalMemory returns the size of the main memory, 0 if unknown.
+func totalMemory() int64 {
+	b, _ := os.ReadFile("/proc/meminfo")
+	_, total, _ := parseMemory(string(b))
+	return total
+}
+
 // parseMemory reads /proc/meminfo. Caches count as free, the system gives
 // them back when a program needs the memory.
 func parseMemory(info string) (used, total int64, ok bool) {

@@ -40,6 +40,10 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/rescue/info", s.agentOrRestore(s.handleRescueInfo))
 	mux.HandleFunc("POST /api/agent/jobs/{id}/identity", s.agentOrRestore(s.handleGuestIdentity))
 	mux.HandleFunc("POST /api/rescue/code", s.handleRescueCode)
+	mux.HandleFunc("GET /api/rescue/time", func(w http.ResponseWriter, r *http.Request) {
+		t := time.Now()
+		writeJSON(w, proto.ServerTime{Now: t.Unix(), Zones: proto.ZoneOffsets(t)})
+	})
 }
 
 func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
@@ -347,7 +351,6 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, p *princip
 		s.retryAfterDisconnect(id)
 	}
 	if typ == proto.JobRestoreVM || typ == proto.JobBootTest {
-		s.guestRefs.Delete(id)
 		s.db.Exec("DELETE FROM vm_guest WHERE job_id=?", id)
 		s.db.Exec("DELETE FROM restore_tokens WHERE job_id=?", id)
 	}
@@ -408,6 +411,9 @@ func (s *Server) handleMissing(w http.ResponseWriter, r *http.Request, p *princi
 		httpErr(w, 400, "ungültige Anfrage")
 		return
 	}
+	if !s.backupRunning(w, p) {
+		return
+	}
 	st, _, err := s.storeFor(p)
 	if err != nil {
 		httpErr(w, 503, "Speicherort nicht verfügbar: %v", err)
@@ -422,19 +428,26 @@ func (s *Server) handleMissing(w http.ResponseWriter, r *http.Request, p *princi
 	writeJSON(w, resp)
 }
 
+// backupRunning refuses the request unless the agent is backing up. Chunks
+// are only looked up and taken then: a machine can neither fill the storage
+// nor find out what others have stored outside of its jobs, and an agent
+// whose job the server has closed stops uploading (4xx is not retried).
+func (s *Server) backupRunning(w http.ResponseWriter, p *principal) bool {
+	var ok bool
+	s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM jobs WHERE agent_id=? AND type IN ('backup','import_image') AND status='running')`, p.AgentID).Scan(&ok)
+	if !ok {
+		httpErr(w, 409, "kein laufender Backup-Auftrag für diesen Rechner")
+	}
+	return ok
+}
+
 func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request, p *principal) {
 	id, err := repo.ParseID(r.PathValue("id"))
 	if err != nil {
 		httpErr(w, 400, "%v", err)
 		return
 	}
-	// Chunks are only taken for a running backup: a machine can not fill
-	// the storage outside of its jobs, and an agent whose job the server
-	// has closed stops uploading (4xx is not retried).
-	var running int
-	s.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND type IN ('backup','import_image') AND status='running'`, p.AgentID).Scan(&running)
-	if running == 0 {
-		httpErr(w, 409, "kein laufender Backup-Auftrag für diesen Rechner")
+	if !s.backupRunning(w, p) {
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
@@ -470,8 +483,8 @@ func (s *Server) handleGetChunk(w http.ResponseWriter, r *http.Request, p *princ
 		httpErr(w, 503, "Speicherort nicht verfügbar: %v", err)
 		return
 	}
-	if p.ImageGuest && !s.guestChunkAllowed(p, st, id) {
-		httpErr(w, 403, "Block nicht im freigegebenen Backup")
+	if !s.chunkAllowed(p, st, id) {
+		httpErr(w, 403, "Block gehört zu keinem Backup, das dieser Rechner gerade lesen darf")
 		return
 	}
 	z, err := st.GetCompressed(id)
@@ -494,6 +507,12 @@ func (s *Server) handlePostSnapshot(w http.ResponseWriter, r *http.Request, p *p
 		return
 	}
 	snap.AgentID = p.AgentID
+	// one at a time: checking a tree takes memory
+	if _, busy := s.saving.LoadOrStore(p.AgentID, true); busy {
+		httpErr(w, 409, "ein Backup dieses Rechners wird bereits gespeichert")
+		return
+	}
+	defer s.saving.Delete(p.AgentID)
 	// A snapshot is only accepted for the backup job the server handed
 	// out, and plan, kind and time come from that job: a compromised
 	// machine must not be able to push its real backups out of the
@@ -532,7 +551,15 @@ func (s *Server) handlePostSnapshot(w http.ResponseWriter, r *http.Request, p *p
 	}
 	var files, bytes, newBytes int64
 	for _, v := range snap.Volumes {
+		// a list that repeats one block over and over would unpack to a
+		// tree of any size
+		seen := make(map[repo.ID]bool, len(v.Tree))
 		for _, id := range v.Tree {
+			if seen[id] {
+				httpErr(w, 400, "Verzeichnisbaum enthält einen Block mehrfach (%s)", id)
+				return
+			}
+			seen[id] = true
 			if !st.Has(id) {
 				httpErr(w, 400, "Verzeichnisbaum unvollständig (%s)", id)
 				return
@@ -569,9 +596,16 @@ func (s *Server) handlePostSnapshot(w http.ResponseWriter, r *http.Request, p *p
 		return
 	}
 	data := jsonStr(snap)
-	if _, err := s.db.Exec(`INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		snap.ID, snap.AgentID, snap.PlanID, snap.Time.Unix(), snap.Kind, files, bytes, newBytes, data, storageID, jobID); err != nil {
+	// checked again in the same statement: one backup per job
+	res, err := s.db.Exec(`INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id)
+		SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM snapshots WHERE job_id=?)`,
+		snap.ID, snap.AgentID, snap.PlanID, snap.Time.Unix(), snap.Kind, files, bytes, newBytes, data, storageID, jobID, jobID)
+	if err != nil {
 		httpErr(w, 500, "%v", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpErr(w, 409, "für diesen Auftrag wurde bereits ein Backup gespeichert")
 		return
 	}
 	// also as files, so a storage can be read without the database
@@ -690,7 +724,7 @@ func (s *Server) handleRescueCode(w http.ResponseWriter, r *http.Request) {
 	}
 	var jobID, expires int64
 	var snapID, agentID string
-	err := s.db.QueryRow(`SELECT job_id,snapshot_id,agent_id,expires FROM restore_tokens WHERE code_hash=?`,
+	err := s.db.QueryRow(`SELECT job_id,snapshot_id,agent_id,expires FROM restore_tokens t WHERE code_hash=? AND `+activeRestore,
 		sha(strings.ToUpper(strings.TrimSpace(req.Code)))).Scan(&jobID, &snapID, &agentID, &expires)
 	if err != nil || expires < now() {
 		httpErr(w, 403, "Code ungültig oder abgelaufen")
@@ -701,7 +735,11 @@ func (s *Server) handleRescueCode(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 404, "%v", err)
 		return
 	}
+	// The code stays valid while the job waits or runs, because the rescue
+	// system may have to be started again. Only the last start counts: its
+	// token replaces those handed out for this code before.
 	tok := randToken(32)
+	s.db.Exec(`DELETE FROM restore_tokens WHERE job_id=? AND code_hash=''`, jobID)
 	s.db.Exec(`INSERT INTO restore_tokens(hash,job_id,snapshot_id,agent_id,expires) VALUES(?,?,?,?,?)`, sha(tok), jobID, snapID, agentID, now()+48*3600)
 	writeJSON(w, proto.RestoreInfo{JobID: jobID, Token: tok, Snapshot: snap, Volume: s.restoreVolume(jobID)})
 }

@@ -100,7 +100,7 @@ export async function rolloutPage(el, ctx) {
       field('Zugangsdaten', credSelect())),
     roleNote,
     fold('Methode, Auftrag und Gruppe', grid(
-      field('Methode', h('select', { name: 'method' }, options([['auto', 'Automatisch'], ['smb', 'SMB und Dienststeuerung'], ['winrm', 'WinRM'], ['ssh', 'SSH (Linux)']]))),
+      field('Methode', h('select', { name: 'method' }, options([['auto', 'Automatisch'], ['smb', 'SMB und Dienststeuerung'], ['winrm', 'WinRM'], ['ssh', 'SSH (Linux)']])), 'Automatisch nimmt WinRM nur über HTTPS mit vertrauenswürdigem Zertifikat. Ausdrücklich gewählt läuft es auch über HTTP, dann lässt sich der Rechner nicht prüfen: kein Domänen-Admin-Konto verwenden.'),
       field('Sicherungsauftrag', h('select', { name: 'plan_id' }, options([[0, 'Keiner'], ...imagePlans.map((p) => [p.id, p.name])]))),
       field('Gruppe', h('input', { name: 'group' })))),
   ], 'Prüfen und installieren', async (v) => {

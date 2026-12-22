@@ -9,7 +9,7 @@ Server, Windows-Agent auf jedem gewünschten Zielknoten und Rettungsmedien aus d
 - Für Windows wird `rescue/bastion-rescue-winpe.iso` aus dem WinPE-Build benötigt.
 - Für Linux wird `rescue/bastion-rescue-linux.iso` aus dem Linux-Build mit ISO benötigt.
 - Der Agent benötigt lokal die PowerShell-Module Hyper-V und FailoverClusters sowie Zugriff auf Clusterverwaltung, VHDX und CSV. Die Clusterabfrage läuft beim Inventarabgleich des Agenten.
-- Einen isolierten virtuellen Switch mit DHCP und Zugriff auf die beim Host-Agenten hinterlegte Bastion-URL bereitstellen. Auflösung des Servernamens und Zertifikat prüfen. Im Rettungsnetz ist kein Zugriff auf das Originalsystem erforderlich.
+- Einen isolierten virtuellen Switch mit DHCP und Zugriff auf die beim Host-Agenten hinterlegte Bastion-URL bereitstellen. Auflösung des Servernamens und Zertifikat prüfen. Im Rettungsnetz ist kein Zugriff auf das Originalsystem erforderlich. Die Netzwerkkarte des Rettungssystems hat kein VLAN: An einem Trunk-Switch erreicht sie nur das ungetaggte Netz.
 - Für das spätere Gastnetz einen auf allen vorgesehenen Knoten gleich benannten Switch verwenden. Für den ersten Test das Gastnetz getrennt lassen.
 
 ## Beispiel mit bastion-w01

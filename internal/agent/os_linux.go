@@ -27,8 +27,7 @@ func ConfigPath() string {
 	}
 	return "/etc/bastion/agent.json"
 }
-func secureDir(dir string) { os.Chmod(dir, 0o700) }
-func IsService() bool      { return false }
+func IsService() bool { return false }
 
 func lowPriority(on bool) {
 	if on {

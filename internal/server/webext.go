@@ -149,7 +149,8 @@ func (s *Server) handleBootTestList(w http.ResponseWriter, r *http.Request, u *u
 
 // handleIdentityNotices lists the agents that need a look: installed again on
 // a known machine (its history can be taken over), recently split off as a
-// clone, or polling with the identity of another machine.
+// clone, or polling with the identity of another machine. VMware hosts whose
+// certificate waits for confirmation are listed as well.
 func (s *Server) handleIdentityNotices(w http.ResponseWriter, r *http.Request, u *user) {
 	out := []map[string]any{}
 	rows, err := s.db.Query(`SELECT a.id,a.hostname,p.id,p.hostname,p.last_seen,
@@ -197,6 +198,18 @@ func (s *Server) handleIdentityNotices(w http.ResponseWriter, r *http.Request, u
 		}
 		json.Unmarshal([]byte(data), &info)
 		out = append(out, map[string]any{"kind": "unsplit", "id": id, "hostname": host, "time": seen, "ips": info.IPs})
+	}
+	rows.Close()
+	rows, err = s.db.Query(`SELECT id,hostname,json_extract(remote,'$.host'),json_extract(remote,'$.unconfirmed') FROM agents
+		WHERE removed=0 AND proxy<>'' AND COALESCE(json_extract(remote,'$.unconfirmed'),'')<>'' ORDER BY hostname`)
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	for rows.Next() {
+		var id, name, addr, fp string
+		rows.Scan(&id, &name, &addr, &fp)
+		out = append(out, map[string]any{"kind": "vmware_cert", "id": id, "hostname": name, "address": addr, "thumbprint": fp})
 	}
 	rows.Close()
 	writeJSON(w, out)

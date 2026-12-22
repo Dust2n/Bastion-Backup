@@ -152,7 +152,7 @@ func (a *Agent) restoreImageVM(ctx context.Context, rep *reporter, target hyperv
 				stopped = 0
 			}
 			if stopped >= 2 {
-				return "", nil, fmt.Errorf("die VM ist aus, ohne dass das Rettungssystem ein Ergebnis gemeldet hat (zu wenig Arbeitsspeicher auf dem Host? Konsole der VM prüfen)")
+				return "", nil, fmt.Errorf("die VM ist aus, ohne dass das Rettungssystem ein Ergebnis gemeldet hat (kein DHCP oder kein Zugriff auf Bastion im Rettungsnetz? zu wenig Arbeitsspeicher auf dem Host?)")
 			}
 		}
 		pr := state.Progress

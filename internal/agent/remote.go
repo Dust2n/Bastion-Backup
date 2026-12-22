@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -118,16 +119,17 @@ func (a *Agent) attachVMware(ctx context.Context, rep *reporter, p proto.VMwareA
 	r := Remote{AgentID: p.AgentID, Secret: p.Secret, Name: p.Name,
 		VMware: vmware.Conn{Host: p.Host, User: p.User, Password: p.Password, Thumbprint: p.Thumbprint}}
 	h := NewRemoteHost(r.VMware)
-	rep.Log("Verbinde mit %s als %s", p.Host, p.User)
+	rep.Log("Verbinde mit %s", p.Host)
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	about, err := h.About(cctx)
 	cancel()
+	if errors.Is(err, vmware.ErrUnconfirmed) {
+		rep.Log("Zertifikat des Hosts (SHA-256): %s", h.Seen())
+		return proto.JobResult{Success: true, Message: "Zertifikat gelesen, bitte unter Systeme bestätigen",
+			VMware: &proto.VMwareInfo{Thumbprint: h.Seen()}}
+	}
 	if err != nil {
 		return proto.JobResult{Message: err.Error(), VMware: &proto.VMwareInfo{Thumbprint: h.Seen()}}
-	}
-	if r.VMware.Thumbprint == "" {
-		r.VMware.Thumbprint = h.Seen()
-		rep.Log("Zertifikat des Hosts (SHA-256) %s gemerkt", r.VMware.Thumbprint)
 	}
 	rep.Log("Verbunden: %s", about)
 	if err := a.saveRemote(r, false); err != nil {

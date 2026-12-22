@@ -43,6 +43,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/agents/{id}", s.admin("admin", s.handleAgentDelete))
 	mux.HandleFunc("GET /api/vmware", s.admin("viewer", s.handleVMwareHosts))
 	mux.HandleFunc("POST /api/vmware", s.admin("admin", s.handleVMwareCreate))
+	mux.HandleFunc("POST /api/vmware/{id}/confirm", s.admin("admin", s.handleVMwareConfirm))
 	mux.HandleFunc("PUT /api/vmware/{id}", s.admin("admin", s.handleVMwareUpdate))
 	mux.HandleFunc("POST /api/agents/{id}/backup", s.admin("operator", s.handleAgentBackup))
 	mux.HandleFunc("GET /api/agents/{id}/vms/{vm}", s.admin("viewer", s.handleVM))
@@ -175,8 +176,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, u *user
 	var snaps int
 	var logical int64
 	s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(last_seen>?),0) FROM agents WHERE removed=0 AND imported=0`, now()-120).Scan(&agents, &online)
-	s.db.QueryRow(`SELECT COALESCE(SUM(status='success'),0), COALESCE(SUM(status='failed'),0) FROM jobs WHERE type='backup' AND finished>?`, now()-86400).Scan(&ok24, &failed24)
-	s.db.QueryRow(`SELECT COALESCE(SUM(status IN ('running','waiting')),0), COALESCE(SUM(status='queued'),0) FROM jobs`).Scan(&running, &queued)
+	s.db.QueryRow(`SELECT COALESCE(SUM(status='success'),0), COALESCE(SUM(status='failed'),0) FROM jobs WHERE type='backup' AND status IN ('success','failed') AND finished>?`, now()-86400).Scan(&ok24, &failed24)
+	s.db.QueryRow(`SELECT COALESCE(SUM(status IN ('running','waiting')),0), COALESCE(SUM(status='queued'),0) FROM jobs WHERE status IN ('queued','running','waiting')`).Scan(&running, &queued)
 	s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(bytes),0) FROM snapshots WHERE deleted=0`).Scan(&snaps, &logical)
 	// machines as the list shows them: agents plus the VMs of the hosts
 	var guests int
@@ -407,6 +408,7 @@ func (s *Server) handleAgentPatch(w http.ResponseWriter, r *http.Request, u *use
 func (s *Server) handleAgentDelete(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
 	s.detachVMware(id, u.Name)
+	s.db.Exec(`DELETE FROM restore_tokens WHERE agent_id=? OR job_id IN (SELECT id FROM jobs WHERE agent_id=?)`, id, id)
 	s.db.Exec(`DELETE FROM agents WHERE id=?`, id)
 	s.db.Exec(`DELETE FROM vms WHERE agent_id=?`, id)
 	s.db.Exec(`DELETE FROM plan_targets WHERE target=? OR instr(target,?)=1`, "agent:"+id, "vm:"+id+":")
@@ -1021,6 +1023,8 @@ func (s *Server) handleJobCancel(w http.ResponseWriter, r *http.Request, u *user
 	s.db.Exec(`UPDATE jobs SET status='canceled',finished=?,message='vom Administrator abgebrochen' WHERE id=? AND status IN ('queued','waiting')`, now(), id)
 	s.db.Exec(`UPDATE jobs SET cancel=1 WHERE id=? AND status='running'`, id)
 	s.db.Exec(`DELETE FROM restore_tokens WHERE job_id=? AND (SELECT status FROM jobs WHERE id=?)='canceled'`, id, id)
+	// a running restore only keeps the token to learn that it is over
+	s.db.Exec(`UPDATE restore_tokens SET code_hash='' WHERE job_id=?`, id)
 	s.publishJob(id)
 	s.audit(u.Name, "job_cancel", fmt.Sprint(id))
 	writeJSON(w, map[string]string{"ok": "1"})
@@ -1249,7 +1253,7 @@ func (s *Server) handleRestoreImage(w http.ResponseWriter, r *http.Request, u *u
 	stored := params
 	if req.Mode == "media" {
 		stored.Token = ""
-		s.db.Exec(`UPDATE jobs SET message=? WHERE id=?`, "Wartet auf Rettungsmedium (Code "+code+")", jid)
+		s.db.Exec(`UPDATE jobs SET message=? WHERE id=?`, "Wartet auf Rettungsmedium", jid) // without the code: every role reads the message
 	}
 	s.db.Exec(`UPDATE jobs SET params=? WHERE id=?`, jsonStr(stored), jid)
 	s.notifyAgent(req.AgentID)
@@ -1325,7 +1329,7 @@ func (s *Server) installCommands(tok string) map[string]string {
 		// -k only skips the CA check (self-signed certificate); the pinned
 		// public key is still enforced, so the binary that is about to
 		// run as root really comes from this server
-		"linux": fmt.Sprintf(`curl -fsSk --pinnedpubkey 'sha256//%[4]s' %[1]s/dl/agents/linux-amd64/bastion-agent -o /tmp/bastion-agent && chmod +x /tmp/bastion-agent && sudo /tmp/bastion-agent install --server %[1]s --token %[2]s --fingerprint %[3]s`,
+		"linux": fmt.Sprintf(`d=$(mktemp -d) && curl -fsSk --pinnedpubkey 'sha256//%[4]s' %[1]s/dl/agents/linux-amd64/bastion-agent -o "$d/bastion-agent" && chmod +x "$d/bastion-agent" && sudo "$d/bastion-agent" install --server %[1]s --token %[2]s --fingerprint %[3]s; rm -rf "$d"`,
 			url, tok, fp, s.keyPin()),
 		"gpo": fmt.Sprintf(`\\SERVER\Freigabe\bastion-agent.exe install --server %s --token %s --fingerprint %s`, url, tok, fp),
 	}

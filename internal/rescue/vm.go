@@ -123,7 +123,7 @@ func (s *session) restoreVM(ctx context.Context) error {
 	}
 
 	var total int64
-	lines := []string{fmt.Sprintf("Backup:  VM %s von %s vom %s", meta.VM.Name, meta.Host, snap.Time.Local().Format("02.01.2006 15:04")), ""}
+	lines := []string{fmt.Sprintf("Backup:  VM %s von %s vom %s", meta.VM.Name, meta.Host, serverTime(snap.Time).Format("02.01.2006 15:04")), ""}
 	for i, d := range disks {
 		if plan[i] == nil {
 			continue

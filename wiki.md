@@ -174,7 +174,7 @@ Der Befehl enthält einen vertraulichen Einmalcode, der nach 24 Stunden abläuft
    - `ldap_insecure = 1` schaltet die Prüfung ab (verschlüsselt, aber ohne Echtheitsprüfung wie bis 0.3.2). Nicht empfohlen.
 3. Rechner auswählen.
 4. **„Vorab prüfen“** – zeigt je Rechner ✓/✗ für:
-   - Namensauflösung, offene Ports (SMB 445, WinRM 5985, SSH 22)
+   - Namensauflösung, offene Ports (SMB 445, WinRM 5986/5985, SSH 22)
    - SMB: Anmeldung, ADMIN$-Zugriff, Dienststeuerung
    - WinRM: Anmeldung, Adminrechte, **Verbindung vom Rechner zum Server**
    - SSH: Anmeldung, Agent-Programm für die Architektur, sudo, Verbindung zum Server
@@ -185,7 +185,7 @@ Der Befehl enthält einen vertraulichen Einmalcode, der nach 24 Stunden abläuft
 | Methode | Voraussetzung |
 |---|---|
 | SMB + Dienststeuerung | Server läuft unter Windows; Datei- und Druckerfreigabe auf dem Client |
-| WinRM | `winrm quickconfig` auf dem Client |
+| WinRM | HTTPS (5986) mit einem Zertifikat, dem der Server vertraut. Über HTTP (`winrm quickconfig`, 5985) nur, wenn die Methode WinRM ausdrücklich gewählt ist: der Rechner lässt sich dann nicht prüfen und könnte die Anmeldung weiterreichen, deshalb kein Domänen-Admin-Konto verwenden |
 | SSH | root oder sudo; bei Schlüsseln `NOPASSWD` |
 
 **Remote-UAC:** Lokale Administratorkonten (außer dem eingebauten „Administrator“) haben über das Netz keine Adminrechte. Abhilfe: Domänenkonto verwenden oder auf dem Client einmalig:
@@ -304,6 +304,8 @@ Bastion fasst die ausgewählten VMs je Hyper-V-Host in einem Auftrag zusammen. E
 ### Dateien und Ordner
 Backup öffnen → Dateien auswählen → **„Auswahl wiederherstellen“**.
 - Ziel: Originalort oder anderer Ordner, auch auf einem anderen Rechner.
+- Verknüpfungen, die im Ziel schon liegen, werden nicht durchschrieben. Die betroffenen Dateien stehen als Fehler im Protokoll.
+- In einem anderen Ordner entfallen unter Linux SUID-/SGID-Rechte, Gerätedateien und Sicherheitsattribute (`security.*`), und der Zielordner behält seine eigenen Rechte.
 - Geöffnete Dateien ersetzt Bastion beim nächsten Neustart.
 - Einzelne Dateien und Ordner (als ZIP) lassen sich direkt herunterladen.
 - Suche über das ganze Backup: `rechnung`, `*.pdf`.
@@ -568,7 +570,7 @@ Agent-Dateien:
 |---|---|---|
 | Clients → Server | TCP 8443 | Agents, Weboberfläche, Rettungssystem |
 | Server → Clients | TCP 445 | Verteilung per SMB (nur bei Push) |
-| Server → Clients | TCP 5985 | Verteilung per WinRM (nur bei Push) |
+| Server → Clients | TCP 5986 (5985) | Verteilung per WinRM (nur bei Push) |
 | Server → Clients | TCP 22 | Verteilung per SSH (nur bei Push) |
 | Server → Clients | UDP 9 (Broadcast) | Wake-on-LAN |
 | Clients → Server | UDP 67, 69, 4011, TCP 8080 | PXE (optional) |

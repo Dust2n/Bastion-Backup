@@ -45,19 +45,6 @@ func StateDir() string {
 
 func ConfigPath() string { return filepath.Join(StateDir(), "agent.json") }
 
-// secureDir limits access to SYSTEM and Administrators (by SID, so it works
-// on every language version).
-func secureDir(dir string) {
-	for _, args := range [][]string{
-		{dir, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/Q"},
-		{filepath.Join(dir, "*"), "/reset", "/T", "/Q"}, // existing files inherit from the folder
-	} {
-		cmd := exec.Command("icacls", args...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		cmd.Run()
-	}
-}
-
 // lowPriority lowers the CPU priority while backing up, so users barely
 // notice backups during work. (Background mode would also drop I/O to
 // "very low", which starves backups on busy disks.)

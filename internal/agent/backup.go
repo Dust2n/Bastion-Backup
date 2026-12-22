@@ -308,9 +308,10 @@ func (r *backupRun) volume(ctx context.Context, spec platform.VolumeSpec, p prot
 		go func() {
 			defer wg.Done()
 			ch := chunker.New(nil)
+			head := make([]byte, fsx.InlineLimit+1)
 			for it := range jobs {
 				if wctx.Err() == nil {
-					it.err = r.content(wctx, ch, it.n, it.open)
+					it.err = r.content(wctx, ch, head, it.n, it.open)
 				} else {
 					it.err = wctx.Err()
 				}
@@ -437,17 +438,16 @@ func unchanged(old, n *repo.Node) bool {
 // readWorkers files are read at the same time.
 const readWorkers = 8
 
-func (r *backupRun) content(ctx context.Context, ch *chunker.Chunker, n *repo.Node, open func() (io.ReadCloser, error)) error {
+func (r *backupRun) content(ctx context.Context, ch *chunker.Chunker, head []byte, n *repo.Node, open func() (io.ReadCloser, error)) error {
 	rc, err := open()
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
-	head := make([]byte, fsx.InlineLimit+1)
 	k, err := io.ReadFull(rc, head)
 	if err == io.EOF || err == io.ErrUnexpectedEOF {
 		if k > 0 {
-			n.Inline = head[:k]
+			n.Inline = bytes.Clone(head[:k])
 		}
 		n.StreamSize = int64(k)
 		return nil
@@ -529,6 +529,7 @@ func (a *Agent) restoreFiles(ctx context.Context, rep *reporter, p proto.Restore
 		fw = fsx.NewWriter(root)
 		fw.Overwrite = p.Overwrite
 		fw.DelayLocked = true
+		fw.Restricted = p.Target != ""
 		w = fw
 	}
 	sel := append([]string(nil), p.Paths...)

@@ -497,6 +497,10 @@ func (s *Server) runRollout(id int64) {
 	if method == "auto" {
 		s.rolloutStatus(id, "running", "prüfe erreichbare Dienste")
 		if method = autoMethod(target, c); method == "" {
+			if c.Kind == "windows" && probe(target, 5985) {
+				s.rolloutStatus(id, "failed", winrmUntrusted)
+				return
+			}
 			s.rolloutFailed(id, unreachable("Weder SMB (445), WinRM (5985) noch SSH (22) erreichbar – Rechner aus oder Firewall"))
 			return
 		}
@@ -552,19 +556,45 @@ Remove-Item $exe -Force -ErrorAction SilentlyContinue
 exit $rc`, s.PublicURL(), tok, s.fp)
 }
 
+// autoMethod picks the way to install the agent. WinRM is only chosen by
+// itself over HTTPS with a certificate this server trusts: over HTTP the
+// target is not verified and could pass the NTLM login of the account on.
+// An administrator can still select it.
 func autoMethod(target string, c *cred) string {
 	switch {
 	case c.Kind == "ssh" && probe(target, 22):
 		return "ssh"
 	case c.Kind == "windows" && smbPushSupported && probe(target, 445):
 		return "smb"
-	case c.Kind == "windows" && probe(target, 5985):
+	case c.Kind == "windows" && winrmTrusted(target):
 		return "winrm"
 	}
 	return ""
 }
 
+const winrmUntrusted = "nur WinRM ohne vertrauenswürdiges Zertifikat erreichbar: der Rechner lässt sich nicht prüfen. " +
+	"WinRM über HTTPS (5986) einrichten oder die Methode WinRM ausdrücklich wählen, möglichst nicht mit einem Domänen-Admin"
+
+// winrmTrusted reports whether target offers WinRM over HTTPS with a
+// certificate for its name that this server trusts.
+func winrmTrusted(target string) bool {
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 3 * time.Second}, Config: &tls.Config{ServerName: target}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(target, "5986"))
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
 func winrmClient(target string, c *cred, timeout time.Duration) (*winrm.Client, error) {
+	if winrmTrusted(target) {
+		params := *winrm.DefaultParameters
+		params.TransportDecorator = func() winrm.Transporter { return &winrm.ClientNTLM{} }
+		return winrm.NewClientWithParameters(winrm.NewEndpoint(target, 5986, true, false, nil, nil, nil, timeout), c.User, c.Secret, &params)
+	}
 	endpoint := winrm.NewEndpoint(target, 5985, false, true, nil, nil, nil, timeout)
 	params := *winrm.DefaultParameters
 	params.TransportDecorator = func() winrm.Transporter {

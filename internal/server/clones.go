@@ -105,6 +105,9 @@ func disjointMACs(a, b []string) bool {
 	return true
 }
 
+// maxClonesPerDay limits the new identities one agent can cause.
+const maxClonesPerDay = 100
+
 // splitClone gives the clone its own identity. Asking again (the agent could
 // not save it) renews the secret of the same new agent instead of creating
 // another one.
@@ -115,6 +118,15 @@ func (s *Server) splitClone(w http.ResponseWriter, origID, host string, info *pr
 	if id != "" {
 		s.db.Exec(`UPDATE agents SET secret_hash=? WHERE id=?`, sha(secret), id)
 	} else {
+		// A cloned PC image shows up on many machines at once, but a single
+		// agent must not create identities without end.
+		var recent int
+		s.db.QueryRow(`SELECT COUNT(*) FROM agents WHERE clone_of=? AND enrolled>?`, origID, now()-86400).Scan(&recent)
+		if recent >= maxClonesPerDay {
+			s.log.Printf("Klon von %s (%s) abgelehnt: %d neue Klone in 24 Stunden", host, origID, recent)
+			httpErr(w, 429, "zu viele Klone von %s an einem Tag, Agent auf diesem Rechner neu installieren", host)
+			return "", false
+		}
 		id = hex.EncodeToString(random(8))
 		hw := ""
 		if info.Hardware != nil {

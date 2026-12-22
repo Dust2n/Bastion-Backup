@@ -19,6 +19,7 @@ import (
 	"bastion/internal/layout"
 	"bastion/internal/platform"
 	"bastion/internal/proto"
+	"bastion/internal/secdir"
 )
 
 // Config is stored next to the agent with restrictive permissions.
@@ -49,15 +50,11 @@ func LoadConfig() (*Config, error) {
 
 func SaveConfig(c *Config) error {
 	p := ConfigPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := secdir.Ensure(filepath.Dir(p)); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
-	if err := os.WriteFile(p, b, 0o600); err != nil {
-		return err
-	}
-	secureDir(filepath.Dir(p))
-	return nil
+	return os.WriteFile(p, b, 0o600)
 }
 
 func (c *Config) Client() *client.Client {

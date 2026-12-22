@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bastion/internal/proto"
+	"bastion/internal/vmware"
 )
 
 // VMware hosts (ESXi, or a vCenter) are backed up without software on the
@@ -25,8 +26,10 @@ type vmwareRemote struct {
 	Host       string `json:"host"`
 	User       string `json:"user"`
 	Thumbprint string `json:"thumbprint,omitempty"`
-	About      string `json:"about,omitempty"`
-	AttachJob  int64  `json:"attach_job,omitempty"`
+	// Unconfirmed is the certificate the proxy saw on first contact.
+	Unconfirmed string `json:"unconfirmed,omitempty"`
+	About       string `json:"about,omitempty"`
+	AttachJob   int64  `json:"attach_job,omitempty"`
 }
 
 type vmwareHostRow struct {
@@ -167,7 +170,7 @@ func (s *Server) handleVMwareUpdate(w http.ResponseWriter, r *http.Request, u *u
 	var rm vmwareRemote
 	json.Unmarshal([]byte(remote), &rm)
 	if !strings.EqualFold(rm.Host, req.Host) || req.ResetThumbprint {
-		rm.Thumbprint = ""
+		rm.Thumbprint, rm.Unconfirmed = "", ""
 	}
 	rm.Host, rm.User = req.Host, req.User
 	s.db.Exec(`UPDATE agents SET hostname=?,proxy=?,remote=? WHERE id=?`, req.Name, req.Proxy, jsonStr(rm), id)
@@ -183,6 +186,39 @@ func (s *Server) handleVMwareUpdate(w http.ResponseWriter, r *http.Request, u *u
 		return
 	}
 	s.audit(u.Name, "vmware", fmt.Sprintf("VMware-Host %s (%s) geändert, Proxy %s", req.Name, req.Host, req.Proxy))
+	writeJSON(w, map[string]any{"ok": true, "job_id": job})
+}
+
+// handleVMwareConfirm accepts the certificate the proxy has seen. The
+// thumbprint in the request must be the one shown to the administrator.
+func (s *Server) handleVMwareConfirm(w http.ResponseWriter, r *http.Request, u *user) {
+	var req struct {
+		Thumbprint string `json:"thumbprint"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, 400, "ungültige Anfrage")
+		return
+	}
+	id, want := r.PathValue("id"), vmware.NormThumbprint(req.Thumbprint)
+	var name, remote, proxy string
+	if s.db.QueryRow(`SELECT hostname,remote,proxy FROM agents WHERE id=? AND proxy<>'' AND removed=0`, id).Scan(&name, &remote, &proxy) != nil {
+		httpErr(w, 404, "VMware-Host nicht gefunden")
+		return
+	}
+	var rm vmwareRemote
+	json.Unmarshal([]byte(remote), &rm)
+	if rm.Unconfirmed == "" || rm.Unconfirmed != want {
+		httpErr(w, 409, "Der Host zeigt inzwischen ein anderes Zertifikat, bitte neu prüfen")
+		return
+	}
+	rm.Thumbprint, rm.Unconfirmed = want, ""
+	s.db.Exec(`UPDATE agents SET remote=? WHERE id=?`, jsonStr(rm), id)
+	job, err := s.attachVMware(id, proxy, u.Name)
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	s.audit(u.Name, "vmware", fmt.Sprintf("Zertifikat von VMware-Host %s (%s) bestätigt: SHA-256 %s", name, rm.Host, want))
 	writeJSON(w, map[string]any{"ok": true, "job_id": job})
 }
 
@@ -215,6 +251,12 @@ func (s *Server) vmwareAttachSecrets(proxy, params string) (string, error) {
 	}
 	var rm vmwareRemote
 	json.Unmarshal([]byte(remote), &rm)
+	if rm.Thumbprint == "" {
+		// first contact: the proxy only reads the certificate, the account
+		// follows once an administrator has confirmed it
+		p.Name, p.Host, p.Secret = name, rm.Host, "-"
+		return jsonStr(p), nil
+	}
 	secret := randToken(32)
 	s.db.Exec(`UPDATE agents SET secret_hash=? WHERE id=?`, sha(secret), p.AgentID)
 	p.Secret, p.Name, p.Host, p.User, p.Password, p.Thumbprint = secret, name, rm.Host, rm.User, pw, rm.Thumbprint
@@ -229,9 +271,12 @@ func (s *Server) vmwareAttached(jobID int64, res *proto.JobResult) {
 	}
 	var p proto.VMwareAttachParams
 	json.Unmarshal([]byte(params), &p)
-	if res.Success {
-		s.db.Exec(`UPDATE agents SET remote=json_set(remote,'$.about',?,'$.thumbprint',CASE WHEN COALESCE(json_extract(remote,'$.thumbprint'),'')='' THEN ? ELSE json_extract(remote,'$.thumbprint') END) WHERE id=?`,
-			res.VMware.About, res.VMware.Thumbprint, p.AgentID)
+	switch {
+	case res.VMware.About == "" && res.VMware.Thumbprint != "": // no login yet
+		s.db.Exec(`UPDATE agents SET remote=json_set(remote,'$.unconfirmed',?) WHERE id=? AND COALESCE(json_extract(remote,'$.thumbprint'),'')='' AND json_extract(remote,'$.attach_job')=?`,
+			vmware.NormThumbprint(res.VMware.Thumbprint), p.AgentID, jobID)
+	case res.Success:
+		s.db.Exec(`UPDATE agents SET remote=json_set(remote,'$.about',?) WHERE id=?`, res.VMware.About, p.AgentID)
 	}
 	s.publish("enrolled", nil)
 }
