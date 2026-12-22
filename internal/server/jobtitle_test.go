@@ -26,7 +26,7 @@ func TestJobTitle(t *testing.T) {
 		{"restore_files", "erp", `{"snapshot_id":"img","volume":"C:","paths":["Users/a/Brief.docx"]}`, "Brief.docx wiederherstellen"},
 		{"restore_files", "erp", `{"snapshot_id":"img","volume":"C:","paths":["a","b"]}`, "2 Dateien und Ordner wiederherstellen"},
 		{"restore_files", "erp", `{"snapshot_id":"img","volume":"C:"}`, "C: komplett wiederherstellen"},
-		{"test_vm", "hv", `{"snapshot_id":"img","vm":"@image"}`, "Starttest ERP01"},
+		{"test_vm", "hv", `{"snapshot_id":"img","volume":"ERP01","vm":"@image"}`, "Starttest ERP01"},
 		{"test_vm", "hv", `{"snapshot_id":"vm","volume":"DB01"}`, "Starttest VM DB01"},
 		{"import_image", "hv", `{"archive":"E:\\Acronis\\ERP-Voll.tibx"}`, "Import ERP-Voll.tibx"},
 		{"update", "hv", `{"version":"1.2","path":"/x"}`, "Agent-Update auf 1.2"},
