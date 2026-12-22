@@ -103,7 +103,7 @@ func lastLine(s string) string {
 }
 
 const layoutScript = `
-$disks = @(Get-Disk | Where-Object { $_.BusType -ne 'USB' -and $_.OperationalStatus -eq 'Online' } | ForEach-Object {
+$disks = @(Get-Disk | Where-Object { $null -ne $_.Number -and $_.BusType -ne 'USB' -and $_.OperationalStatus -eq 'Online' } | ForEach-Object {
   $d = $_
   [pscustomobject]@{
     Number = $d.Number; Size = $d.Size; Style = "$($d.PartitionStyle)"; Model = "$($d.FriendlyName)";

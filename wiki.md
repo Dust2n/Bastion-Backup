@@ -258,7 +258,7 @@ Inhalt eines Speicherorts:
 
 Unter **Backup-Pläne** nach Plan, Maschine oder Speicherort suchen. Mit **Neuer Plan** einen Plan erstellen.
 
-1. Für ganze PCs, Server und Hyper-V-VMs **Image** wählen. Eine VM kann mit anderen Maschinen im selben Plan stehen. Den Host selbst nur auswählen, wenn auch sein eigenes Image gesichert werden soll.
+1. Für ganze PCs, Server und Hyper-V-VMs **Image** wählen. Eine VM kann mit anderen Maschinen im selben Plan stehen. Den Host selbst nur auswählen, wenn auch sein eigenes Image gesichert werden soll. Es enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
 2. Unter **Maschinen auswählen** nach Name, IP-Adresse oder Host suchen und nach Typ und Gruppe filtern. Bei gleichnamigen VMs auf den angezeigten Host achten.
 3. **Alle Treffer wählen** übernimmt die aktuellen Treffer über alle Seiten hinweg. Mit **Nur Auswahl** die gewählten Ziele prüfen. Vorher die Suchfilter leeren, um alle gewählten Ziele zu sehen.
 4. Über **Gruppen und neue Maschinen automatisch einschließen** bei Bedarf eine Regel ergänzen. Gruppen und alle Agents erfassen Maschinen mit installiertem Agent. Für alle aktuellen und künftigen VMs eines Hosts die entsprechende VM-Regel wählen.
