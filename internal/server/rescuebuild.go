@@ -143,6 +143,13 @@ func (s *Server) runRescueBuild(job int64, cmd *exec.Cmd, out string, withDriver
 			return
 		}
 	}
+	for _, f := range winpePXE {
+		if _, err := os.Stat(filepath.Join(out, f)); err == nil {
+			files = append(files, f)
+		} else {
+			os.Remove(s.path("rescue", f)) // of the old state
+		}
+	}
 	for _, f := range files {
 		if err := copyFileAtomic(filepath.Join(out, f), s.path("rescue", f), 0o644); err != nil {
 			finish("failed", fmt.Sprintf("%s veröffentlichen: %v", f, err))

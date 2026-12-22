@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -220,5 +221,55 @@ func TestRescueUploadThroughHandler(t *testing.T) {
 	// other requests keep the limit
 	if w := do(s, "POST", "/api/rescue/build", body, map[string]string{"Authorization": "Bearer session:" + tok}); w.Code != 413 {
 		t.Errorf("andere Anfrage: %d", w.Code)
+	}
+}
+
+// WinPE starts over PXE only with its boot configuration; the menu must not
+// offer it without.
+func TestWinPEOverPXE(t *testing.T) {
+	s := testServer(t)
+	ip := net.IPv4(192, 0, 2, 1).To4()
+	put := func(dir, name string) {
+		t.Helper()
+		os.MkdirAll(s.path(dir), 0o755)
+		if err := os.WriteFile(s.path(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("pxe", "wimboot")
+	put("rescue", "winpe.wim")
+	if m := s.pxeMenu(ip); strings.Contains(m, "item winpe") {
+		t.Error("WinPE ohne BCD und boot.sdi angeboten")
+	}
+	put("rescue", "winpe-bcd")
+	put("rescue", "winpe-boot.sdi")
+	m := s.pxeMenu(ip)
+	for _, want := range []string{"item winpe", "/winpe-bcd BCD", "/winpe-boot.sdi boot.sdi", "/winpe.wim boot.wim"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("%q fehlt im Menü:\n%s", want, m)
+		}
+	}
+	if strings.Contains(m, "item linux") {
+		t.Error("Linux ohne Kernel angeboten")
+	}
+
+	// the upload keeps the small BCD
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for name, d := range map[string][]byte{
+		rescueManifest:             []byte(`{"kind":"winpe","fingerprint":"` + s.fp + `"}`),
+		"winpe.wim":                fakeFile(0, "MSWIM\x00\x00\x00"),
+		"bastion-rescue-winpe.iso": fakeFile(0x8001, "CD001"),
+		"winpe-bcd":                []byte("regf...."),
+		"winpe-boot.sdi":           fakeFile(0, "$SDI0001"),
+	} {
+		w, _ := zw.Create(name)
+		w.Write(d)
+	}
+	zw.Close()
+	archive := filepath.Join(t.TempDir(), "upload.zip")
+	os.WriteFile(archive, b.Bytes(), 0o600)
+	if _, msg, err := s.installRescueUpload(archive, t.TempDir()); err != nil || !strings.Contains(msg, "winpe-bcd") {
+		t.Errorf("Upload: %q %v", msg, err)
 	}
 }

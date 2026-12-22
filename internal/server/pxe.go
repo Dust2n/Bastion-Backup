@@ -66,31 +66,12 @@ func (s *Server) runPXE(ctx context.Context) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/pxe/boot.ipxe", func(w http.ResponseWriter, r *http.Request) {
-		base := fmt.Sprintf("http://%s:8080/pxe", ip)
-		fmt.Fprintf(w, `#!ipxe
-dhcp
-menu Bastion Wiederherstellung
-item --gap Server: %[2]s
-item winpe  Windows wiederherstellen (WinPE)
-item linux  Linux wiederherstellen
-item local  Von Festplatte starten
-choose --default local --timeout 30000 target && goto ${target}
-:winpe
-kernel %[1]s/wimboot
-initrd -n boot.wim %[1]s/winpe.wim boot.wim
-boot
-:linux
-kernel %[1]s/linux-vmlinuz bastion.server=%[2]s bastion.fp=%[3]s quiet
-initrd %[1]s/linux-initrd.img
-boot
-:local
-exit
-`, base, s.PublicURL(), s.fp)
+		io.WriteString(w, s.pxeMenu(ip))
 	})
 	mux.HandleFunc("/pxe/", func(w http.ResponseWriter, r *http.Request) {
 		name := filepath.Base(r.URL.Path)
 		switch name {
-		case "winpe.wim", "linux-vmlinuz", "linux-initrd.img":
+		case "winpe.wim", "winpe-bcd", "winpe-boot.sdi", "linux-vmlinuz", "linux-initrd.img":
 			http.ServeFile(w, r, s.path("rescue", name))
 		case "wimboot", "ipxe.efi", "undionly.kpxe":
 			http.ServeFile(w, r, s.path("pxe", name))
@@ -114,6 +95,49 @@ exit
 	hs.Close()
 }
 
+// pxeMenu is the iPXE menu. It offers only rescue systems that are complete
+// on this server.
+func (s *Server) pxeMenu(ip net.IP) string {
+	base := fmt.Sprintf("http://%s:8080/pxe", ip)
+	has := func(dir string, names ...string) bool {
+		for _, n := range names {
+			if _, err := os.Stat(s.path(dir, n)); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	winpe := "item --gap Windows (WinPE): nicht bereit, Rettungssystem auf dem Server neu bauen"
+	if has("rescue", "winpe.wim") && has("rescue", winpePXE...) && has("pxe", "wimboot") {
+		winpe = "item winpe  Windows wiederherstellen (WinPE)"
+	}
+	linux := "item --gap Linux: Rettungssystem fehlt auf dem Server"
+	if has("rescue", "linux-vmlinuz", "linux-initrd.img") {
+		linux = "item linux  Linux wiederherstellen"
+	}
+	return fmt.Sprintf(`#!ipxe
+dhcp
+menu Bastion Wiederherstellung
+item --gap Server: %[2]s
+%[4]s
+%[5]s
+item local  Von Festplatte starten
+choose --default local --timeout 30000 target && goto ${target}
+:winpe
+kernel %[1]s/wimboot
+initrd -n BCD %[1]s/winpe-bcd BCD
+initrd -n boot.sdi %[1]s/winpe-boot.sdi boot.sdi
+initrd -n boot.wim %[1]s/winpe.wim boot.wim
+boot
+:linux
+kernel %[1]s/linux-vmlinuz bastion.server=%[2]s bastion.fp=%[3]s quiet
+initrd %[1]s/linux-initrd.img
+boot
+:local
+exit
+`, base, s.PublicURL(), s.fp, winpe, linux)
+}
+
 // proxyDHCP answers PXE clients with boot server and file name only.
 func (s *Server) proxyDHCP(ctx context.Context, ip net.IP, port int) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
@@ -123,6 +147,7 @@ func (s *Server) proxyDHCP(ctx context.Context, ip net.IP, port int) {
 	}
 	go func() { <-ctx.Done(); conn.Close() }()
 	buf := make([]byte, 1500)
+	var failed error // logged once, not per packet
 	for {
 		n, from, err := conn.ReadFromUDP(buf)
 		if err != nil {
@@ -136,7 +161,11 @@ func (s *Server) proxyDHCP(ctx context.Context, ip net.IP, port int) {
 		if port == 67 {
 			dst = &net.UDPAddr{IP: net.IPv4bcast, Port: 68}
 		}
-		conn.WriteToUDP(reply, dst)
+		_, err = conn.WriteToUDP(reply, dst)
+		if err != nil && (failed == nil || err.Error() != failed.Error()) {
+			s.log.Printf("proxyDHCP :%d: Antwort an PXE-Client nicht gesendet: %v", port, err)
+		}
+		failed = err
 	}
 }
 
