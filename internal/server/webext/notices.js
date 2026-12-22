@@ -1,0 +1,38 @@
+// Hinweise über der Systemliste: neu installierte und geklonte Systeme.
+import { h, api, note, button, confirm, toast } from './ui.js';
+import { when } from './logic.js';
+
+const snapshots = (n) => n === 1 ? '1 Sicherung' : n + ' Sicherungen';
+
+function text(n) {
+  if (n.kind === 'replaces') {
+    return [h('b', {}, n.hostname), ` wurde vermutlich neu installiert. Der bisherige Eintrag (zuletzt online: ${when(n.other.last_seen)}) hat ${snapshots(n.other.snapshots)}.`,
+      h('div', { class: 'inline' }, button('Verlauf übernehmen', () => confirm('Verlauf übernehmen',
+        `Sicherungen, Aufträge und Gruppe des bisherigen Eintrags von ${n.other.hostname} gehen auf den neuen Agent über. Der bisherige Eintrag wird entfernt. Nur übernehmen, wenn es dieselbe Maschine ist.`,
+        'Übernehmen', async () => { await api(`agents/${n.id}/merge`, 'POST'); toast('Verlauf übernommen'); load(); })))];
+  }
+  if (n.kind === 'clone') {
+    return [h('b', {}, n.hostname), ` ist ein Klon von ${n.other.hostname} und wird seit ${when(n.time)} als eigenes System geführt.`, n.hardware ? ' ' + n.hardware : ''];
+  }
+  return [`Ein zweites Gerät${n.ips?.length ? ' (' + n.ips.join(', ') + ')' : ''} meldet sich mit der Kennung von `, h('b', {}, n.hostname),
+    `, zuletzt ${when(n.time)}. Aufträge für die Kopie sind gesperrt. Auf ihr den Agent neu installieren.`];
+}
+
+let box;
+let loaded = 0;
+async function load() {
+  loaded = Date.now();
+  let list;
+  try { list = await api('identity-notices'); } catch { return; }
+  box?.replaceChildren(...list.map((n) => note('warn', text(n))));
+  if (box) box.hidden = !list.length;
+}
+
+export function notices(section) {
+  if (box?.parentNode !== section) {
+    box = h('div', { class: 'ext ext-notices', hidden: true });
+    section.querySelector(':scope > h2').after(box);
+    loaded = 0;
+  }
+  if (Date.now() - loaded > 60000) load();
+}

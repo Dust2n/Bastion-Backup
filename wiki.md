@@ -153,7 +153,7 @@ Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP un
 
 ## 4. Agents verteilen
 
-Öffne als Administrator **Maschinen → Maschine hinzufügen** oder direkt **Agent-Verteilung**.
+Einzelne Systeme fügst du als Administrator unter **Systeme → System hinzufügen** hinzu, mehrere auf einmal unter **Verwaltung → Agent-Verteilung**.
 
 ### Eine Windows-Maschine per PowerShell hinzufügen
 
@@ -164,7 +164,7 @@ Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP un
 
 Die Maschine muss die angezeigte HTTPS-Adresse erreichen. Der Befehl verwendet `curl.exe` mit `--pinnedpubkey`, prüft zusätzlich die SHA-256-Prüfsumme und installiert den Agent als Windows-Dienst.
 
-Der Befehl enthält einen vertraulichen Einmalcode, der nach 24 Stunden abläuft. Er lässt sich nach dem Verlassen der Seite nicht erneut anzeigen. Unter **Aktive Installationscodes verwalten** kannst du einen ungenutzten Code widerrufen und anschließend einen neuen erstellen.
+Der Befehl enthält einen vertraulichen Einmalcode, der nach 24 Stunden abläuft. Er lässt sich nach dem Verlassen der Seite nicht erneut anzeigen. Unter **Verwaltung → Agent-Verteilung → Installationscodes** kannst du einen ungenutzten Code widerrufen und anschließend einen neuen erstellen.
 
 ### Zentral installieren
 1. **Zugangsdaten** anlegen: Windows (Domänen-Admin oder lokaler Admin) bzw. Linux (SSH mit Passwort oder Schlüssel).
@@ -454,12 +454,14 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 | Übersicht | Offene Punkte, Cluster und Nodes mit Zustand, Speicherbelegung, Sicherungen der letzten 30 Tage |
 | Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (offline, Sicherung überfällig, Update verfügbar), System hinzufügen, Details |
 | Sicherungen | Aufträge anlegen, ändern und starten, Zeitplan |
-| Wiederherstellung | Sicherungsstände, durchgeführte Wiederherstellungen |
+| Wiederherstellung | Sicherungsstände, durchgeführte Wiederherstellungen, Tests, Acronis-Import |
 | Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, Abbrechen und Wiederholen |
 | Speicher | Speicherziele, Belegung |
-| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
+| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Agent-Verteilung, Rettungssysteme (Build-Paket, Upload, PXE) |
 
-**Umbau der Oberfläche (ab 0.5.1+webui3):** Andere Kapitel nennen teilweise noch Menüpunkte der alten Oberfläche, zum Beispiel „Maschinen“ (jetzt „Systeme“) oder „Einstellungen“ (jetzt „Verwaltung“). Noch ohne eigene Seite sind Acronis-Import, Agent-Verteilung per Push, Starttests, PXE-Einrichtung, das Zusammenführen geklonter Maschinen sowie Build-Paket und Upload für Rettungssysteme. Der Server enthält diese Funktionen weiterhin.
+**Umbau der Oberfläche (ab 0.5.1+webui3):** Andere Kapitel nennen teilweise noch Menüpunkte der alten Oberfläche, zum Beispiel „Maschinen“ (jetzt „Systeme“) oder „Einstellungen“ (jetzt „Verwaltung“). Neu installierte und geklonte Systeme meldet ein Hinweis über der Liste unter **Systeme**; dort lässt sich der Verlauf des bisherigen Eintrags übernehmen.
+
+**Aufbau im Quellcode:** `internal/server/web` ist der fertige Build eines eigenen Projekts und wird mit jedem Build ganz ersetzt. Die Seiten Tests, Acronis-Import, Agent-Verteilung und Rettungssysteme sowie die Hinweise zu Klonen liegen als einfache Module in `internal/server/webext`. Der Server bindet sie beim Ausliefern der Startseite ein, ein neuer Build ändert daran nichts.
 
 - Live-Aktualisierung über Server-Sent Events, kein Neuladen nötig.
 - Hell/dunkel umschaltbar.
@@ -476,18 +478,18 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 ### Wiederherstellungstest je Maschine
 
-Unter **Maschinen → Maschine → Wiederherstellungstest** wählen Administratoren die Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest die neueste Sicherung der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Sicherungen steht der Starttest am jeweiligen Gast zur Verfügung.
+Unter **Wiederherstellung → Tests** wählen Administratoren System und Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest die neueste Sicherung der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Sicherungen steht der Starttest am jeweiligen Gast zur Verfügung.
 
 Für **Systemabbild starten** benötigt der Testhost zusätzlich ein Rettungsnetz mit DHCP und Zugriff auf Bastion sowie das passende Rettungsmedium. Nur während der Wiederherstellung hat das Rettungssystem Netzwerkzugriff. Vor dem Start des wiederhergestellten Systems entfernt der Agent das Rettungsmedium und alle Netzwerkkarten. Die Testkopie bekommt zwei CPUs und 2 GiB RAM für Linux oder 4 GiB für Windows.
 
 ### Isolierter VM-Starttest
 
-Unter **Maschinen → Gast-VM → Isolierter VM-Starttest** können Administratoren die neueste Sicherung eines Gasts einmalig, täglich oder an einem Wochentag prüfen. Die Uhrzeit gilt in der angezeigten Serverzeitzone. Der Test folgt der VM-ID auch nach Umbenennungen.
+Unter **Wiederherstellung → Tests** („VM starten“) können Administratoren die neueste Sicherung eines Gasts einmalig, täglich oder an einem Wochentag prüfen. Die Uhrzeit gilt in der angezeigten Serverzeitzone. Der Test folgt der VM-ID auch nach Umbenennungen.
 
 1. Einen Online-Testhost mit aktualisiertem Agent auswählen. Für Proxmox zusätzlich den Plattenspeicher festlegen. Hyper-V verwendet den lokalen Standardpfad ohne Clusterrolle.
-2. **Jetzt testen** oder **Automatischen Test einrichten** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GiB Reserve.
+2. **Jetzt testen** oder **Zeitplan anlegen** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GiB Reserve.
 3. Der Agent stellt die gesicherten Platten in einer neuen VM mit zufälligem Namen unter `btest-` ohne Netzwerkkarten wieder her. Nach dem Start wartet er höchstens fünf Minuten auf eine Antwort des QEMU-Gastagenten oder den Hyper-V-Heartbeat. Ein fehlender Gastdienst kann auch bei einem laufenden Betriebssystem zu einem negativen Ergebnis führen. Anwendungen und Netzwerkdienste werden dabei nicht geprüft.
-4. Der Agent entfernt die Testkopie nach dem Versuch auch bei Abbruch oder Fehler. Nach einem Ausfall des Hosts oder des Agenten den im Protokoll genannten Namen und die Testplatten kontrollieren. Unter **Aufträge → VM-Starttest** stehen Status und Protokoll. Ein Test der neuesten Sicherung ersetzt keinen Backup-Zeitplan.
+4. Der Agent entfernt die Testkopie nach dem Versuch auch bei Abbruch oder Fehler. Nach einem Ausfall des Hosts oder des Agenten den im Protokoll genannten Namen und die Testplatten kontrollieren. Unter **Aktivitäten** stehen Status und Protokoll. Ein Test der neuesten Sicherung ersetzt keinen Backup-Zeitplan.
 
 ## 13. Einstellungen (Referenz)
 
@@ -678,7 +680,7 @@ go vet ./...
 | `internal/agent` | Agent-Dienst, Backup, Restore, Image-Staging, Netzwerkdaten |
 | `internal/rescue` | Rettungsprogramm (TUI, Netzwerk, Partitionierung) |
 | `internal/tui` | Vollbild-Textoberfläche |
-| `internal/server` | API, Weboberfläche, Zeitplanung, Rollout, Restore-Prüfung, Server-Sicherung, PXE |
+| `internal/server` | API, Weboberfläche (`web`: Build, `webext`: Zusatzseiten), Zeitplanung, Rollout, Restore-Prüfung, Server-Sicherung, PXE |
 | `rescue/` | Build-Skripte für WinPE, Linux, PXE |
 
 
