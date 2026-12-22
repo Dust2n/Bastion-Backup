@@ -39,6 +39,21 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
   hängt die letzten Zeilen des Proxmox-Tasklogs an (`pvenode task log`), z. B.
   `kvm: cannot set up guest memory 'pc.ram': Cannot allocate memory`.
 
+## Den Proxmox-Host selbst sichern
+
+Das Systemabbild des Hosts enthält das Proxmox-System mit seiner
+Konfiguration, auch die der VMs. Voraussetzung ist ein Systemlaufwerk mit ext4,
+xfs oder btrfs (auch auf LVM); ein Host auf ZFS geht nicht. **Nicht enthalten**
+sind die Platten der VMs auf LVM-Thin oder ZFS: Dafür ein VM-Backup einrichten.
+Das Protokoll der Sicherung nennt jeden Speicher, der fehlt.
+
+Nach der Wiederherstellung gibt es den Thin-Pool (`local-lvm`) nicht mehr, das
+Wurzeldateisystem belegt den freien Platz. Die VMs deshalb auf `local` oder
+einen neu angelegten Speicher wiederherstellen.
+
+Getestet (22.12.2026, 0.6.0) mit Proxmox VE 9.3 auf ext4/LVM: Das Abbild startet
+als VM, alle Dienste laufen, die Dateien sind identisch.
+
 ## Getestet (13.12.2026, 0.4.1+hv13.pve1)
 
 Verschachtelter Proxmox VE 9.3.1 (VM 393 auf pve04), Speicher LVM-Thin und dir:

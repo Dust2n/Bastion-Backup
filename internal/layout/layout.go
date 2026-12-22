@@ -31,6 +31,9 @@ type Machine struct {
 	OS       string `json:"os"`       // windows | linux
 	Firmware string `json:"firmware"` // uefi | bios
 	Disks    []Disk `json:"disks"`
+	// NotIncluded names storage that an image never contains (LVM thin pools,
+	// ZFS), for the log of the backup.
+	NotIncluded []string `json:"-"`
 }
 
 type Disk struct {
