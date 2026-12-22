@@ -1,17 +1,50 @@
-# Probestück in Rust
+# Bastion in Rust
 
-Liest und schreibt die Exportdatei (`*.bastion`) von Bastion: gleiches Format, gleiche Verschlüsselung, gleiche Blockgrenzen wie der Go-Code. Es beantwortet die Frage, ob sich ein Umstieg auf Rust lohnt, und ist nicht zum Einsatz gedacht.
+Hier entsteht Bastion neu in Rust. Noch nicht für den Einsatz gedacht, bis zum Ende gilt die Go-Version im übrigen Repository.
 
-```
-export BASTION_FILE_PASSPHRASE=…
-bastion-rs backup --to ORDNER --path PFAD
-bastion-rs check DATEI
-bastion-rs restore DATEI --to ORDNER [--full]
-```
+| Ordner | Inhalt |
+|---|---|
+| `core` | Datenmodell, Blockgrenzen, Verschlüsselung, Blockspeicher, Exportdatei |
+| `server` | der Server: gleiche Schnittstelle, gleiche Datenbank und gleicher Speicher wie in Go |
+| `agent` | bisher nur Sichern, Prüfen und Zurückspielen mit Exportdateien |
 
-`cargo test` prüft Blockgrenzen und gefälschte Pfade. `kreuztest.py` lässt Go und Rust gegenseitig ihre Dateien lesen, `messen.py` misst beide. `kreuztest-speicher.sh` lässt beide abwechselnd im selben Blockspeicher arbeiten. In `vergleich` liegen die Gegenstücke in Go.
+Die Oberfläche kommt unverändert aus `internal/server/web` und `internal/server/webext`.
 
-## Ergebnis (22.12.2026)
+## Stand
+
+Der Server arbeitet mit unveränderten Go-Agents. Der Go-Server kann denselben Datenordner öffnen und umgekehrt, nur nicht beide gleichzeitig.
+
+Fertig im Server:
+
+- Agents anbinden, Ordner durchsuchen, Dateien sichern und zurückspielen
+- Aufträge mit Zeitplan, Aufbewahrung, Wiederholung und Abbruch
+- Prüfen, Bereinigen, beschädigte Blöcke erkennen und ersetzen
+- Löschen mit Freigabe durch eine zweite Person, Benutzer, Protokoll
+
+Fehlt noch (der Server antwortet mit 501 und sagt es):
+
+- VMs, VMware, Proxmox, Hyper-V, Acronis, Boot-Tests, ganze Systeme zurückspielen
+- Rettungssystem, Netzwerkstart, Verteilen und Aktualisieren der Agents
+- Sicherung des Servers, Export und Import, einzelne Dateien suchen und herunterladen
+- Mail, Anmeldung über AD, eigenes Zertifikat, SMB-Speicher, Speicherorte löschen
+- Auslastung, Handbuch
+- Agent in Rust, auch für Windows
+
+Reihenfolge: Rest des Servers, Windows-Agent und Rettungssystem, zuletzt Hyper-V, Proxmox, VMware und Acronis.
+
+## Prüfen
+
+| Befehl | Prüft |
+|---|---|
+| `cargo test` | einzelne Bausteine |
+| `servertest.py` | Server mit echtem Go-Agent: sichern, zurückspielen, Abstürze, beschädigter Block, Wechsel zum Go-Server und zurück |
+| `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |
+| `kreuztest-speicher.sh` | Go und Rust arbeiten abwechselnd im selben Blockspeicher |
+| `messen.py` | Zeit, Rechenzeit und Arbeitsspeicher von beiden |
+
+In `vergleich` liegen die Gegenstücke in Go.
+
+## Messung des Probestücks (22.12.2026)
 
 Kreuztest: 3078 Einträge mit allen Dateiarten von Linux, in allen vier Richtungen keine Abweichung. Beschädigte und abgeschnittene Dateien werden abgelehnt.
 

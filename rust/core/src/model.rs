@@ -7,7 +7,7 @@ use std::fmt;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
 
 /// SHA-256 des unverschlüsselten Inhalts.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Id(pub [u8; 32]);
 
 impl Id {
@@ -75,11 +75,11 @@ impl<'de> Deserialize<'de> for Blob {
 }
 
 /// Go schreibt leere Listen als `null`.
-fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+pub fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 
-fn zero<T: Default + PartialEq>(v: &T) -> bool {
+pub fn zero<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
 

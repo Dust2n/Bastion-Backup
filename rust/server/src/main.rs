@@ -1,0 +1,230 @@
+//! Verwaltungsserver von Bastion in Rust. Schnittstelle, Datenbank und
+//! Speicherorte sind gleich mit dem Go-Server.
+
+mod admin;
+mod agents;
+mod auth;
+mod cron;
+mod db;
+mod deletion;
+mod events;
+mod explore;
+mod http;
+mod jobs;
+mod machines;
+mod plans;
+mod restores;
+mod schedule;
+mod snapshots;
+mod state;
+
+use anyhow::{Context, Result, bail};
+use auth::Right::{Admin, Files, Operator, Viewer};
+use axum::Router;
+use axum::extract::{Extension, Request};
+use axum::middleware::{Next, from_fn};
+use axum::response::Response;
+use axum::routing::{MethodFilter as M, get, post};
+use axum_server::Handle;
+use axum_server::tls_rustls::RustlsConfig;
+use http::{App, Tls, admin as a, agent, agent_chunk, agent_or_restore as either, public};
+use state::Server;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-rust");
+
+fn routes(s: App) -> Router {
+    Router::new()
+        // Agents
+        .route("/api/agent/enroll", public(M::POST, agents::enroll))
+        .route("/api/agent/poll", post(agents::poll))
+        .route("/api/agent/goodbye", agent(M::POST, agents::goodbye))
+        .route("/api/agent/list/{token}", agent(M::POST, explore::reply))
+        .route("/api/agent/jobs/{id}/progress", either(M::POST, agents::progress))
+        .route("/api/agent/jobs/{id}/result", either(M::POST, agents::result))
+        .route("/api/agent/jobs/{id}/stale", agent(M::POST, agents::stale))
+        .route("/api/agent/jobs/{id}/space", agent(M::POST, agents::space_check))
+        .route("/api/agent/chunks/missing", agent(M::POST, agents::missing))
+        .route("/api/agent/chunks/{id}", agent_chunk(M::PUT, agents::put_chunk).merge(either(M::GET, agents::get_chunk)))
+        .route("/api/agent/snapshots", agent(M::POST, agents::post_snapshot))
+        .route("/api/agent/snapshots/{id}", either(M::GET, agents::get_snapshot))
+        .route("/api/agent/download/{*path}", either(M::GET, agents::download))
+        .route("/dl/agents/{*path}", public(M::GET, agents::public_download))
+        .route("/api/rescue/time", public(M::GET, agents::time))
+        // Anmeldung und Übersicht
+        .route("/api/login", public(M::POST, auth::login))
+        .route("/api/logout", public(M::POST, auth::logout))
+        .route("/api/me", a(M::GET, Viewer, auth::me))
+        .route("/api/password", a(M::POST, Viewer, auth::password))
+        .route("/api/events", get(events::stream))
+        .route("/api/dashboard", a(M::GET, Viewer, admin::dashboard))
+        .route("/api/stats", a(M::GET, Viewer, admin::stats))
+        // Rechner
+        .route("/api/agents", a(M::GET, Viewer, machines::all))
+        .route(
+            "/api/agents/{id}",
+            a(M::GET, Viewer, machines::one).merge(a(M::PATCH, Operator, machines::patch)).merge(a(M::DELETE, Admin, machines::delete)),
+        )
+        .route("/api/agents/{id}/browse", get(explore::browse))
+        .route("/api/agents/{id}/backup", a(M::POST, Operator, machines::backup))
+        .route("/api/agents/{id}/update", a(M::POST, Admin, machines::update))
+        .route("/api/agents/{id}/uninstall", a(M::POST, Admin, machines::uninstall))
+        // Pläne und Aufträge
+        .route("/api/plan-machines", a(M::GET, Viewer, plans::machines))
+        .route("/api/plans", a(M::GET, Viewer, plans::all).merge(a(M::POST, Admin, plans::save)))
+        .route("/api/plans/{id}", a(M::PUT, Admin, plans::save).merge(a(M::DELETE, Admin, plans::delete)))
+        .route("/api/plans/{id}/run", a(M::POST, Operator, plans::run))
+        .route("/api/jobs", a(M::GET, Viewer, jobs::all))
+        .route("/api/jobs/{id}", a(M::GET, Viewer, jobs::one))
+        .route("/api/jobs/{id}/retry", a(M::POST, Operator, jobs::retry))
+        .route("/api/jobs/{id}/cancel", a(M::POST, Files, jobs::cancel))
+        .route("/api/restores", a(M::GET, Viewer, restores::all))
+        // Sicherungen
+        .route("/api/snapshots", a(M::GET, Viewer, snapshots::all))
+        .route("/api/snapshots/{id}", a(M::GET, Viewer, snapshots::one).merge(a(M::DELETE, Admin, deletion::delete_snapshot)))
+        .route("/api/snapshots/{id}/keep", a(M::POST, Operator, snapshots::keep))
+        .route("/api/snapshots/{id}/restore", a(M::POST, Files, snapshots::restore_files))
+        .route("/api/snapshots/{id}/verify", a(M::POST, Files, snapshots::verify))
+        .route("/api/deletion-requests", a(M::GET, Admin, deletion::all).merge(a(M::POST, Admin, deletion::create)))
+        .route("/api/deletion-requests/{id}/approve", a(M::POST, Admin, deletion::approve))
+        .route("/api/deletion-requests/{id}/reject", a(M::POST, Admin, deletion::reject))
+        // Verwaltung
+        .route("/api/storages", a(M::GET, Viewer, admin::storages).merge(a(M::POST, Admin, admin::storage_create)))
+        .route("/api/storages/browse", a(M::GET, Admin, admin::storage_browse))
+        .route("/api/storages/{id}", a(M::PUT, Admin, admin::storage_update))
+        .route("/api/tokens", a(M::GET, Admin, admin::tokens).merge(a(M::POST, Admin, admin::token_create)))
+        .route("/api/tokens/{hash}", a(M::DELETE, Admin, admin::token_delete))
+        .route("/api/install-info", a(M::GET, Viewer, admin::install_info))
+        .route("/api/agent-binaries/rescan", a(M::POST, Admin, admin::rescan))
+        .route("/api/settings", a(M::GET, Admin, admin::settings).merge(a(M::PUT, Admin, admin::settings_save)))
+        .route("/api/settings/web-certificate", a(M::GET, Admin, admin::certificate))
+        .route("/api/server-backup", a(M::GET, Admin, admin::server_backup))
+        .route("/api/rescue-status", a(M::GET, Viewer, admin::rescue_status))
+        .route("/api/users", a(M::GET, Admin, admin::users).merge(a(M::POST, Admin, admin::user_create)))
+        .route("/api/users/{id}", a(M::DELETE, Admin, admin::user_delete))
+        .route("/api/audit", a(M::GET, Admin, admin::audit))
+        .route("/api/maintenance/gc", a(M::POST, Admin, admin::run_clean))
+        .route("/api/maintenance/scrub", a(M::POST, Admin, admin::run_scrub))
+        .fallback(http::web)
+        // Bekannte Adresse, aber hier noch nicht vorhandene Methode
+        .method_not_allowed_fallback(http::web)
+        .with_state(s)
+        .layer(from_fn(log))
+}
+
+async fn log(r: Request, next: Next) -> Response {
+    let (method, path) = (r.method().clone(), r.uri().path().to_owned());
+    let a = next.run(r).await;
+    if a.status().is_server_error() {
+        eprintln!("{method} {path}: {}", a.status());
+    }
+    a
+}
+
+struct Options {
+    data: PathBuf,
+    listen: SocketAddr,
+    http: Option<SocketAddr>,
+}
+
+fn address(s: &str) -> Result<SocketAddr> {
+    let s = if s.starts_with(':') { format!("[::]{s}") } else { s.to_owned() };
+    s.parse().with_context(|| format!("Adresse \"{s}\" ungültig, Beispiel: 0.0.0.0:8443"))
+}
+
+fn options() -> Result<Options> {
+    let mut o = Options { data: "/var/lib/bastion-server".into(), listen: address(":8443")?, http: None };
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        let mut value = || args.next().with_context(|| format!("Wert für {a} fehlt"));
+        match a.trim_start_matches('-') {
+            "data" => o.data = value()?.into(),
+            "listen" => o.listen = address(&value()?)?,
+            "http" => o.http = Some(address(&value()?)?),
+            "version" => {
+                println!("{VERSION}");
+                std::process::exit(0);
+            }
+            _ => bail!("Verwendung: bastion-server [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080] [-version]"),
+        }
+    }
+    Ok(o)
+}
+
+/// Wartet auf Strg+C oder das Ende durch den Dienst.
+async fn stopped() -> Result<()> {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        r = tokio::signal::ctrl_c() => r?,
+        _ = term.recv() => {}
+    }
+    Ok(())
+}
+
+async fn serve(o: Options) -> Result<()> {
+    let s = Arc::new(Server::open(&o.data, o.listen.port())?);
+    let app = routes(s.clone());
+    let handle = Handle::new();
+    let tls = RustlsConfig::from_config(Arc::new(s.tls_config()?));
+    let service = |tls| app.clone().layer(Extension(Tls(tls))).into_make_service_with_connect_info::<SocketAddr>();
+    let mut servers = tokio::task::JoinSet::new();
+    servers.spawn(axum_server::bind_rustls(o.listen, tls).handle(handle.clone()).serve(service(true)));
+    if let Some(a) = o.http {
+        eprintln!("Zusätzlich unverschlüsseltes HTTP auf {a} (nur hinter einem Reverse-Proxy verwenden)");
+        servers.spawn(axum_server::bind(a).handle(handle.clone()).serve(service(false)));
+    }
+    eprintln!("Bastion-Server {VERSION} läuft auf {}", s.public_url());
+    eprintln!("Zertifikats-Fingerabdruck: {}", s.fingerprint());
+
+    let s1 = s.clone();
+    let scheduler = std::thread::spawn(move || schedule::run(&s1));
+    let s1 = s.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = schedule::update_stats(&s1) {
+            eprintln!("Belegung zählen: {e:#}");
+        }
+        for i in 0u64.. {
+            if i % 3600 == 0 {
+                if let Err(e) = admin::record_volumes(&s1) {
+                    eprintln!("Speicherverlauf: {e:#}");
+                }
+            }
+            if s1.stopping() {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+
+    let early = tokio::select! {
+        r = stopped() => r,
+        r = servers.join_next() => r.context("kein Server")?.map_err(Into::into).and_then(|r| r.map_err(Into::into)),
+    };
+    s.stop();
+    handle.graceful_shutdown(Some(Duration::from_secs(10)));
+    while let Some(r) = servers.join_next().await {
+        r??;
+    }
+    // erst wenn niemand mehr schreibt
+    tokio::task::spawn_blocking(move || {
+        let _ = scheduler.join();
+        s.close_stores();
+    })
+    .await?;
+    early
+}
+
+fn main() {
+    let run = || -> Result<()> {
+        let o = options()?;
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        rt.block_on(serve(o))
+    };
+    if let Err(e) = run() {
+        eprintln!("Fehler: {e:#}");
+        std::process::exit(1);
+    }
+}
