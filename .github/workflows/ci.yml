@@ -31,6 +31,24 @@ jobs:
         if: runner.os == 'Linux'
         run: go test -race ./...
 
+  webui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+        working-directory: webui
+      - run: npm test
+        working-directory: webui
+      - name: Zusatzseiten prüfen
+        run: node --test internal/server/webext.test.mjs
+      - name: Build im Server passt zum Quellcode
+        run: diff -r webui/dist-server internal/server/web
+
   govulncheck:
     runs-on: ubuntu-latest
     steps:
