@@ -1,0 +1,125 @@
+import { now, type Agent, type Data, type Vm } from "./model";
+import { platformName } from "./Platform";
+
+type HostRecord = Agent & { vms?: Vm[] };
+export function normalizeInventory(records: HostRecord[]) {
+  return records
+    .filter((a) => !a.removed && !a.imported)
+    .flatMap(({ vms, ...host }): Agent[] => {
+      const guests = (vms ?? []).filter((vm) => !vm.gone);
+      if (!guests.length) return [host];
+      const parent = { ...host, hypervisor: true };
+      return [
+        parent,
+        ...guests.map((vm) => ({
+          id: JSON.stringify([host.id, vm.id]),
+          parentId: host.id,
+          vmId: vm.id,
+          vm,
+          hostname: vm.name || vm.id,
+          machine_type: "vm",
+          platform: platformName(parent),
+          os: "",
+          ips: [],
+          version: "",
+          online: /^(running|on|poweredon)$/i.test(vm.state),
+          vmState: vm.state || "Unbekannt",
+          last_backup: vm.last_backup,
+        })),
+      ];
+    });
+}
+
+// VMware-Hosts haben keinen eigenen Agent, gesichert werden nur ihre VMs
+export const imageable = (a: Agent) =>
+  !!a.parentId || (platformName(a) !== "VMware ESXi" && !a.proxy);
+// Eine ausgeschaltete VM ist kein Ausfall
+export const isOffline = (a: Agent) => !a.online && !a.parentId;
+// Alter der letzten Sicherung nach der Warnfrist des Servers. 0 Tage schaltet
+// die Frist ab, dann zählt nur, ob es überhaupt eine Sicherung gibt
+export function freshness(d: Data, a: Agent): "ok" | "late" | "never" | "none" {
+  if (!imageable(a)) return "none";
+  if (!a.last_backup) return "never";
+  const days = d.summary.stale_days ?? 3;
+  return days > 0 && a.last_backup < now() - days * 86400 ? "late" : "ok";
+}
+export const systemFilters: Record<string, (d: Data, a: Agent) => boolean> = {
+  Offline: (_, a) => isOffline(a),
+  "Sicherung überfällig": (d, a) => ["late", "never"].includes(freshness(d, a)),
+  "Update verfügbar": (_, a) => !!a.update_available,
+};
+
+// Abschnitt der Liste: je Cluster einer, danach Nodes ohne Cluster und der Rest
+export type Section = { rank: number; name: string; platform?: string };
+export function sectionOf(host: Agent): Section {
+  const id = host.cluster_id?.trim();
+  if (id)
+    return {
+      rank: 0,
+      name: host.cluster_name?.trim() || id,
+      platform: platformName(host),
+    };
+  return host.hypervisor || host.proxy
+    ? { rank: 1, name: "Einzelne Nodes" }
+    : { rank: 2, name: "Weitere Systeme" };
+}
+export function groupSystems(
+  agents: Agent[],
+  query: string,
+  platform: string,
+  only?: (a: Agent) => boolean,
+) {
+  const guests = new Map<string, Agent[]>();
+  const hosts = new Set(agents.filter((a) => !a.parentId).map((a) => a.id));
+  const roots = agents.filter((a) => {
+    if (!a.parentId || !hosts.has(a.parentId)) return true;
+    if (!guests.has(a.parentId)) guests.set(a.parentId, []);
+    guests.get(a.parentId)!.push(a);
+    return false;
+  });
+  const term = query.trim().toLowerCase();
+  function matches(a: Agent) {
+    return (
+      (!platform || platformName(a) === platform) &&
+      [
+        a.hostname,
+        a.cluster_name,
+        a.group,
+        a.os,
+        a.os_version,
+        platformName(a),
+        ...(a.ips ?? []),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(term)
+    );
+  }
+  const names = new Intl.Collator("de", { numeric: true });
+  return roots
+    .flatMap((host) => {
+      const children = guests.get(host.id) ?? [];
+      const found = matches(host);
+      const matched = found && (!only || only(host));
+      // Ein Schnellfilter gilt auch für die VMs: nur passende bleiben stehen
+      const items = children.filter(
+        (a) => (found || matches(a)) && (!only || only(a)),
+      );
+      return matched || items.length
+        ? [
+            {
+              host,
+              items,
+              auto: !matched || !!only,
+              section: sectionOf(host),
+            },
+          ]
+        : [];
+    })
+    .sort(
+      (a, b) =>
+        a.section.rank - b.section.rank ||
+        names.compare(a.section.name, b.section.name) ||
+        names.compare(a.host.hostname, b.host.hostname),
+    );
+}

@@ -465,7 +465,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 **Umbau der Oberfläche (ab 0.6.0):** Andere Kapitel nennen teilweise noch Menüpunkte der alten Oberfläche, zum Beispiel „Maschinen“ (jetzt „Systeme“) oder „Einstellungen“ (jetzt „Verwaltung“). Neu installierte und geklonte Systeme meldet ein Hinweis über der Liste unter **Systeme**; dort lässt sich der Verlauf des bisherigen Eintrags übernehmen.
 
-**Aufbau im Quellcode:** `internal/server/web` ist der fertige Build eines eigenen Projekts und wird mit jedem Build ganz ersetzt. Die Seiten Tests, Acronis-Import, Agent-Verteilung und Rettungssysteme sowie die Hinweise zu Klonen liegen als einfache Module in `internal/server/webext`. Der Server bindet sie beim Ausliefern der Startseite ein, ein neuer Build ändert daran nichts.
+**Aufbau im Quellcode:** Die Oberfläche liegt in `webui` (React, TypeScript). `internal/server/web` ist der fertige Build daraus und wird mit jedem Build ganz ersetzt. Die Seiten Tests, Acronis-Import, Agent-Verteilung und Rettungssysteme sowie die Hinweise zu Klonen liegen als einfache Module in `internal/server/webext`. Der Server bindet sie beim Ausliefern der Startseite ein, ein neuer Build ändert daran nichts.
 
 - Live-Aktualisierung über Server-Sent Events, kein Neuladen nötig.
 - Hell/dunkel umschaltbar.
@@ -686,6 +686,7 @@ go vet ./...
 | `internal/tui` | Vollbild-Textoberfläche |
 | `internal/server` | API, Weboberfläche (`web`: Build, `webext`: Zusatzseiten), Zeitplanung, Rollout, Restore-Prüfung, Server-Sicherung, PXE |
 | `rescue/` | Build-Skripte für WinPE, Linux, PXE |
+| `webui/` | Quellcode der Weboberfläche, siehe `webui/README.md` |
 
 
 ## Überwachung von außen
