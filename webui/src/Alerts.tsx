@@ -67,7 +67,7 @@ export function alerts(d: Data): Alert[] {
       detail: date(c.expires),
       page: ["Verwaltung", "Zertifikate"],
     });
-  const open = d.requests?.filter((r) => r.state === "offen").length;
+  const open = d.requests?.filter((r) => r.state === "open").length;
   if (open)
     list.push({
       id: "requests",

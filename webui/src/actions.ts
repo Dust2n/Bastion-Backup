@@ -1,7 +1,9 @@
 import { request, server } from "./api";
 import { demoDetail, demoFiles, demoTargets, nextRun, planRow } from "./demo";
 import {
+  date,
   now,
+  roles,
   storeOf,
   targetOf,
   title,
@@ -105,6 +107,23 @@ export function createActions(
     return text;
   };
   const seconds = 120000;
+  // Nur in der Demo: Antrag in die Liste stellen
+  const ask = (r: Pick<Request, "kind" | "title" | "snapshot_id">) => {
+    change((d) => ({
+      requests: [
+        {
+          ...r,
+          id: Math.max(0, ...(d.requests ?? []).map((x) => x.id)) + 1,
+          user: d.user.name,
+          own: true,
+          time: now(),
+          state: "open",
+        },
+        ...(d.requests ?? []),
+      ],
+    }));
+    note(r.kind + "_delete_request", r.title);
+  };
 
   return {
     // ---- Vorgänge ----
@@ -226,11 +245,18 @@ export function createActions(
               `agents/${a.id}/uninstall`,
               "POST",
             )
-          : send(
-              a.hostname + " entfernt",
+          : request<{ requested?: boolean; locked?: number }>(
               "agents/" + a.id + (snapshots ? "?snapshots=1" : ""),
               "DELETE",
-            );
+            ).then(async (r) => {
+              await refresh();
+              return (
+                a.hostname +
+                " entfernt" +
+                (r.requested ? " · Löschen der Sicherungen beantragt" : "") +
+                (r.locked ? ` · ${r.locked} gesperrte Sicherungen bleiben` : "")
+              );
+            });
       change((d) => {
         const agents = d.agents.filter(
           (x) => x.id !== a.id && x.parentId !== a.id,
@@ -501,43 +527,90 @@ export function createActions(
       return text;
     },
     async drop(s: Snapshot) {
+      const asked =
+        "Löschung beantragt. Ein zweiter Administrator muss zustimmen.";
+      const approval = get().user.delete_approval;
       if (server)
-        return send("Sicherung gelöscht", "snapshots/" + s.id, "DELETE");
-      change((d) => ({
-        requests: [
-          {
-            id: Math.max(0, ...(d.requests ?? []).map((r) => r.id)) + 1,
-            snapshot: s,
-            user: d.user.name,
-            time: now(),
-            state: "offen",
-          },
-          ...(d.requests ?? []),
-        ],
-      }));
-      note("snapshot_delete_request", s.hostname);
-      return "Löschung beantragt. Ein zweiter Administrator muss zustimmen.";
+        return approval
+          ? send(asked, "deletion-requests", "POST", { snapshot_id: s.id })
+          : send("Sicherung gelöscht", "snapshots/" + s.id, "DELETE");
+      if (!approval) {
+        change((d) => ({
+          snapshots: d.snapshots?.filter((x) => x.id !== s.id),
+        }));
+        note("snapshot_delete", s.hostname);
+        return "Sicherung gelöscht";
+      }
+      ask({
+        kind: "snapshot",
+        snapshot_id: s.id,
+        title: `Sicherung von ${s.hostname} vom ${date(s.time)} löschen`,
+      });
+      return asked;
+    },
+    // Die Freigabe selbst abzuschalten braucht ebenfalls eine zweite Person
+    async approval(on: boolean) {
+      if (on) {
+        if (server)
+          return send("Freigabe eingeschaltet", "settings", "PUT", {
+            delete_approval: "1",
+          });
+        change((d) => ({ user: { ...d.user, delete_approval: true } }));
+        return "Freigabe eingeschaltet";
+      }
+      if (server)
+        return send("Abschalten beantragt", "deletion-requests", "POST", {
+          approval_off: true,
+        });
+      ask({
+        kind: "approval_off",
+        title: "Freigabe durch eine zweite Person abschalten",
+      });
+      return "Abschalten beantragt";
     },
     async decide(r: Request, yes: boolean) {
+      const text = yes
+        ? r.kind === "approval_off"
+          ? "Freigabe abgeschaltet"
+          : "Sicherung gelöscht"
+        : r.own
+          ? "Antrag zurückgezogen"
+          : "Antrag abgelehnt";
+      if (server)
+        return send(
+          text,
+          `deletion-requests/${r.id}/${yes ? "approve" : "reject"}`,
+          "POST",
+        );
+      const gone = yes && !!r.snapshot_id;
       change((d) => ({
         requests: d.requests?.map((x) =>
           x.id === r.id
-            ? { ...x, state: yes ? "genehmigt" : "abgelehnt", by: d.user.name }
+            ? {
+                ...x,
+                state: yes ? "approved" : r.own ? "withdrawn" : "rejected",
+                by: d.user.name,
+              }
             : x,
         ),
-        snapshots: yes
-          ? d.snapshots?.filter((s) => s.id !== r.snapshot.id)
+        snapshots: gone
+          ? d.snapshots?.filter((s) => s.id !== r.snapshot_id)
           : d.snapshots,
         summary: {
           ...d.summary,
-          snapshots: d.summary.snapshots - (yes ? 1 : 0),
+          snapshots: d.summary.snapshots - (gone ? 1 : 0),
         },
       }));
       note(
-        yes ? "snapshot_delete" : "snapshot_delete_denied",
-        r.snapshot.hostname,
+        r.kind +
+          (yes
+            ? "_delete_approved"
+            : r.own
+              ? "_delete_withdrawn"
+              : "_delete_denied"),
+        r.title,
       );
-      return yes ? "Sicherung gelöscht" : "Löschantrag abgelehnt";
+      return text;
     },
 
     // ---- Wiederherstellung ----
@@ -667,7 +740,7 @@ export function createActions(
             name: v.name,
             role: v.role,
             created: now(),
-            source: "Lokal",
+            source: "",
           },
         ],
       }));
@@ -695,6 +768,15 @@ export function createActions(
       change((d) => ({ settings: { ...d.settings, ...rest } }));
       note("settings", Object.keys(rest).join(", "));
       return "Einstellungen gespeichert";
+    },
+    async testDirectory(name: string, password: string) {
+      if (!server) return "Demo · Keine Anmeldung geprüft";
+      const r = await request<{ name: string; role: string }>(
+        "settings/test-directory",
+        "POST",
+        { name, password },
+      );
+      return `${r.name} darf sich anmelden, Rolle ${roles[r.role] ?? r.role}`;
     },
     async testMail() {
       if (server)

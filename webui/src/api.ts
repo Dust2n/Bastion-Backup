@@ -18,13 +18,17 @@ export async function request<T>(
   body?: unknown,
   wait = 30000,
 ): Promise<T> {
+  const used: Record<string, string> = active
+    ? { "X-Bastion-Active": "1" }
+    : {};
+  active = false;
   const res = await fetch("/api/" + path, {
     method,
     credentials: "same-origin",
     cache: "no-store",
     signal: AbortSignal.timeout(wait),
     ...(method === "GET"
-      ? {}
+      ? { headers: used }
       : {
           headers: { "X-Bastion": "1", "Content-Type": "application/json" },
           body: JSON.stringify(body ?? {}),
@@ -49,23 +53,38 @@ export async function request<T>(
 export const login = (name: string, password: string) =>
   request("login", "POST", { name, password });
 export const logout = () => request("logout", "POST");
-const ranks: Record<string, number> = {
-  viewer: 1,
-  restore: 2,
-  operator: 2,
-  admin: 3,
-  super: 3,
+// Wer was darf, wie im Server (rights in auth.go)
+const rights = {
+  files: ["restore", "operator", "admin", "super"],
+  operator: ["operator", "admin", "super"],
+  restore: ["restore", "admin", "super"],
+  admin: ["admin", "super"],
+  super: ["super"],
 };
-export const rank = (role: string) => ranks[role] ?? 0;
+export type Right = keyof typeof rights;
+export const allowed = (role: string, right: Right) =>
+  rights[right].includes(role);
+
+// Der Server beendet Sitzungen ohne Eingabe. Die laufenden Abfragen dieser
+// Seite zählen nur, wenn seit der letzten jemand Maus oder Tastatur benutzt hat
+let active = true;
+for (const type of ["pointermove", "pointerdown", "keydown", "wheel"])
+  addEventListener(type, () => (active = true), {
+    capture: true,
+    passive: true,
+  });
 
 // Was eine Seite zusätzlich zu den gemeinsamen Daten braucht
 async function extras(page: string, role: string): Promise<Extra> {
-  const admin = rank(role) >= 3;
+  const admin = allowed(role, "admin");
+  const waiting = () =>
+    admin ? request<Extra["requests"]>("deletion-requests") : undefined;
   const stats = () =>
     request<{ days: Extra["days"]; zone?: string }>("stats?days=30");
   if (page === "Übersicht") {
-    const [{ days }, certificate] = await Promise.all([
+    const [{ days }, requests, certificate] = await Promise.all([
       stats(),
+      waiting(),
       // Für die Meldung zum Ablauf. Ihr Fehlen darf die Startseite nicht sperren
       admin
         ? request<Extra["certificate"]>("settings/web-certificate").catch(
@@ -76,7 +95,7 @@ async function extras(page: string, role: string): Promise<Extra> {
           )
         : undefined,
     ]);
-    return { days, certificate };
+    return { days, requests, certificate };
   }
   if (page === "Systeme")
     return { history: await request<Job[]>("jobs?limit=300") };
@@ -97,17 +116,35 @@ async function extras(page: string, role: string): Promise<Extra> {
     return { snapshots, restores };
   }
   if (page === "Verwaltung" && admin) {
-    const [users, audit, settings, certificate, backup, rescue, history] =
-      await Promise.all([
-        request<Extra["users"]>("users"),
-        request<Extra["audit"]>("audit"),
-        request<Extra["settings"]>("settings"),
-        request<Extra["certificate"]>("settings/web-certificate"),
-        request<Extra["backup"]>("server-backup"),
-        request<Extra["rescue"]>("rescue-status"),
-        request<Job[]>("jobs?status=failed&limit=300"),
-      ]);
-    return { users, audit, settings, certificate, backup, rescue, history };
+    const [
+      requests,
+      users,
+      audit,
+      settings,
+      certificate,
+      backup,
+      rescue,
+      history,
+    ] = await Promise.all([
+      waiting(),
+      request<Extra["users"]>("users"),
+      request<Extra["audit"]>("audit"),
+      request<Extra["settings"]>("settings"),
+      request<Extra["certificate"]>("settings/web-certificate"),
+      request<Extra["backup"]>("server-backup"),
+      request<Extra["rescue"]>("rescue-status"),
+      request<Job[]>("jobs?status=failed&limit=300"),
+    ]);
+    return {
+      requests,
+      users,
+      audit,
+      settings,
+      certificate,
+      backup,
+      rescue,
+      history,
+    };
   }
   return {};
 }

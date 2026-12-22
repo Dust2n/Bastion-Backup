@@ -39,6 +39,9 @@ var settingLabels = map[string]string{
 	"notify_stale_days":     "Warnen nach Tagen ohne Backup",
 	"pxe_ip":                "IP-Adresse für PXE",
 	"ldap_insecure":         "ldap_insecure",
+	"delete_approval":       "Freigabe durch eine zweite Person",
+	"lock_days":             "Sperrfrist",
+	"session_idle_minutes":  "Abmelden ohne Eingabe nach",
 }
 
 // minValue of the whole-number settings; 0 switches most of them off.
@@ -56,6 +59,8 @@ var minValue = map[string]int{
 	"queue_expire_hours":    0,
 	"notify_stale_days":     0,
 	"smtp_port":             1,
+	"lock_days":             0,
+	"session_idle_minutes":  0,
 }
 
 // validSetting checks one value of the settings form.
@@ -81,6 +86,12 @@ func validSetting(key, v string) error {
 		if key == "backup_retries" && n > 3 {
 			return fmt.Errorf("%s: höchstens 3", label)
 		}
+		if key == "lock_days" && n > 3650 {
+			return fmt.Errorf("%s: höchstens 3650 Tage", label)
+		}
+		if key == "session_idle_minutes" && n > 720 {
+			return fmt.Errorf("%s: höchstens 720 Minuten", label)
+		}
 		if key == "smtp_port" && n > 65535 {
 			return fmt.Errorf("%s: höchstens 65535", label)
 		}
@@ -93,7 +104,7 @@ func validSetting(key, v string) error {
 		}
 	case "public_url":
 		return validPublicURL(v)
-	case "auto_update_agents", "auto_rescue_build", "ldap_insecure":
+	case "auto_update_agents", "auto_rescue_build", "ldap_insecure", "delete_approval":
 		if v != "0" && v != "1" {
 			return fmt.Errorf("%s: 0 oder 1 (leer = Standard)", label)
 		}

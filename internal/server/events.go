@@ -67,6 +67,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, u *user) {
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			fl.Flush()
 		case <-ping.C:
+			// the stream must not outlive the session
+			if u, _ := s.sessionUser(r); u == nil {
+				return
+			}
 			fmt.Fprint(w, ": ping\n\n")
 			fl.Flush()
 		case <-r.Context().Done():

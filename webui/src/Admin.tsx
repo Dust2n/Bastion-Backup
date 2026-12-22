@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Download, Trash2 } from "lucide-react";
-import { server } from "./api";
+import { allowed, server } from "./api";
 import Load from "./Load";
 import { useApp, useRun } from "./app";
 import {
@@ -14,6 +14,7 @@ import {
   title,
   type Audit,
   type Certificate,
+  type Request,
 } from "./model";
 import {
   Check,
@@ -262,6 +263,18 @@ function General({ system }: { system: () => void }) {
                 type: "number",
                 fallback: "730",
               },
+              ...(can("super")
+                ? [
+                    {
+                      key: "session_idle_minutes",
+                      label: "Abmelden ohne Eingabe nach (Minuten)",
+                      hint: "0 = erst nach zwölf Stunden",
+                      type: "number" as const,
+                      max: 720,
+                      fallback: "30",
+                    },
+                  ]
+                : []),
             ]}
           />
         </Block>
@@ -284,10 +297,10 @@ const Usage = () => (
   </div>
 );
 function Users() {
-  const { d, act, open } = useApp();
+  const { d, act, open, can } = useApp();
+  const boss = can("super");
   const last =
-    (d.users ?? []).filter((u) => ["admin", "super"].includes(u.role)).length <
-    2;
+    (d.users ?? []).filter((u) => u.role === "super" && !u.source).length < 2;
   return (
     <>
       <List
@@ -296,9 +309,16 @@ function Users() {
           (d.users ?? []).filter((u) => u.name.toLowerCase().includes(q))
         }
         tools={
-          <button className="primary" onClick={() => open({ name: "user" })}>
-            Benutzer anlegen
-          </button>
+          <>
+            {boss && (
+              <button onClick={() => open({ name: "directory" })}>
+                Active Directory
+              </button>
+            )}
+            <button className="primary" onClick={() => open({ name: "user" })}>
+              Benutzer anlegen
+            </button>
+          </>
         }
         row={(u) => (
           <tr key={u.id}>
@@ -306,7 +326,7 @@ function Users() {
               <b>{u.name}</b>
             </td>
             <td>{roles[u.role] ?? u.role}</td>
-            <td>{u.source ?? "Lokal"}</td>
+            <td>{u.source === "ad" ? "Active Directory" : "Lokal"}</td>
             <td>{date(u.created)}</td>
             <td>
               <Menu
@@ -319,14 +339,21 @@ function Users() {
                     off:
                       u.name === d.user.name
                         ? "Du bist mit diesem Konto angemeldet"
-                        : last &&
-                          ["admin", "super"].includes(u.role) &&
-                          "Letztes Administratorkonto",
+                        : !boss && allowed(u.role, "admin")
+                          ? "Nur für Superadministratoren"
+                          : last &&
+                            u.role === "super" &&
+                            !u.source &&
+                            "Letzter lokaler Superadministrator",
                     run: () =>
                       open({
                         name: "confirm",
                         title: "Benutzer entfernen",
-                        text: `${u.name} entfernen? Bestehende Sitzungen enden sofort.`,
+                        text:
+                          `${u.name} entfernen? Bestehende Sitzungen enden sofort.` +
+                          (u.source === "ad"
+                            ? " Solange das Konto in einer der Gruppen ist, kann es sich wieder anmelden."
+                            : ""),
                         label: "Entfernen",
                         danger: true,
                         run: () => act.removeUser(u),
@@ -338,26 +365,21 @@ function Users() {
           </tr>
         )}
       />
-      {server && (
-        <Missing>
-          Anmeldung über Active Directory, die Rollen Superadministrator und
-          Restore-Operator sowie die Abmeldung nach 30 Minuten.
-        </Missing>
-      )}
     </>
   );
 }
 export function UserDialog() {
-  const { act } = useApp();
-  const list = server
-    ? ["viewer", "operator", "admin"]
-    : ["viewer", "restore", "operator", "admin", "super"];
+  const { act, can } = useApp();
+  const list = ["viewer", "restore", "operator"].concat(
+    can("super") ? ["admin", "super"] : [],
+  );
   const rights: Record<string, string> = {
     viewer: "Sieht alles, ändert nichts.",
-    restore: "Startet Wiederherstellungen.",
+    restore: "Stellt Dateien, Systeme und VMs wieder her.",
     operator: "Startet Sicherungen und stellt Dateien wieder her.",
-    admin: "Verwaltet Aufträge, Speicher, Systeme und Benutzer.",
-    super: "Verwaltet zusätzlich Administratoren und Freigaben.",
+    admin: "Verwaltet Aufträge, Speicher und Systeme, gibt Löschungen frei.",
+    super:
+      "Verwaltet zusätzlich Administratoren, Active Directory und den Löschschutz.",
   };
   const [role, pick] = useState("operator");
   return (
@@ -435,104 +457,226 @@ export function PasswordDialog() {
     </Modal>
   );
 }
-function Requests() {
-  const { d, act, open } = useApp();
-  if (server)
-    return (
-      <Missing>
-        Löschungen brauchen später die Zustimmung eines zweiten Administrators.
-        Bis dahin löscht der Server Sicherungen nach der Bestätigung sofort.
-      </Missing>
-    );
+const groups: [string, string][] = [
+  ["super", "Superadministratoren"],
+  ["admin", "Administratoren"],
+  ["operator", "Backup-Operatoren"],
+  ["restore", "Restore-Operatoren"],
+  ["viewer", "Auditoren"],
+];
+export function DirectoryDialog() {
+  const { d, act, notify } = useApp();
+  const { busy, error, run } = useRun();
   return (
-    <List
-      heads={[
-        "Sicherung",
-        "Beantragt von",
-        "Beantragt am",
-        "Status",
-        "Aktionen",
-      ]}
-      find={(q) =>
-        (d.requests ?? []).filter((r) =>
-          (r.snapshot.hostname + " " + r.user).toLowerCase().includes(q),
-        )
-      }
-      empty="Keine Löschanträge."
-      row={(r) => {
-        const own = r.user === d.user.name;
-        return (
+    <Modal title="Anmeldung mit Active Directory">
+      <Settings
+        fields={[
+          {
+            key: "ad_domain",
+            label: "Domäne",
+            hint: "Zum Beispiel firma.example",
+          },
+          {
+            key: "ad_server",
+            label: "Domänencontroller",
+            hint: "Mehrere mit Komma trennen",
+          },
+          ...groups.map(([role, name]) => ({
+            key: "ad_group_" + role,
+            label: "Gruppe der " + name,
+          })),
+          {
+            key: "ad_base",
+            label: "Suchbereich (Basis-DN)",
+            hint: "Leer = ganze Domäne",
+          },
+          {
+            key: "ldap_fingerprints",
+            label: "Vertraute Zertifikate (SHA-256)",
+            hint: "Nur nötig, wenn dieser Server der Zertifizierungsstelle nicht vertraut",
+          },
+        ]}
+      />
+      {d.settings?.ad_domain && d.settings.ad_server && (
+        <>
+          <h4>Anmeldung testen</h4>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              notify("");
+              const f = new FormData(e.currentTarget);
+              void run(() =>
+                act.testDirectory(
+                  String(f.get("account")).trim(),
+                  String(f.get("password")),
+                ),
+              );
+            }}
+          >
+            <div className="grid">
+              <Field label="Benutzername">
+                <input name="account" required autoComplete="off" />
+              </Field>
+              <Field label="Passwort">
+                <input
+                  name="password"
+                  type="password"
+                  required
+                  autoComplete="new-password"
+                />
+              </Field>
+            </div>
+            {error && <Note tone="bad">{error}</Note>}
+            <div className="actions left">
+              <button disabled={busy}>
+                {busy ? "Bitte warten …" : "Testen"}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
+    </Modal>
+  );
+}
+export function ProtectionDialog() {
+  const { d, act } = useApp();
+  const on = d.user.delete_approval;
+  const waiting = d.requests?.some(
+    (r) => r.kind === "approval_off" && r.state === "open",
+  );
+  return (
+    <Modal title="Löschschutz">
+      <h4>Sperrfrist</h4>
+      <Settings
+        fields={[
+          {
+            key: "lock_days",
+            label: "Neue Sicherungen sperren für (Tage)",
+            hint: "0 = aus. So lange löscht sie niemand, auch keine Aufbewahrungsregel. Das braucht entsprechend mehr Speicherplatz. Vorhandene Sicherungen behalten ihre Frist.",
+            type: "number",
+            max: 3650,
+            fallback: "0",
+          },
+        ]}
+      />
+      <h4>Freigabe durch eine zweite Person</h4>
+      <p>
+        {on
+          ? "Eingeschaltet. Löschungen von Hand gibt ein anderer Administrator frei. Auch das Abschalten braucht dessen Zustimmung."
+          : "Ausgeschaltet. Administratoren löschen Sicherungen sofort."}
+      </p>
+      <div className="actions left">
+        <Work
+          label={
+            !on
+              ? "Einschalten"
+              : waiting
+                ? "Abschalten ist beantragt"
+                : "Abschalten beantragen"
+          }
+          disabled={waiting}
+          run={() => act.approval(!on)}
+        />
+      </div>
+    </Modal>
+  );
+}
+const states: Record<Request["state"], [string, "ok" | "warn" | "off"]> = {
+  open: ["Offen", "warn"],
+  approved: ["Genehmigt", "ok"],
+  rejected: ["Abgelehnt", "off"],
+  withdrawn: ["Zurückgezogen", "off"],
+  gone: ["Durch Aufbewahrungsregel erledigt", "off"],
+};
+function Requests() {
+  const { d, act, open, can } = useApp();
+  const admins = (d.users ?? []).filter((u) => allowed(u.role, "admin"));
+  const decide = (r: Request, yes: boolean) => {
+    const label = yes ? "Genehmigen" : r.own ? "Zurückziehen" : "Ablehnen";
+    return (
+      <button
+        onClick={() =>
+          open({
+            name: "confirm",
+            title: "Antrag " + label.toLowerCase(),
+            text:
+              r.title +
+              (yes && r.kind !== "approval_off"
+                ? "? Das lässt sich nicht rückgängig machen."
+                : "?"),
+            label:
+              yes && r.kind !== "approval_off"
+                ? "Genehmigen und löschen"
+                : label,
+            danger: yes,
+            run: () => act.decide(r, yes),
+          })
+        }
+      >
+        {label}
+      </button>
+    );
+  };
+  return (
+    <>
+      {d.user.delete_approval && admins.length === 1 && (
+        <Note tone="warn">
+          Löschungen gibt ein zweiter Administrator frei. Es gibt aber nur ein
+          Administratorkonto.
+        </Note>
+      )}
+      <List
+        heads={[
+          "Antrag",
+          "Beantragt von",
+          "Beantragt am",
+          "Status",
+          "Aktionen",
+        ]}
+        find={(q) =>
+          (d.requests ?? []).filter((r) =>
+            (r.title + " " + r.user).toLowerCase().includes(q),
+          )
+        }
+        empty="Keine Löschanträge."
+        tools={
+          can("super") && (
+            <button onClick={() => open({ name: "protection" })}>
+              Löschschutz
+            </button>
+          )
+        }
+        row={(r) => (
           <tr key={r.id}>
             <td>
-              <Two
-                a={<b>{r.snapshot.hostname}</b>}
-                b={"Stand " + date(r.snapshot.time)}
-              />
+              <b>{r.title}</b>
             </td>
             <td>{r.user}</td>
             <td>{date(r.time)}</td>
             <td>
               <Two
                 a={
-                  <State
-                    tone={
-                      { offen: "warn", genehmigt: "ok", abgelehnt: "off" }[
-                        r.state
-                      ] as "ok"
-                    }
-                  >
-                    {
-                      {
-                        offen: "Offen",
-                        genehmigt: "Genehmigt",
-                        abgelehnt: "Abgelehnt",
-                      }[r.state]
-                    }
-                  </State>
+                  <State tone={states[r.state][1]}>{states[r.state][0]}</State>
                 }
-                b={r.by && "Durch " + r.by}
+                b={
+                  r.state === "open"
+                    ? r.own && "Wartet auf zweite Person"
+                    : !!r.by && r.state !== "withdrawn" && "Durch " + r.by
+                }
               />
             </td>
             <td>
-              {r.state === "offen" &&
-                (own ? (
-                  <small>Wartet auf zweite Person</small>
-                ) : (
-                  <div className="inline">
-                    <button
-                      onClick={() =>
-                        open({
-                          name: "confirm",
-                          title: "Löschung genehmigen",
-                          text: `Sicherung von ${r.snapshot.hostname} vom ${date(r.snapshot.time)} endgültig löschen?`,
-                          label: "Genehmigen und löschen",
-                          danger: true,
-                          run: () => act.decide(r, true),
-                        })
-                      }
-                    >
-                      Genehmigen
-                    </button>
-                    <button
-                      onClick={() =>
-                        open({
-                          name: "confirm",
-                          title: "Löschung ablehnen",
-                          text: `Löschantrag für ${r.snapshot.hostname} ablehnen? Die Sicherung bleibt erhalten.`,
-                          label: "Ablehnen",
-                          run: () => act.decide(r, false),
-                        })
-                      }
-                    >
-                      Ablehnen
-                    </button>
-                  </div>
-                ))}
+              {r.state === "open" && (
+                <div className="inline">
+                  {!r.own && decide(r, true)}
+                  {decide(r, false)}
+                </div>
+              )}
             </td>
           </tr>
-        );
-      }}
-    />
+        )}
+      />
+    </>
   );
 }
 // Kategorie und Klartext zu den Aktionen im Protokoll des Servers
@@ -559,7 +703,23 @@ const events: Record<string, [string, string]> = {
   storage_delete: ["Speicher", "Speicherziel entfernt"],
   snapshot_delete: ["Sicherung", "Sicherung gelöscht"],
   snapshot_delete_request: ["Sicherung", "Löschung beantragt"],
+  snapshot_delete_approved: ["Sicherung", "Löschung genehmigt"],
   snapshot_delete_denied: ["Sicherung", "Löschung abgelehnt"],
+  snapshot_delete_withdrawn: ["Sicherung", "Löschantrag zurückgezogen"],
+  agent_delete_request: ["Sicherung", "Löschung beantragt"],
+  agent_delete_approved: ["Sicherung", "Löschung genehmigt"],
+  agent_delete_denied: ["Sicherung", "Löschung abgelehnt"],
+  agent_delete_withdrawn: ["Sicherung", "Löschantrag zurückgezogen"],
+  approval_off_delete_request: [
+    "Verwaltung",
+    "Abschalten der Freigabe beantragt",
+  ],
+  approval_off_delete_approved: ["Verwaltung", "Freigabe abgeschaltet"],
+  approval_off_delete_denied: [
+    "Verwaltung",
+    "Abschalten der Freigabe abgelehnt",
+  ],
+  approval_off_delete_withdrawn: ["Verwaltung", "Antrag zurückgezogen"],
   snapshot_verify: ["Sicherung", "Prüfung gestartet"],
   snapshot_damaged: ["Sicherung", "Beschädigte Sicherung gefunden"],
   verify: ["Sicherung", "Sicherung geprüft"],

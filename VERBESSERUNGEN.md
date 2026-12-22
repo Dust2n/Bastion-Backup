@@ -67,6 +67,6 @@ Verhaltensänderung: Ein neu installierter Rechner startet ohne alten Verlauf, b
 ## Offen: größere Bauabschnitte
 
 - **Replikation** in einen zweiten Speicherort als geplanter Auftrag.
-- **Zwei-Faktor-Anmeldung**, **Sperrfrist beim Löschen** von Backups, **Schutz von `repo.key`** (Passwort, DPAPI/TPM).
+- **Zwei-Faktor-Anmeldung**, **Schutz von `repo.key`** (Passwort, DPAPI/TPM).
 - **Server-Sicherung als Stream**, Vorgänger-Baum im Agent im Gleichschritt lesen statt komplett laden.
 - **Code-Signatur** für Agent und Server.

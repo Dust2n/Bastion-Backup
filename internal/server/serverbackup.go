@@ -455,8 +455,8 @@ func (s *Server) importNewerSnapshots() {
 				size += v.Bytes
 				newBytes += v.NewBytes
 			}
-			if _, err := s.db.Exec(`INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-				snap.ID, snap.AgentID, snap.PlanID, snap.Time.Unix(), snap.Kind, nfiles, size, newBytes, string(b), id); err == nil {
+			if _, err := s.db.Exec(`INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,locked_until) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+				snap.ID, snap.AgentID, snap.PlanID, snap.Time.Unix(), snap.Kind, nfiles, size, newBytes, string(b), id, s.lockUntil(snap.Time.Unix())); err == nil {
 				os.WriteFile(s.path("snapshots", snap.ID+".json"), b, 0o600)
 				n++
 			}

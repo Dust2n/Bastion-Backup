@@ -1,5 +1,6 @@
 import { startsOn } from "./schedule";
 import {
+  date,
   now,
   type Agent,
   type Data,
@@ -325,7 +326,12 @@ export function demo(): Data {
     plans,
     snapshots,
     history,
-    user: { name: "Admin", role: "admin", version: "Demo" },
+    user: {
+      name: "Admin",
+      role: "super",
+      version: "Demo",
+      delete_approval: true,
+    },
     summary: {
       snapshots: 1248,
       systems_total: 182,
@@ -374,11 +380,11 @@ export function demo(): Data {
     })),
     jobs,
     users: [
-      ["Admin", "super", "Lokal"],
-      ["beispiel", "admin", "Active Directory"],
-      ["backup-team", "operator", "Active Directory"],
-      ["wiederherstellung", "restore", "Lokal"],
-      ["revision", "viewer", "Active Directory"],
+      ["Admin", "super", ""],
+      ["beispiel", "admin", "ad"],
+      ["backup-team", "operator", "ad"],
+      ["wiederherstellung", "restore", ""],
+      ["revision", "viewer", "ad"],
     ].map(([name, role, source], i) => ({
       id: i + 1,
       name,
@@ -445,17 +451,22 @@ export function demo(): Data {
     requests: [
       {
         id: 1,
-        snapshot: snapshots[900],
+        kind: "snapshot",
+        title: `Sicherung von ${snapshots[900].hostname} vom ${date(snapshots[900].time)} löschen`,
+        snapshot_id: snapshots[900].id,
         user: "beispiel",
+        own: false,
         time: t - 7200,
-        state: "offen",
+        state: "open",
       },
       {
         id: 2,
-        snapshot: { ...snapshots[1100], id: "0", time: t - 86400 * 60 },
+        kind: "snapshot",
+        title: `Sicherung von ${snapshots[1100].hostname} vom ${date(t - 86400 * 60)} löschen`,
         user: "beispiel",
+        own: false,
         time: t - 86400 * 3,
-        state: "genehmigt",
+        state: "approved",
         by: "Admin",
       },
     ],

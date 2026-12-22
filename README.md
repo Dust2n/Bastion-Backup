@@ -278,7 +278,8 @@ Die genauen Befehle mit Ihrer Server-Adresse und Ihrem Fingerabdruck zeigt die S
 - **Rettungsumgebungen:** erhalten nur ein einmaliges, 48 Stunden gültiges Token für genau ein Backup.
 - **Repository:** verschlüsselt (AES-256-GCM, Chunk-ID als Zusatzdaten). Eine Manipulation fällt beim Lesen und bei der Integritätsprüfung auf.
 - **Weboberfläche:**
-  - Rollen „Nur lesen“, „Operator“ und „Administrator“
+  - [fünf Rollen](wiki.md#rollen), auf Wunsch Anmeldung mit [Active Directory](wiki.md#anmeldung-mit-active-directory)
+  - Löschen von Backups nur mit Freigabe durch eine zweite Person, auf Wunsch mit [Sperrfrist](wiki.md#löschschutz)
   - Argon2id-Passwörter, Schutz vor Anmelde-Brute-Force
   - CSRF-Schutz und Audit-Protokoll
 - **Gespeicherte Zugangsdaten:** für die Verteilung verschlüsselt abgelegt (`keys\vault.key`)

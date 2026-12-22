@@ -1,19 +1,30 @@
 # Bastion-Backup · Schnittstelle zwischen WebUI und Go-Server
 
-Vertragsstand 3, Grundlage ist der Go-Server ab 0.6.0. Neue optionale Felder bleiben abwärtskompatibel. Umbenennungen und Einheitenwechsel vorher auf beiden Seiten abstimmen.
+Vertragsstand 4, Grundlage ist der Go-Server nach 0.6.0. Neue optionale Felder bleiben abwärtskompatibel. Umbenennungen und Einheitenwechsel vorher auf beiden Seiten abstimmen.
 
 ## Grundregeln
 
 - Gleicher HTTPS-Ursprung, Basis `/api`, JSON in UTF-8. Zeiten in Unix-Sekunden (0 = unbekannt), Größen in Bytes, `speed` in Bytes/s, `eta` in Sekunden, `percent` 0 bis 100.
 - `POST /login` setzt das HttpOnly-Cookie `bastion_session`. Jede Änderung braucht die Kopfzeile `X-Bastion: 1`.
 - 401 führt zur Anmeldung. Andere Fehler kommen als Klartext und erscheinen unverändert in der Oberfläche.
-- Rechte setzt der Server durch. Die Oberfläche blendet nach Rolle (`viewer`, `operator`, `admin`) nur aus.
+- Rechte setzt der Server durch. Die Oberfläche blendet nur aus. Rechte: `viewer` (alle), `files` (`restore`, `operator`, `admin`, `super`), `operator` (`operator`, `admin`, `super`), `restore` (`restore`, `admin`, `super`), `admin` (`admin`, `super`), `super`.
+- `X-Bastion-Active: 1` meldet, dass seit der letzten Anfrage jemand Maus oder Tastatur benutzt hat. Nur damit oder durch einen Schreibzugriff verlängert sich die Sitzung.
 - Bei Fehlern erscheinen nie Beispieldaten. Fehlende Werte stehen als „–“ oder „Nicht gemeldet“ da.
 
 ## Aktualisierung
 
 - `GET /events` (SSE) meldet `job`, `agent` und `enrolled`. Vorgänge werden nach `id` ersetzt.
 - Übersicht, aktive Vorgänge und Messwerte alle 10 Sekunden, alle übrigen Daten jede Minute, beim Seitenwechsel, nach jeder eigenen Aktion und zwei Sekunden nach dem Ende eines Vorgangs.
+
+## Seit Vertragsstand 3
+
+| Route | Ergänzung |
+|---|---|
+| `GET /me` | `source` (leer = lokal, `ad`), `delete_approval` |
+| `GET /snapshots` | `locked_until`: vorher löscht niemand die Sicherung |
+| `GET /users` | `source` |
+| `GET /deletion-requests` (admin) | `[{"id","kind","title","user","own","time","state","by","snapshot_id"}]`. `kind`: `snapshot`, `agent`, `approval_off`. `state`: `open`, `approved`, `rejected`, `withdrawn`, `gone` |
+| `DELETE /agents/{id}?snapshots=1` | antwortet mit `requested` (Löschung der Sicherungen beantragt) oder `locked` (Anzahl gesperrter Sicherungen, die bleiben) |
 
 ## Seit Vertragsstand 2
 
@@ -34,13 +45,16 @@ Vertragsstand 3, Grundlage ist der Go-Server ab 0.6.0. Neue optionale Felder ble
 | Agent aktualisieren, System bearbeiten, entfernen | `POST /agents/{id}/update`, `PATCH /agents/{id}` (operator), `DELETE /agents/{id}` | admin |
 | Installationsbefehl, VMware-Host | `POST /tokens`, `POST /vmware` | admin |
 | Aufträge | `POST /plans`, `PUT /plans/{id}`, `DELETE /plans/{id}`, `POST /plans/{id}/run` (operator) | admin |
-| Vorgänge | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | operator |
+| Vorgänge | `POST /jobs/{id}/cancel` (Wiederherstellungen: files), `POST /jobs/{id}/retry` | operator |
 | Speicherziele | `POST /storages`, `PUT /storages/{id}`, `DELETE /storages/{id}`, `POST /plans/{id}/move` | admin |
-| Sicherung prüfen, aufbewahren | `POST /snapshots/{id}/verify`, `POST /snapshots/{id}/keep` | operator |
-| Sicherung löschen | `DELETE /snapshots/{id}` | admin |
-| Dateien zurückspielen | `POST /snapshots/{id}/restore` | operator |
-| System oder VM wiederherstellen | `POST /snapshots/{id}/restore-image`, `POST /snapshots/{id}/restore-vm` | admin |
+| Sicherung prüfen, aufbewahren | `POST /snapshots/{id}/verify` (files), `POST /snapshots/{id}/keep` | operator |
+| Sicherung löschen ohne Freigabe | `DELETE /snapshots/{id}`, 409 bei Sperrfrist oder eingeschalteter Freigabe | admin |
+| Löschung beantragen | `POST /deletion-requests` mit `snapshot_id` oder `approval_off` (super) | admin |
+| Über Antrag entscheiden | `POST /deletion-requests/{id}/approve`, `POST /deletion-requests/{id}/reject` (eigener Antrag: zurückziehen) | admin |
+| Dateien zurückspielen | `POST /snapshots/{id}/restore` | files |
+| System oder VM wiederherstellen | `POST /snapshots/{id}/restore-image`, `POST /snapshots/{id}/restore-vm` | restore |
 | Verwaltung | `users`, `password`, `settings`, `settings/web-certificate`, `server-backup`, `maintenance/gc`, `maintenance/scrub`, `rescue/build` | admin (eigenes Passwort: alle) |
+| Active Directory testen | `POST /settings/test-directory` mit `name`, `password` | super |
 
 - `PUT /plans/{id}` überschreibt alle Felder. Der Assistent sendet deshalb auch Felder zurück, die er nicht anzeigt: Dateipfade, Ausschlüsse, Gruppen und eigene Cron-Zeitpläne.
 - `next` bei Aufträgen darf ein Zeitstempel oder ein Text sein.
@@ -51,14 +65,12 @@ Vertragsstand 3, Grundlage ist der Go-Server ab 0.6.0. Neue optionale Felder ble
 
 Die Oberfläche kennzeichnet diese Punkte im Serverbetrieb oder blendet sie aus. In der Demo sind sie gestaltet und bedienbar.
 
-1. **Vor dem Produktivbetrieb nötig:** Vier-Augen-Freigabe beim Löschen. `DELETE /snapshots/{id}` löscht sofort. Vorschlag: `POST /deletion-requests` mit `snapshot_id`, `GET /deletion-requests`, `POST /deletion-requests/{id}/approve` und `/reject`. Selbstfreigabe und der direkte Löschweg müssen im Server gesperrt sein.
-2. **Anmeldung und Rollen:** Active Directory, fünf Rollen, Abmeldung nach 30 Minuten ohne Eingabe. Automatische Abfragen und SSE dürfen diese Zeit nicht verlängern.
-3. **Laufende Vorgänge:** Pausieren, Fortsetzen, Bandbreite ändern.
-4. **Aufträge:** einmaliger Start, Start nach einem anderen Auftrag, jährliche Aufbewahrung, Skripte, Zeitfenster, Prüfung direkt nach der Sicherung, Benachrichtigung je Auftrag.
-5. **Speicher:** NFS, Warnschwelle je Ziel.
-6. **Wiederherstellung:** Instant Recovery.
-7. **Verwaltung:** Webhooks, Netzwerkeinstellungen, Hochladen eines `.deb`-Updates.
-8. **Systemdetails:** Agenten melden Prozessor und Arbeitsspeicher nicht.
+1. **Laufende Vorgänge:** Pausieren, Fortsetzen, Bandbreite ändern.
+2. **Aufträge:** einmaliger Start, Start nach einem anderen Auftrag, jährliche Aufbewahrung, Skripte, Zeitfenster, Prüfung direkt nach der Sicherung, Benachrichtigung je Auftrag.
+3. **Speicher:** NFS, Warnschwelle je Ziel.
+4. **Wiederherstellung:** Instant Recovery.
+5. **Verwaltung:** Webhooks, Netzwerkeinstellungen, Hochladen eines `.deb`-Updates.
+6. **Systemdetails:** Agenten melden Prozessor und Arbeitsspeicher nicht.
 
 Auch in der Demo noch nicht enthalten: Wiederherstellung einzelner Festplatten und Partitionen, Netzwerkfreigabe als Ziel, Wartungsmodus und Diagnosedaten.
 

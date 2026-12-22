@@ -413,7 +413,7 @@ func redeemCode(c *client.Client, cfg Config, code string) (*proto.RestoreTicket
 		JobID: info.JobID, SnapshotID: info.Snapshot.ID, DiskNumber: -1}, nil
 }
 
-// chooseBackup logs in with a Bastion administrator, lets the user pick a
+// chooseBackup logs in with a Bastion account, lets the user pick a
 // machine and one of its image backups (or a VM from a Hyper-V backup) and
 // creates the restore job.
 func (s *session) chooseBackup() (*proto.RestoreTicket, error) {
@@ -421,7 +421,7 @@ func (s *session) chooseBackup() (*proto.RestoreTicket, error) {
 	if cfg.Server == "" {
 		return nil, fmt.Errorf("zuerst die Server-Adresse eintragen")
 	}
-	name, ok := s.ui.input("Anmeldung", []string{"Anmelden mit einem Bastion-Benutzer (Rolle Administrator)."}, "Benutzer:", "admin")
+	name, ok := s.ui.input("Anmeldung", []string{"Anmelden mit einem Bastion-Benutzer (Rolle Administrator oder Restore-Operator)."}, "Benutzer:", "admin")
 	if !ok {
 		return nil, nil
 	}

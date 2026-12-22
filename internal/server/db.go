@@ -95,6 +95,11 @@ var migrations = []struct{ table, column, def string }{
 	{"agents", "proxy", "TEXT NOT NULL DEFAULT ''"},
 	{"agents", "remote", "TEXT NOT NULL DEFAULT ''"},
 	{"agents", "remote_secret", "BLOB"},
+	{"snapshots", "locked_until", "INTEGER NOT NULL DEFAULT 0"}, // see deletion.go
+	{"users", "source", "TEXT NOT NULL DEFAULT ''"},             // '' = local, ad
+	{"users", "sid", "TEXT NOT NULL DEFAULT ''"},
+	{"sessions", "seen", "INTEGER NOT NULL DEFAULT 0"},
+	{"sessions", "web", "INTEGER NOT NULL DEFAULT 0"}, // ends without activity
 }
 
 func migrate(db *sql.DB) error {
@@ -127,7 +132,7 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(8)
-	if _, err := db.Exec(schema + restoreSchema + acronisSchema); err != nil {
+	if _, err := db.Exec(schema + restoreSchema + acronisSchema + deletionSchema); err != nil {
 		return nil, err
 	}
 	if err := migrate(db); err != nil {

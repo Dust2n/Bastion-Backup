@@ -20,7 +20,7 @@ let mounted;    // { key, section, el, stop }
 
 async function askRole() {
   admin = false;
-  try { admin = (await api('me')).role === 'admin'; } catch { admin = undefined; return; }
+  try { admin = ['admin', 'super'].includes((await api('me')).role); } catch { admin = undefined; return; }
   sync();
 }
 

@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useQuick } from "./app";
-import { csv, date, kinds, size, title, type Snapshot } from "./model";
+import { csv, date, kinds, now, size, title, type Snapshot } from "./model";
 import { Verified } from "./Restore";
 import { Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
 
@@ -20,7 +20,7 @@ export default function Recovery({ tab }: { tab: string }) {
     <section className="panel list">
       <h2>
         Wiederherstellung
-        {can("operator") && (
+        {can("files") && (
           <button className="primary" onClick={() => open({ name: "restore" })}>
             Wiederherstellen
           </button>
@@ -39,27 +39,29 @@ export default function Recovery({ tab }: { tab: string }) {
     </section>
   );
 }
+const locked = (s: Snapshot) => (s.locked_until ?? 0) > now();
 function useSnapshotActions() {
-  const { act, open, can } = useApp();
+  const { d, act, open, can } = useApp();
+  const approval = d.user.delete_approval;
   const run = useQuick();
   const remove = (s: Snapshot) =>
     open({
       name: "confirm",
-      title: server ? "Sicherung löschen" : "Löschung beantragen",
-      text: server
-        ? `Sicherung von ${s.hostname} vom ${date(s.time)} endgültig löschen? Sie lässt sich danach nicht wiederherstellen.`
-        : `Löschung der Sicherung von ${s.hostname} vom ${date(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`,
-      label: server ? "Endgültig löschen" : "Löschung beantragen",
+      title: approval ? "Löschung beantragen" : "Sicherung löschen",
+      text: approval
+        ? `Löschung der Sicherung von ${s.hostname} vom ${date(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
+        : `Sicherung von ${s.hostname} vom ${date(s.time)} endgültig löschen? Sie lässt sich danach nicht wiederherstellen.`,
+      label: approval ? "Löschung beantragen" : "Endgültig löschen",
       danger: true,
       run: () => act.drop(s),
     });
   return (s: Snapshot) => [
-    can("operator") && {
+    can("files") && {
       name: "Wiederherstellen",
       icon: History,
       run: () => open({ name: "restore", snapshot: s }),
     },
-    can("operator") && {
+    can("files") && {
       name: "Integrität prüfen",
       icon: ShieldCheck,
       run: () => void run(() => act.verify(s)),
@@ -70,10 +72,12 @@ function useSnapshotActions() {
       run: () => void run(() => act.keep(s, !s.keep)),
     },
     can("admin") && {
-      name: server ? "Löschen" : "Löschung beantragen",
+      name: approval ? "Löschung beantragen" : "Löschen",
       icon: Trash2,
       danger: true,
-      off: !!s.keep && "Wird dauerhaft aufbewahrt",
+      off: s.keep
+        ? "Wird dauerhaft aufbewahrt"
+        : locked(s) && "Gesperrt bis " + date(s.locked_until!),
       run: () => remove(s),
     },
   ];
@@ -148,7 +152,7 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
           items={items(s).slice(1)}
         />
       </div>
-      {can("operator") && (
+      {can("files") && (
         <div className="actions left">
           <button
             className="primary"
@@ -169,6 +173,7 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
           ["Auftrag", s.plan_name],
           !!s.verified && ["Zuletzt geprüft", date(s.verified)],
           !!s.keep && ["Aufbewahrung", "Dauerhaft"],
+          locked(s) && ["Löschen gesperrt bis", date(s.locked_until!)],
         ]}
       />
     </Modal>
