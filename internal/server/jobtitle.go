@@ -21,6 +21,7 @@ func (s *Server) jobTitle(typ, agentID, params string) string {
 		Archive     string   `json:"archive"`
 		Path        string   `json:"path"`
 		AgentID     string   `json:"agent_id"`
+		VM          string   `json:"vm"`
 		Version     string   `json:"version"`
 		To          int64    `json:"to"`
 	}
@@ -33,7 +34,7 @@ func (s *Server) jobTitle(typ, agentID, params string) string {
 		s.db.QueryRow(`SELECT s.agent_id,COALESCE(a.hostname,''),s.time FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=?`, p.SnapshotID).Scan(&owner, &host, &at)
 	}
 	what := host
-	if p.Volume != "" {
+	if p.Volume != "" && p.VM != proto.ImageTest {
 		what = "VM " + p.Volume
 	}
 	stand := ""
