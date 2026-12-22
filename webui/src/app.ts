@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { Actions } from "./actions";
+import type { Right } from "./api";
 import type { Agent, Data, Job, PlanRow, Snapshot, Volume } from "./model";
 
 export type Dialog =
@@ -19,6 +20,8 @@ export type Dialog =
   | { name: "move"; store: Volume }
   | { name: "limit"; job: Job }
   | { name: "user" }
+  | { name: "directory" }
+  | { name: "protection" }
   | { name: "password" }
   | { name: "profile" }
   | {
@@ -33,7 +36,7 @@ export type App = {
   d: Data;
   act: Actions;
   // Rechte nach Rolle, der Server prüft sie zusätzlich
-  can: (role: "operator" | "admin") => boolean;
+  can: (right: Right) => boolean;
   open: (dialog: Dialog) => void;
   close: () => void;
   go: (page: string, tab?: string) => void;

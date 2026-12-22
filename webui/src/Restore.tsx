@@ -100,7 +100,7 @@ export default function RestoreWizard({
   const full =
     chosen?.kind === "files"
       ? "Nur aus einem Vollbackup möglich"
-      : !can("admin") && "Nur für Administratoren";
+      : !can("restore") && "Nur für Restore-Operatoren und Administratoren";
   const off: Record<Kind, string | false> = {
     files:
       chosen?.kind === "vm" && "VM-Sicherungen enthalten nur ganze Datenträger",

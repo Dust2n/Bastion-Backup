@@ -374,7 +374,7 @@ func (s *Server) applyRetention(agentID string, planID int64, snapshotID string)
 	bucket(p.KeepMonthly, func(t time.Time) string { return t.Format("2006-01") })
 	for _, x := range list {
 		if !keep[x.id] {
-			s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE id=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE type='test_vm' AND status IN ('queued','running') AND json_extract(params,'$.snapshot_id')=?)`, x.id, x.id)
+			s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE id=? AND locked_until<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE type='test_vm' AND status IN ('queued','running') AND json_extract(params,'$.snapshot_id')=?)`, x.id, now(), x.id)
 		}
 	}
 }

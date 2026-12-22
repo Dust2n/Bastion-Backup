@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,10 +58,10 @@ func (s *Server) ensureAdmin() error {
 	var n int
 	s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
 	if n > 0 {
-		return nil
+		return s.firstSuper()
 	}
 	pw := randCode(12)
-	if _, err := s.db.Exec(`INSERT INTO users(name,pw,role,created) VALUES('admin',?,?,?)`, hashPassword(pw), "admin", now()); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO users(name,pw,role,created) VALUES('admin',?,?,?)`, hashPassword(pw), "super", now()); err != nil {
 		return err
 	}
 	f := s.path("initial-admin-password.txt")
@@ -70,12 +71,34 @@ func (s *Server) ensureAdmin() error {
 }
 
 type user struct {
-	ID   int64
-	Name string
-	Role string
+	ID     int64
+	Name   string
+	Role   string
+	Source string // "" = local account, "ad" = Active Directory
 }
 
-var roleRank = map[string]int{"viewer": 1, "operator": 2, "admin": 3}
+var roleNames = map[string]string{"viewer": "Auditor", "restore": "Restore-Operator", "operator": "Backup-Operator",
+	"admin": "Administrator", "super": "Superadministrator"}
+
+// rights lists who may do what. The backup operator restores files, but only
+// the restore operator and administrators restore machines.
+var rights = map[string][]string{
+	"viewer":   {"viewer", "restore", "operator", "admin", "super"},
+	"files":    {"restore", "operator", "admin", "super"},
+	"operator": {"operator", "admin", "super"},
+	"restore":  {"restore", "admin", "super"},
+	"admin":    {"admin", "super"},
+	"super":    {"super"},
+}
+
+func allowed(role, right string) bool { return slices.Contains(rights[right], role) }
+
+// firstSuper: up to 0.6.0 every administrator could do everything. They keep
+// that as super administrators when the role is introduced.
+func (s *Server) firstSuper() error {
+	_, err := s.db.Exec(`UPDATE users SET role='super' WHERE role='admin' AND NOT EXISTS(SELECT 1 FROM users WHERE role='super' AND source='')`)
+	return err
+}
 
 // sessionUser returns the logged-in user from the session cookie (web UI)
 // or from "Authorization: Bearer session:<token>" (rescue environment).
@@ -92,10 +115,23 @@ func (s *Server) sessionUser(r *http.Request) (u *user, header bool) {
 		return nil, false
 	}
 	var x user
-	err := s.db.QueryRow(`SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>?`,
-		sha(tok), now()).Scan(&x.ID, &x.Name, &x.Role)
+	var seen int64
+	var web bool
+	err := s.db.QueryRow(`SELECT u.id,u.name,u.role,u.source,s.seen,s.web FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires>?`,
+		sha(tok), now()).Scan(&x.ID, &x.Name, &x.Role, &x.Source, &seen, &web)
 	if err != nil {
 		return nil, false
+	}
+	// The web UI polls all the time. Only requests it marks after a key or
+	// mouse action, and changes, count as activity.
+	if idle := int64(s.settingInt("session_idle_minutes", 30)) * 60; web && idle > 0 {
+		if seen < now()-idle {
+			s.db.Exec(`DELETE FROM sessions WHERE hash=?`, sha(tok))
+			return nil, false
+		}
+		if (r.Method != "GET" || r.Header.Get("X-Bastion-Active") == "1") && seen < now()-15 {
+			s.db.Exec(`UPDATE sessions SET seen=? WHERE hash=?`, now(), sha(tok))
+		}
 	}
 	return &x, header
 }
@@ -103,7 +139,7 @@ func (s *Server) sessionUser(r *http.Request) (u *user, header bool) {
 // admin wraps an admin API handler with authentication, role check and a
 // CSRF check (mutating requests need the X-Bastion header, which browsers
 // do not send cross-site without CORS).
-func (s *Server) admin(role string, h func(http.ResponseWriter, *http.Request, *user)) http.HandlerFunc {
+func (s *Server) admin(right string, h func(http.ResponseWriter, *http.Request, *user)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, header := s.sessionUser(r)
 		if u == nil {
@@ -114,8 +150,8 @@ func (s *Server) admin(role string, h func(http.ResponseWriter, *http.Request, *
 			httpErr(w, 403, "CSRF-Prüfung fehlgeschlagen")
 			return
 		}
-		if roleRank[u.Role] < roleRank[role] {
-			httpErr(w, 403, "keine Berechtigung (Rolle %s nötig)", role)
+		if !allowed(u.Role, right) {
+			httpErr(w, 403, "keine Berechtigung (Rolle %s nötig)", roleNames[rights[right][0]])
 			return
 		}
 		h(w, r, u)
@@ -171,64 +207,37 @@ func sessionHash(r *http.Request) string {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Name, Password string }
-	if err := readJSON(r, &req); err != nil {
-		httpErr(w, 400, "ungültige Anfrage")
-		return
-	}
-	if s.loginBlocked(r, req.Name) {
-		httpErr(w, 429, "zu viele Anmeldeversuche, bitte später erneut versuchen")
-		return
-	}
-	var id int64
-	var pw string
-	err := s.db.QueryRow(`SELECT id,pw FROM users WHERE name=?`, req.Name).Scan(&id, &pw)
-	if err != nil || !checkPassword(pw, req.Password) {
-		time.Sleep(500 * time.Millisecond)
-		s.loginFailed(r, req.Name)
-		s.audit(req.Name, "login_failed", clientIP(r))
-		httpErr(w, 401, "Benutzername oder Passwort falsch")
+	u := s.signIn(w, r, "login_failed")
+	if u == nil {
 		return
 	}
 	tok := randToken(32)
 	s.db.Exec(`DELETE FROM sessions WHERE expires<?`, now())
-	s.db.Exec(`INSERT INTO sessions(hash,user_id,expires) VALUES(?,?,?)`, sha(tok), id, now()+12*3600)
+	if _, err := s.db.Exec(`INSERT INTO sessions(hash,user_id,expires,seen,web) VALUES(?,?,?,?,1)`, sha(tok), u.ID, now()+12*3600, now()); err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
 	http.SetCookie(w, &http.Cookie{Name: "bastion_session", Value: tok, Path: "/", HttpOnly: true, Secure: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600})
-	s.audit(req.Name, "login", clientIP(r))
+	s.audit(u.Name, "login", clientIP(r))
 	writeJSON(w, map[string]string{"ok": "1"})
 }
 
-// handleRescueLogin lets an administrator choose a backup from inside the
+// handleRescueLogin lets someone who may restore machines choose a backup from inside the
 // rescue environment. It returns a short-lived session token for the
 // Authorization header instead of a cookie.
 func (s *Server) handleRescueLogin(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Name, Password string }
-	if err := readJSON(r, &req); err != nil {
-		httpErr(w, 400, "ungültige Anfrage")
+	u := s.signIn(w, r, "rescue_login_failed")
+	if u == nil {
 		return
 	}
-	if s.loginBlocked(r, req.Name) {
-		httpErr(w, 429, "zu viele Anmeldeversuche, bitte später erneut versuchen")
-		return
-	}
-	var id int64
-	var pw, role string
-	err := s.db.QueryRow(`SELECT id,pw,role FROM users WHERE name=?`, req.Name).Scan(&id, &pw, &role)
-	if err != nil || !checkPassword(pw, req.Password) {
-		time.Sleep(500 * time.Millisecond)
-		s.loginFailed(r, req.Name)
-		s.audit(req.Name, "rescue_login_failed", clientIP(r))
-		httpErr(w, 401, "Benutzername oder Passwort falsch")
-		return
-	}
-	if role != "admin" {
-		httpErr(w, 403, "Für eine Image-Wiederherstellung ist die Rolle Administrator nötig")
+	if !allowed(u.Role, "restore") {
+		httpErr(w, 403, "Für eine Image-Wiederherstellung ist die Rolle Administrator oder Restore-Operator nötig")
 		return
 	}
 	tok := randToken(32)
-	s.db.Exec(`INSERT INTO sessions(hash,user_id,expires) VALUES(?,?,?)`, sha(tok), id, now()+2*3600)
-	s.audit(req.Name, "rescue_login", clientIP(r))
+	s.db.Exec(`INSERT INTO sessions(hash,user_id,expires) VALUES(?,?,?)`, sha(tok), u.ID, now()+2*3600)
+	s.audit(u.Name, "rescue_login", clientIP(r))
 	writeJSON(w, map[string]string{"token": tok})
 }
 

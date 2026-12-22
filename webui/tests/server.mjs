@@ -191,6 +191,8 @@ const flow = (name, role, run, change = {}) =>
           json: {
             ok: "1",
             queued: 4,
+            name: "jdoe@firma.example",
+            role: "admin",
             code: "ABCD-1234",
             commands: { linux: "curl geheim-token", windows: "agent.exe" },
           },
@@ -205,7 +207,7 @@ const flow = (name, role, run, change = {}) =>
         });
       if (path === "me")
         return route.fulfill({
-          json: { name: "Prüfer", role, version: "9.9.9" },
+          json: { name: "Prüfer", role, version: "9.9.9", ...change.me },
         });
       if (path === "jobs" && type.get("status") === "active")
         return route.fulfill({ json: [] });
@@ -736,6 +738,132 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       },
     },
   );
+  flow(
+    "Freigaben, Löschschutz und Active Directory",
+    "super",
+    async ({ p, click, menu, said, page, sent, writes }) => {
+      await p.getByText("2 Löschanträge warten auf Freigabe").waitFor();
+      await page("Wiederherstellung");
+      const item = async (name) => {
+        await p
+          .locator("tbody tr")
+          .first()
+          .getByRole("button", { name: /^Aktionen/ })
+          .click();
+        return p.getByRole("menuitem", { name });
+      };
+      await (await item("Löschung beantragen")).click();
+      await click("Löschung beantragen");
+      await said("Ein zweiter Administrator muss zustimmen");
+      sent("POST deletion-requests", { snapshot_id: "s1" });
+
+      await page("Verwaltung/Freigaben");
+      const row = (text) => p.locator("tbody tr", { hasText: text });
+      // Den eigenen Antrag kann man nur zurückziehen
+      await row("Eigener").getByText("Wartet auf zweite Person").waitFor();
+      assert.equal(
+        await row("Eigener")
+          .getByRole("button", { name: "Genehmigen" })
+          .count(),
+        0,
+      );
+      await row("Eigener")
+        .getByRole("button", { name: "Zurückziehen" })
+        .click();
+      await click("Zurückziehen");
+      await said("Antrag zurückgezogen");
+      sent("POST deletion-requests/6/reject");
+      await row("Fremder").getByRole("button", { name: "Genehmigen" }).click();
+      await click("Genehmigen und löschen");
+      await said("Sicherung gelöscht");
+      sent("POST deletion-requests/5/approve");
+
+      await click("Löschschutz");
+      await p.getByLabel("Neue Sicherungen sperren für").fill("14");
+      await click("Speichern");
+      await p.getByText("Einstellungen gespeichert").waitFor();
+      sent("PUT settings", { lock_days: "14" });
+      await click("Abschalten beantragen");
+      await p.getByText("Abschalten beantragt", { exact: true }).waitFor();
+      sent("POST deletion-requests", { approval_off: true });
+      await click("Schließen");
+
+      await page("Verwaltung/Benutzer");
+      await p.getByRole("cell", { name: "Active Directory" }).waitFor();
+      await click("Aktionen Prüfer");
+      assert.ok(
+        await p.getByRole("menuitem", { name: "Entfernen" }).isDisabled(),
+      );
+      await p.keyboard.press("Escape");
+      await click("Active Directory");
+      await p.getByLabel("Gruppe der Administratoren").fill("Backup-Admins");
+      await click("Speichern");
+      await p.getByText("Einstellungen gespeichert").waitFor();
+      sent("PUT settings", { ad_group_admin: "Backup-Admins" });
+      await p.getByLabel("Benutzername").fill("jdoe");
+      await p.locator("dialog [name=password]").fill("geheim");
+      await click("Testen");
+      await p.getByText("jdoe@firma.example darf sich anmelden").waitFor();
+      sent("POST settings/test-directory", {
+        name: "jdoe",
+        password: "geheim",
+      });
+      assert.deepEqual(writes, []);
+    },
+    {
+      me: { delete_approval: true },
+      users: [
+        { id: 1, name: "Prüfer", role: "super", created: old, source: "" },
+        {
+          id: 2,
+          name: "jdoe@firma.example",
+          role: "admin",
+          created: old,
+          source: "ad",
+        },
+      ],
+      settings: { ad_domain: "firma.example", ad_server: "dc1.firma.example" },
+      "deletion-requests": [
+        ["Eigener", 6, true],
+        ["Fremder", 5, false],
+      ].map(([title, id, own]) => ({
+        id,
+        title,
+        own,
+        kind: "snapshot",
+        user: own ? "Prüfer" : "jdoe@firma.example",
+        time: old,
+        state: "open",
+      })),
+    },
+  );
+  flow(
+    "Gesperrte Sicherung und Restore-Operator",
+    "restore",
+    async ({ p, click, page }) => {
+      await page("Wiederherstellung");
+      const open = () =>
+        p
+          .getByRole("button", { name: /^Aktionen/ })
+          .first()
+          .click();
+      await open();
+      const names = await p.getByRole("menuitem").allInnerTexts();
+      assert.deepEqual(
+        names.map((n) => n.trim()),
+        ["Wiederherstellen", "Integrität prüfen"],
+      );
+      await p.getByRole("menuitem", { name: "Wiederherstellen" }).click();
+      // Ganze Systeme darf diese Rolle ebenfalls zurückspielen
+      const whole = p.locator("dialog button", { hasText: "Ganzes System" });
+      await whole.waitFor();
+      assert.ok(await whole.isEnabled());
+      await click("Schließen");
+      await p.locator("tbody button").first().click();
+      await p.getByText("Löschen gesperrt bis").waitFor();
+    },
+    { snapshots: [{ ...snapshot, locked_until: 4e9 }] },
+  );
   flow("Verwaltung", "admin", async ({ p, click, said, page, sent }) => {
     await page("Verwaltung");
     await p.getByLabel("Gleichzeitige Sicherungen").fill("4");
@@ -756,10 +884,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       role: "operator",
     });
     await click("Abbrechen");
-    for (const tab of ["Freigaben", "Netzwerk"]) {
-      await page("Verwaltung/" + tab);
-      await p.getByText("Im Server noch nicht verfügbar").waitFor();
-    }
+    await page("Verwaltung/Netzwerk");
+    await p.getByText("Im Server noch nicht verfügbar").waitFor();
     await page("Verwaltung/Zertifikate");
     await p.getByText("AB:CD").waitFor();
     await page("Verwaltung/Updates und Wartung");

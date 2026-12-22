@@ -23,9 +23,15 @@ import Activities, {
   LimitDialog,
 } from "./Activities";
 import AddSystem from "./AddSystem";
-import Admin, { adminTabs, PasswordDialog, UserDialog } from "./Admin";
+import Admin, {
+  adminTabs,
+  DirectoryDialog,
+  PasswordDialog,
+  ProtectionDialog,
+  UserDialog,
+} from "./Admin";
 import { alerts } from "./Alerts";
-import { login, rank, server, useBastion } from "./api";
+import { allowed, ApiError, login, server, useBastion } from "./api";
 import {
   AppContext,
   useApp,
@@ -187,9 +193,11 @@ function App() {
                   );
                   message("");
                   retry();
-                } catch {
+                } catch (e) {
                   message(
-                    "Anmeldung fehlgeschlagen. Zugangsdaten und Verbindung prüfen.",
+                    e instanceof ApiError
+                      ? e.message
+                      : "Anmeldung fehlgeschlagen. Verbindung prüfen.",
                   );
                 }
               }}
@@ -224,7 +232,7 @@ function App() {
         </div>
       </main>
     );
-  const can: Context["can"] = (role) => rank(d.user.role) >= rank(role);
+  const can: Context["can"] = (right) => allowed(d.user.role, right);
   const context: Context = {
     d,
     act,
@@ -441,6 +449,10 @@ function Window({
       return <LimitDialog job={x.job} />;
     case "user":
       return <UserDialog />;
+    case "directory":
+      return <DirectoryDialog />;
+    case "protection":
+      return <ProtectionDialog />;
     case "password":
       return <PasswordDialog />;
     case "profile":
@@ -470,9 +482,11 @@ function Profile({ exit }: { exit: () => Promise<void> }) {
       />
       {error && <Note tone="bad">{error}</Note>}
       <div className="actions left">
-        <button onClick={() => open({ name: "password" })}>
-          Passwort ändern
-        </button>
+        {!d.user.source && (
+          <button onClick={() => open({ name: "password" })}>
+            Passwort ändern
+          </button>
+        )}
         {server && (
           <button disabled={busy} onClick={() => void run(exit)}>
             Abmelden

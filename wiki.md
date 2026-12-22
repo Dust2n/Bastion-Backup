@@ -469,7 +469,38 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 - Live-Aktualisierung über Server-Sent Events, kein Neuladen nötig.
 - Hell/dunkel umschaltbar.
-- Rollen: **Nur lesen**, **Operator** (sichern, Dateien wiederherstellen, prüfen), **Administrator** (alles).
+
+### Rollen
+
+| Rolle | Darf |
+|---|---|
+| Auditor | alles ansehen, nichts ändern |
+| Backup-Operator | sichern, prüfen, Dateien wiederherstellen |
+| Restore-Operator | Dateien, Systeme und VMs wiederherstellen, Sicherungen prüfen |
+| Administrator | alles außer den Punkten der nächsten Zeile |
+| Superadministrator | zusätzlich Administratoren anlegen und entfernen, Active Directory, Löschschutz, Abmeldezeit |
+
+- Das erste Konto ist Superadministrator. Beim Update auf diese Version werden vorhandene Administratoren einmalig zu Superadministratoren. **Achtung:** Ältere Versionen kennen diese Rolle nicht. Vor einem Schritt zurück eine Server-Sicherung von vor dem Update bereithalten.
+- Ein lokaler Superadministrator bleibt immer bestehen, damit die Anmeldung auch ohne Domäne klappt.
+- Ohne Eingabe endet die Sitzung nach 30 Minuten (`session_idle_minutes`). Die automatische Aktualisierung der Seite zählt nicht als Eingabe.
+
+### Anmeldung mit Active Directory
+
+**Verwaltung › Benutzer › Active Directory:** Domäne, Domänencontroller und je Rolle eine Gruppe eintragen, speichern und mit einem Konto testen.
+
+- Anmelden geht mit `name`, `name@domäne` oder `DOMÄNE\name`. Ein lokales Konto gleichen Namens hat Vorrang.
+- Verschachtelte Gruppen zählen mit, die primäre Gruppe eines Kontos (meist „Domänen-Benutzer“) nicht. Wer in mehreren Gruppen ist, erhält die höchste Rolle.
+- Die Verbindung ist immer verschlüsselt: LDAPS (636), sonst StartTLS (389). Der Domänencontroller braucht dafür ein Zertifikat. Vertraut ihm der Server nicht, nennt die Testmeldung den Fingerabdruck. Diesen am Domänencontroller vergleichen und dann unter „Vertraute Zertifikate“ eintragen.
+- Bastion speichert kein Domänenpasswort. Die Rolle wird bei jeder Anmeldung neu bestimmt. Eine Änderung im AD wirkt also erst bei der nächsten Anmeldung. Soll jemand sofort draußen sein, das Konto unter **Benutzer** entfernen.
+
+### Löschschutz
+
+**Verwaltung › Freigaben › Löschschutz**
+
+- **Freigabe durch eine zweite Person** (eingeschaltet): Wer eine Sicherung von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Dafür sind zwei Administratorkonten nötig. Ein lokales Konto, das jünger ist als der Antrag, darf nicht genehmigen.
+- **Sperrfrist** (aus): Neue Sicherungen lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Sicherungen.
+- Aufbewahrungsregeln löschen ohne Freigabe.
+- Der Schutz gilt in Bastion. Wer Zugriff auf den Server selbst oder den Speicherort hat, kann Dateien weiterhin löschen.
 
 ---
 
@@ -517,8 +548,12 @@ Die Detailansicht zeigt während der Übertragung bis zu 60 Durchsatzmessungen. 
 | `monitor_token` | leer | Token für `GET /api/monitor` (mindestens 16 Zeichen); leer = Endpunkt aus |
 | `skip_offline_days` | 30 | Zeitplan überspringt Rechner, die so lange offline sind (nur bei Ziel „alle“ oder Gruppe); 0 = nie |
 | `queue_expire_hours` | 24 | nicht abgeholtes geplantes Backup gilt danach als fehlgeschlagen; 0 = nie |
+| `session_idle_minutes` | 30 | Abmeldung ohne Eingabe; 0 = erst nach zwölf Stunden |
+| `delete_approval` | 1 | Löschen von Hand braucht eine [zweite Person](#löschschutz) |
+| `lock_days` | 0 | Sperrfrist neuer Sicherungen in Tagen; 0 = aus |
+| `ad_*` | leer | [Anmeldung mit Active Directory](#anmeldung-mit-active-directory) |
 | `ldap_fingerprints` | leer | vertraute Zertifikate von Domänencontrollern (SHA-256, durch Leerzeichen getrennt) |
-| `ldap_insecure` | 0 | 1 = AD-Suche ohne Zertifikatsprüfung |
+| `ldap_insecure` | 0 | 1 = AD-Suche ohne Zertifikatsprüfung; gilt nicht für die Anmeldung |
 | `auto_update_agents` | 0 | 1 = nach einem Server-Update erhalten alle Agents die neue Version |
 | `auto_rescue_build` | 1 | nach einem Server-Update ein vorhandenes WinPE-Rettungssystem neu bauen; 0 = aus |
 | `gc_time` | 03:30 | tägliche Bereinigung (nicht mehr benötigte Chunks löschen) |
@@ -576,7 +611,7 @@ Agent-Dateien:
 | Server → Clients | TCP 22 | Verteilung per SSH (nur bei Push) |
 | Server → Clients | UDP 9 (Broadcast) | Wake-on-LAN |
 | Clients → Server | UDP 67, 69, 4011, TCP 8080 | PXE (optional) |
-| Server → DC | TCP 389/636 | AD-Suche (optional) |
+| Server → DC | TCP 389/636 | AD-Suche und Anmeldung (optional) |
 | Server → NAS | TCP 445 | SMB-Speicherorte |
 
 ---
@@ -588,7 +623,7 @@ Agent-Dateien:
 - **Rettungsumgebung:** einmaliges Token, 48 Stunden gültig, nur für ein Backup.
 - **Repository:** AES-256-GCM je Chunk (Chunk-ID als Zusatzdaten), Manipulationen fallen beim Lesen auf.
 - **Server-Sicherung:** scrypt-abgeleiteter Schlüssel + AES-256-GCM; Passwort verschlüsselt in der Datenbank (für die tägliche Sicherung).
-- **Weboberfläche:** Argon2id-Passwörter, Brute-Force-Schutz, CSRF-Schutz, Rollen, Audit-Protokoll.
+- **Weboberfläche:** Argon2id-Passwörter, Brute-Force-Schutz, CSRF-Schutz, Audit-Protokoll, [Rollen](#rollen) und [Löschschutz](#löschschutz).
 - **Zugangsdaten für die Verteilung:** verschlüsselt mit `vault.key`.
 - Empfehlung: Server nicht in der Domäne betreiben bzw. mit eigenem Admin-Konto, NAS-Freigabe nur für das Bastion-Konto beschreibbar.
 

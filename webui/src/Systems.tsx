@@ -58,7 +58,7 @@ export function systemActions(
       off: !imageable(a) && "Von VMware-Hosts werden nur die VMs gesichert",
       run: () => open({ name: "backup", agents: [a] }),
     },
-    operator && {
+    can("files") && {
       name: "Wiederherstellung starten",
       icon: History,
       run: () => open({ name: "restore", agent: a }),
@@ -416,15 +416,17 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           items={systemActions(app, a).slice(2)}
         />
       </div>
-      {can("operator") && (
+      {can("files") && (
         <div className="actions left">
-          <button
-            className="primary"
-            disabled={!imageable(a)}
-            onClick={() => open({ name: "backup", agents: [a] })}
-          >
-            Sicherung starten
-          </button>
+          {can("operator") && (
+            <button
+              className="primary"
+              disabled={!imageable(a)}
+              onClick={() => open({ name: "backup", agents: [a] })}
+            >
+              Sicherung starten
+            </button>
+          )}
           <button onClick={() => open({ name: "restore", agent: a })}>
             Wiederherstellen
           </button>
@@ -496,7 +498,7 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           <li key={s.id}>
             <span>{date(s.time)}</span>
             <small>{size(s.bytes)}</small>
-            {can("operator") && (
+            {can("files") && (
               <button
                 aria-label={"Wiederherstellen vom " + date(s.time)}
                 onClick={() => open({ name: "restore", agent: a, snapshot: s })}
@@ -690,7 +692,8 @@ export function EditDialog({ agent: a }: { agent: Agent }) {
 }
 export function RemoveDialog({ agent: a }: { agent: Agent }) {
   const { d, act } = useApp();
-  const guests = d.agents.filter((x) => x.parentId === a.id).length;
+  const guests = d.agents.filter((x) => x.parentId === a.id).length,
+    approval = d.user.delete_approval;
   // Ein Agent lässt sich nur deinstallieren, solange er erreichbar ist
   const [uninstall, pick] = useState(a.online && !a.parentId),
     [drop, choose] = useState(false);
@@ -720,7 +723,9 @@ export function RemoveDialog({ agent: a }: { agent: Agent }) {
         )}
         {!uninstall && (
           <Check checked={drop} onChange={(e) => choose(e.target.checked)}>
-            Auch alle Sicherungen dieses Systems löschen
+            {approval
+              ? "Auch das Löschen aller Sicherungen dieses Systems beantragen"
+              : "Auch alle Sicherungen dieses Systems löschen"}
           </Check>
         )}
         {guests > 0 && (
@@ -730,8 +735,9 @@ export function RemoveDialog({ agent: a }: { agent: Agent }) {
         )}
         {drop && !uninstall && (
           <Note tone="warn">
-            Die Sicherungen von {a.hostname} lassen sich danach nicht
-            wiederherstellen.
+            {approval
+              ? "Das System verschwindet sofort, die Sicherungen erst nach der Freigabe durch einen zweiten Administrator."
+              : `Die Sicherungen von ${a.hostname} lassen sich danach nicht wiederherstellen.`}
           </Note>
         )}
       </Form>

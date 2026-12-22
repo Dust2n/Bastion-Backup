@@ -62,7 +62,7 @@ function useJobActions() {
         icon: RotateCcw,
         run: () => void run(() => act.retry(j)),
       },
-    can("operator") &&
+    can(j.type.startsWith("restore_") ? "files" : "operator") &&
       ["running", "paused", "queued", "waiting"].includes(j.status) && {
         name: "Abbrechen",
         icon: Ban,

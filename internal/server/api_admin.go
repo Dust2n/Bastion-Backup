@@ -23,7 +23,8 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("POST /api/rescue/login", s.handleRescueLogin)
 	mux.HandleFunc("GET /api/me", s.admin("viewer", func(w http.ResponseWriter, r *http.Request, u *user) {
-		writeJSON(w, map[string]any{"name": u.Name, "role": u.Role, "version": proto.Version, "restore_queue_hours": restoreQueueHours})
+		writeJSON(w, map[string]any{"name": u.Name, "role": u.Role, "version": proto.Version, "restore_queue_hours": restoreQueueHours,
+			"source": u.Source, "delete_approval": s.approvalNeeded()})
 	}))
 	mux.HandleFunc("GET /api/dashboard", s.admin("viewer", s.handleDashboard))
 	mux.HandleFunc("GET /api/server/metrics", s.admin("viewer", s.handleServerMetrics))
@@ -35,7 +36,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/storages/{id}", s.admin("admin", s.handleStorageDelete))
 	mux.HandleFunc("GET /api/storages/browse", s.admin("admin", s.handleStorageBrowse))
 	mux.HandleFunc("POST /api/plans/{id}/move", s.admin("admin", s.handlePlanMove))
-	mux.HandleFunc("GET /api/snapshots/{id}/search", s.admin("operator", s.handleSearch))
+	mux.HandleFunc("GET /api/snapshots/{id}/search", s.admin("files", s.handleSearch))
 
 	mux.HandleFunc("GET /api/agents", s.admin("viewer", s.handleAgents))
 	mux.HandleFunc("GET /api/agents/{id}", s.admin("viewer", s.handleAgent))
@@ -63,17 +64,21 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/restores", s.admin("viewer", s.handleRestores))
 	mux.HandleFunc("GET /api/restores.csv", s.admin("viewer", s.handleRestoresCSV))
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.admin("operator", s.handleJobRetry))
-	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.admin("operator", s.handleJobCancel))
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.admin("files", s.handleJobCancel))
 
 	mux.HandleFunc("GET /api/snapshots", s.admin("viewer", s.handleSnapshots))
 	mux.HandleFunc("GET /api/snapshots/{id}", s.admin("viewer", s.handleSnapshot))
 	mux.HandleFunc("DELETE /api/snapshots/{id}", s.admin("admin", s.handleSnapshotDelete))
+	mux.HandleFunc("GET /api/deletion-requests", s.admin("admin", s.handleDeletionRequests))
+	mux.HandleFunc("POST /api/deletion-requests", s.admin("admin", s.handleDeletionRequest))
+	mux.HandleFunc("POST /api/deletion-requests/{id}/approve", s.admin("admin", s.handleDeletionDecision(true)))
+	mux.HandleFunc("POST /api/deletion-requests/{id}/reject", s.admin("admin", s.handleDeletionDecision(false)))
 	mux.HandleFunc("POST /api/snapshots/{id}/keep", s.admin("operator", s.handleSnapshotKeep))
-	mux.HandleFunc("GET /api/snapshots/{id}/ls", s.admin("operator", s.handleLs))
-	mux.HandleFunc("GET /api/snapshots/{id}/download", s.admin("operator", s.handleDownloadFile))
-	mux.HandleFunc("POST /api/snapshots/{id}/restore", s.admin("operator", s.handleRestoreFiles))
-	mux.HandleFunc("POST /api/snapshots/{id}/restore-image", s.admin("admin", s.handleRestoreImage))
-	mux.HandleFunc("POST /api/snapshots/{id}/restore-vm", s.admin("admin", s.handleRestoreVM))
+	mux.HandleFunc("GET /api/snapshots/{id}/ls", s.admin("files", s.handleLs))
+	mux.HandleFunc("GET /api/snapshots/{id}/download", s.admin("files", s.handleDownloadFile))
+	mux.HandleFunc("POST /api/snapshots/{id}/restore", s.admin("files", s.handleRestoreFiles))
+	mux.HandleFunc("POST /api/snapshots/{id}/restore-image", s.admin("restore", s.handleRestoreImage))
+	mux.HandleFunc("POST /api/snapshots/{id}/restore-vm", s.admin("restore", s.handleRestoreVM))
 	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/boot-tests", s.admin("admin", s.handleBootTest))
 	}
@@ -105,7 +110,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rollouts", s.admin("admin", s.handleRolloutCreate))
 	mux.HandleFunc("POST /api/rollouts/{id}/retry", s.admin("admin", s.handleRolloutRetry))
 	mux.HandleFunc("POST /api/rollouts/check", s.admin("admin", s.handleRolloutCheck))
-	mux.HandleFunc("POST /api/snapshots/{id}/verify", s.admin("operator", s.handleSnapshotVerify))
+	mux.HandleFunc("POST /api/snapshots/{id}/verify", s.admin("files", s.handleSnapshotVerify))
 	mux.HandleFunc("GET /api/server-backup", s.admin("admin", s.handleServerBackupStatus))
 	mux.HandleFunc("PUT /api/server-backup", s.admin("admin", s.handleServerBackupSave))
 	mux.HandleFunc("POST /api/server-backup/run", s.admin("admin", s.handleServerBackupRun))
@@ -127,6 +132,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, map[string]string{"ok": "1"})
 	}))
+	mux.HandleFunc("POST /api/settings/test-directory", s.admin("super", s.handleDirectoryTest))
 	mux.HandleFunc("GET /api/users", s.admin("admin", s.handleUsers))
 	mux.HandleFunc("POST /api/users", s.admin("admin", s.handleUserCreate))
 	mux.HandleFunc("DELETE /api/users/{id}", s.admin("admin", s.handleUserDelete))
@@ -409,17 +415,33 @@ func (s *Server) handleAgentPatch(w http.ResponseWriter, r *http.Request, u *use
 
 func (s *Server) handleAgentDelete(w http.ResponseWriter, r *http.Request, u *user) {
 	id := r.PathValue("id")
+	resp := map[string]any{"ok": "1"}
+	if r.URL.Query().Get("snapshots") == "1" {
+		var host string
+		var n int
+		s.db.QueryRow(`SELECT hostname FROM agents WHERE id=?`, id).Scan(&host)
+		s.db.QueryRow(`SELECT COUNT(*) FROM snapshots WHERE agent_id=? AND deleted=0`, id).Scan(&n)
+		if n > 0 && s.approvalNeeded() {
+			if err := s.requestDeletion(reqAgent, id, fmt.Sprintf("Alle %d Sicherungen von %s löschen", n, host), u); err != nil {
+				httpErr(w, 409, "%v", err)
+				return
+			}
+			resp["requested"] = true
+		} else if _, locked, err := s.dropSnapshots(s.db, "agent_id", id); err != nil {
+			httpErr(w, 500, "%v", err)
+			return
+		} else if locked > 0 {
+			resp["locked"] = locked
+		}
+	}
 	s.detachVMware(id, u.Name)
 	s.db.Exec(`DELETE FROM restore_tokens WHERE agent_id=? OR job_id IN (SELECT id FROM jobs WHERE agent_id=?)`, id, id)
 	s.db.Exec(`DELETE FROM agents WHERE id=?`, id)
 	s.db.Exec(`DELETE FROM vms WHERE agent_id=?`, id)
 	s.db.Exec(`DELETE FROM plan_targets WHERE target=? OR instr(target,?)=1`, "agent:"+id, "vm:"+id+":")
 	s.db.Exec(`UPDATE jobs SET status='canceled',finished=? WHERE agent_id=? AND status IN ('queued','running','waiting')`, now(), id)
-	if r.URL.Query().Get("snapshots") == "1" {
-		s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE agent_id=?`, id)
-	}
 	s.audit(u.Name, "agent_delete", id)
-	writeJSON(w, map[string]string{"ok": "1"})
+	writeJSON(w, resp)
 }
 
 // handleAgentMerge moves the history of the agent a reinstalled machine
@@ -1030,6 +1052,14 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request, u *user) {
 
 func (s *Server) handleJobCancel(w http.ResponseWriter, r *http.Request, u *user) {
 	id := pathID(r)
+	if !allowed(u.Role, "operator") {
+		var typ string
+		s.db.QueryRow(`SELECT type FROM jobs WHERE id=?`, id).Scan(&typ)
+		if !strings.HasPrefix(typ, "restore_") {
+			httpErr(w, 403, "%s können nur Wiederherstellungen abbrechen", roleNames[u.Role])
+			return
+		}
+	}
 	s.db.Exec(`UPDATE jobs SET status='canceled',finished=?,message='vom Administrator abgebrochen' WHERE id=? AND status IN ('queued','waiting')`, now(), id)
 	s.db.Exec(`UPDATE jobs SET cancel=1 WHERE id=? AND status='running'`, id)
 	s.db.Exec(`DELETE FROM restore_tokens WHERE job_id=? AND (SELECT status FROM jobs WHERE id=?)='canceled'`, id, id)
@@ -1057,11 +1087,12 @@ type snapRow struct {
 	Verified int64  `json:"verified,omitempty"`
 	VerifyOK bool   `json:"verify_ok"`
 	VerifyMs string `json:"verify_msg,omitempty"`
-	Imported string `json:"imported,omitempty"` // taken over from another product
+	Locked   int64  `json:"locked_until,omitempty"` // can not be deleted before
+	Imported string `json:"imported,omitempty"`     // taken over from another product
 }
 
 func (s *Server) querySnapshots(where string, args []any, limit int) []snapRow {
-	rows, err := s.db.Query(`SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),'')
+	rows, err := s.db.Query(`SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until
 		FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN plans p ON p.id=s.plan_id `+
 		strings.Replace(strings.Replace(where, "agent_id", "s.agent_id", 1), "deleted", "s.deleted", 1)+` ORDER BY s.time DESC LIMIT `+strconv.Itoa(limit), args...)
 	out := []snapRow{}
@@ -1071,7 +1102,7 @@ func (s *Server) querySnapshots(where string, args []any, limit int) []snapRow {
 	defer rows.Close()
 	for rows.Next() {
 		var x snapRow
-		rows.Scan(&x.ID, &x.AgentID, &x.Hostname, &x.PlanID, &x.PlanName, &x.Time, &x.Kind, &x.Files, &x.Bytes, &x.NewBytes, &x.Keep, &x.Verified, &x.VerifyOK, &x.VerifyMs, &x.Imported)
+		rows.Scan(&x.ID, &x.AgentID, &x.Hostname, &x.PlanID, &x.PlanName, &x.Time, &x.Kind, &x.Files, &x.Bytes, &x.NewBytes, &x.Keep, &x.Verified, &x.VerifyOK, &x.VerifyMs, &x.Imported, &x.Locked)
 		out = append(out, x)
 	}
 	return out
@@ -1124,12 +1155,6 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, u *user)
 	writeJSON(w, map[string]any{"snapshot": snap, "volumes": vols, "system_disk": disk, "required_disk": required,
 		"image_disks": imageDisks, "image_error": imageError,
 		"verified": verified, "verify_ok": verifyOK, "verify_msg": verifyMsg})
-}
-
-func (s *Server) handleSnapshotDelete(w http.ResponseWriter, r *http.Request, u *user) {
-	s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE id=?`, r.PathValue("id"))
-	s.audit(u.Name, "snapshot_delete", r.PathValue("id"))
-	writeJSON(w, map[string]string{"ok": "1"})
 }
 
 func (s *Server) handleSnapshotKeep(w http.ResponseWriter, r *http.Request, u *user) {
@@ -1394,7 +1419,18 @@ var settingKeys = []string{"public_url", "max_parallel_backups", "bandwidth_kbps
 	"pxe_enabled", "pxe_ip", "pxe_dhcp", "rollout_retry_minutes", "rollout_retry_hours", "verify_time", "verify_days",
 	"backup_retries", "job_stall_minutes", "keep_jobs_days", "keep_audit_days", "monitor_token",
 	"skip_offline_days", "queue_expire_hours", "ldap_fingerprints", "ldap_insecure",
-	"auto_update_agents", "auto_rescue_build"}
+	"auto_update_agents", "auto_rescue_build",
+	"delete_approval", "lock_days", "session_idle_minutes", "ad_server", "ad_domain", "ad_base",
+	"ad_group_super", "ad_group_admin", "ad_group_operator", "ad_group_restore", "ad_group_viewer"}
+
+// superSetting: who gets in and what protects the backups.
+func superSetting(key string) bool {
+	switch key {
+	case "delete_approval", "lock_days", "session_idle_minutes", "ldap_fingerprints":
+		return true
+	}
+	return strings.HasPrefix(key, "ad_")
+}
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request, u *user) {
 	out := map[string]string{}
@@ -1430,9 +1466,20 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request, u *u
 		}
 	}
 	// check everything first: a refused form changes nothing
-	var bad []string
+	var bad, protected []string
 	for _, k := range settingKeys {
 		if v, ok := req[k]; ok {
+			if superSetting(k) && strings.TrimSpace(v) != s.setting(k, "") {
+				if !allowed(u.Role, "super") {
+					httpErr(w, 403, "keine Berechtigung (Rolle %s nötig)", roleNames["super"])
+					return
+				}
+				if k == "delete_approval" && strings.TrimSpace(v) == "0" && s.approvalNeeded() {
+					httpErr(w, 409, "Die Freigabe abzuschalten braucht selbst die Zustimmung eines zweiten Administrators. Bitte beantragen.")
+					return
+				}
+				protected = append(protected, k)
+			}
 			if err := validSetting(k, strings.TrimSpace(v)); err != nil {
 				bad = append(bad, err.Error())
 			}
@@ -1450,27 +1497,35 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request, u *u
 	if pw, ok := req["smtp_pass"]; ok && pw != "" {
 		s.setSetting("smtp_pass", base64.StdEncoding.EncodeToString(s.seal(pw)))
 	}
-	s.audit(u.Name, "settings", "")
+	s.audit(u.Name, "settings", strings.Join(protected, ", "))
 	writeJSON(w, map[string]string{"ok": "1"})
 }
 
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request, u *user) {
-	rows, _ := s.db.Query(`SELECT id,name,role,created FROM users ORDER BY name`)
+	rows, _ := s.db.Query(`SELECT id,name,role,created,source FROM users ORDER BY name`)
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
 		var id, created int64
-		var name, role string
-		rows.Scan(&id, &name, &role, &created)
-		out = append(out, map[string]any{"id": id, "name": name, "role": role, "created": created})
+		var name, role, source string
+		rows.Scan(&id, &name, &role, &created, &source)
+		out = append(out, map[string]any{"id": id, "name": name, "role": role, "created": created, "source": source})
 	}
 	writeJSON(w, out)
 }
 
 func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request, u *user) {
 	var req struct{ Name, Password, Role string }
-	if err := readJSON(r, &req); err != nil || req.Name == "" || len(req.Password) < 10 || roleRank[req.Role] == 0 {
+	if err := readJSON(r, &req); err != nil || req.Name == "" || len(req.Password) < 10 || roleNames[req.Role] == "" {
 		httpErr(w, 400, "Name, Rolle und ein Passwort mit mindestens 10 Zeichen angeben")
+		return
+	}
+	if strings.ContainsAny(req.Name, `\@`) {
+		httpErr(w, 400, "Namen mit @ oder \\ sind Konten aus Active Directory vorbehalten")
+		return
+	}
+	if allowed(req.Role, "admin") && !allowed(u.Role, "super") {
+		httpErr(w, 403, "Administratoren legt nur ein %s an", roleNames["super"])
 		return
 	}
 	if _, err := s.db.Exec(`INSERT INTO users(name,pw,role,created) VALUES(?,?,?,?)`, req.Name, hashPassword(req.Password), req.Role, now()); err != nil {
@@ -1486,9 +1541,28 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, u *use
 		httpErr(w, 400, "Sie können sich nicht selbst löschen")
 		return
 	}
-	s.db.Exec(`DELETE FROM users WHERE id=?`, pathID(r))
+	var name, role string
+	if err := s.db.QueryRow(`SELECT name,role FROM users WHERE id=?`, pathID(r)).Scan(&name, &role); err != nil {
+		httpErr(w, 404, "Benutzer nicht gefunden")
+		return
+	}
+	if allowed(role, "admin") && !allowed(u.Role, "super") {
+		httpErr(w, 403, "Administratoren entfernt nur ein %s", roleNames["super"])
+		return
+	}
+	// a local account must remain for the day no domain controller answers
+	res, err := s.db.Exec(`DELETE FROM users WHERE id=? AND (role<>'super' OR source<>'' OR
+		(SELECT COUNT(*) FROM users WHERE role='super' AND source='')>1)`, pathID(r))
+	if err != nil {
+		httpErr(w, 500, "%v", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpErr(w, 409, "Das letzte lokale Konto mit der Rolle %s muss bleiben", roleNames["super"])
+		return
+	}
 	s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, pathID(r))
-	s.audit(u.Name, "user_delete", r.PathValue("id"))
+	s.audit(u.Name, "user_delete", name)
 	writeJSON(w, map[string]string{"ok": "1"})
 }
 
@@ -1496,6 +1570,10 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, u *user)
 	var req struct{ Old, New string }
 	if err := readJSON(r, &req); err != nil || len(req.New) < 10 {
 		httpErr(w, 400, "Das neue Passwort braucht mindestens 10 Zeichen")
+		return
+	}
+	if u.Source != "" {
+		httpErr(w, 400, "Das Passwort dieses Kontos wird in Active Directory geändert")
 		return
 	}
 	var pw string

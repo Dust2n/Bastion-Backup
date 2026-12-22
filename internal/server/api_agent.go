@@ -597,9 +597,9 @@ func (s *Server) handlePostSnapshot(w http.ResponseWriter, r *http.Request, p *p
 	}
 	data := jsonStr(snap)
 	// checked again in the same statement: one backup per job
-	res, err := s.db.Exec(`INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id)
-		SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM snapshots WHERE job_id=?)`,
-		snap.ID, snap.AgentID, snap.PlanID, snap.Time.Unix(), snap.Kind, files, bytes, newBytes, data, storageID, jobID, jobID)
+	res, err := s.db.Exec(`INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id,locked_until)
+		SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM snapshots WHERE job_id=?)`,
+		snap.ID, snap.AgentID, snap.PlanID, snap.Time.Unix(), snap.Kind, files, bytes, newBytes, data, storageID, jobID, s.lockUntil(now()), jobID)
 	if err != nil {
 		httpErr(w, 500, "%v", err)
 		return

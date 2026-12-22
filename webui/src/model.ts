@@ -92,6 +92,8 @@ export type Snapshot = {
   verified?: number;
   verify_ok?: boolean;
   verify_msg?: string;
+  // Vorher löscht niemand diese Sicherung
+  locked_until?: number;
   // Name der VM in einem Host-Backup
   volume?: string;
 };
@@ -158,7 +160,7 @@ export type User = {
   name: string;
   role: string;
   created: number;
-  source?: string;
+  source?: string; // leer = lokales Konto, "ad" = Active Directory
 };
 export type Audit = {
   time: number;
@@ -187,11 +189,15 @@ export type Rescue = {
 };
 export type Request = {
   id: number;
-  snapshot: Snapshot;
+  kind: "snapshot" | "agent" | "approval_off";
+  title: string;
   user: string;
+  own: boolean;
   time: number;
-  state: "offen" | "genehmigt" | "abgelehnt";
+  // gone: eine Aufbewahrungsregel war schneller
+  state: "open" | "approved" | "rejected" | "withdrawn" | "gone";
   by?: string;
+  snapshot_id?: string;
 };
 // Bereiche, die nur bestimmte Seiten brauchen und dort nachgeladen werden
 export type Extra = {
@@ -228,7 +234,13 @@ export type Data = Extra & {
   };
   metrics: Sample[];
   last: number;
-  user: { name: string; role: string; version: string };
+  user: {
+    name: string;
+    role: string;
+    version: string;
+    source?: string;
+    delete_approval?: boolean;
+  };
 };
 // Einzelheiten zu einem System, werden erst mit dem Detailfenster geladen
 export type Detail = {
