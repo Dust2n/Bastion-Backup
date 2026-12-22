@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"io/fs"
+	"mime"
 	"net/http"
 	"regexp"
 	"sort"
@@ -46,6 +47,13 @@ func webScript(web fs.FS) (string, []byte) {
 		return "", nil
 	}
 	return "/" + names[0], jobLabel.ReplaceAll(js, []byte("=$1=>$1.title||$2[$1.type]||$1.type"))
+}
+
+// On Windows, Go takes these types from the registry, where other programs
+// change them; browsers run a script only with the right one.
+func init() {
+	mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
+	mime.AddExtensionType(".css", "text/css; charset=utf-8")
 }
 
 type testScope struct {
