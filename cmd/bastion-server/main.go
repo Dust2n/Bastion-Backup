@@ -120,7 +120,7 @@ func update(args []string) {
 		}
 		fmt.Println("Dienst läuft mit Version", plan.Version)
 	}
-	fmt.Println("Agents aktualisieren: Weboberfläche → Rechner → „Alle aktualisieren“ (oder Einstellung „Nach Server-Update Agents aktualisieren“).")
+	fmt.Println("Agents aktualisieren: Weboberfläche → Systeme (oder Einstellung „Nach Server-Update Agents aktualisieren“).")
 }
 
 func main() {

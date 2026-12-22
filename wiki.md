@@ -83,7 +83,7 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 | `tls\cert.pem`, `tls\key.pem` | Server-Zertifikat (Agents pinnen den Fingerabdruck) |
 | `repo\` | Standard-Speicherort |
 | `agents\<os>-<arch>\` | Agent-Programme für Verteilung und Updates |
-| `rescue\` | `winpe.wim`, ISO, Linux-Kernel/initrd |
+| `rescue\` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, ISO, Linux-Kernel/initrd |
 | `pxe\` | iPXE und wimboot |
 | `snapshots\`, `cache\` | Kopien der Backup-Beschreibungen, Index für den Backup-Browser |
 | `server.log` | Server-Protokoll |
@@ -250,6 +250,8 @@ Inhalt eines Speicherorts:
 
 **Verschieben:** Wird der Speicherort eines Plans geändert, bietet Bastion an, vorhandene Backups zu verschieben. Backups, die zu keinem Plan gehören (von Hand ohne Plan gestartet oder Plan gelöscht), folgen keinem Plan; sie lassen sich auf der Seite Speicherorte mit **„Backups ohne Plan hierher“** verschieben. Daten werden kopiert, im Ziel geprüft und erst dann umgestellt; den alten Platz gibt die nächste Bereinigung frei.
 
+**Speicherort fehlt:** Ist eine Freigabe oder Platte nicht eingehängt, schreibt Bastion nichts in den leeren Ordner. Backups dorthin schlagen mit einer Meldung fehl und laufen weiter, sobald die Daten wieder da sind. Sind sie verloren, die Backups dieses Speicherorts löschen; danach legt Bastion ihn neu an.
+
 **Empfehlung:** Mindestens einen Speicherort auf einem **anderen Gerät** als dem Server betreiben.
 
 ---
@@ -352,7 +354,7 @@ Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers
 
 | | Befehl | Ergebnis |
 |---|---|---|
-| Windows | `rescue\winpe\build.ps1 -Server … -Fingerprint … -Agent dist\windows-amd64\bastion-agent.exe -Out <data>\rescue` | `winpe.wim`, `bastion-rescue-winpe.iso` |
+| Windows | `rescue\winpe\build.ps1 -Server … -Fingerprint … -Agent dist\windows-amd64\bastion-agent.exe -Out <data>\rescue` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, `bastion-rescue-winpe.iso` |
 | Linux | `sudo rescue/linux/build.sh --server … --fingerprint … --agent dist/linux-amd64/bastion-agent --out <data>/rescue` | Kernel, initrd, ISO |
 | PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann in den Einstellungen aktivieren | iPXE-Menü per proxyDHCP |
 

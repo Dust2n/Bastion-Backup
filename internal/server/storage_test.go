@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"bastion/internal/proto"
 	"bastion/internal/repo"
 )
 
@@ -191,4 +192,86 @@ func TestMigrationOldDatabase(t *testing.T) {
 	}
 	db.QueryRow(`SELECT COUNT(*) FROM plans WHERE storage_id=0`).Scan(&plans)
 	t.Logf("Kopie migriert: %d Backups und %d Pläne ohne Speicherort (werden beim Start dem Standard zugeordnet)", snaps, plans)
+}
+
+// A backup goes on in its own storage when the server restarts meanwhile.
+func TestStorageSurvivesRestart(t *testing.T) {
+	s := testServer(t)
+	res, _ := s.db.Exec(`INSERT INTO storages(name,kind,path,created) VALUES(?,?,?,1)`, "NAS", "local", t.TempDir())
+	nas, _ := res.LastInsertId()
+	s.db.Exec(`INSERT INTO agents(id,hostname,os,secret_hash) VALUES(?,?,?,?)`, "a1", "PC1", "linux", "x")
+	res, _ = s.db.Exec(`INSERT INTO plans(name,kind,schedule,storage_id,enabled,keep_last,keep_daily,keep_weekly,keep_monthly,bandwidth_kbps,use_snapshot) VALUES(?,?,?,?,1,0,0,0,0,0,0)`, "P", "files", "0 1 * * *", nas)
+	plan, _ := res.LastInsertId()
+	id, err := s.enqueue("a1", plan, proto.JobBackup, proto.BackupParams{PlanID: plan, Kind: "files"}, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, err := s.dispatch("a1"); err != nil || j == nil {
+		t.Fatalf("Auftrag nicht ausgegeben: %v %v %+v", j, err, s.queryJobs("WHERE j.id=?", []any{id}, 1))
+	}
+	s.agentStore = map[string]int64{} // what a restart leaves
+	if _, id, err := s.storeFor(&principal{AgentID: "a1"}); err != nil || id != nas {
+		t.Errorf("Speicherort %d statt %d (%v)", id, nas, err)
+	}
+}
+
+// A share that is not mounted must not turn into a new, empty repository.
+func TestStorageNotMounted(t *testing.T) {
+	s := testServer(t)
+	dir := filepath.Join(t.TempDir(), "nas")
+	os.Mkdir(dir, 0o700)
+	res, _ := s.db.Exec(`INSERT INTO storages(name,kind,path,created) VALUES('NAS','local',?,1)`, dir)
+	nas, _ := res.LastInsertId()
+	addSnapshot(t, s, "s1", 0, nas, []byte("inhalt"))
+	s.closeStores() // the server restarts
+	away := dir + ".weg"
+	unmount := func() {
+		t.Helper()
+		if err := os.Rename(dir, away); err != nil {
+			t.Fatal(err)
+		}
+		os.Mkdir(dir, 0o700)
+	}
+	unmount()
+	if _, err := s.storeByID(nas); err == nil {
+		t.Error("leerer Einhängepunkt wurde als Speicherort geöffnet")
+	}
+	if list, _ := os.ReadDir(dir); len(list) != 0 {
+		t.Errorf("in den Einhängepunkt geschrieben: %v", list)
+	}
+	os.Remove(dir)
+	os.Rename(away, dir)
+	st, err := s.storeByID(nas)
+	if err != nil {
+		t.Fatalf("wieder eingehängt: %v", err)
+	}
+	// gone while the server runs
+	unmount()
+	if _, err := s.storeByID(nas); err == nil {
+		t.Error("fehlender Speicherort im Betrieb nicht erkannt")
+	}
+	if _, err := st.Put([]byte("neu")); err == nil {
+		t.Error("in den leeren Einhängepunkt gesichert")
+	}
+	os.Remove(dir)
+	os.Rename(away, dir)
+	if _, err := s.storeByID(nas); err != nil {
+		t.Errorf("nach der Unterbrechung: %v", err)
+	}
+	// the server starts even when its standard storage is missing
+	s.db.Exec(`UPDATE storages SET is_default=(id=?)`, nas)
+	s.closeStores()
+	unmount()
+	if err := s.initStorages(); err != nil {
+		t.Errorf("Start ohne Standard-Speicherort: %v", err)
+	}
+	// data lost for good: usable again once its backups are deleted
+	s.db.Exec(`UPDATE snapshots SET deleted=1 WHERE storage_id=?`, nas)
+	st, err = s.storeByID(nas)
+	if err != nil {
+		t.Fatalf("Neuanfang: %v", err)
+	}
+	if _, err := st.Put([]byte("neu")); err != nil {
+		t.Errorf("Neuanfang: %v", err)
+	}
 }
