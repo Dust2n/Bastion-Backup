@@ -51,6 +51,9 @@ func TestWebScriptShowsTitle(t *testing.T) {
 	if n := bytes.Count(js, []byte(".title||")); path == "" || n < 1 || !bytes.Contains(js, []byte("t=>t.title||")) {
 		t.Fatalf("Auftragstitel fehlt in %q", path)
 	}
+	if n := bytes.Count(js, []byte(`"/favicon.svg"`)); n != 1 || bytes.Contains(js, []byte("aria-label='Bastion%20Backup")) {
+		t.Errorf("Symbol nicht ersetzt: %d Treffer", n)
+	}
 }
 
 // A machine that only exists through an import has no agent version.

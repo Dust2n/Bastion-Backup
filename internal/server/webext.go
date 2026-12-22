@@ -36,6 +36,9 @@ func webIndex(web fs.FS) []byte {
 // t=>names[t.type]||t.type. The title of the server goes first there.
 var jobLabel = regexp.MustCompile(`=(\w+)=>([\w$]+)\[(\w+)\.type\]\|\|(\w+)\.type\b`)
 
+// The build carries its own copy of the logo; the page uses favicon.svg.
+var logoImage = regexp.MustCompile(`"data:image/svg\+xml,[^"]*aria-label='Bastion%20Backup'[^"]*"`)
+
 // webScript returns the program of the web UI and its path.
 func webScript(web fs.FS) (string, []byte) {
 	names, _ := fs.Glob(web, "assets/index-*.js")
@@ -46,6 +49,7 @@ func webScript(web fs.FS) (string, []byte) {
 	if err != nil {
 		return "", nil
 	}
+	js = logoImage.ReplaceAll(js, []byte(`"/favicon.svg"`))
 	return "/" + names[0], jobLabel.ReplaceAll(js, []byte("=$1=>$1.title||$2[$1.type]||$1.type"))
 }
 
