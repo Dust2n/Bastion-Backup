@@ -21,7 +21,7 @@ jobs:
           go-version-file: go.mod
       - name: Formatierung
         if: runner.os == 'Linux'
-        run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+        run: test -z "$(gofmt -l cmd internal manual.go)" || { gofmt -l cmd internal manual.go; exit 1; }
       - run: go vet ./...
       - name: go vet für das jeweils andere System
         if: runner.os == 'Linux'

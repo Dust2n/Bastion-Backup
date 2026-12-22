@@ -288,9 +288,9 @@ func lastLine(s string) string {
 func (s *Server) reachError(target, host, port, result string) error {
 	if result == "dns" {
 		if s.setting("public_url", "") == "" {
-			return fmt.Errorf("%s kann den Namen %s nicht auflösen. Unter Einstellungen die „Server-Adresse für Agents“ eintragen, mit IP-Adresse oder DNS-Namen (z. B. https://192.168.1.10:%s); bisher wird der Rechnername des Servers verwendet", target, host, port)
+			return fmt.Errorf("%s kann den Namen %s nicht auflösen. Unter Verwaltung → Allgemein die „Adresse für Agenten“ eintragen, mit IP-Adresse oder DNS-Namen (z. B. https://192.168.1.10:%s); bisher wird der Rechnername des Servers verwendet", target, host, port)
 		}
-		return fmt.Errorf("%s kann den Namen %s nicht auflösen – DNS-Eintrag anlegen oder unter Einstellungen die Server-Adresse mit IP-Adresse eintragen", target, host)
+		return fmt.Errorf("%s kann den Namen %s nicht auflösen – DNS-Eintrag anlegen oder unter Verwaltung → Allgemein die „Adresse für Agenten“ mit IP-Adresse eintragen", target, host)
 	}
 	fw := "Firewall auf dem Server"
 	if runtime.GOOS == "linux" {

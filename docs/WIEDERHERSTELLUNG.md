@@ -1,6 +1,6 @@
 # VMs und Systemabbilder auf Hyper-V, Hyper-V-Cluster (S2D) und Proxmox wiederherstellen
 
-„Wiederherstellen → Als neue VM“ funktioniert für jede Kombination aus Quelle und
+„Wiederherstellen → Als neue virtuelle Maschine“ funktioniert für jede Kombination aus Quelle und
 Ziel. Das Ziel ist ein Hyper-V- oder Proxmox-Host mit Bastion-Agent.
 
 | Quelle ↓ / Ziel → | Hyper-V-Host | Hyper-V-Cluster (CSV, z. B. S2D) | Proxmox VE |

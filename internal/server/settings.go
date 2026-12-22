@@ -166,7 +166,7 @@ func (s *Server) setupWarnings() []string {
 	var out []string
 	if s.setting("public_url", "") == "" {
 		host, _ := os.Hostname()
-		out = append(out, fmt.Sprintf("Die „Server-Adresse für Agents“ ist nicht eingetragen. Die Rechner verbinden sich deshalb mit dem Rechnernamen %q, den sie oft nicht auflösen können. Unter Einstellungen mit IP-Adresse oder DNS-Namen eintragen.", host))
+		out = append(out, fmt.Sprintf("Die „Adresse für Agenten“ ist nicht eingetragen. Die Rechner verbinden sich deshalb mit dem Rechnernamen %q, den sie oft nicht auflösen können. Unter Verwaltung → Allgemein mit IP-Adresse oder DNS-Namen eintragen.", host))
 	}
 	rows, err := s.db.Query(`SELECT kind,path FROM storages`)
 	if err == nil {
@@ -181,7 +181,7 @@ func (s *Server) setupWarnings() []string {
 		}
 		rows.Close()
 		if n > 0 && local == n {
-			out = append(out, "Alle Speicherorte liegen auf derselben Platte wie der Server. Fällt sie aus, sind Server und Backups zugleich verloren. Einen Speicherort auf einer zweiten Platte oder einem NAS anlegen.")
+			out = append(out, "Alle Speicherziele liegen auf derselben Platte wie der Server. Fällt sie aus, sind Server und Backups zugleich verloren. Ein Speicherziel auf einer zweiten Platte oder einem NAS anlegen.")
 		}
 	}
 	// schedules run in the server's time zone; a server left on UTC starts
@@ -194,7 +194,7 @@ func (s *Server) setupWarnings() []string {
 		out = append(out, "Die Uhr des Servers steht auf UTC. Zeitpläne laufen in Serverzeit, ein Backup um 22:00 startet in Deutschland also erst um 23:00 bzw. 24:00 Uhr. Zeitzone einstellen: "+hint+".")
 	}
 	if s.setting("dr_passphrase", "") == "" {
-		out = append(out, "Die Server-Sicherung ist nicht eingerichtet. Ohne sie lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Einstellungen → Server-Sicherung ein Passwort festlegen.")
+		out = append(out, "Die Server-Sicherung ist nicht eingerichtet. Ohne sie lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.")
 	}
 	return out
 }

@@ -65,8 +65,8 @@ awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
 ### Das erste Backup
 
 1. Öffne `https://<server>:8443` und melde dich als `admin` an. Das Startpasswort findest du in `initial-admin-password.txt` im Datenverzeichnis, unter Debian standardmäßig in `/var/lib/bastion-server/`. Ändere das Passwort nach der Anmeldung.
-2. Trage unter **Einstellungen** die Server-Adresse für die Agents ein. Richte die [Server-Sicherung](wiki.md#11-server-sicherung-und-notfall-wiederherstellung-des-servers) ein und bewahre deren Passwort getrennt vom Server auf.
-3. Lege einen [Speicherort](wiki.md#5-speicherorte) auf einem zweiten Gerät an. Installiere über **Agent-Verteilung** den ersten Agent und weise ihm einen [Backup-Plan](wiki.md#6-backup-pläne) zu.
+2. Trage unter **Verwaltung → Allgemein** die Adresse für Agenten ein. Richte die [Server-Sicherung](wiki.md#11-server-sicherung-und-notfall-wiederherstellung-des-servers) ein und bewahre deren Passwort getrennt vom Server auf.
+3. Lege ein [Speicherziel](wiki.md#5-speicherziele) auf einem zweiten Gerät an. Installiere über **Agent-Verteilung** den ersten Agent und weise ihm einen [Sicherungsauftrag](wiki.md#6-sicherungsaufträge) zu.
 4. Starte die Sicherung. Stelle danach eine Datei in einem separaten Ordner wieder her und vergleiche sie mit dem Original.
 
 ## Wie Bastion arbeitet
@@ -207,7 +207,7 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 - Live-Aktualisierung ohne Neuladen (Server-Sent Events): Fortschritt mit Tempo und Restzeit, Rechner online/offline, Verteilung
 - Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Sicherungen der letzten 30 Tage
 - Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Sicherung und verfügbare Updates
-- Agent-Verteilung, Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche)
+- Agent-Verteilung, Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche). Es steht auch in der Oberfläche selbst, mit Suche und zum Drucken
 - Hell/dunkel umschaltbar
 - Der Backup-Browser nutzt einen Index, der nach jedem Backup erzeugt wird:
   - Ordner öffnen sich in Millisekunden, auch bei Hunderttausenden Dateien.

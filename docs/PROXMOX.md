@@ -5,7 +5,7 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
 
 - **Inventur:** `qm list` + `qm config`. Vorlagen werden ausgelassen. Die VM-ID im
   Backup ist die SMBIOS-UUID (bleibt bei Umbenennen und Migration gleich).
-- **Sichern** (Backup-Art „VM“, im Plan oder „Jetzt sichern“):
+- **Sichern** (im Auftrag oder „Sicherung starten“):
   - *Laufende VM:* Proxmox-Snapshot ohne RAM (`bastion<zeit>`). Ist der
     QEMU-Gast-Agent aktiviert und erreichbar, friert Proxmox die Dateisysteme im
     Gast ein (Windows: VSS) → **anwendungskonsistent**, sonst absturzkonsistent.
@@ -20,7 +20,7 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
     angelegt; vTPM-Schlüssel gehen verloren → BitLocker-Schlüssel bereithalten).
   - Reste eines abgebrochenen Backups (`bastion*`-Snapshots) werden vor dem
     nächsten Backup gelöscht.
-- **Wiederherstellen** („Als neue VM“ auf einem Proxmox-Ziel): Eine VM aus
+- **Wiederherstellen** („Als neue virtuelle Maschine“ auf einem Proxmox-Ziel): Eine VM aus
   Proxmox bekommt ihre Hardware zurück – ostype, Bus und Slot jeder Platte samt
   Optionen (discard, ssd, iothread, …), SCSI-Controller, NIC-Modell und VLAN,
   Ballooning, Gast-Agent-Einstellung, CPU-Modell, BIOS/OVMF mit

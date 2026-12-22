@@ -12,10 +12,10 @@ Server, Windows-Agent auf jedem gewünschten Zielknoten und Rettungsmedien aus d
 - Einen isolierten virtuellen Switch mit DHCP und Zugriff auf die beim Host-Agenten hinterlegte Bastion-URL bereitstellen. Auflösung des Servernamens und Zertifikat prüfen. Im Rettungsnetz ist kein Zugriff auf das Originalsystem erforderlich. Die Netzwerkkarte des Rettungssystems hat kein VLAN: An einem Trunk-Switch erreicht sie nur das ungetaggte Netz.
 - Für das spätere Gastnetz einen auf allen vorgesehenen Knoten gleich benannten Switch verwenden. Für den ersten Test das Gastnetz getrennt lassen.
 
-## Beispiel mit bastion-w01
+## Ablauf am Beispiel
 
-1. Unter **Rechner → bastion-w01** ein vollständiges Image auswählen. Über **Wiederherstellen → Als neue VM** den Zielknoten und das Cluster Shared Volume wählen. Bei einem reinen Datei-Backup steht diese Funktion nicht zur Verfügung.
-2. Datenträger, RAM und CPU prüfen. Für den ersten Versuch den Namen **bastion-w01-restore** verwenden, das Rettungsnetz auswählen und den Start deaktiviert lassen.
+1. Unter **Wiederherstellung** eine Vollsicherung des Systems auswählen. Über **Wiederherstellen → Als neue virtuelle Maschine** den Zielknoten und das Cluster Shared Volume wählen. Bei einem reinen Datei-Backup steht diese Funktion nicht zur Verfügung.
+2. Datenträger, RAM und CPU prüfen. Für den ersten Versuch einen eigenen Namen verwenden, zum Beispiel mit der Endung **-restore**, das Rettungsnetz auswählen und den Start deaktiviert lassen.
 3. Der Host erstellt die VM unter dem CSV-Mountpunkt in `VMs\<Name>`. Die Platzprüfung rechnet mit den vollständigen virtuellen Platten, dem Start-RAM und 1 GiB Reserve. Gleich große Platten werden in Schritten von 1 MiB vergrößert, damit das Rettungssystem sie bei geänderter Reihenfolge eindeutig erkennt.
 4. Im Auftrag den Fortschritt verfolgen. Das Rettungssystem arbeitet mit einem auf das Image begrenzten Ticket. Der Host wartet zunächst bis zu 15 Minuten auf Fortschritt, danach maximal 30 Minuten ohne Änderung. Die gesamte Laufzeit ist auf 48 Stunden begrenzt.
 5. Nach Erfolg in der Clusterverwaltung prüfen, dass die Rolle vorhanden und ausgeschaltet ist. Keine Rettungs-DVD, Ticketplatte oder temporäre Netzwerkkarte darf mehr verbunden sein. Anschließend isoliert starten, Anmeldung, Laufwerke, Dateien und Dienste prüfen. Der Auftrag selbst prüft keinen erfolgreichen Betriebssystemstart.

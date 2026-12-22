@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   Activity,
   Bell,
+  BookOpen,
   ChevronDown,
   CalendarClock,
   HardDrive,
@@ -44,6 +45,7 @@ import Dashboard from "./Dashboard";
 import { systemFilters } from "./inventory";
 import JobWizard from "./JobWizard";
 import { roles, type Data } from "./model";
+import Manual from "./Manual";
 import Recovery, { recoveryTabs, SnapshotDetails } from "./Recovery";
 import RestoreWizard from "./Restore";
 import Storage, { MoveDialog, StoreDetails, StoreDialog } from "./Storage";
@@ -65,6 +67,7 @@ const pages = [
   "Aktivitäten",
   "Speicher",
   "Verwaltung",
+  "Handbuch",
 ];
 const icons = [
   LayoutGrid,
@@ -74,6 +77,7 @@ const icons = [
   Activity,
   HardDrive,
   Settings,
+  BookOpen,
 ];
 const tabs: Record<string, string[]> = {
   Systeme: Object.keys(systemFilters),
@@ -106,6 +110,8 @@ function readPlace(): Place {
   }
   const [name, tab] = hash.split("/");
   const page = pages.includes(name) ? name : pages[0];
+  // Im Handbuch ist der Reiter die Sprungmarke
+  if (page === "Handbuch") return { page, tab: tab ?? "" };
   return { page, tab: tabs[page]?.find((t) => t === tab) ?? "" };
 }
 const Brand = () => (
@@ -382,6 +388,8 @@ function App() {
                 message("Farbschema des Betriebssystems übernommen");
               }}
             />
+          ) : page === "Handbuch" ? (
+            <Manual at={tab} />
           ) : (
             <Dashboard />
           )}

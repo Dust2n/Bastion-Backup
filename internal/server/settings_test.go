@@ -129,7 +129,7 @@ func TestSetupWarnings(t *testing.T) {
 	s := testServer(t)
 	s.storeByID(0) // standard storage inside the data directory
 	w := strings.Join(s.setupWarnings(), "\n")
-	for _, want := range []string{"Server-Adresse", "derselben Platte", "Server-Sicherung"} {
+	for _, want := range []string{"Adresse für Agenten", "derselben Platte", "Server-Sicherung"} {
 		if !strings.Contains(w, want) {
 			t.Errorf("Hinweis %q fehlt:\n%s", want, w)
 		}
@@ -137,15 +137,15 @@ func TestSetupWarnings(t *testing.T) {
 	s.setSetting("public_url", "https://192.168.1.10:8443")
 	s.setSetting("dr_passphrase", "x")
 	w = strings.Join(s.setupWarnings(), "\n")
-	if strings.Contains(w, "Server-Adresse") || strings.Contains(w, "Server-Sicherung") {
+	if strings.Contains(w, "Adresse für Agenten") || strings.Contains(w, "Server-Sicherung") {
 		t.Errorf("erledigte Hinweise noch da:\n%s", w)
 	}
 }
 
 func TestReachError(t *testing.T) {
 	s := testServer(t)
-	if err := s.reachError("pc1", "ubuntu2604", "8443", "dns"); !strings.Contains(err.Error(), "Server-Adresse für Agents") {
-		t.Errorf("ohne Server-Adresse: %v", err)
+	if err := s.reachError("pc1", "ubuntu2604", "8443", "dns"); !strings.Contains(err.Error(), "Adresse für Agenten") {
+		t.Errorf("ohne Adresse für Agenten: %v", err)
 	}
 	if err := s.reachError("pc1", "10.0.0.1", "8443", "timeout"); !strings.Contains(err.Error(), "Firewall") || !strings.Contains(err.Error(), "Zeitüberschreitung") {
 		t.Errorf("Zeitüberschreitung: %v", err)

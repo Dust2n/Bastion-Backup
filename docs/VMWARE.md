@@ -7,7 +7,7 @@ Hyper-V- oder Proxmox-Host.
 
 ## Einrichten
 
-Maschinen → **VMware-Host**: Name, Adresse (ESXi oder vCenter), Benutzer, Passwort
+**Systeme → System hinzufügen → VMware ESXi**: Name, Adresse (ESXi oder vCenter), Benutzer, Passwort
 und der lesende Agent.
 
 - Das Passwort wird verschlüsselt gespeichert und nur dem Proxy mit dem Auftrag
@@ -16,8 +16,9 @@ und der lesende Agent.
   „Systeme“ steht dann dessen SHA-256-Fingerabdruck zur Bestätigung. Vorher bekommt
   der Proxy das Passwort nicht. Zum Vergleich auf dem Host:
   `openssl x509 -in /etc/vmware/ssl/rui.crt -noout -fingerprint -sha256`
-- Wechselt das Zertifikat, bricht die Verbindung ab, bis es unter „Verbindung
-  bearbeiten“ zurückgesetzt und neu bestätigt wird.
+- Wechselt das Zertifikat, bricht die Verbindung ab, bis es zurückgesetzt und neu
+  bestätigt wird. In der Oberfläche fehlt das noch: über die Schnittstelle
+  `PUT /api/vmware/{id}` mit `reset_thumbprint`, ebenso ein neues Passwort.
 - Der Host hat eine eigene Kennung beim Server. Der Proxy fragt unter dieser
   Kennung nach Aufträgen. Fällt der Proxy aus, ist der Host offline.
 - Der Host braucht eine Lizenz mit freigeschalteter API. Mit der kostenlosen
@@ -28,7 +29,7 @@ und der lesende Agent.
 
 ## Sichern
 
-Backup-Art „VMs“ im Plan, oder „Jetzt sichern“ am Host oder an einer einzelnen VM.
+Die VMs in einem [Sicherungsauftrag](../wiki.md#6-sicherungsaufträge) auswählen oder „Sicherung starten“ im Menü einer VM.
 
 - **Laufende VM:** VMware-Snapshot ohne Arbeitsspeicher. Laufen die VMware Tools,
   werden die Dateisysteme im Gast stillgelegt (Windows: VSS), das Backup ist dann
@@ -61,7 +62,7 @@ Backup-Art „VMs“ im Plan, oder „Jetzt sichern“ am Host oder an einer ein
 1. Die VM regelmäßig sichern, solange sie auf ESXi läuft.
 2. Zum Umstellungszeitpunkt die VM im Gast herunterfahren und noch einmal sichern.
    Ausgeschaltet geht das schnell, und es ist der letzte Stand.
-3. Backup → „Als neue VM“ auf dem Hyper-V-Host. UEFI-VMs werden Generation 2, BIOS-VMs
+3. Die Sicherung [als neue virtuelle Maschine](../wiki.md#virtuelle-maschine) wiederherstellen, auf dem Hyper-V-Host. UEFI-VMs werden Generation 2, BIOS-VMs
    Generation 1 (die Startplatte kommt an IDE 0:0). Mit „MAC-Adressen übernehmen“
    bekommt die VM über DHCP wieder dieselbe Adresse.
 4. Nach dem Start die VMware Tools im Gast deinstallieren. Windows ab Server 2012 hat
