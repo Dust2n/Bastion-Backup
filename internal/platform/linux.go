@@ -135,8 +135,14 @@ func CaptureLayout() (*layout.Machine, error) {
 				continue
 			}
 			p := toPartition(c)
+			if c.FSType == "zfs_member" {
+				m.NotIncluded = append(m.NotIncluded, fmt.Sprintf("ZFS auf %s (%s)", c.Path, layout.Human(int64(c.Size))))
+			}
 			if p.Role == layout.RoleLVM {
 				for _, lv := range c.Children {
+					if pool, ok := strings.CutSuffix(lv.Name, "_tdata"); ok {
+						m.NotIncluded = append(m.NotIncluded, fmt.Sprintf("LVM-Thin-Pool %s (%s)", pool, layout.Human(int64(lv.Size))))
+					}
 					if lv.Type != "lvm" {
 						continue
 					}

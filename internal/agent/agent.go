@@ -345,7 +345,11 @@ func (a *Agent) runJob(ctx context.Context, job proto.Job) {
 	res.Log = rep.newLog
 	rep.mu.Unlock()
 	if jctx.Err() != nil && ctx.Err() == nil && !res.Success {
-		res.Message = "abgebrochen: " + res.Message
+		if res.Message == "" || res.Message == context.Canceled.Error() {
+			res.Message = "abgebrochen"
+		} else {
+			res.Message = "abgebrochen: " + res.Message
+		}
 	}
 	if err := a.c.Result(ctx, job.ID, res); err != nil {
 		a.log.Printf("Ergebnis von Auftrag %d nicht übermittelt: %v", job.ID, err)

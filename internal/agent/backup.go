@@ -72,6 +72,9 @@ func (a *Agent) backup(ctx context.Context, rep *reporter, p proto.BackupParams)
 		if err != nil {
 			return proto.JobResult{Message: err.Error()}
 		}
+		for _, n := range m.NotIncluded {
+			rep.Log("Nicht im Systemabbild: %s. VMs darauf mit einem VM-Backup sichern", n)
+		}
 		skip, excludes := imageSkips(p)
 		p.Excludes = excludes
 		skipped, kept := m.SkipVolumes(skip)
