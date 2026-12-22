@@ -8,6 +8,7 @@
 
   Ergebnis in -Out:
     winpe.wim                  für die Wiederherstellung im laufenden Betrieb und für PXE
+    winpe-bcd, winpe-boot.sdi  Startdateien für PXE
     bastion-rescue-winpe.iso   für USB-Stick (z. B. mit Rufus schreiben) oder virtuelle Maschinen
 
   Wird -Out auf <Serverdaten>\rescue gesetzt, stehen die Dateien sofort im Server bereit.
@@ -108,6 +109,9 @@ dism /Unmount-Image /MountDir:"$mount" /Commit /Quiet
 if ($LASTEXITCODE -ne 0) { throw "DISM Unmount fehlgeschlagen" }
 
 Copy-Item $wim "$Out\winpe.wim" -Force
+# wimboot (PXE) needs the boot configuration and the RAM disk image as well
+Copy-Item "$work\media\Boot\BCD" "$Out\winpe-bcd" -Force -ErrorAction Stop
+Copy-Item "$work\media\Boot\boot.sdi" "$Out\winpe-boot.sdi" -Force -ErrorAction Stop
 Write-Host "Erzeuge ISO"
 # Unattended boot in generation 1 and 2 VMs.
 # the folder is called bootbins since the ADK for Windows 11 24H2

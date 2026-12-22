@@ -35,9 +35,12 @@ type rescueKind struct {
 	platform string // agent folder
 }
 
+// winpePXE are the files WinPE needs besides winpe.wim to start with PXE.
+var winpePXE = []string{"winpe-bcd", "winpe-boot.sdi"}
+
 var rescueKinds = map[string]rescueKind{
-	"winpe": {name: "winpe", required: []string{"winpe.wim", "bastion-rescue-winpe.iso"},
-		magic:   map[string]func([]byte) bool{"winpe.wim": isWIM, "bastion-rescue-winpe.iso": isISO},
+	"winpe": {name: "winpe", required: []string{"winpe.wim", "bastion-rescue-winpe.iso"}, optional: winpePXE,
+		magic:   map[string]func([]byte) bool{"winpe.wim": isWIM, "bastion-rescue-winpe.iso": isISO, "winpe-bcd": isBCD, "winpe-boot.sdi": isSDI},
 		setting: "rescue_built", platform: "windows-amd64"},
 	"linux": {name: "linux", required: []string{"linux-vmlinuz", "linux-initrd.img"}, optional: []string{"bastion-rescue-linux.iso"},
 		magic:   map[string]func([]byte) bool{"linux-vmlinuz": isKernel, "linux-initrd.img": isInitrd, "bastion-rescue-linux.iso": isISO},
@@ -45,6 +48,8 @@ var rescueKinds = map[string]rescueKind{
 }
 
 func isWIM(b []byte) bool    { return bytes.HasPrefix(b, []byte("MSWIM\x00\x00\x00")) }
+func isBCD(b []byte) bool    { return bytes.HasPrefix(b, []byte("regf")) }
+func isSDI(b []byte) bool    { return bytes.HasPrefix(b, []byte("$SDI")) }
 func isISO(b []byte) bool    { return len(b) >= 0x8006 && string(b[0x8001:0x8006]) == "CD001" }
 func isKernel(b []byte) bool { return len(b) >= 0x206 && string(b[0x202:0x206]) == "HdrS" }
 func isInitrd(b []byte) bool {
@@ -373,7 +378,7 @@ func (s *Server) installRescueUpload(archive, dir string) (*rescueManifestT, str
 			}
 			continue
 		}
-		if fi.Size() < 1<<20 {
+		if fi.Size() < 1<<20 && name != "winpe-bcd" { // the BCD has only some KB
 			return nil, "", fmt.Errorf("%s ist unvollständig (%d Bytes)", name, fi.Size())
 		}
 		head := make([]byte, 0x8010)
