@@ -257,6 +257,7 @@ func (s *Server) Handler() http.Handler {
 	extSub, _ := fs.Sub(webextFS, "webext")
 	ext := http.StripPrefix("/ext/", http.FileServer(http.FS(extSub)))
 	index := webIndex(sub)
+	scriptPath, script := webScript(sub)
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -270,6 +271,10 @@ func (s *Server) Handler() http.Handler {
 			// no hash in these names: a server update must reach the browser
 			w.Header().Set("Cache-Control", "no-cache")
 			ext.ServeHTTP(w, r)
+		case script != nil && r.URL.Path == scriptPath:
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Write(script)
 		default:
 			static.ServeHTTP(w, r)
 		}

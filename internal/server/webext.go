@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"sort"
 	"time"
 
@@ -28,6 +29,23 @@ func webIndex(web fs.FS) []byte {
 		return nil
 	}
 	return bytes.Replace(page, []byte("</head>"), []byte(webextTags), 1)
+}
+
+// The web UI names a job by its type in one place, a function like
+// t=>names[t.type]||t.type. The title of the server goes first there.
+var jobLabel = regexp.MustCompile(`=(\w+)=>([\w$]+)\[(\w+)\.type\]\|\|(\w+)\.type\b`)
+
+// webScript returns the program of the web UI and its path.
+func webScript(web fs.FS) (string, []byte) {
+	names, _ := fs.Glob(web, "assets/index-*.js")
+	if len(names) != 1 {
+		return "", nil
+	}
+	js, err := fs.ReadFile(web, names[0])
+	if err != nil {
+		return "", nil
+	}
+	return "/" + names[0], jobLabel.ReplaceAll(js, []byte("=$1=>$1.title||$2[$1.type]||$1.type"))
 }
 
 type testScope struct {

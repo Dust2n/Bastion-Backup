@@ -914,6 +914,7 @@ type jobRow struct {
 	PlanID     int64          `json:"plan_id"`
 	PlanName   string         `json:"plan_name"`
 	Type       string         `json:"type"`
+	Title      string         `json:"title,omitempty"` // what exactly the job does
 	Status     string         `json:"status"`
 	Percent    float64        `json:"percent"`
 	Message    string         `json:"message"`
@@ -935,7 +936,8 @@ type jobRow struct {
 func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
 	rows, err := s.db.Query(`SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE '?' END),COALESCE(a.os,''),COALESCE(a.os_version,''),COALESCE(a.vm_target,'')<>'',j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,j.message,
 		j.files,j.bytes,j.total,j.snapshot_id,j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,COALESCE((SELECT id FROM jobs child WHERE child.retry_of=j.id AND child.retry_of>0),0),
-		CASE WHEN j.agent_id='' AND j.snapshot_id<>'' THEN COALESCE((SELECT sa.hostname FROM snapshots sn JOIN agents sa ON sa.id=sn.agent_id WHERE sn.id=j.snapshot_id),'') ELSE '' END
+		CASE WHEN j.agent_id='' AND j.snapshot_id<>'' THEN COALESCE((SELECT sa.hostname FROM snapshots sn JOIN agents sa ON sa.id=sn.agent_id WHERE sn.id=j.snapshot_id),'') ELSE '' END,
+		CASE WHEN j.type='backup' THEN '' ELSE j.params END
 		FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id LEFT JOIN plans p ON p.id=j.plan_id `+where+
 		fmt.Sprintf(` ORDER BY j.id DESC LIMIT %d`, limit), args...)
 	out := []jobRow{}
@@ -943,17 +945,23 @@ func (s *Server) queryJobs(where string, args []any, limit int) []jobRow {
 		return out
 	}
 	defer rows.Close()
+	var params []string
 	for rows.Next() {
 		var j jobRow
+		var param string
 		if err := rows.Scan(&j.ID, &j.AgentID, &j.Hostname, &j.OS, &j.OSVersion, &j.Hypervisor, &j.PlanID, &j.PlanName, &j.Type, &j.Status, &j.Percent, &j.Message,
-			&j.Files, &j.Bytes, &j.Total, &j.SnapshotID, &j.Created, &j.Started, &j.Finished, &j.CreatedBy, &j.RetryOf, &j.NotBefore, &j.Updated, &j.Cancel, &j.RetryID, &j.SnapHost); err != nil {
+			&j.Files, &j.Bytes, &j.Total, &j.SnapshotID, &j.Created, &j.Started, &j.Finished, &j.CreatedBy, &j.RetryOf, &j.NotBefore, &j.Updated, &j.Cancel, &j.RetryID, &j.SnapHost, &param); err != nil {
 			s.log.Printf("Auftrag lesen: %v", err)
 			continue
 		}
 		if j.Status == "running" {
 			j.Speed, j.ETA = jobSpeed(j.ID, j.Bytes, j.Total)
 		}
-		out = append(out, j)
+		out, params = append(out, j), append(params, param)
+	}
+	rows.Close()
+	for i := range out {
+		out[i].Title = s.jobTitle(out[i].Type, out[i].AgentID, params[i])
 	}
 	return out
 }
