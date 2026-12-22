@@ -133,7 +133,7 @@ func (s *Server) checkTarget(ctx context.Context, target, method, role string, c
 			}
 		}
 	case "winrm":
-		if !wrm {
+		if !wrm && !winrmTrusted(target) {
 			return fail("Methode", errors.New("WinRM (5985) nicht erreichbar – auf dem Rechner \"winrm quickconfig\" ausführen"))
 		}
 		if _, ok := agentBinaryFor("windows", "amd64"); !ok {
@@ -149,6 +149,9 @@ func (s *Server) checkTarget(ctx context.Context, target, method, role string, c
 		}
 		s.checkSSH(target, c, add)
 	default:
+		if c.Kind == "windows" && wrm {
+			return fail("Methode", errors.New(winrmUntrusted))
+		}
 		if c.Kind == "ssh" {
 			return fail("Methode", errors.New("SSH-Zugangsdaten, aber Port 22 ist zu"))
 		}

@@ -11,6 +11,11 @@ function text(n) {
         `Sicherungen, Aufträge und Gruppe des bisherigen Eintrags von ${n.other.hostname} gehen auf den neuen Agent über. Der bisherige Eintrag wird entfernt. Nur übernehmen, wenn es dieselbe Maschine ist.`,
         'Übernehmen', async () => { await api(`agents/${n.id}/merge`, 'POST'); toast('Verlauf übernommen'); load(); })))];
   }
+  if (n.kind === 'vmware_cert') {
+    return ['Der VMware-Host ', h('b', {}, n.hostname), ` (${n.address}) zeigt dieses Zertifikat (SHA-256): `, h('code', {}, n.thumbprint.match(/../g).join(':').toUpperCase()),
+      ' Bastion meldet sich erst nach der Bestätigung an. Zum Vergleich in der ESXi-Konsole: ', h('code', {}, 'openssl x509 -in /etc/vmware/ssl/rui.crt -noout -fingerprint -sha256'),
+      h('div', { class: 'inline' }, button('Zertifikat bestätigen', async () => { await api(`vmware/${n.id}/confirm`, 'POST', { thumbprint: n.thumbprint }); toast('Zertifikat bestätigt, Bastion verbindet sich'); load(); }))];
+  }
   if (n.kind === 'clone') {
     return [h('b', {}, n.hostname), ` ist ein Klon von ${n.other.hostname} und wird seit ${whenInText(n.time)} als eigenes System geführt.`, n.hardware ? ' ' + n.hardware : ''];
   }

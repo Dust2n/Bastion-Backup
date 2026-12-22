@@ -12,9 +12,12 @@ und der lesende Agent.
 
 - Das Passwort wird verschlüsselt gespeichert und nur dem Proxy mit dem Auftrag
   übergeben. In der Auftragstabelle steht nur die Kennung des Hosts.
-- Der Proxy merkt sich beim ersten Verbinden das Zertifikat des Hosts (SHA-256).
-  Wechselt es, bricht die Verbindung ab, bis es unter „Verbindung bearbeiten“ neu
-  bestätigt wird.
+- Beim ersten Verbinden liest der Proxy nur das Zertifikat des Hosts. Unter
+  „Systeme“ steht dann dessen SHA-256-Fingerabdruck zur Bestätigung. Vorher bekommt
+  der Proxy das Passwort nicht. Zum Vergleich auf dem Host:
+  `openssl x509 -in /etc/vmware/ssl/rui.crt -noout -fingerprint -sha256`
+- Wechselt das Zertifikat, bricht die Verbindung ab, bis es unter „Verbindung
+  bearbeiten“ zurückgesetzt und neu bestätigt wird.
 - Der Host hat eine eigene Kennung beim Server. Der Proxy fragt unter dieser
   Kennung nach Aufträgen. Fällt der Proxy aus, ist der Host offline.
 - Der Host braucht eine Lizenz mit freigeschalteter API. Mit der kostenlosen

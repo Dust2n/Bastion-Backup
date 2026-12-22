@@ -2,6 +2,7 @@ package fsx
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -27,7 +28,10 @@ func (g *pathGuard) check(rel string) error {
 	if rel == "" {
 		return nil // the volume root itself
 	}
-	if !filepath.IsLocal(filepath.FromSlash(rel)) || strings.Contains(rel, "\x00") {
+	// Only the normalized form is accepted: "a/../lib/x" would pass the
+	// link check below and still end up in lib.
+	if !filepath.IsLocal(filepath.FromSlash(rel)) || strings.Contains(rel, "\x00") || rel == "." || path.Clean(rel) != rel ||
+		(runtime.GOOS == "windows" && strings.ContainsAny(rel, `\:`)) {
 		return fmt.Errorf("%q: unzulässiger Pfad im Backup, übersprungen", rel)
 	}
 	if len(g.links) > 0 {

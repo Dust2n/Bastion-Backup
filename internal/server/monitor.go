@@ -142,12 +142,12 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if s.login.blocked("ip:" + clientIP(r)) {
+	if s.login.blocked("monitor:" + clientIP(r)) {
 		httpErr(w, 429, "zu viele Versuche")
 		return
 	}
 	if len(want) < 16 || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		s.login.fail("ip:" + clientIP(r))
+		s.login.fail("monitor:" + clientIP(r))
 		httpErr(w, 401, "Monitoring-Token falsch")
 		return
 	}

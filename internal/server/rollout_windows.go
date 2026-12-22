@@ -119,13 +119,19 @@ func (s *Server) pushSMB(ctx context.Context, target string, c *cred, tok string
 	defer closeShare()
 
 	progress("kopiere Agent nach ADMIN$")
-	dst := share + `\Temp\bastion-agent-setup.exe`
-	logPath := share + `\Temp\bastion-install.log`
-	os.Remove(logPath)
+	// A new folder directly below C:\Windows: normal users can not write
+	// there, unlike in C:\Windows\Temp, and so can not exchange the program
+	// before it starts as SYSTEM.
+	folder := "BastionSetup-" + randCode(10)
+	dir := share + `\` + folder
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return fmt.Errorf("Ordner %s anlegen: %v", dir, err)
+	}
+	defer os.RemoveAll(dir)
+	dst, logPath := dir+`\bastion-agent-setup.exe`, dir+`\bastion-install.log`
 	if err := copyLocal(s.path(bin.Path), dst); err != nil {
 		return fmt.Errorf("Kopieren nach %s: %v", dst, err)
 	}
-	defer os.Remove(dst)
 
 	m, err := connectSCM(target)
 	if err != nil {
@@ -139,7 +145,7 @@ func (s *Server) pushSMB(ctx context.Context, target string, c *cred, tok string
 		old.Close()
 		time.Sleep(2 * time.Second)
 	}
-	sv, err := m.CreateService(name, `C:\Windows\Temp\bastion-agent-setup.exe`, mgr.Config{
+	sv, err := m.CreateService(name, `%SystemRoot%\`+folder+`\bastion-agent-setup.exe`, mgr.Config{
 		DisplayName: "Bastion Agent Installation", StartType: mgr.StartManual,
 	}, "svc-install", "--server", s.PublicURL(), "--token", tok, "--fingerprint", s.fp)
 	if err != nil {
@@ -170,7 +176,6 @@ func (s *Server) pushSMB(ctx context.Context, target string, c *cred, tok string
 		b, _ := io.ReadAll(io.LimitReader(f, 64<<10))
 		f.Close()
 		logText = strings.TrimSpace(string(b))
-		os.Remove(logPath)
 	}
 	if strings.Contains(logText, "FEHLER") {
 		return fmt.Errorf("Installation auf %s: %s", target, firstLine(strings.TrimPrefix(logText[strings.Index(logText, "FEHLER"):], "FEHLER: ")))
@@ -185,7 +190,7 @@ func copyLocal(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.Create(dst)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

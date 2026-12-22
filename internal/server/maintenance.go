@@ -154,13 +154,7 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 		WHERE status='waiting' AND created<?`, now(), now()-48*3600)
 	s.db.Exec(`DELETE FROM restore_tokens WHERE expires<? OR job_id IN (SELECT job_id FROM vm_guest WHERE job_id NOT IN (SELECT id FROM jobs WHERE status='running'))`, now())
 	s.db.Exec(`DELETE FROM vm_guest WHERE job_id NOT IN (SELECT id FROM jobs WHERE status='running')`)
-	s.guestRefs.Range(func(id, _ any) bool {
-		var n int
-		if s.db.QueryRow("SELECT COUNT(*) FROM vm_guest WHERE job_id=?", id).Scan(&n) == nil && n == 0 {
-			s.guestRefs.Delete(id)
-		}
-		return true
-	})
+	s.forgetRefs()
 	s.setSetting("sched_last", strconv.FormatInt(cur.Unix(), 10))
 }
 
@@ -168,6 +162,7 @@ func (s *Server) schedulerTick(last, cur time.Time) {
 // after the configured time, so the database does not grow for ever. The
 // job a backup belongs to is kept as long as the backup exists.
 func (s *Server) pruneHistory() {
+	s.pruneVMs()
 	if d := int64(s.settingInt("keep_jobs_days", 180)); d > 0 {
 		s.db.Exec(`DELETE FROM jobs WHERE status IN ('success','failed','canceled') AND finished>0 AND finished<?
 			AND id NOT IN (SELECT job_id FROM snapshots)`, now()-d*86400)

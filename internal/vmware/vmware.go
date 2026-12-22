@@ -83,7 +83,13 @@ type session_ struct {
 	logout func()
 }
 
-// login opens a session. The caller must call logout.
+// ErrUnconfirmed: the certificate of the host was read, but nobody has
+// confirmed it yet.
+var ErrUnconfirmed = errors.New("Zertifikat des Hosts noch nicht bestätigt")
+
+// login opens a session. The caller must call logout. The password is only
+// sent to a host whose certificate is known; without a thumbprint the
+// connection ends after the TLS handshake (see Seen).
 func (h *Host) login(ctx context.Context) (*session_, error) {
 	if strings.TrimSpace(h.Conn.Host) == "" {
 		return nil, errors.New("kein VMware-Host angegeben")
@@ -104,13 +110,19 @@ func (h *Host) login(ctx context.Context) (*session_, error) {
 		h.mu.Lock()
 		h.seen = fp
 		h.mu.Unlock()
-		if want != "" && fp != want {
+		if want == "" {
+			return ErrUnconfirmed
+		}
+		if fp != want {
 			return fmt.Errorf("das Zertifikat des Hosts hat sich geändert (SHA-256 %s, erwartet %s): Host in Bastion neu bestätigen", fp, want)
 		}
 		return nil
 	}
 	sc.Timeout = 10 * time.Minute
 	vc, err := vim25.NewClient(ctx, sc)
+	if errors.Is(err, ErrUnconfirmed) {
+		return nil, ErrUnconfirmed
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s nicht erreichbar: %w", h.Conn.Host, err)
 	}

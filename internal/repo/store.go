@@ -400,6 +400,11 @@ func (s *Store) appendBlob(id ID, blob []byte, move bool) error {
 	if len(blob) > maxBlob {
 		return fmt.Errorf("chunk %s: too large", id)
 	}
+	// built before the lock: other uploads wait only for the write itself
+	rec := make([]byte, 0, recHeader+len(blob))
+	rec = append(rec, id[:]...)
+	rec = binary.LittleEndian.AppendUint32(rec, uint32(len(blob)))
+	rec = append(rec, blob...)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.idx[id]; ok && !move {
@@ -411,10 +416,6 @@ func (s *Store) appendBlob(id ID, blob []byte, move bool) error {
 		}
 	}
 	o := s.open
-	rec := make([]byte, 0, recHeader+len(blob))
-	rec = append(rec, id[:]...)
-	rec = binary.LittleEndian.AppendUint32(rec, uint32(len(blob)))
-	rec = append(rec, blob...)
 	if _, err := o.f.WriteAt(rec, o.size); err != nil {
 		// e.g. disk full: take the partial record back, the pack stays usable
 		o.f.Truncate(o.size)

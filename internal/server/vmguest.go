@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sync"
+	"sync/atomic"
 
 	"bastion/internal/proto"
 	"bastion/internal/repo"
@@ -62,24 +65,91 @@ func (s *Server) handleVMGuest(w http.ResponseWriter, r *http.Request, p *princi
 	writeJSON(w, proto.RestoreTicket{JobID: id, SnapshotID: snap.ID, Token: token, ImageVM: true})
 }
 
-// Build once per running job, including after a server restart. Knowledge
-// of a chunk hash alone must not grant access to another backup.
-func (s *Server) guestChunkAllowed(p *principal, st *repo.Store, id repo.ID) bool {
-	load := sync.OnceValues(func() (map[repo.ID]struct{}, error) {
-		snap, err := s.loadSnapshot(p.RestoreSnap)
-		if err != nil {
-			return nil, err
-		}
-		refs := make(map[repo.ID]struct{})
-		err = snap.Refs(st.Get, func(chunk repo.ID) { refs[chunk] = struct{}{} })
-		return refs, err
-	})
-	actual, _ := s.guestRefs.LoadOrStore(p.RestoreJob, load)
-	refs, err := actual.(func() (map[repo.ID]struct{}, error))()
-	if err != nil {
-		s.guestRefs.Delete(p.RestoreJob)
-		return false
+// refSet is the sorted list of chunks a snapshot refers to.
+type refSet struct {
+	load func() ([]repo.ID, error)
+	used atomic.Int64
+}
+
+// snapshotRefs returns all chunks of a snapshot, or only those of its file
+// lists, which is all a backup needs of its predecessor.
+func (s *Server) snapshotRefs(snapID string, listsOnly bool, st *repo.Store) ([]repo.ID, error) {
+	key := snapID
+	if listsOnly {
+		key += "/lists"
 	}
-	_, ok := refs[id]
-	return ok
+	x, ok := s.snapRefs.Load(key)
+	if !ok {
+		x, _ = s.snapRefs.LoadOrStore(key, &refSet{load: sync.OnceValues(func() ([]repo.ID, error) {
+			snap, err := s.loadSnapshot(snapID)
+			if err != nil {
+				return nil, err
+			}
+			var refs []repo.ID
+			if listsOnly {
+				for _, v := range snap.Volumes {
+					refs = append(refs, v.Tree...)
+				}
+			} else if err := snap.Refs(st.Get, func(id repo.ID) { refs = append(refs, id) }); err != nil {
+				return nil, err
+			}
+			slices.SortFunc(refs, compareID)
+			return slices.Clip(slices.Compact(refs)), nil
+		})})
+	}
+	r := x.(*refSet)
+	refs, err := r.load()
+	if err != nil {
+		s.snapRefs.CompareAndDelete(key, r) // the next request tries again
+		return nil, err
+	}
+	r.used.Store(now())
+	return refs, nil
+}
+
+func compareID(a, b repo.ID) int { return bytes.Compare(a[:], b[:]) }
+
+// forgetRefs drops the lists no restore has used for ten minutes.
+func (s *Server) forgetRefs() {
+	s.snapRefs.Range(func(id, x any) bool {
+		if used := x.(*refSet).used.Load(); used > 0 && used < now()-600 {
+			s.snapRefs.Delete(id)
+		}
+		return true
+	})
+}
+
+// chunkAllowed: knowledge of a chunk hash alone must not grant access to
+// another backup. A restore reads the backup it was started for, a running
+// backup the file lists of its predecessor.
+func (s *Server) chunkAllowed(p *principal, st *repo.Store, id repo.ID) bool {
+	type source struct {
+		snap      string
+		listsOnly bool
+	}
+	var from []source
+	if p.restore() {
+		from = []source{{snap: p.RestoreSnap}}
+	} else {
+		rows, err := s.db.Query(`SELECT DISTINCT COALESCE(CASE WHEN type='backup' THEN json_extract(params,'$.parent') ELSE json_extract(params,'$.snapshot_id') END,''),type='backup'
+			FROM jobs WHERE agent_id=? AND status='running' AND type IN ('backup','restore_files','restore_vm','test_vm')`, p.AgentID)
+		if err != nil {
+			return false
+		}
+		for rows.Next() {
+			var x source
+			if rows.Scan(&x.snap, &x.listsOnly) == nil && x.snap != "" {
+				from = append(from, x)
+			}
+		}
+		rows.Close()
+	}
+	for _, x := range from {
+		if refs, err := s.snapshotRefs(x.snap, x.listsOnly, st); err == nil {
+			if _, ok := slices.BinarySearchFunc(refs, id, compareID); ok {
+				return true
+			}
+		}
+	}
+	return false
 }

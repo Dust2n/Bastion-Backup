@@ -122,21 +122,36 @@ func (s *Server) admin(role string, h func(http.ResponseWriter, *http.Request, *
 	}
 }
 
-// Failed logins are limited per address and per user name: 10 wrong
-// passwords from one address or 30 for one account within 5 minutes.
-// Successful logins do not count, so scripts and several administrators
-// behind one address (reverse proxy) do not lock each other out.
-const userFailFactor = 3
+// Failed logins are limited per address: 10 wrong passwords within 5
+// minutes. Successful logins do not count, so scripts and several
+// administrators behind one address do not lock each other out. An account
+// is never locked, or anyone could keep its owner out: from 30 failures on,
+// each further login only takes longer.
+const (
+	userFailFactor = 3
+	maxLoginDelay  = 5 * time.Second
+)
 
 func (s *Server) loginBlocked(r *http.Request, name string) bool {
 	if s.login.blocked("ip:" + clientIP(r)) {
 		return true
 	}
-	// the account limit is three times the address limit
+	if d := s.loginDelay(name); d > 0 {
+		select {
+		case <-time.After(d):
+		case <-r.Context().Done():
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) loginDelay(name string) time.Duration {
 	s.login.mu.Lock()
 	n := len(s.login.recent("user:" + strings.ToLower(name)))
 	s.login.mu.Unlock()
-	return n >= s.login.max*userFailFactor
+	over := n - s.login.max*userFailFactor + 1
+	return min(maxLoginDelay, time.Duration(max(0, over))*250*time.Millisecond)
 }
 
 func (s *Server) loginFailed(r *http.Request, name string) {
@@ -234,6 +249,9 @@ type principal struct {
 	ImageGuest  bool
 }
 
+// activeRestore: the job of restore token t is still wanted.
+const activeRestore = `EXISTS (SELECT 1 FROM jobs WHERE id=t.job_id AND status IN ('queued','waiting','running') AND cancel=0)`
+
 func (p *principal) restore() bool { return p.RestoreJob != 0 }
 
 func (s *Server) agentAuth(r *http.Request) (*principal, error) {
@@ -262,13 +280,19 @@ func (s *Server) agentAuth(r *http.Request) (*principal, error) {
 		return &principal{AgentID: parts[1]}, nil
 	case strings.HasPrefix(tok, "restore:"):
 		p := &principal{}
-		err := s.db.QueryRow(`SELECT t.job_id,t.snapshot_id,t.agent_id,g.job_id IS NOT NULL
+		var active bool
+		err := s.db.QueryRow(`SELECT t.job_id,t.snapshot_id,t.agent_id,g.job_id IS NOT NULL,`+activeRestore+`
 			FROM restore_tokens t LEFT JOIN vm_guest g ON g.job_id=t.job_id
 			WHERE t.hash=? AND t.expires>? AND (g.job_id IS NULL OR EXISTS
 			(SELECT 1 FROM jobs WHERE id=g.job_id AND status='running' AND cancel=0))`,
-			sha(strings.TrimPrefix(tok, "restore:")), now()).Scan(&p.RestoreJob, &p.RestoreSnap, &p.AgentID, &p.ImageGuest)
+			sha(strings.TrimPrefix(tok, "restore:")), now()).Scan(&p.RestoreJob, &p.RestoreSnap, &p.AgentID, &p.ImageGuest, &active)
 		if err != nil {
 			return nil, errors.New("Wiederherstellungs-Token ungültig oder abgelaufen")
+		}
+		// After a cancellation the token still reports progress and result
+		// (the reply tells the rescue system to stop), but reads nothing.
+		if !active && !strings.HasPrefix(r.URL.Path, "/api/agent/jobs/") {
+			return nil, errors.New("Die Wiederherstellung wurde beendet oder abgebrochen")
 		}
 		return p, nil
 	}

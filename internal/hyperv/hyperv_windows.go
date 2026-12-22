@@ -39,8 +39,6 @@ type winHost struct {
 
 // ---------- PowerShell ----------
 
-func psq(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-
 const psPrelude = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8

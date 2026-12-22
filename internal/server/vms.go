@@ -49,9 +49,28 @@ type vmBackup struct {
 	name        string
 }
 
+// Limits for the VM list of a host. VMs that are gone are forgotten after
+// some time, or at once if an agent keeps reporting new ones.
+const (
+	maxVMs     = 5000
+	maxVMRows  = 2 * maxVMs
+	forgetVMs  = 90 * 86400
+	unusedGone = `gone>0 AND gone<=? AND NOT EXISTS (SELECT 1 FROM plan_targets WHERE target='vm:'||vms.agent_id||':'||vms.id)
+		AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.agent_id=vms.agent_id AND s.kind='vm' AND s.deleted=0 AND instr(s.data,vms.id)>0)`
+)
+
+// pruneVMs forgets VMs without backups and plans that are long gone.
+func (s *Server) pruneVMs() {
+	s.db.Exec(`DELETE FROM vms WHERE `+unusedGone, now()-forgetVMs)
+}
+
 // saveVMs stores the VM list a host reported.
 func (s *Server) saveVMs(agentID string, vms []hyperv.VM) {
 	t := now()
+	if len(vms) > maxVMs {
+		s.log.Printf("Agent %s meldet %d VMs, nur die ersten %d werden übernommen", agentID, len(vms), maxVMs)
+		vms = vms[:maxVMs]
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return
@@ -60,7 +79,7 @@ func (s *Server) saveVMs(agentID string, vms []hyperv.VM) {
 	ids := make([]any, 0, len(vms)+2)
 	ids = append(ids, t, agentID)
 	for _, vm := range vms {
-		if vm.ID == "" {
+		if vm.ID == "" || len(vm.ID) > 200 {
 			continue
 		}
 		if _, err := tx.Exec(`INSERT INTO vms(agent_id,id,name,state,data,seen,gone) VALUES(?,?,?,?,?,?,0)
@@ -76,6 +95,11 @@ func (s *Server) saveVMs(agentID string, vms []hyperv.VM) {
 	}
 	if _, err := tx.Exec(q, ids...); err != nil {
 		return
+	}
+	var n int
+	tx.QueryRow(`SELECT COUNT(*) FROM vms WHERE agent_id=?`, agentID).Scan(&n)
+	if n > maxVMRows {
+		tx.Exec(`DELETE FROM vms WHERE agent_id=? AND `+unusedGone, agentID, t)
 	}
 	tx.Commit()
 }

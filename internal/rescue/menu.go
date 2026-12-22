@@ -220,6 +220,7 @@ func serverStatus(cfg Config) string {
 		return tui.Bad("nicht erreichbar")
 	}
 	resp.Body.Close()
+	syncClock(ctx, c)
 	return tui.OK("erreichbar")
 }
 
@@ -232,7 +233,7 @@ func (s *session) statusBar() (string, string) {
 		st = "wird geprüft"
 	}
 	left := fmt.Sprintf("Netz: %s   Server: %s %s", ipSummary(), strings.TrimPrefix(server, "https://"), st)
-	right := fmt.Sprintf("Tastatur: %s   %s", keyboardName(), time.Now().Format("15:04"))
+	right := fmt.Sprintf("Tastatur: %s   %s", keyboardName(), clockNow().Format("15:04"))
 	return left, right
 }
 
@@ -472,7 +473,7 @@ func (s *session) chooseBackup() (*proto.RestoreTicket, error) {
 	for {
 		rows := make([][]string, len(shown))
 		for i, a := range shown {
-			rows[i] = []string{a.Hostname, a.OSVersion, time.Unix(a.LastBackup, 0).Format("02.01.2006 15:04")}
+			rows[i] = []string{a.Hostname, a.OSVersion, serverTime(time.Unix(a.LastBackup, 0)).Format("02.01.2006 15:04")}
 		}
 		info := []string{fmt.Sprintf("Image-Backups von %s-Rechnern und VMs aus Hyper-V-Backups.", map[string]string{"windows": "Windows", "linux": "Linux"}[runtime.GOOS])}
 		n := s.ui.selectRow("Rechner wählen", info, []string{"Rechner", "System", "Letztes Backup"}, rows, []int{20, 40, 16})
@@ -506,7 +507,7 @@ func (s *session) chooseBackup() (*proto.RestoreTicket, error) {
 			if sn.Kind == "vm" {
 				kind = "Hyper-V"
 			}
-			rows[i] = []string{time.Unix(sn.Time, 0).Format("02.01.2006 15:04"), kind, layout.Human(sn.Bytes), plan}
+			rows[i] = []string{serverTime(time.Unix(sn.Time, 0)).Format("02.01.2006 15:04"), kind, layout.Human(sn.Bytes), plan}
 		}
 		n = s.ui.selectRow("Backup von "+agent.Hostname, []string{"Das neueste Backup steht oben."}, []string{"Zeitpunkt", "Art", "Größe", "Plan"}, rows, []int{16, 8, 11, 24})
 		if n < 0 {
@@ -556,7 +557,7 @@ func (s *session) chooseBackup() (*proto.RestoreTicket, error) {
 		if _, err := c.JSON(ctx, "POST", "/api/snapshots/"+snap.ID+"/restore-image", body, &job); err != nil {
 			return nil, fmt.Errorf("Auftrag anlegen: %v", err)
 		}
-		say("Auftrag %d angelegt: %s %s vom %s", job.JobID, agent.Hostname, vmName, time.Unix(snap.Time, 0).Format("02.01.2006 15:04"))
+		say("Auftrag %d angelegt: %s %s vom %s", job.JobID, agent.Hostname, vmName, serverTime(time.Unix(snap.Time, 0)).Format("02.01.2006 15:04"))
 		return redeemCode(client.New(cfg.Server, cfg.Fingerprint, ""), cfg, job.Code)
 	}
 }

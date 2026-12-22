@@ -30,9 +30,15 @@ func (w *PlainWriter) Write(n *repo.Node, content io.Reader) error {
 	if err := w.guard.check(n.Path); err != nil {
 		return err
 	}
+	if err := plainParents(w.Root, n.Path); err != nil {
+		return err
+	}
 	p := filepath.Join(w.Root, filepath.FromSlash(n.Path))
 	switch n.Type {
 	case repo.TypeDir:
+		if n.Path != "" && isLink(p) {
+			return fmt.Errorf("%q: im Zielordner liegt dort eine Verknüpfung, übersprungen", n.Path)
+		}
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			return err
 		}
@@ -60,7 +66,8 @@ func (w *PlainWriter) Write(n *repo.Node, content io.Reader) error {
 		return err
 	}
 	tmp := p + ".bastion-tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	os.Remove(tmp) // left over from an interrupted restore
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -82,6 +89,24 @@ func (w *PlainWriter) Write(n *repo.Node, content io.Reader) error {
 	if n.Mtime != 0 {
 		t := time.Unix(0, n.Mtime)
 		os.Chtimes(p, t, t)
+	}
+	return nil
+}
+
+// isLink reports a symlink or, on Windows, any other reparse point such as
+// a junction.
+func isLink(p string) bool {
+	st, err := os.Lstat(p)
+	return err == nil && st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0
+}
+
+// plainParents refuses to write through links that already exist in the
+// target folder.
+func plainParents(root, rel string) error {
+	for i := 0; i < len(rel); i++ {
+		if rel[i] == '/' && isLink(filepath.Join(root, filepath.FromSlash(rel[:i]))) {
+			return fmt.Errorf("%q: %s ist im Zielordner eine Verknüpfung, übersprungen", rel, rel[:i])
+		}
 	}
 	return nil
 }

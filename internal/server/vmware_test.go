@@ -47,7 +47,25 @@ func TestVMwareHost(t *testing.T) {
 		t.Fatalf("Eintrag: %s %q", os, sealed)
 	}
 
+	// first the proxy only reads the certificate, without any secret
 	job, err := s.dispatch("prx")
+	if err != nil || job == nil || strings.Contains(string(job.Params), "geheim") || strings.Contains(string(job.Params), `"user"`) {
+		t.Fatalf("%v %+v", err, job)
+	}
+	do(s, "POST", "/api/agent/jobs/"+itoa(job.ID)+"/result", jsonStr(proto.JobResult{Success: true, VMware: &proto.VMwareInfo{Thumbprint: "AB:12"}}),
+		map[string]string{"Authorization": "Bearer agent:prx:x"})
+	nr := httptest.NewRecorder()
+	s.handleIdentityNotices(nr, httptest.NewRequest("GET", "/api/identity-notices", nil), admin)
+	if !strings.Contains(nr.Body.String(), `"vmware_cert"`) || !strings.Contains(nr.Body.String(), `"ab12"`) {
+		t.Fatalf("Hinweis fehlt: %s", nr.Body)
+	}
+	if c := confirmVMware(s, created.ID, "ff"); c != 409 {
+		t.Fatalf("anderes Zertifikat bestätigt: %d", c)
+	}
+	if c := confirmVMware(s, created.ID, "ab12"); c != 200 {
+		t.Fatalf("Bestätigung: %d", c)
+	}
+	job, err = s.dispatch("prx")
 	if err != nil || job == nil || job.Type != proto.JobVMwareAttach {
 		t.Fatalf("%v %+v", err, job)
 	}
@@ -97,8 +115,9 @@ func TestVMwareHost(t *testing.T) {
 		t.Fatalf("bearbeiten: %d %s", ur.Code, ur.Body)
 	}
 	job, _ = s.dispatch("prx")
+	p = proto.VMwareAttachParams{}
 	json.Unmarshal(job.Params, &p)
-	if job.Type != proto.JobVMwareAttach || p.Password != "geheim1" || p.Host != "esxi01.lab" || p.Thumbprint != "" {
+	if job.Type != proto.JobVMwareAttach || p.Password != "" || p.Host != "esxi01.lab" || p.Thumbprint != "" {
 		t.Fatalf("nach Bearbeiten: %s", job.Params)
 	}
 
@@ -114,4 +133,12 @@ func TestVMwareHost(t *testing.T) {
 	if detach != 1 || removed == 0 {
 		t.Fatalf("entfernen: detach %d removed %d", detach, removed)
 	}
+}
+
+func confirmVMware(s *Server, id, thumbprint string) int {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/vmware/"+id+"/confirm", strings.NewReader(jsonStr(map[string]string{"thumbprint": thumbprint})))
+	req.SetPathValue("id", id)
+	s.handleVMwareConfirm(rec, req, &user{Name: "admin", Role: "admin"})
+	return rec.Code
 }

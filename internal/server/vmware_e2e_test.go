@@ -20,10 +20,18 @@ import (
 	"bastion/internal/vmware"
 )
 
-type fakeESX struct{ *hyperv.MemoryHost }
+type fakeESX struct {
+	*hyperv.MemoryHost
+	thumbprint string
+}
 
-func (fakeESX) About(context.Context) (string, error) { return "VMware ESXi 7.0.3 build-1 (Test)", nil }
-func (fakeESX) Seen() string                          { return "ab12" }
+func (f fakeESX) About(context.Context) (string, error) {
+	if f.thumbprint == "" {
+		return "", vmware.ErrUnconfirmed
+	}
+	return "VMware ESXi 7.0.3 build-1 (Test)", nil
+}
+func (fakeESX) Seen() string { return "ab12" }
 
 // TestVMwareProxyEndToEnd: a real agent becomes the proxy of a VMware host,
 // which then shows up with its own VMs and gets VM backups of its own.
@@ -44,7 +52,13 @@ func TestVMwareProxyEndToEnd(t *testing.T) {
 		map[string][]byte{"[datastore1] web01/web01.vmdk": disk})
 	var seenConn vmware.Conn
 	old := agent.NewRemoteHost
-	agent.NewRemoteHost = func(c vmware.Conn) agent.RemoteHost { seenConn = c; return fakeESX{esx} }
+	agent.NewRemoteHost = func(c vmware.Conn) agent.RemoteHost {
+		seenConn = c
+		if c.Thumbprint == "" && c.Password != "" {
+			t.Error("Kennwort vor der Bestätigung des Zertifikats an den Proxy gegeben")
+		}
+		return fakeESX{esx, c.Thumbprint}
+	}
 	defer func() { agent.NewRemoteHost = old }()
 
 	resp, code := enroll(t, s, s.createToken("t", "", 0, 0, 1), "hv01", nil)
@@ -91,6 +105,9 @@ func TestVMwareProxyEndToEnd(t *testing.T) {
 		}
 		t.Fatalf("Zeitlimit: %s", what)
 	}
+	waitFor("Zertifikat des VMware-Hosts", func() bool {
+		return confirmVMware(s, created.ID, "AB:12") == 200
+	})
 	// the host polls under its own identity and reports its VMs, but no
 	// restore target (that is the proxy's Hyper-V)
 	waitFor("VMs des VMware-Hosts", func() bool {

@@ -35,6 +35,7 @@ import (
 
 	"bastion/internal/client"
 	"bastion/internal/repo"
+	"bastion/internal/secdir"
 )
 
 //go:embed web
@@ -55,7 +56,8 @@ type Server struct {
 	repoKey []byte
 	log     *log.Logger
 
-	guestRefs  sync.Map // VM job ID → immutable set of accessible chunks
+	snapRefs   sync.Map // snapshot ID → *refSet, chunks agents may read
+	saving     sync.Map // agent ID → backup being checked and stored
 	storeMu    sync.Mutex
 	stores     map[int64]*repo.Store
 	agentStore map[string]int64 // agent → storage of its running job
@@ -109,6 +111,26 @@ func random(n int) []byte {
 	return b
 }
 
+// secureData limits the data folder to the system and administrators: below
+// C:\ProgramData every user may read, and the folder holds the keys. Rights
+// that somebody has set on purpose stay as they are.
+func (s *Server) secureData() {
+	dir := s.path("")
+	if filepath.Dir(dir) == dir || secdir.Secured(dir) {
+		return
+	}
+	protect := func() {
+		if err := secdir.Protect(dir); err != nil {
+			s.log.Printf("Rechte von %s ließen sich nicht einschränken: %v", dir, err)
+		}
+	}
+	if _, err := os.Stat(s.path("bastion.db")); err == nil {
+		go protect() // an existing storage can hold millions of files
+		return
+	}
+	protect()
+}
+
 func New(opt Options, logger *log.Logger) (*Server, error) {
 	s := &Server{opt: opt, log: logger, wake: map[string]chan struct{}{},
 		stores: map[int64]*repo.Store{}, agentStore: map[string]int64{}, moving: map[int64]bool{},
@@ -117,6 +139,10 @@ func New(opt Options, logger *log.Logger) (*Server, error) {
 		if err := os.MkdirAll(s.path(d), 0o700); err != nil {
 			return nil, err
 		}
+	}
+	s.secureData()
+	if m := totalMemory(); m > 0 {
+		repo.MaxNode = min(repo.MaxNode, max(m/8, 64<<20))
 	}
 	var err error
 	if s.db, err = openDB(s.path("bastion.db")); err != nil {
@@ -496,10 +522,19 @@ func (r *rateLimiter) sweep() {
 	}
 }
 
+// clientIP returns the address of the client. Behind a reverse proxy on this
+// machine (-http 127.0.0.1:…) that is the address the proxy appended to
+// X-Forwarded-For; from anywhere else the header is not trusted.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); r.TLS == nil && ip != nil && ip.IsLoopback() {
+		f := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		if fwd := net.ParseIP(strings.TrimSpace(f[len(f)-1])); fwd != nil {
+			return fwd.String()
+		}
 	}
 	return host
 }

@@ -323,8 +323,15 @@ type Writer struct {
 	Overwrite     string // always (default) | never | rename
 	DelayLocked   bool   // replace files in use at the next reboot
 	PendingReboot bool
-	dt            dirTimes
-	guard         pathGuard
+	// Restricted is set for a restore into another folder: the rights
+	// stored for the root of the backup are not applied to that folder.
+	Restricted bool
+	dt         dirTimes
+	guard      pathGuard
+	rootPath   string // where Root really is, see finalPath
+	pathFlags  uint32
+	parent     windows.Handle // folder of the last node, see openParent
+	parentRel  string
 }
 
 func NewWriter(root string) *Writer {
@@ -336,16 +343,142 @@ func (w *Writer) abs(rel string) string {
 	return LongPath(filepath.Join(w.Root, filepath.FromSlash(rel)))
 }
 
+// finalPath opens a folder the way Windows resolves its name, through links
+// and junctions, and returns where it really is.
+func finalPath(p string, flags uint32) (windows.Handle, string, error) {
+	// no FILE_SHARE_DELETE: while the handle is open, neither the folder nor
+	// one above it can be renamed or deleted
+	h, err := windows.CreateFile(windows.StringToUTF16Ptr(p), windows.FILE_LIST_DIRECTORY|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if errors.Is(err, errSharingViol) { // something else is about to delete or rename it
+		h, err = windows.CreateFile(windows.StringToUTF16Ptr(p), windows.FILE_READ_ATTRIBUTES,
+			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	buf := make([]uint16, 1024)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), flags)
+		if err != nil {
+			windows.CloseHandle(h)
+			return 0, "", err
+		}
+		if int(n) < len(buf) {
+			return h, strings.TrimRight(windows.UTF16ToString(buf[:n]), `\`), nil
+		}
+		buf = make([]uint16, n+1)
+	}
+}
+
+const (
+	volumeNameNT   = 2 // \Device\HarddiskVolume3\…
+	volumeNameNone = 4 // without the volume, for drivers that do not know its name
+)
+
+// openRoot notes where the target folder really is, before anything from
+// the backup is written. Links on the way to it are the administrator's.
+func (w *Writer) openRoot() error {
+	if w.rootPath != "" {
+		return nil
+	}
+	if err := os.MkdirAll(w.Root, 0o755); err != nil {
+		return err
+	}
+	for _, w.pathFlags = range []uint32{volumeNameNT, volumeNameNone} {
+		h, p, err := finalPath(w.abs(""), w.pathFlags)
+		if err == nil {
+			windows.CloseHandle(h)
+			w.rootPath = p + `\`
+			return nil
+		}
+		if w.pathFlags == volumeNameNone {
+			return fmt.Errorf("Zielordner %s: %w", w.Root, err)
+		}
+	}
+	return nil
+}
+
+// openDir opens the folder rel and refuses it if a link or junction leads
+// somewhere else.
+func (w *Writer) openDir(rel string) (windows.Handle, error) {
+	h, got, err := finalPath(w.abs(rel), w.pathFlags)
+	if err != nil {
+		return 0, err
+	}
+	want := strings.TrimRight(w.rootPath+strings.ReplaceAll(rel, "/", `\`), `\`)
+	if !strings.EqualFold(got, want) {
+		windows.CloseHandle(h)
+		return 0, fmt.Errorf("%q führt über eine Verknüpfung aus dem Zielordner heraus (%s)", rel, got)
+	}
+	return h, nil
+}
+
+// openParent makes sure the folder rel exists and really lies below the
+// root. It stays open until a node of another folder comes, so that it can
+// not be exchanged in between.
+func (w *Writer) openParent(rel string) error {
+	if w.parent != 0 && w.parentRel == rel {
+		return nil
+	}
+	h, err := w.openDir(rel)
+	if errors.Is(err, os.ErrNotExist) && rel != "" {
+		if err := w.openParent((&repo.Node{Path: rel}).Dir()); err != nil {
+			return err
+		}
+		if err := windows.CreateDirectory(windows.StringToUTF16Ptr(w.abs(rel)), nil); err != nil && !errors.Is(err, errAlreadyExist) {
+			return err
+		}
+		h, err = w.openDir(rel)
+	}
+	if err != nil {
+		return err
+	}
+	w.closeParent()
+	w.parent, w.parentRel = h, rel
+	return nil
+}
+
+func (w *Writer) closeParent() {
+	if w.parent != 0 {
+		windows.CloseHandle(w.parent)
+		w.parent = 0
+	}
+}
+
+// recheck looks at the folder again after a file in it was opened: an empty
+// folder can be turned into a junction even while it is open.
+func (w *Writer) recheck(rel string) error {
+	h, err := w.openDir(rel)
+	if err == nil {
+		windows.CloseHandle(h)
+	}
+	return err
+}
+
 // Write restores one node. content is the stored stream (nil for none).
 func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 	w.dt.visit(n.Path, setDir)
 	if err := w.guard.check(n.Path); err != nil {
 		return err
 	}
+	if err := w.openRoot(); err != nil {
+		return err
+	}
 	if n.Type == repo.TypeHardlink {
 		if err := w.guard.check(n.Link); err != nil {
 			return err
 		}
+		if err := w.recheck((&repo.Node{Path: n.Link}).Dir()); err != nil {
+			return err
+		}
+	}
+	if n.Path != "" {
+		if err := w.openParent(n.Dir()); err != nil {
+			return fmt.Errorf("%s: %w", n.Path, err)
+		}
+	} else if w.Restricted {
+		return nil
 	}
 	if n.Mode&attrReparse != 0 && n.Path != "" {
 		// junctions and symlinks come back through the stream; nothing
@@ -355,12 +488,13 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 	p := w.abs(n.Path)
 	switch n.Type {
 	case repo.TypeDir:
-		if err := windows.CreateDirectory(windows.StringToUTF16Ptr(p), nil); err != nil && !errors.Is(err, errAlreadyExist) {
-			if err := os.MkdirAll(p, 0o755); err != nil {
+		if n.Path != "" {
+			if err := windows.CreateDirectory(windows.StringToUTF16Ptr(p), nil); err != nil && !errors.Is(err, errAlreadyExist) {
 				return err
 			}
 		}
 		if content != nil {
+			w.closeParent() // the stream may change what the folder is
 			h, err := openForRestore(p, windows.OPEN_EXISTING)
 			if err != nil {
 				return err
@@ -392,7 +526,6 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 				p = strings.TrimSuffix(p, ext) + ".restored-" + time.Now().Format("20060102-150405") + ext
 			}
 		}
-		os.MkdirAll(filepath.Dir(p), 0o755)
 		clearAttrs(p)
 		h, err := openForRestore(p, windows.CREATE_ALWAYS)
 		delayed := ""
@@ -401,6 +534,11 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 			p = p + ".bastion-new"
 			clearAttrs(p)
 			h, err = openForRestore(p, windows.CREATE_ALWAYS)
+		}
+		if err == nil {
+			if err = w.recheck(n.Dir()); err != nil {
+				windows.CloseHandle(h)
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", n.Path, err)
@@ -435,6 +573,7 @@ func (w *Writer) Write(n *repo.Node, content io.Reader) error {
 
 // Finish sets directory timestamps and attributes (after their content).
 func (w *Writer) Finish() error {
+	w.closeParent()
 	w.dt.finish(setDir)
 	return nil
 }

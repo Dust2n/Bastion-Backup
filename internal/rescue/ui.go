@@ -41,7 +41,7 @@ var (
 )
 
 func say(format string, args ...any) {
-	line := time.Now().Format("15:04:05 ") + fmt.Sprintf(format, args...)
+	line := clockNow().Format("15:04:05 ") + fmt.Sprintf(format, args...)
 	logMu.Lock()
 	recent = append(recent, line)
 	if len(recent) > 50 {
@@ -209,7 +209,7 @@ func (p *lineProgress) set(pct float64, lines ...string) {
 		return
 	}
 	p.last = time.Now()
-	fmt.Printf("%s %5.1f %% %s\n", time.Now().Format("15:04:05"), pct, strings.Join(lines, " · "))
+	fmt.Printf("%s %5.1f %% %s\n", clockNow().Format("15:04:05"), pct, strings.Join(lines, " · "))
 }
 func (p *lineProgress) log(line string) { fmt.Println(line) }
 func (p *lineProgress) stop()           {}

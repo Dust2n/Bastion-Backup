@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // A Target is a hypervisor host on which a VM from a backup is created
@@ -94,6 +95,27 @@ type DiskWriter interface {
 	ZeroFilled() bool
 }
 
+// psq quotes a string for PowerShell, which also ends a string at the
+// typographic quotation marks: values come from backups of other hosts.
+func psq(s string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		if strings.ContainsRune("'\u2018\u2019\u201a\u201b", r) {
+			b.WriteRune(r)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// nameRune reports whether r may appear in a file or VM name taken from a
+// backup.
+func nameRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsDigit(r) || strings.ContainsRune(" ._-()+,&@#=~", r)
+}
+
 // DiskBaseName returns a file name without extension for the new virtual
 // disk of the original disk path: a Hyper-V path (C:\VMs\db.vhdx → db) or
 // a Proxmox volume (local-lvm:vm-100-disk-1 → vm-100-disk-1,
@@ -107,7 +129,7 @@ func DiskBaseName(path string) string {
 		base = base[:i]
 	}
 	base = strings.Map(func(r rune) rune {
-		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
+		if !nameRune(r) {
 			return '_'
 		}
 		return r

@@ -3,6 +3,7 @@ package repo
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -117,11 +118,40 @@ func NewTreeWriter(w io.Writer) *TreeWriter {
 func (t *TreeWriter) Write(n *Node) error { return t.enc.Encode(n) }
 func (t *TreeWriter) Flush() error        { return t.w.Flush() }
 
+// MaxNode limits the stored form of a single tree node. The decoder keeps a
+// node in memory until it is complete, so a forged tree with a node that
+// never ends would otherwise use up all memory. 1 GiB is enough for a file
+// or virtual disk of about 16 TiB. The server lowers it on small machines.
+var MaxNode int64 = 1 << 30
+
+// ErrNodeTooLarge is returned by ReadTree for a node above MaxNode.
+var ErrNodeTooLarge = errors.New("Eintrag im Verzeichnisbaum ist zu groß")
+
+// nodeLimit fails once more than MaxNode bytes were read for one node.
+type nodeLimit struct {
+	r    io.Reader
+	left int64
+}
+
+func (l *nodeLimit) Read(p []byte) (int, error) {
+	if l.left <= 0 {
+		return 0, ErrNodeTooLarge
+	}
+	if int64(len(p)) > l.left {
+		p = p[:l.left]
+	}
+	n, err := l.r.Read(p)
+	l.left -= int64(n)
+	return n, err
+}
+
 // ReadTree calls fn for every node of a JSONL tree.
 func ReadTree(r io.Reader, fn func(*Node) error) error {
-	dec := json.NewDecoder(bufio.NewReaderSize(r, 1<<20))
+	lim := &nodeLimit{r: bufio.NewReaderSize(r, 1<<20)}
+	dec := json.NewDecoder(lim)
 	for {
 		var n Node
+		lim.left = MaxNode
 		if err := dec.Decode(&n); err == io.EOF {
 			return nil
 		} else if err != nil {

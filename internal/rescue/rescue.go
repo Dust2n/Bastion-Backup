@@ -82,7 +82,7 @@ func (s *session) reportTransfer(pct float64, msg string, done, total int64, log
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	s.c.JSON(ctx, "POST", fmt.Sprintf("/api/agent/jobs/%d/progress", s.ticket.JobID),
-		proto.Progress{Percent: pct, Bytes: done, Total: total, Message: msg, Log: append(log, time.Now().Format("15:04:05 ")+msg)}, nil)
+		proto.Progress{Percent: pct, Bytes: done, Total: total, Message: msg, Log: append(log, clockNow().Format("15:04:05 ")+msg)}, nil)
 }
 
 // speed returns bytes/s (moving average) for the bytes restored so far.
@@ -175,6 +175,7 @@ func Run(auto bool) error {
 		p := s.ui.progress("Verbinde mit dem Server")
 		for attempt := 0; attempt < 10; attempt++ {
 			if _, err = s.c.JSON(ctx, "GET", "/api/rescue/info", nil, &s.info); err == nil {
+				syncClock(ctx, s.c)
 				break
 			}
 			say("Server %s nicht erreichbar: %v", t.Server, err)
@@ -351,7 +352,7 @@ func (s *session) restore(ctx context.Context) error {
 	if snap == nil {
 		return beforeWipe{errors.New("kein Backup im Auftrag")}
 	}
-	say("Backup %s von %s (%s)", snap.ID, snap.Hostname, snap.Time.Local().Format("02.01.2006 15:04"))
+	say("Backup %s von %s (%s)", snap.ID, snap.Hostname, serverTime(snap.Time).Format("02.01.2006 15:04"))
 	if s.ticket.ImageVM {
 		return s.restoreGuest(ctx, snap)
 	}
@@ -395,7 +396,7 @@ func (s *session) restore(ctx context.Context) error {
 	}
 	if !s.auto {
 		lines := []string{
-			fmt.Sprintf("Backup:  %s vom %s (%s)", snap.Hostname, snap.Time.Local().Format("02.01.2006 15:04"), layout.Human(total)),
+			fmt.Sprintf("Backup:  %s vom %s (%s)", snap.Hostname, serverTime(snap.Time).Format("02.01.2006 15:04"), layout.Human(total)),
 			fmt.Sprintf("Ziel:    Datenträger %d · %s · %s", target.Number, target.Model, layout.Human(target.Size)),
 			"",
 			"Neue Aufteilung:",
