@@ -203,7 +203,8 @@ func StopService() {
 	}
 	defer s.Close()
 	s.Control(svc.Stop)
-	for i := 0; i < 30; i++ {
+	// longer than the 20 s a running job gets to end (Execute)
+	for i := 0; i < 60; i++ {
 		st, err := s.Query()
 		if err != nil || st.State == svc.Stopped {
 			return

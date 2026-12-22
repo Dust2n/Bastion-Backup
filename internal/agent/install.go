@@ -31,6 +31,8 @@ func Install(server, token, fingerprint string, force bool) error {
 	}
 	dst := filepath.Join(InstallDir(), exeName())
 	cfg, _ := LoadConfig()
+	replace := !samePath(self, dst)
+	enrolled := false
 	if cfg == nil || cfg.AgentID == "" || force || (token != "" && cfg.Server != server) {
 		if server == "" || token == "" {
 			return errors.New("--server und --token sind für die Erstinstallation nötig")
@@ -43,9 +45,14 @@ func Install(server, token, fingerprint string, force bool) error {
 			return err
 		}
 		fmt.Printf("Agent angemeldet als %s\n", cfg.AgentID)
+		enrolled = true
 	}
-	if !samePath(self, dst) {
+	if replace || enrolled {
+		// also after a new enrollment alone: a running service keeps the
+		// server and secret it has read at its start
 		StopService()
+	}
+	if replace {
 		if err := os.MkdirAll(InstallDir(), 0o755); err != nil {
 			return err
 		}
