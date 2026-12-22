@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"bastion"
 )
 
 // Every link must lead somewhere, in the web UI as well as on GitHub, and
@@ -40,7 +38,7 @@ func TestManualLinks(t *testing.T) {
 			t.Errorf("Verweis ins Leere: %s", to)
 		}
 	}
-	src, _ := bastion.Manual.ReadFile("wiki.md")
+	src, _ := manualFile("wiki.md")
 	contents, _, _ := strings.Cut(string(src), "\n---\n")
 	number := regexp.MustCompile(`^\d+\. `)
 	for _, m := range regexp.MustCompile(`(?m)^## (.+)$`).FindAllStringSubmatch(string(src), -1) {

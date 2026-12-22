@@ -36,11 +36,17 @@ func handleManual(w http.ResponseWriter, r *http.Request, _ *user) {
 // The lab reports at the end of the guides are of no use to an administrator.
 var testReport = regexp.MustCompile(`(?m)^## Getestet`)
 
+// manualFile reads a source file. A checkout on Windows has CRLF line ends.
+func manualFile(name string) ([]byte, error) {
+	src, err := bastion.Manual.ReadFile(name)
+	return bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n")), err
+}
+
 // renderManual joins the manual and its guides to one page. Every chapter
 // is an h2; the title and the table of contents are left to the web UI.
 func renderManual() (string, error) {
 	var out bytes.Buffer
-	src, err := bastion.Manual.ReadFile("wiki.md")
+	src, err := manualFile("wiki.md")
 	if err != nil {
 		return "", err
 	}
@@ -52,7 +58,7 @@ func renderManual() (string, error) {
 		return "", err
 	}
 	for _, name := range bastion.ManualGuides {
-		src, err := bastion.Manual.ReadFile("docs/" + name + ".md")
+		src, err := manualFile("docs/" + name + ".md")
 		if err != nil {
 			return "", err
 		}
