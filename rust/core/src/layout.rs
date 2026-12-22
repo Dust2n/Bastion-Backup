@@ -1,0 +1,259 @@
+//! Platten und Partitionen eines Rechners, gleich mit `internal/layout`.
+
+use crate::model::{Snapshot, nullable, zero};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+const MIB: i64 = 1 << 20;
+const GIB: i64 = 1 << 30;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Machine {
+    pub firmware: String,
+    #[serde(deserialize_with = "nullable")]
+    pub disks: Vec<Disk>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Disk {
+    pub number: i64,
+    pub path: String,
+    pub size: i64,
+    /// `gpt` oder `mbr`
+    pub style: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub model: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub serial: String,
+    /// Von dieser Platte startet das System.
+    pub system: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub partitions: Vec<Partition>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
+#[serde(default)]
+pub struct Partition {
+    pub number: i64,
+    pub offset: i64,
+    pub size: i64,
+    #[serde(rename = "type", skip_serializing_if = "zero")]
+    pub typ: String,
+    pub role: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub fs: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub label: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub uuid: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub mount: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub used: i64,
+    #[serde(skip_serializing_if = "zero")]
+    pub active: bool,
+    /// Gesichertes Laufwerk in der Sicherung, leer ohne Inhalt.
+    #[serde(skip_serializing_if = "zero")]
+    pub volume: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub vg: String,
+    /// Logische Laufwerke bei LVM.
+    #[serde(skip_serializing_if = "zero", deserialize_with = "nullable")]
+    pub children: Vec<Partition>,
+}
+
+fn align(n: i64) -> i64 {
+    n.saturating_add(MIB - 1) / MIB * MIB
+}
+
+/// Platz einer Partition auf einer neuen Platte.
+enum Need {
+    Nothing,
+    Fixed(i64),
+    /// Lässt sich verkleinern, höchstens bis zu dieser Größe.
+    AtLeast(i64),
+}
+
+impl Partition {
+    fn need(&self) -> Need {
+        let saved = !self.volume.is_empty();
+        match &*self.role {
+            "esp" => Need::Fixed(self.size.max(100 * MIB)),
+            "msr" => Need::Fixed(16 * MIB),
+            "biosboot" => Need::Fixed(MIB),
+            "boot" if !saved => Need::Fixed(self.size),
+            "swap" => Need::AtLeast(512 * MIB),
+            "lvm" if self.children.iter().any(|c| !c.volume.is_empty()) => {
+                let child = |c: &Self| match c.need() {
+                    Need::Nothing => 0,
+                    Need::Fixed(n) => align(n),
+                    Need::AtLeast(n) => n + 4 * MIB,
+                };
+                Need::AtLeast(64 * MIB + self.children.iter().map(child).sum::<i64>())
+            }
+            // Den Rest legt Windows bei Bedarf selbst neu an
+            "boot" | "recovery" | "system" | "data" if saved => {
+                let slack = (self.used / 10).max(GIB).min(if self.role == "boot" { 256 * MIB } else { i64::MAX });
+                let n = align(self.used + slack);
+                // Nie mehr verlangen, als das Original hatte
+                Need::AtLeast(if n > self.size && self.size > 0 { align(self.size) } else { n })
+            }
+            _ => Need::Nothing,
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(&self.children)
+    }
+}
+
+impl Disk {
+    /// Kleinste Platte, auf die alles passt.
+    pub fn required(&self) -> i64 {
+        let need = |p: &Partition| match p.need() {
+            Need::Nothing => 0,
+            Need::Fixed(n) => align(n),
+            Need::AtLeast(n) => n,
+        };
+        3 * MIB + self.partitions.iter().map(need).sum::<i64>()
+    }
+
+    /// Rechnet mit dem, was in der Sicherung steckt: Von NTFS komprimierte
+    /// Dateien brauchen danach mehr Platz als vorher.
+    pub fn with_sizes(&self, sizes: &HashMap<&str, i64>) -> Self {
+        let mut d = self.clone();
+        let grow = |p: &mut Partition| {
+            if let Some(n) = sizes.get(&*p.volume).filter(|_| !p.volume.is_empty()) {
+                p.used = p.used.max(n + n / 50);
+            }
+        };
+        for p in &mut d.partitions {
+            grow(p);
+            p.children.iter_mut().for_each(grow);
+        }
+        d
+    }
+}
+
+pub fn machine(s: &Snapshot) -> Result<Option<Machine>> {
+    s.layout.as_ref().map(|l| Machine::deserialize(l).context("Partitionslayout nicht lesbar")).transpose()
+}
+
+pub fn volume_sizes(s: &Snapshot) -> HashMap<&str, i64> {
+    s.volumes.iter().map(|v| (&*v.key, v.bytes)).collect()
+}
+
+/// Leere Platten für ein System in einer neuen VM. Server, Host und
+/// Rettungssystem rechnen gleich: Jede Platte hat eine andere Größe, daran
+/// erkennt sie das Rettungssystem.
+pub fn image_disks(s: &Snapshot) -> Result<Vec<Disk>> {
+    const STEP: i64 = 4 * MIB; // LVM rundet darauf auf
+    let layout = machine(s)?.filter(|_| s.kind == "image" && ["windows", "linux"].contains(&&*s.os));
+    let layout = layout.context("Nur für Windows- oder Linux-Images mit gespeichertem Partitionslayout")?;
+    ensure!(["uefi", "bios"].contains(&&*layout.firmware), "Firmware des Quellsystems unbekannt");
+    let uefi = layout.firmware == "uefi";
+    let sizes = volume_sizes(s);
+    if let Some(v) = s.volumes.iter().find(|v| v.key.is_empty() || v.bytes < 0) {
+        bail!("ungültiges Volume {:?}", v.key);
+    }
+    ensure!(sizes.len() == s.volumes.len(), "Ein Volume steht mehrfach in der Sicherung");
+    let (mut seen, mut used, mut out, mut systems) = (HashSet::new(), HashSet::new(), vec![], 0);
+    for src in &layout.disks {
+        let mut d = src.with_sizes(&sizes);
+        d.system = false;
+        let (mut included, mut esp) = (false, false);
+        for p in src.partitions.iter().flat_map(Partition::all) {
+            let odd = [&p.fs, &p.label, &p.typ].iter().any(|t| t.contains(['\r', '\n'])) || p.volume.contains("..");
+            ensure!(!odd, "ungültige Partition");
+            esp |= p.role == "esp" && (s.os == "windows" || !p.volume.is_empty());
+            if p.volume.is_empty() {
+                continue;
+            }
+            ensure!(sizes.contains_key(&*p.volume) && seen.insert(&p.volume), "Volume {:?} nicht eindeutig gesichert", p.volume);
+            included = true;
+            if p.role == "system" {
+                d.system = true;
+                systems += 1;
+            }
+        }
+        if !included {
+            continue;
+        }
+        let gpt = d.style == "gpt";
+        ensure!((gpt || d.style == "mbr") && d.size > 0 && d.size <= 64 << 40, "Datenträger {} nicht unterstützt", d.number);
+        ensure!(!d.system || !uefi || esp, "EFI-Systempartition auf dem Systemdatenträger fehlt");
+        ensure!(!d.system || gpt == uefi, "Firmware und Partitionstabelle nicht kompatibel");
+        ensure!(
+            d.partitions.iter().any(|p| matches!(p.need(), Need::AtLeast(_))),
+            "keine gesicherten Partitionen auf Datenträger {}",
+            d.number
+        );
+        d.size = (d.size.max(d.required()).max(GIB) + STEP - 1) / STEP * STEP;
+        while !used.insert(d.size) {
+            d.size += STEP;
+        }
+        let too_big = d.size > 64 << 40 || !gpt && (d.partitions.len() > 4 || d.size >= 2 << 40);
+        ensure!(!too_big, "Datenträger {} zu groß oder zu viele Partitionen", d.number);
+        out.push(d);
+    }
+    ensure!(
+        systems == 1 && seen.len() == sizes.len() && out.len() <= 60,
+        "genau ein Systemvolume und eindeutige Zuordnung aller Volumes auf bis zu 60 Platten erforderlich"
+    );
+    out.sort_by_key(|d| !d.system);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Volume;
+    use serde_json::json;
+
+    fn snap(os: &str, volumes: &[(&str, i64)], layout: serde_json::Value) -> Snapshot {
+        let volumes = volumes.iter().map(|(k, n)| Volume { key: (*k).into(), bytes: *n, ..Volume::default() }).collect();
+        Snapshot { kind: "image".into(), os: os.into(), volumes, layout: Some(layout), ..Snapshot::default() }
+    }
+
+    #[test]
+    fn disks_of_an_image() {
+        let layout = json!({"firmware": "uefi", "disks": [
+            {"number": 1, "style": "gpt", "size": 80 * GIB, "partitions": [{"role": "data", "volume": "D:", "size": 79 * GIB}]},
+            {"number": 0, "style": "gpt", "size": 80 * GIB, "partitions": [
+                {"role": "esp", "size": 260 * MIB}, {"role": "system", "volume": "C:", "size": 79 * GIB}]}]});
+        let mut s = snap("windows", &[("C:", 0), ("D:", 0)], layout.clone());
+        let d = image_disks(&s).unwrap();
+        assert!(d.len() == 2 && d[0].system && d[0].number == 0 && d[0].size == d[1].size + 4 * MIB, "gleiche Größe");
+        s.volumes.push(Volume { key: "E:".into(), ..Volume::default() });
+        assert!(image_disks(&s).is_err());
+        s.volumes.pop();
+        s.kind = "files".into();
+        assert!(image_disks(&s).is_err());
+        let mut bios = layout;
+        bios["firmware"] = json!("bios");
+        assert!(image_disks(&snap("windows", &[("C:", 0), ("D:", 0)], bios)).is_err());
+    }
+
+    #[test]
+    fn disks_with_lvm() {
+        let pv = json!({"role": "lvm", "vg": "vg", "size": 31 * GIB, "children": [{"role": "system", "volume": "/", "size": 30 * GIB}]});
+        let s = snap("linux", &[("/", 0)], json!({"firmware": "bios", "disks": [{"style": "mbr", "size": 32 * GIB, "partitions": [pv]}]}));
+        let d = image_disks(&s).unwrap();
+        assert!(d.len() == 1 && d[0].system && d[0].size == 32 * GIB);
+    }
+
+    #[test]
+    fn smallest_disk() {
+        let d: Disk = serde_json::from_value(json!({"partitions": [
+            {"role": "esp", "size": 50 * MIB}, {"role": "msr", "size": 128 * MIB}, {"role": "recovery", "size": GIB},
+            {"role": "system", "volume": "C:", "size": 100 * GIB, "used": 20 * GIB}]}))
+        .unwrap();
+        assert_eq!(d.required(), (3 + 100 + 16) * MIB + 22 * GIB);
+        // die Sicherung ist größer als der belegte Platz
+        let sizes = HashMap::from([("C:", 50 * GIB)]);
+        assert_eq!(d.with_sizes(&sizes).required(), 119 * MIB + align(51 * GIB + 51 * GIB / 10));
+    }
+}

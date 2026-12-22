@@ -20,6 +20,7 @@ base64 = "0.23.1"
 crossbeam-channel = "0.5.17"
 http-body = "1.0"
 http-body-util = "0.1"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 hmac = "0.13.0"
 jiff = "1.1.1"
 ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-aws-lc-rs"] }
@@ -41,6 +42,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 x509-parser = { version = "0.18.1", features = ["verify"] }
+tar = { version = "0.4", default-features = false }
 zip = { version = "7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = "0.14.6"
 

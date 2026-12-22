@@ -7,6 +7,7 @@ use crate::jobs::{RESTORE_FILES, local};
 use crate::state::{Server, lock};
 use crate::tasks::Task;
 use anyhow::{Context, Result, bail, ensure};
+use bastion_core::layout::{self, image_disks};
 use bastion_core::model::{ChunkReader, Id, nullable, read_tree};
 use rusqlite::ToSql;
 use serde::Deserialize;
@@ -40,13 +41,20 @@ pub fn all(s: &App, r: &Req, _: &User) -> Reply {
 pub fn one(s: &App, r: &Req, _: &User) -> Reply {
     let id = r.param("id");
     let Some(mut snap) = s.snapshot(id)? else { return fail(404, "Backup nicht gefunden") };
+    let (disks, error) = match image_disks(&snap) {
+        _ if snap.kind != "image" => (None, String::new()),
+        Ok(d) => (Some(d), String::new()),
+        Err(e) => (None, format!("{e:#}")),
+    };
+    let system = layout::machine(&snap)?.and_then(|m| m.disks.into_iter().rfind(|d| d.system));
+    let required = system.as_ref().map_or(0, |d| d.with_sizes(&layout::volume_sizes(&snap)).required());
     // Die Blocknummern der Dateilisten braucht die Oberfläche nicht
     let mut volumes = std::mem::take(&mut snap.volumes);
     volumes.iter_mut().for_each(|v| v.tree.clear());
     let row = |r: &rusqlite::Row| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?));
     let (at, good, msg) = s.db.row("SELECT verified,verify_ok,verify_msg FROM snapshots WHERE id=?", [id], row)?.unwrap_or_default();
-    json(&json!({"snapshot": snap, "volumes": volumes, "system_disk": null, "required_disk": 0, "image_disks": null,
-        "image_error": "Ganze Systeme lassen sich in der Rust-Version noch nicht zurückspielen", "verified": at, "verify_ok": good, "verify_msg": msg}))
+    json(&json!({"snapshot": snap, "volumes": volumes, "system_disk": system, "required_disk": required, "image_disks": disks,
+        "image_error": error, "verified": at, "verify_ok": good, "verify_msg": msg}))
 }
 
 pub fn keep(s: &App, r: &Req, _: &User) -> Reply {
@@ -105,16 +113,17 @@ pub fn restore_files(s: &App, r: &Req, u: &User) -> Reply {
 
 pub fn verify(s: &App, r: &Req, u: &User) -> Reply {
     let id = r.param("id");
-    let job = start_verify(s, id, &u.name).code(404)?;
+    let job = start_verify(s, id, &u.name, "", "").code(404)?;
     s.db.audit(&u.name, "snapshot_verify", id);
     json(&json!({"job_id": job}))
 }
 
-/// Liest eine Sicherung ganz, wie eine Wiederherstellung es täte.
-fn start_verify(s: &App, snapshot: &str, by: &str) -> Result<i64> {
+/// Liest eine Sicherung ganz, wie eine Wiederherstellung es täte. Bei einem
+/// geplanten Test stehen Rechner und Umfang dabei.
+pub fn start_verify(s: &App, snapshot: &str, by: &str, source: &str, scope: &str) -> Result<i64> {
     let sql = "SELECT COALESCE(a.hostname,'?') FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0";
     let host: String = s.db.get(sql, [snapshot])?.context("Backup nicht gefunden")?;
-    let params = json!({"snapshot": snapshot, "hostname": host, "source": "", "vm": ""});
+    let params = json!({"snapshot": snapshot, "hostname": host, "source": source, "vm": scope});
     let task = Task::new(s, 0, "verify", &params, by, &format!("Prüfung von {host} wartet"), snapshot)?;
     let (s, snapshot) = (s.clone(), snapshot.to_owned());
     Ok(task.start(move |t| {
@@ -219,7 +228,7 @@ pub fn scheduled_verify(s: &Arc<Server>) -> Result<()> {
     let sql = "SELECT s.id FROM snapshots s WHERE s.deleted=0 AND s.time=(SELECT MAX(time) FROM snapshots WHERE agent_id=s.agent_id AND deleted=0)
         AND NOT EXISTS (SELECT 1 FROM snapshots v WHERE v.agent_id=s.agent_id AND v.deleted=0 AND v.verified>?)";
     for id in s.db.column::<String>(sql, [now() - days * 86400])? {
-        start_verify(s, &id, "Zeitplan")?;
+        start_verify(s, &id, "Zeitplan", "", "")?;
     }
     Ok(())
 }

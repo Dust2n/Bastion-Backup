@@ -31,7 +31,7 @@ def main():
     refused(401, nobody, "POST", "/api/login", {"name": "admin", "password": "falsch"})
     refused(401, nobody, "POST", "/api/agent/poll")
     refused(403, s, "POST", "/api/tokens", head={"X-Bastion": "0"})
-    refused(501, s, "GET", "/api/vmware")
+    refused(501, s, "GET", "/api/gibt-es-nicht")
     refused(403, s, "GET", "/dl/agents/..%2Fkeys/repo.key")
     refused(403, s, "GET", "/dl/agents/%2e%2e/keys/repo.key")
     assert b"/ext/main.js" in s.call("GET", "/", raw=True)

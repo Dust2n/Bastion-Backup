@@ -28,7 +28,7 @@ impl Server {
         match jobs::query(self, "WHERE j.id=?", &[&id], 1) {
             Ok(j) if !j.is_empty() => self.publish("job", &json!(j[0])),
             Ok(_) => {}
-            Err(e) => eprintln!("Auftrag {id}: {e:#}"),
+            Err(e) => log!("Auftrag {id}: {e:#}"),
         }
     }
 }

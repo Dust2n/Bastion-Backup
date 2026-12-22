@@ -6,10 +6,11 @@ use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::{self, BACKUP, BackupParams, ONLINE, UNINSTALL, UPDATE, VM};
 use crate::plans::list;
 use crate::state::{Binary, Server, lock};
+use crate::vmware;
 use anyhow::{Context, Result, bail};
 use bastion_core::model::{Volume, nullable};
 use rusqlite::OptionalExtension;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -106,31 +107,51 @@ pub fn prune_vms(s: &Server) -> Result<()> {
     Ok(())
 }
 
-struct VmBackup {
+#[derive(Serialize, Clone)]
+pub struct VmBackup {
+    pub snapshot_id: String,
     time: i64,
+    plan_id: i64,
+    plan_name: String,
     consistency: String,
     size: i64,
-    name: String,
-    broken: bool,
+    keep: bool,
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub broken: bool,
 }
 
 /// Sicherungen je Host und VM, die neueste zuerst.
-fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), Vec<VmBackup>>> {
+pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), Vec<VmBackup>>> {
     #[derive(Deserialize)]
     struct Data {
         #[serde(deserialize_with = "nullable")]
         volumes: Vec<Volume>,
     }
-    let sql = "SELECT agent_id,time,data,damaged=1 OR (verified>0 AND verify_ok=0) FROM snapshots
-        WHERE kind='vm' AND deleted=0 AND (?1='' OR agent_id=?1) ORDER BY time DESC, rowid DESC";
+    let sql = "SELECT s.agent_id,s.id,s.time,s.plan_id,COALESCE(p.name,''),s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0)
+        FROM snapshots s LEFT JOIN plans p ON p.id=s.plan_id
+        WHERE s.kind='vm' AND s.deleted=0 AND (?1='' OR s.agent_id=?1) ORDER BY s.time DESC, s.rowid DESC";
+    let rows = s.db.rows(sql, [agent], |r| {
+        let b = VmBackup {
+            snapshot_id: r.get(1)?,
+            time: r.get(2)?,
+            plan_id: r.get(3)?,
+            plan_name: r.get(4)?,
+            keep: r.get(5)?,
+            broken: r.get(7)?,
+            consistency: String::new(),
+            size: 0,
+            name: String::new(),
+        };
+        Ok((r.get::<_, String>(0)?, b, r.get::<_, String>(6)?))
+    })?;
     let mut out: HashMap<_, Vec<_>> = HashMap::new();
-    for (host, time, data, broken) in
-        s.db.rows(sql, [agent], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?)))?
-    {
+    for (host, b, data) in rows {
         let Ok(d) = serde_json::from_str::<Data>(&data) else { continue };
         for v in d.volumes.into_iter().filter(|v| v.fs == "hyperv" && !v.root.is_empty()) {
             let consistency = v.snapshot.trim_start_matches("hyperv-").to_owned();
-            out.entry((host.clone(), v.root)).or_default().push(VmBackup { time, consistency, size: v.size, name: v.key, broken });
+            out.entry((host.clone(), v.root)).or_default().push(VmBackup { consistency, size: v.size, name: v.key, ..b.clone() });
         }
     }
     Ok(out)
@@ -162,6 +183,38 @@ fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
     }
     out.values_mut().for_each(|l| l.sort_by_cached_key(|v| text(v, "name").to_lowercase()));
     Ok(out)
+}
+
+/// Name jeder VM und ob es Sicherungen von ihr gibt.
+pub fn vm_names(s: &Server) -> Result<HashMap<(String, String), (String, bool)>> {
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
+    let all = vms(s, "")?.into_values().flatten();
+    Ok(all.map(|v| ((text(&v, "agent_id"), text(&v, "id")), (text(&v, "name"), v["backups"] != 0))).collect())
+}
+
+/// Eine VM mit ihren Einstellungen und Sicherungen.
+pub fn vm(s: &App, r: &Req, _: &User) -> Reply {
+    let (host, id) = (r.param("id"), r.param("vm"));
+    let sql = "SELECT hostname,last_seen,removed,COALESCE(grp,'') FROM agents WHERE id=?";
+    let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?));
+    let Some((name, seen, removed, group)) = s.db.row(sql, [host], row)? else { return fail(404, "Rechner nicht gefunden") };
+    let Some(vm) = vms(s, host)?.remove(host).into_iter().flatten().find(|v| v["id"] == id) else {
+        return fail(404, "VM nicht gefunden");
+    };
+    let data: Option<String> = s.db.get("SELECT data FROM vms WHERE agent_id=? AND id=?", [host, id])?;
+    let info: Value = data.and_then(|d| serde_json::from_str(&d).ok()).unwrap_or_default();
+    let backups = vm_backups(s, host)?.remove(&(host.to_owned(), id.to_owned())).unwrap_or_default();
+    let vm_name = vm["name"].as_str().unwrap_or("");
+    let mut plans = vec![];
+    for p in s.plans()?.iter().filter(|_| vm["gone"] == 0 && removed == 0) {
+        if p.has_vm(host, id, vm_name, &group) {
+            let paths = if p.kind == "image" { vec![vm_name.to_owned()] } else { p.paths.clone() };
+            plans.push(json!({"id": p.id, "name": p.name, "paths": paths}));
+        }
+    }
+    let filter = "WHERE j.agent_id=? AND j.type='backup' AND json_extract(j.params,'$.kind')='vm'";
+    json(&json!({"host": {"id": host, "hostname": name, "online": now() - seen < ONLINE && removed == 0, "removed": removed}, "vm": vm,
+        "info": info, "backups": backups, "plans": plans, "jobs": jobs::query(s, filter, &[&host], 20)?}))
 }
 
 fn with_backups(mut v: Value, b: &[VmBackup]) -> Value {
@@ -244,15 +297,11 @@ pub fn one(s: &App, r: &Req, _: &User) -> Reply {
     let previous = s.db.row(sql, [&replaces], |r| {
         Ok(json!({"id": replaces, "hostname": r.get::<_, String>(0)?, "last_seen": r.get::<_, i64>(1)?, "snapshots": r.get::<_, i64>(2)?}))
     })?;
-    let mut scopes = json!({});
-    for kind in s.db.column::<String>("SELECT DISTINCT kind FROM snapshots WHERE agent_id=? AND deleted=0", [id])? {
-        scopes[format!("@check-{kind}")] = json!(true);
-    }
     let vms = agent["vms"].clone();
     let plans = agent["plans"].clone();
     json(&json!({"agent": agent, "macs": list(&macs), "layout": serde_json::from_str::<Value>(&layout).unwrap_or_default(),
         "enrolled": enrolled, "replaces": previous, "clones": clones(s, id)?,
-        "snapshots": crate::snapshots::query(s, "WHERE s.agent_id=? AND s.deleted=0", &[&id], 500)?, "test_scopes": scopes,
+        "snapshots": crate::snapshots::query(s, "WHERE s.agent_id=? AND s.deleted=0", &[&id], 500)?, "test_scopes": crate::boottest::scopes(s, id)?,
         "jobs": jobs::query(s, "WHERE j.agent_id=?", &[&id], 30)?, "plans": plans, "vms": vms}))
 }
 
@@ -320,6 +369,7 @@ pub fn delete(s: &App, r: &Req, u: &User) -> Reply {
             }
         }
     }
+    vmware::detach(s, id, &u.name)?;
     let mut c = s.db.conn()?;
     let tx = c.transaction()?;
     tx.execute("DELETE FROM restore_tokens WHERE agent_id=?1 OR job_id IN (SELECT id FROM jobs WHERE agent_id=?1)", [id])?;
@@ -481,6 +531,15 @@ pub fn update(s: &App, r: &Req, u: &User) -> Reply {
 
 pub fn uninstall(s: &App, r: &Req, u: &User) -> Reply {
     let id = r.param("id");
+    if vmware::detach(s, id, &u.name)? {
+        // Auf dem Host ist nichts installiert
+        s.db.exec("UPDATE agents SET removed=?,secret_hash='' WHERE id=?", (now(), id))?;
+        let sql = "UPDATE jobs SET status='canceled',message='VMware-Host entfernt',finished=? WHERE agent_id=? AND status IN ('queued','waiting')";
+        s.db.exec(sql, (now(), id))?;
+        s.db.audit(&u.name, "vmware", &format!("VMware-Host {id} entfernt"));
+        s.publish("agent", &json!({"id": id, "online": false, "removed": true}));
+        return json(&json!({"job_id": 0}));
+    }
     let job = s.enqueue(id, 0, UNINSTALL, &json!({}), &u.name)?;
     s.db.audit(&u.name, "agent_uninstall", id);
     json(&json!({"job_id": job}))

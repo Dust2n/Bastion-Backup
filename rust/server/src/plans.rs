@@ -80,6 +80,16 @@ impl Plan {
         s
     }
 
+    /// Sichert der Plan diese VM, auch wenn ihr Host kein Ziel ist?
+    pub fn has_vm(&self, host: &str, id: &str, name: &str, group: &str) -> bool {
+        let x = self.selection();
+        if self.kind != VM {
+            return x.guests.get(host).is_some_and(|g| g.contains(id) || g.contains("*"));
+        }
+        let named = self.paths.is_empty() || self.paths.iter().any(|n| n.to_lowercase() == name.to_lowercase());
+        x.includes(host, group) && named
+    }
+
     fn check(&mut self) -> Result<()> {
         self.name = self.name.trim().to_owned();
         ensure!(!self.name.is_empty(), "Name fehlt");

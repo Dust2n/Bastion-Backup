@@ -323,7 +323,7 @@ pub fn import_newer(s: &Server) -> Result<()> {
                 continue;
             }
             if !matches!(crate::agents::missing_chunks(&snap, &st), Ok(0)) {
-                eprintln!("Backup {} unvollständig, nicht übernommen", snap.id);
+                log!("Backup {} unvollständig, nicht übernommen", snap.id);
                 continue;
             }
             let time = snap.time.parse::<jiff::Timestamp>().unwrap_or_default().as_second();

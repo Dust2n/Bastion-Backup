@@ -93,7 +93,7 @@ fn packaged(exe: &Path) -> bool {
 }
 
 /// Kopiert so, dass nie ein halbes Programm liegen bleibt.
-fn copy(from: &Path, to: &Path, mode: u32) -> Result<()> {
+pub fn copy(from: &Path, to: &Path, mode: u32) -> Result<()> {
     let part = PathBuf::from(format!("{}.new", to.display()));
     let work = || -> Result<()> {
         fs::create_dir_all(to.parent().context("Ziel ohne Ordner")?)?;
@@ -244,7 +244,10 @@ pub fn after_update(s: &Server) -> Result<()> {
     if s.db.setting("auto_update_agents", "") == "1" {
         let sql = "SELECT id FROM agents WHERE removed=0 AND imported=0 AND proxy=''";
         let n = s.db.column::<String>(sql, [])?.iter().filter(|id| s.queue_update(id, "Server-Update").is_ok()).count();
-        eprintln!("Server-Update {old} → {}: {n} Agents erhalten das Update", crate::VERSION);
+        log!("Server-Update {old} → {}: {n} Agents erhalten das Update", crate::VERSION);
+    }
+    if s.db.setting("auto_rescue_build", "1") != "0" && s.path(&["rescue", "winpe.wim"]).exists() {
+        log!("Rettungssystem nicht neu gebaut: {}", crate::rescue::NO_BUILD);
     }
     Ok(())
 }

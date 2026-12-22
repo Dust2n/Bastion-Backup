@@ -31,8 +31,8 @@ def stop(x, sig=signal.SIGTERM):
     return x.wait(20)
 
 
-def start_server(program=server):
-    return start("server", program, "-data", p.DATA, "-listen", f":{PORT}")
+def start_server(program=server, *more):
+    return start("server", program, "-data", p.DATA, "-listen", f":{PORT}", *more)
 
 
 def start_agent(home="agent"):

@@ -99,7 +99,7 @@ impl Task {
             Ok(())
         };
         if let Err(e) = end().with_context(|| format!("Auftrag {}", self.id)) {
-            eprintln!("{e:#}");
+            log!("{e:#}");
         }
         self.s.speeds.forget(self.id);
         self.s.publish_job(self.id);
@@ -122,7 +122,7 @@ pub fn background(s: &App, what: &'static str, f: impl FnOnce(&App) -> Result<()
     let s = s.clone();
     std::thread::spawn(move || {
         if let Err(e) = f(&s) {
-            eprintln!("{what}: {e:#}");
+            log!("{what}: {e:#}");
         }
     });
 }
@@ -134,7 +134,7 @@ impl Server {
         let name = format!("{id}.json");
         for f in [self.path(&["snapshots", &name]), dir.join("snapshots").join(&name)] {
             if let Err(e) = bastion_core::store::write_durable(&f, data.as_bytes()) {
-                eprintln!("{}: {e:#}", f.display());
+                log!("{}: {e:#}", f.display());
             }
         }
     }

@@ -222,7 +222,7 @@ impl Server {
                 let index = snap.volumes.iter().map(one).collect::<Result<Index>>()?;
                 // Ohne die Datei dauert nur das nächste Öffnen länger
                 if let Err(e) = encode(&index).and_then(|b| bastion_core::store::write_durable(&file, &b)) {
-                    eprintln!("Verzeichnis von {id} nicht gespeichert: {e:#}");
+                    log!("Verzeichnis von {id} nicht gespeichert: {e:#}");
                 }
                 index
             }
@@ -250,7 +250,7 @@ impl Server {
 
     pub fn build_index(&self, id: &str) {
         if let Err(e) = self.index(id) {
-            eprintln!("Verzeichnis von {id}: {e:#}");
+            log!("Verzeichnis von {id}: {e:#}");
         }
     }
 }

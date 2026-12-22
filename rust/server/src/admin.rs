@@ -506,15 +506,6 @@ pub fn settings_save(s: &App, r: &Req, u: &User) -> Reply {
     ok()
 }
 
-pub fn rescue_status(s: &App, _: &Req, _: &User) -> Reply {
-    let version = |p: &str| fs::read_to_string(s.path(&["agents", p, "VERSION"])).unwrap_or_default().trim().to_owned();
-    json(
-        &json!({"winpe": false, "winpe_iso": false, "linux": false, "linux_iso": false, "ipxe_efi": false, "ipxe_bios": false, "wimboot": false,
-        "pxe_enabled": false, "can_build": false, "built": null, "linux_built": null, "drivers": false, "data_dir": s.dir,
-        "agent_win": version("windows-amd64"), "agent_linux": version("linux-amd64"), "server": s.public_url(), "fingerprint": s.fingerprint()}),
-    )
-}
-
 // ---------- Konten ----------
 
 pub fn users(s: &App, _: &Req, _: &User) -> Reply {

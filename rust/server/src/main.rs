@@ -1,10 +1,15 @@
 //! Verwaltungsserver von Bastion in Rust. Schnittstelle, Datenbank und
 //! Speicherorte sind gleich mit dem Go-Server.
 
+#[macro_use]
+mod logfile;
+
 mod admin;
 mod agents;
 mod auth;
+mod boottest;
 mod certificate;
+mod clones;
 mod cron;
 mod db;
 mod deletion;
@@ -14,6 +19,7 @@ mod explore;
 mod exports;
 mod files;
 mod http;
+mod imports;
 mod jobs;
 mod machines;
 mod mail;
@@ -23,6 +29,8 @@ mod monitor;
 mod moves;
 mod ntlm;
 mod plans;
+mod pxe;
+mod rescue;
 mod restores;
 mod rollout;
 mod schedule;
@@ -33,6 +41,8 @@ mod ssh;
 mod state;
 mod tasks;
 mod trust;
+mod vmrestore;
+mod vmware;
 mod winrm;
 
 use anyhow::{Context, Result, bail};
@@ -66,12 +76,17 @@ fn routes(s: App) -> Router {
         .route("/api/agent/jobs/{id}/result", either(M::POST, agents::result))
         .route("/api/agent/jobs/{id}/stale", agent(M::POST, agents::stale))
         .route("/api/agent/jobs/{id}/space", agent(M::POST, agents::space_check))
+        .route("/api/agent/jobs/{id}/guest", agent(M::GET, vmrestore::guest).merge(agent(M::POST, vmrestore::guest)))
+        .route("/api/agent/jobs/{id}/identity", either(M::POST, clones::identity))
         .route("/api/agent/chunks/missing", agent(M::POST, agents::missing))
         .route("/api/agent/chunks/{id}", agent_chunk(M::PUT, agents::put_chunk).merge(either(M::GET, agents::get_chunk)))
         .route("/api/agent/snapshots", agent(M::POST, agents::post_snapshot))
         .route("/api/agent/snapshots/{id}", either(M::GET, agents::get_snapshot))
         .route("/api/agent/download/{*path}", either(M::GET, agents::download))
         .route("/dl/agents/{*path}", public(M::GET, agents::public_download))
+        .route("/api/rescue/info", either(M::GET, vmrestore::info))
+        .route("/api/rescue/code", public(M::POST, vmrestore::by_code))
+        .route("/api/rescue/login", public(M::POST, vmrestore::login))
         .route("/api/rescue/time", public(M::GET, agents::time))
         // Anmeldung und Übersicht
         .route("/api/login", public(M::POST, auth::login))
@@ -90,12 +105,16 @@ fn routes(s: App) -> Router {
             "/api/agents/{id}",
             a(M::GET, Viewer, machines::one).merge(a(M::PATCH, Operator, machines::patch)).merge(a(M::DELETE, Admin, machines::delete)),
         )
+        .route("/api/agents/{id}/vms/{vm}", a(M::GET, Viewer, machines::vm))
         .route("/api/agents/{id}/browse", get(explore::browse))
         .route("/api/agents/{id}/backup", a(M::POST, Operator, machines::backup))
         .route("/api/agents/{id}/update", a(M::POST, Admin, machines::update))
         .route("/api/agents/{id}/merge", a(M::POST, Admin, machines::merge))
         .route("/api/identity-notices", a(M::GET, Admin, machines::notices))
         .route("/api/agents/{id}/uninstall", a(M::POST, Admin, machines::uninstall))
+        .route("/api/vmware", a(M::GET, Viewer, vmware::all).merge(a(M::POST, Admin, vmware::create)))
+        .route("/api/vmware/{id}", a(M::PUT, Admin, vmware::update))
+        .route("/api/vmware/{id}/confirm", a(M::POST, Admin, vmware::confirm))
         // Pläne und Aufträge
         .route("/api/plan-machines", a(M::GET, Viewer, plans::machines))
         .route("/api/plans", a(M::GET, Viewer, plans::all).merge(a(M::POST, Admin, plans::save)))
@@ -120,6 +139,15 @@ fn routes(s: App) -> Router {
         .route("/api/snapshots/{id}/keep", a(M::POST, Operator, snapshots::keep))
         .route("/api/snapshots/{id}/restore", a(M::POST, Files, snapshots::restore_files))
         .route("/api/snapshots/{id}/verify", a(M::POST, Files, snapshots::verify))
+        .route("/api/snapshots/{id}/restore-image", a(M::POST, Restore, vmrestore::restore_image))
+        .route("/api/snapshots/{id}/restore-vm", a(M::POST, Restore, vmrestore::restore_vm))
+        .route("/api/vm-targets", a(M::GET, Viewer, vmrestore::targets))
+        .route("/api/boot-tests", a(M::GET, Admin, boottest::show).merge(a(M::POST.or(M::PUT).or(M::DELETE), Admin, boottest::change)))
+        .route("/api/boot-tests/list", a(M::GET, Admin, boottest::list))
+        .route("/api/import", a(M::POST, Admin, imports::import))
+        .route("/api/acronis", a(M::GET, Admin, imports::sources).merge(a(M::POST, Admin, imports::source_create)))
+        .route("/api/acronis/{id}", a(M::PUT, Admin, imports::source_update).merge(a(M::DELETE, Admin, imports::source_delete)))
+        .route("/api/acronis/{id}/scan", a(M::POST, Admin, imports::source_scan))
         .route("/api/deletion-requests", a(M::GET, Admin, deletion::all).merge(a(M::POST, Admin, deletion::create)))
         .route("/api/deletion-requests/{id}/approve", a(M::POST, Admin, deletion::approve))
         .route("/api/deletion-requests/{id}/reject", a(M::POST, Admin, deletion::reject))
@@ -149,7 +177,11 @@ fn routes(s: App) -> Router {
         .route("/api/server-backup", a(M::GET, Admin, serverbackup::show).merge(a(M::PUT, Admin, serverbackup::save)))
         .route("/api/server-backup/run", a(M::POST, Admin, serverbackup::run))
         .route("/api/server-backup/download", a(M::GET, Admin, serverbackup::fetch))
-        .route("/api/rescue-status", a(M::GET, Viewer, admin::rescue_status))
+        .route("/api/rescue-status", a(M::GET, Viewer, rescue::status))
+        .route("/api/rescue/build", a(M::POST, Admin, rescue::build))
+        .route("/api/rescue/kit/{kind}", a(M::GET, Admin, rescue::kit))
+        .route("/api/rescue/upload", upload(M::POST, Admin, rescue::upload))
+        .route("/api/rescue/file/{name}", a(M::GET, Operator, rescue::fetch))
         .route("/api/users", a(M::GET, Admin, admin::users).merge(a(M::POST, Admin, admin::user_create)))
         .route("/api/users/{id}", a(M::DELETE, Admin, admin::user_delete))
         .route("/api/audit", a(M::GET, Admin, admin::audit))
@@ -166,7 +198,7 @@ async fn log(r: Request, next: Next) -> Response {
     let (method, path) = (r.method().clone(), r.uri().path().to_owned());
     let a = next.run(r).await;
     if a.status().is_server_error() {
-        eprintln!("{method} {path}: {}", a.status());
+        log!("{method} {path}: {}", a.status());
     }
     a
 }
@@ -175,6 +207,7 @@ struct Options {
     data: PathBuf,
     listen: SocketAddr,
     http: Option<SocketAddr>,
+    pxe: bool,
 }
 
 fn address(s: &str) -> Result<SocketAddr> {
@@ -183,7 +216,7 @@ fn address(s: &str) -> Result<SocketAddr> {
 }
 
 fn options() -> Result<Options> {
-    let mut o = Options { data: DATA.into(), listen: address(":8443")?, http: None };
+    let mut o = Options { data: DATA.into(), listen: address(":8443")?, http: None, pxe: false };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = || args.next().with_context(|| format!("Wert für {a} fehlt"));
@@ -191,12 +224,13 @@ fn options() -> Result<Options> {
             "data" => o.data = value()?.into(),
             "listen" => o.listen = address(&value()?)?,
             "http" => o.http = Some(address(&value()?)?),
+            "pxe" => o.pxe = true,
             "version" => {
                 println!("{VERSION}");
                 std::process::exit(0);
             }
             _ => bail!(
-                "Verwendung: bastion-server [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080] [-version]\n        bastion-server restore -from DATEI|SPEICHERORT [-data ORDNER] [-force]\n        bastion-server update -from ORDNER [-data ORDNER] [-exe PROGRAMM] [-no-restart] [-force]\n        bastion-server -install-service [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080]"
+                "Verwendung: bastion-server [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080] [-pxe] [-version]\n        bastion-server restore -from DATEI|SPEICHERORT [-data ORDNER] [-force]\n        bastion-server update -from ORDNER [-data ORDNER] [-exe PROGRAMM] [-no-restart] [-force]\n        bastion-server -install-service [-data ORDNER] [-listen :8443] [-http 127.0.0.1:8080]"
             ),
         }
     }
@@ -214,7 +248,12 @@ async fn stopped() -> Result<()> {
 }
 
 async fn serve(o: Options) -> Result<()> {
-    let s = Arc::new(Server::open(&o.data, o.listen.port())?);
+    if let Err(e) = logfile::open(&o.data) {
+        eprintln!("server.log: {e}");
+    }
+    let mut s = Server::open(&o.data, o.listen.port())?;
+    s.pxe = o.pxe;
+    let s = Arc::new(s);
     let app = routes(s.clone());
     let handle = Handle::new();
     let tls = RustlsConfig::from_config(Arc::new(s.tls_config()?));
@@ -222,11 +261,24 @@ async fn serve(o: Options) -> Result<()> {
     let mut servers = tokio::task::JoinSet::new();
     servers.spawn(axum_server::bind_rustls(o.listen, tls).handle(handle.clone()).serve(service(true)));
     if let Some(a) = o.http {
-        eprintln!("Zusätzlich unverschlüsseltes HTTP auf {a} (nur hinter einem Reverse-Proxy verwenden)");
+        log!("Zusätzlich unverschlüsseltes HTTP auf {a} (nur hinter einem Reverse-Proxy verwenden)");
         servers.spawn(axum_server::bind(a).handle(handle.clone()).serve(service(false)));
     }
-    eprintln!("Bastion-Server {VERSION} läuft auf {}", s.public_url());
-    eprintln!("Zertifikats-Fingerabdruck: {}", s.fingerprint());
+    match pxe::start(&s) {
+        Ok(Some((addr, app))) => {
+            let server = axum_server::bind(addr).handle(handle.clone());
+            // Ein belegter Port soll den Server nicht aufhalten
+            tokio::spawn(async move {
+                if let Err(e) = server.serve(app.into_make_service_with_connect_info::<SocketAddr>()).await {
+                    log!("PXE über HTTP auf {addr}: {e}");
+                }
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log!("{e:#}"),
+    }
+    log!("Bastion-Server {VERSION} läuft auf {}", s.public_url());
+    log!("Zertifikats-Fingerabdruck: {}", s.fingerprint());
 
     let s1 = s.clone();
     let scheduler = std::thread::spawn(move || schedule::run(&s1));
@@ -243,7 +295,7 @@ async fn serve(o: Options) -> Result<()> {
         for i in 0u64.. {
             if i % 3600 == 0 {
                 if let Err(e) = admin::record_volumes(&s1) {
-                    eprintln!("Speicherverlauf: {e:#}");
+                    log!("Speicherverlauf: {e:#}");
                 }
             }
             if s1.stopping() {
@@ -285,7 +337,7 @@ fn main() {
         rt.block_on(serve(o))
     };
     if let Err(e) = run() {
-        eprintln!("Fehler: {e:#}");
+        log!("Fehler: {e:#}");
         std::process::exit(1);
     }
 }

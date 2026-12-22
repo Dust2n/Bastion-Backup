@@ -1,13 +1,16 @@
 //! Schnittstelle für die Agents, gleich mit dem Go-Server.
 
 use crate::auth::{Principal, agent_id, sha, token};
+use crate::clones::{check_identity, check_machine};
 use crate::db::now;
 use crate::http::{App, Code, Fail, Reply, Req, blocking, empty, fail, json, ok, read_body, split};
-use crate::jobs::{BACKUP, BackupParams, ONLINE, connection_failure, is_restore, parse_mac, space, space_verdict, storage_full};
-use crate::machines::CLONE_UPDATER;
+use crate::jobs::{
+    ACRONIS_SCAN, BACKUP, BackupParams, IMPORT, ONLINE, RESTORE_VM, TEST_VM, VMWARE_ATTACH, connection_failure, is_restore, parse_mac,
+    space, space_verdict, storage_full,
+};
 use crate::plans::list;
-use crate::restores::hardware_line;
 use crate::state::{Server, lock};
+use crate::{imports, vmware};
 use anyhow::{Context, Result};
 use axum::extract::{Request, State};
 use axum::http::header;
@@ -15,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use bastion_core::model::{Id, Snapshot, nullable};
 use bastion_core::store::{Missing, Store};
 use rusqlite::params;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Component, Path};
@@ -111,22 +114,24 @@ pub fn goodbye(s: &App, r: &Req, p: &Principal) -> Reply {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Info {
-    hostname: String,
-    os: String,
-    os_version: String,
-    arch: String,
-    version: String,
+    pub hostname: String,
+    pub os: String,
+    pub os_version: String,
+    pub arch: String,
+    pub version: String,
     #[serde(deserialize_with = "nullable")]
-    ips: Vec<String>,
+    pub ips: Vec<String>,
     #[serde(deserialize_with = "nullable")]
-    macs: Vec<String>,
-    layout: Option<Value>,
-    machine_id: String,
-    hardware: Option<Value>,
-    running_job: i64,
-    lists: bool,
-    vms: Option<Vec<Value>>,
-    vm_target: Option<Value>,
+    pub macs: Vec<String>,
+    pub layout: Option<Value>,
+    pub machine_id: String,
+    pub hardware: Option<Value>,
+    pub running_job: i64,
+    pub lists: bool,
+    pub vms: Option<Vec<Value>>,
+    pub vm_target: Option<Value>,
+    /// Nach einer Wiederherstellung: welcher Auftrag das war.
+    pub restored: Option<Value>,
 }
 
 pub async fn poll(State(s): State<App>, req: Request) -> Result<Response, Fail> {
@@ -203,134 +208,19 @@ fn arrived(s: &Server, agent: &str, i: &Info) -> Result<Option<Response>, Fail> 
     Ok(None)
 }
 
-// ---------- Klone ----------
-
-/// So lange nach der letzten Meldung gilt das Original als laufend.
-const CLONE_WINDOW: i64 = 600;
-const MAX_CLONES: i64 = 100;
-
-fn known(s: &str) -> &str {
-    if s.is_empty() { "unbekannt" } else { s }
-}
-
-/// Eine Identität gehört zu einem Rechner. Meldet sich damit ein zweiter,
-/// während der erste läuft, ist er ein Klon und bekommt eine eigene. Ist der
-/// erste still, ist der Rechner auf andere Hardware umgezogen.
-fn check_machine(s: &Server, agent: &str, i: &Info) -> Result<Option<Response>, Fail> {
-    let _one = lock(&s.machines);
-    let sql = "SELECT COALESCE(machine_id,''),COALESCE(macs,'[]'),last_seen,hostname,COALESCE(hardware,'') FROM agents WHERE id=?";
-    let row = s.db.row(sql, [agent], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))
-    })?;
-    let Some((machine, macs, seen, host, hw)) = row else { return Ok(None) };
-    if i.machine_id.is_empty() {
-        let old = !machine.is_empty() && now() - seen < ONLINE && disjoint(&list(&macs), &i.macs);
-        return if old { answer_old_clone(s, agent, &host, i).map(Some) } else { Ok(None) };
-    }
-    if machine == i.machine_id {
-        return Ok(None);
-    }
-    if !machine.is_empty() && now() - seen < CLONE_WINDOW {
-        return split_clone(s, agent, &host, i).map(Some);
-    }
-    s.db.exec("UPDATE agents SET machine_id=? WHERE id=?", (&i.machine_id, agent))?;
-    if !machine.is_empty() {
-        let (old, new) = (serde_json::from_str(&hw).unwrap_or_default(), i.hardware.clone().unwrap_or_default());
-        let detail =
-            format!("{host} ({agent}) läuft jetzt auf anderer Hardware: {} → {}", known(&hardware_line(&old)), known(&hardware_line(&new)));
-        s.db.audit("-", "hardware_changed", &detail);
-    }
-    Ok(None)
-}
-
-/// Beide Listen bekannt und keine Netzwerkkarte gemeinsam.
-fn disjoint(a: &[String], b: &[String]) -> bool {
-    let macs = |l: &[String]| l.iter().filter_map(|m| parse_mac(m)).collect::<HashSet<_>>();
-    let (a, b) = (macs(a), macs(b));
-    !a.is_empty() && !b.is_empty() && a.is_disjoint(&b)
-}
-
-fn split_clone(s: &Server, original: &str, host: &str, i: &Info) -> Reply {
-    let secret = token()?;
-    let found: Option<String> =
-        s.db.get("SELECT id FROM agents WHERE clone_of=? AND machine_id=? AND removed=0", [original, &i.machine_id])?;
-    let id = if let Some(id) = found {
-        // Der Agent konnte sie nicht speichern und fragt noch einmal
-        s.db.exec("UPDATE agents SET secret_hash=? WHERE id=?", (sha(&secret), &id))?;
-        id
-    } else {
-        if s.db.count("SELECT COUNT(*) FROM agents WHERE clone_of=? AND enrolled>?", (original, now() - 86400))? >= MAX_CLONES {
-            return fail(429, format!("zu viele Klone von {host} an einem Tag, Agent auf diesem Rechner neu installieren"));
-        }
-        let id = agent_id()?;
-        let hw = i.hardware.as_ref().map(Value::to_string).unwrap_or_default();
-        s.db.exec(
-            "INSERT INTO agents(id,hostname,os,os_version,arch,version,ips,macs,secret_hash,enrolled,last_seen,machine_id,clone_of,hardware)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            params![
-                id,
-                i.hostname,
-                i.os,
-                i.os_version,
-                i.arch,
-                i.version,
-                json!(i.ips).to_string(),
-                json!(i.macs).to_string(),
-                sha(&secret),
-                now(),
-                now(),
-                i.machine_id,
-                original,
-                hw
-            ],
-        )?;
-        let detail = format!(
-            "{} ({}) meldete sich mit der Identität von {host} ({original}), das gleichzeitig läuft – als eigener Agent {id} angemeldet. Hardware: {}",
-            i.hostname,
-            i.ips.first().map_or("?", |x| x),
-            known(&hardware_line(i.hardware.as_ref().unwrap_or(&Value::Null)))
-        );
-        s.db.audit("-", "agent_clone", &detail);
-        s.publish("enrolled", &Value::Null);
-        id
-    };
-    let reason = format!("Anderer Rechner mit der Agent-Identität von {host} erkannt");
-    json(&json!({"id": 0, "type": "identity", "params": {"agent_id": id, "secret": secret, "clone_of": original, "reason": reason}}))
-}
-
-/// Ein älterer Agent nennt keine Hardware. Er bekommt erst ein Update.
-fn answer_old_clone(s: &Server, original: &str, host: &str, i: &Info) -> Reply {
-    let last = s.db.count("SELECT COALESCE(clone_seen,0) FROM agents WHERE id=?", [original])?;
-    let info = json!({"hostname": i.hostname, "ips": i.ips, "macs": i.macs, "version": i.version});
-    s.db.exec("UPDATE agents SET clone_seen=?,clone_info=? WHERE id=?", (now(), info.to_string(), original))?;
-    if now() - last > 3600 {
-        let ip = i.ips.first().map_or("?", |x| x);
-        let detail = format!(
-            "Zweiter Rechner ({ip}, andere Netzwerkkarten, Agent {}) mit der Identität von {host} ({original}) – erhält keine Aufträge",
-            i.version
-        );
-        s.db.audit("-", "agent_clone", &detail);
-    }
-    let Some(b) = s.update_for(&i.os, &i.arch, &i.version) else {
-        return fail(409, format!("Klon von {host} erkannt: dieser Rechner erhält keine Aufträge. Agent neu installieren."));
-    };
-    let params = b.update_params();
-    let sql =
-        "INSERT INTO jobs(agent_id,type,status,params,created,started,updated,created_by,message) VALUES(?,'update','running',?,?,?,?,?,?)";
-    let id = s.db.insert(
-        sql,
-        params![original, params.to_string(), now(), now(), now(), CLONE_UPDATER, "Update für einen Klon (danach eigene Identität)"],
-    )?;
-    s.publish_job(id);
-    json(&json!({"id": id, "type": "update", "params": params}))
-}
-
 // ---------- Meldungen zu einem Auftrag ----------
 
 struct Job {
     id: i64,
     status: String,
     typ: String,
+}
+
+impl Job {
+    /// Meldet das Rettungssystem in der neuen VM und nicht ihr Host?
+    fn in_vm(&self, p: &Principal) -> bool {
+        p.restore.is_some() && [RESTORE_VM, TEST_VM].contains(&&*self.typ)
+    }
 }
 
 /// Der Auftrag aus der Adresse, wenn der Absender darüber berichten darf.
@@ -347,7 +237,7 @@ fn job(s: &Server, r: &Req, p: &Principal) -> Result<Job, Fail> {
     }
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Progress {
     percent: f64,
@@ -355,7 +245,7 @@ struct Progress {
     bytes: i64,
     total: i64,
     message: String,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(skip_serializing, deserialize_with = "nullable")]
     log: Vec<String>,
 }
 
@@ -365,6 +255,12 @@ pub fn progress(s: &App, r: &Req, p: &Principal) -> Reply {
     if j.status == "failed" || j.status == "canceled" {
         // Der Server hat den Auftrag schon beendet: Der Agent soll aufhören
         return json(&json!({"cancel": true}));
+    }
+    if j.in_vm(p) {
+        // Den Auftrag selbst führt der Host weiter
+        s.append_log(j.id, &x.log)?;
+        s.db.exec("UPDATE vm_guest SET progress=? WHERE job_id=?", (serde_json::to_string(&x)?, j.id))?;
+        return json(&json!({"cancel": false}));
     }
     s.db.exec("UPDATE jobs SET status='running' WHERE id=? AND status='waiting'", [j.id])?;
     let sql = "UPDATE jobs SET percent=?,message=?,files=?,bytes=?,total=?,updated=? WHERE id=?";
@@ -385,11 +281,22 @@ pub fn progress(s: &App, r: &Req, p: &Principal) -> Reply {
 
 pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
     let j = job(s, r, p)?;
-    let res: Value = r.json()?;
+    let mut res: Value = r.json()?;
     let ignored = || json(&json!({"ok": "ignored"}));
     if !["running", "waiting", "queued"].contains(&&*j.status) {
         return ignored();
     }
+    if j.in_vm(p) {
+        if j.typ == RESTORE_VM && res["success"] == true {
+            if let Err(e) = check_identity(s, j.id) {
+                (res["success"], res["message"]) = (json!(false), json!(format!("{e:#}")));
+            }
+        }
+        s.db.exec("UPDATE vm_guest SET result=? WHERE job_id=? AND result='null'", (res.to_string(), j.id))?;
+        s.db.exec("DELETE FROM restore_tokens WHERE job_id=?", [j.id])?;
+        return ok();
+    }
+    let stores = [BACKUP, IMPORT].contains(&&*j.typ);
     let flag = |k: &str| res[k].as_bool().unwrap_or(false);
     let mut message = res["message"].as_str().unwrap_or("");
     let canceled = s.db.count("SELECT cancel FROM jobs WHERE id=?", [j.id])? != 0;
@@ -399,9 +306,9 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
         _ if canceled => "canceled",
         _ => "failed",
     };
-    let sql = if j.typ == BACKUP { "SELECT id FROM snapshots WHERE job_id=?" } else { "SELECT snapshot_id FROM jobs WHERE id=?" };
+    let sql = if stores { "SELECT id FROM snapshots WHERE job_id=?" } else { "SELECT snapshot_id FROM jobs WHERE id=?" };
     let snapshot: String = s.db.get(sql, [j.id])?.unwrap_or_default();
-    if j.typ == BACKUP && status == "success" && snapshot.is_empty() {
+    if stores && status == "success" && snapshot.is_empty() {
         (status, message) = ("failed", "Backup meldet Erfolg, aber es wurde kein Backup gespeichert");
     }
     let finished = if status == "waiting" { 0 } else { now() };
@@ -415,7 +322,18 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
     if j.typ == BACKUP && status == "failed" && snapshot.is_empty() && connection_failure(message) {
         s.retry_after_disconnect(j.id);
     }
-    if status != "waiting" && j.typ == "restore_image" {
+    match &*j.typ {
+        IMPORT | ACRONIS_SCAN => {
+            imports::scrub_secrets(s)?;
+            if j.typ == ACRONIS_SCAN && res["catalog"].is_object() {
+                imports::store_catalog(s, j.id, &res["catalog"])?;
+            }
+        }
+        VMWARE_ATTACH if res["vmware"].is_object() => vmware::attached(s, j.id, flag("success"), &res["vmware"])?,
+        _ => {}
+    }
+    if status != "waiting" && is_restore(&j.typ) {
+        s.db.exec("DELETE FROM vm_guest WHERE job_id=?", [j.id])?;
         s.db.exec("DELETE FROM restore_tokens WHERE job_id=?", [j.id])?;
     }
     if status == "success" && is_restore(&j.typ) {
@@ -428,6 +346,9 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
     }
     if status == "success" && j.typ == BACKUP {
         s.apply_retention(&snapshot)?;
+    }
+    if status == "success" && j.typ == IMPORT {
+        imports::then_vm(s, j.id, &snapshot)?;
     }
     ok()
 }
@@ -473,7 +394,7 @@ fn store(s: &Server, p: &Principal) -> Result<(Arc<Store>, i64), Fail> {
 /// Sonst könnte ein Rechner den Speicher füllen oder herausfinden, was andere
 /// gespeichert haben.
 fn backing_up(s: &Server, p: &Principal) -> Result<(), Fail> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM jobs WHERE agent_id=? AND type='backup' AND status='running')";
+    let sql = "SELECT EXISTS (SELECT 1 FROM jobs WHERE agent_id=? AND type IN ('backup','import_image') AND status='running')";
     if s.db.count(sql, [&p.agent])? == 0 {
         return fail(409, "kein laufender Backup-Auftrag für diesen Rechner");
     }
@@ -550,7 +471,7 @@ fn chunk_allowed(s: &Server, p: &Principal, st: &Store, id: &Id) -> Result<bool>
         match snapshot_refs(s, &snapshot, lists_only, st) {
             Ok(r) if r.ids.get().is_some_and(|ids| ids.binary_search(id).is_ok()) => return Ok(true),
             Ok(_) => {}
-            Err(e) => eprintln!("Backup {snapshot}: {e:#}"),
+            Err(e) => log!("Backup {snapshot}: {e:#}"),
         }
     }
     Ok(false)
@@ -615,18 +536,26 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     let _saving = Saving(s, &p.agent);
     // Plan, Art und Zeit kommen aus dem Auftrag. Ein fremdgesteuerter Rechner
     // darf seine echten Sicherungen nicht mit gefälschten verdrängen.
-    let sql = "SELECT id,plan_id,started,params FROM jobs WHERE agent_id=? AND type='backup' AND status='running' ORDER BY id DESC LIMIT 1";
-    let row = s.db.row(sql, [&p.agent], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?;
-    let Some((job, plan, started, params)) = row else { return fail(409, "kein laufender Backup-Auftrag für diesen Rechner") };
+    let sql = "SELECT id,plan_id,started,params,type FROM jobs WHERE agent_id=? AND type IN ('backup','import_image') AND status='running' ORDER BY id DESC LIMIT 1";
+    let row = s.db.row(sql, [&p.agent], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))
+    })?;
+    let Some((job, plan, started, params, typ)) = row else { return fail(409, "kein laufender Backup-Auftrag für diesen Rechner") };
     let twice = || fail(409, "für diesen Auftrag wurde bereits ein Backup gespeichert");
     if s.db.count("SELECT COUNT(*) FROM snapshots WHERE job_id=?", [job])? > 0 {
         return twice();
     }
-    let b: BackupParams = serde_json::from_str(&params)?;
-    snap.agent_id.clone_from(&p.agent);
-    (snap.plan_id, snap.kind, snap.imported) = (plan, if b.kind.is_empty() { "image".into() } else { b.kind }, String::new());
-    let time = if started > 0 { started } else { now() };
-    snap.time = jiff::Timestamp::from_second(time)?.to_string();
+    let mut parent = String::new();
+    if typ == IMPORT {
+        imports::complete(s, &mut snap, &params)?;
+    } else {
+        let b: BackupParams = serde_json::from_str(&params)?;
+        snap.agent_id.clone_from(&p.agent);
+        (snap.plan_id, snap.kind, snap.imported) = (plan, if b.kind.is_empty() { "image".into() } else { b.kind }, String::new());
+        snap.time = jiff::Timestamp::from_second(if started > 0 { started } else { now() })?.to_string();
+        parent = b.parent;
+    }
+    let time = snap.time.parse::<jiff::Timestamp>()?.as_second();
 
     let (st, storage) = store(s, p)?;
     for v in &snap.volumes {
@@ -647,11 +576,11 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     // einer davon, wäre die Sicherung nicht wiederherstellbar.
     let missing = missing_chunks(&snap, &st).context("Verzeichnisbaum nicht lesbar").code(400)?;
     if missing > 0 {
-        if !b.parent.is_empty() {
+        if !parent.is_empty() {
             // Das nächste Backup liest dann alle Dateien neu
             let msg = format!("{missing} Datenblöcke fehlen im Speicherort, Backup nur teilweise wiederherstellbar");
             let sql = "UPDATE snapshots SET damaged=1,verified=?,verify_ok=0,verify_msg=? WHERE id=? AND agent_id=?";
-            s.db.exec(sql, (now(), msg, &b.parent, &p.agent))?;
+            s.db.exec(sql, (now(), msg, &parent, &p.agent))?;
         }
         let msg = format!("Backup unvollständig: {missing} Datenblöcke fehlen im Speicherort. Das nächste Backup liest alle Dateien neu.");
         return fail(400, msg);
@@ -724,21 +653,7 @@ fn data_file(s: &Server, r: &Req, rel: &Path) -> Reply {
     if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return fail(403, "nicht erlaubt");
     }
-    let path = s.dir.join(rel);
-    if !path.is_file() {
-        return fail(404, "404 page not found");
-    }
-    let data = std::fs::read(path)?;
-    // Der Agent setzt einen abgebrochenen Download fort
-    let from = r.header("range").strip_prefix("bytes=").and_then(|v| v.strip_suffix('-')).and_then(|v| v.parse::<usize>().ok());
-    let kind = [(header::CONTENT_TYPE, "application/octet-stream")];
-    match from.filter(|f| *f < data.len()) {
-        Some(f) => {
-            let range = [(header::CONTENT_RANGE, format!("bytes {f}-{}/{}", data.len() - 1, data.len()))];
-            Ok((axum::http::StatusCode::PARTIAL_CONTENT, kind, range, data[f..].to_vec()).into_response())
-        }
-        None => Ok((kind, data).into_response()),
-    }
+    crate::http::file(r, &s.dir.join(rel), None)
 }
 
 pub fn download(s: &App, r: &Req, p: &Principal) -> Reply {
@@ -769,18 +684,4 @@ pub fn time(_: &App, _: &Req, (): &()) -> Reply {
         zones.push(json!({"from": 0, "offset": tz.to_offset(first).seconds()}));
     }
     json(&json!({"now": now.as_second(), "zones": zones}))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn network_cards() {
-        let l = |m: &[&str]| m.iter().map(|m| (*m).to_owned()).collect::<Vec<_>>();
-        let (a, b) = (l(&["00:11:22:33:44:55", "00:11:22:33:44:66"]), l(&["00-11-22-33-44-66"]));
-        assert!(!disjoint(&a, &b));
-        assert!(disjoint(&a, &l(&["00:11:22:33:44:77"])));
-        assert!(!disjoint(&a, &[]) && !disjoint(&a, &l(&["Unsinn"])));
-    }
 }

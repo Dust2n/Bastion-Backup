@@ -25,6 +25,8 @@ use tokio::sync::{Notify, broadcast};
 pub struct Server {
     pub dir: PathBuf,
     pub port: u16,
+    /// Netzwerkstart mit `-pxe` eingeschaltet.
+    pub pxe: bool,
     pub db: Db,
     pub vault: [u8; 32],
     repo_key: [u8; 32],
@@ -108,7 +110,7 @@ fn load_cert(cert: &Path, key: &Path) -> Result<CertificateDer<'static>> {
         let k = rcgen::KeyPair::generate()?;
         write_private(key, k.serialize_pem().as_bytes())?;
         write_private(cert, p.self_signed(&k)?.pem().as_bytes())?;
-        eprintln!("Selbstsigniertes Zertifikat erstellt: {}", cert.display());
+        log!("Selbstsigniertes Zertifikat erstellt: {}", cert.display());
     }
     CertificateDer::from_pem_file(cert).with_context(|| cert.display().to_string())
 }
@@ -161,6 +163,7 @@ impl Server {
             certificates: Arc::new(Certificates::new(certified(vec![cert.clone()], &key).context("TLS")?)),
             dir: dir.to_owned(),
             port,
+            pxe: false,
             db,
             vault: load_key(&keys.join("vault.key"))?,
             repo_key,
@@ -193,7 +196,7 @@ impl Server {
         s.scan_binaries()?;
         // Ohne dieses Zertifikat geht die Oberfläche über die andere Adresse
         if let Err(e) = s.load_web_certificate() {
-            eprintln!("Zertifikat für die Weboberfläche nicht geladen: {e:#}");
+            log!("Zertifikat für die Weboberfläche nicht geladen: {e:#}");
         }
         Ok(s)
     }
@@ -291,7 +294,7 @@ impl Server {
             // Freigabe nicht eingehängt: trotzdem starten, damit die
             // Oberfläche es zeigt und die anderen Speicherorte arbeiten
             Err(e) => {
-                eprintln!("Standard-Speicherort nicht verfügbar: {e:#}");
+                log!("Standard-Speicherort nicht verfügbar: {e:#}");
                 Ok(())
             }
             Ok(_) => Ok(()),
@@ -401,7 +404,7 @@ impl Server {
     pub fn flush_stores(&self) {
         for s in self.open_stores() {
             if let Err(e) = s.flush() {
-                eprintln!("Speicherort {}: {e:#}", s.dir().display());
+                log!("Speicherort {}: {e:#}", s.dir().display());
             }
         }
     }
@@ -410,7 +413,7 @@ impl Server {
     pub fn close_stores(&self) {
         for s in self.open_stores() {
             if let Err(e) = s.seal().and_then(|()| s.save_cache()) {
-                eprintln!("Speicherort {}: {e:#}", s.dir().display());
+                log!("Speicherort {}: {e:#}", s.dir().display());
             }
         }
     }

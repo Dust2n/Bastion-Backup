@@ -213,7 +213,7 @@ impl Server {
         let f = self.path(&["initial-admin-password.txt"]);
         crate::state::write_private(&f, format!("Benutzer: admin\nPasswort: {pw}\n").as_bytes())?;
         self.db.exec("INSERT INTO users(name,pw,role,created) VALUES('admin',?,'super',?)", (hash_password(&pw)?, now()))?;
-        eprintln!("Erster Administrator angelegt: admin, Passwort in {} (bitte nach der Anmeldung ändern)", f.display());
+        log!("Erster Administrator angelegt: admin, Passwort in {} (bitte nach der Anmeldung ändern)", f.display());
         Ok(())
     }
 
@@ -256,7 +256,7 @@ impl Server {
     /// Prüft Name und Passwort. Falsche Versuche zählen je Adresse. Ein Konto
     /// wird nie gesperrt, sonst könnte jeder den Besitzer aussperren: Ab 30
     /// Fehlversuchen dauert die Anmeldung nur länger.
-    fn sign_in(&self, r: &Req, failed: &str) -> Result<User, Fail> {
+    pub fn sign_in(&self, r: &Req, failed: &str) -> Result<User, Fail> {
         #[derive(Deserialize)]
         struct Login {
             #[serde(default)]
@@ -287,7 +287,7 @@ impl Server {
                 }
                 // Einzelheiten nur ins Protokoll, noch ist niemand angemeldet
                 Err(Denied::Error(e)) => {
-                    eprintln!("Anmeldung von {}: {e:#}", l.name);
+                    log!("Anmeldung von {}: {e:#}", l.name);
                     return fail(
                         503,
                         "Active Directory ist gerade nicht erreichbar oder falsch eingerichtet. Lokale Konten funktionieren weiter.",
@@ -310,7 +310,10 @@ impl Server {
             let Some(hash) = self.db.get::<Option<String>>("SELECT secret_hash FROM agents WHERE id=?", [id])? else {
                 return fail(401, "Agent unbekannt");
             };
-            if !same(hash.unwrap_or_default().as_bytes(), sha(secret).as_bytes()) {
+            let known = same(hash.unwrap_or_default().as_bytes(), sha(secret).as_bytes());
+            // Beim ersten Kontakt löst ein wiederhergestelltes System das Original ab
+            let first = || r.method == Method::POST && r.path == "/api/agent/poll";
+            if !(known || first() && crate::clones::take_over(self, id, &sha(secret))?) {
                 return fail(401, "Agent-Geheimnis falsch");
             }
             return Ok(Principal { agent: id.to_owned(), restore: None });

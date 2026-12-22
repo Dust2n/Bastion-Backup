@@ -186,9 +186,9 @@ impl Db {
     }
 
     pub fn audit(&self, user: &str, action: &str, detail: &str) {
-        eprintln!("[audit] {user}: {action} {detail}");
+        log!("[audit] {user}: {action} {detail}");
         if let Err(e) = self.exec("INSERT INTO audit(time,user,action,detail) VALUES(?,?,?,?)", (now(), user, action, detail)) {
-            eprintln!("Protokoll: {e}");
+            log!("Protokoll: {e}");
         }
     }
 }

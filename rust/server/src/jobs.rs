@@ -19,6 +19,12 @@ pub const BACKUP: &str = "backup";
 pub const RESTORE_FILES: &str = "restore_files";
 pub const UPDATE: &str = "update";
 pub const UNINSTALL: &str = "uninstall";
+pub const RESTORE_VM: &str = "restore_vm";
+pub const TEST_VM: &str = "test_vm";
+pub const IMPORT: &str = "import_image";
+pub const ACRONIS_SCAN: &str = "acronis_scan";
+pub const VMWARE_ATTACH: &str = "vmware_attach";
+pub const VMWARE_DETACH: &str = "vmware_detach";
 /// Art einer Sicherung: die VMs eines Hosts.
 pub const VM: &str = "vm";
 
@@ -26,7 +32,7 @@ pub const VM: &str = "vm";
 pub const ONLINE: i64 = 120;
 
 pub fn is_restore(typ: &str) -> bool {
-    ["restore_files", "restore_image", "restore_vm", "test_vm"].contains(&typ)
+    [RESTORE_FILES, "restore_image", RESTORE_VM, TEST_VM].contains(&typ)
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -52,13 +58,13 @@ pub struct BackupParams {
 }
 
 #[derive(Default)]
-struct Retry {
+pub struct Retry {
     parent: i64,
     attempt: i64,
     due: i64,
 }
 
-fn waiting(typ: &str) -> String {
+pub fn waiting(typ: &str) -> String {
     let mut m = "wartet, bis der Rechner online ist".to_owned();
     if is_restore(typ) && typ != "test_vm" {
         m += &format!(" (verfällt nach {RESTORE_QUEUE_HOURS} Stunden)");
@@ -96,7 +102,8 @@ impl Server {
         self.enqueue_locked(agent, plan, typ, params, by, &Retry::default())
     }
 
-    fn enqueue_locked(&self, agent: &str, plan: i64, typ: &str, params: &Value, by: &str, retry: &Retry) -> Result<i64> {
+    /// Wie `enqueue`, wenn der Aufrufer die Sperre schon hat.
+    pub fn enqueue_locked(&self, agent: &str, plan: i64, typ: &str, params: &Value, by: &str, retry: &Retry) -> Result<i64> {
         if typ == BACKUP {
             let sql = "SELECT COUNT(*) FROM jobs WHERE agent_id=? AND plan_id=? AND type='backup' AND status IN ('queued','running')
                 AND (plan_id=0 OR (COALESCE(NULLIF(json_extract(params,'$.kind'),''),(SELECT kind FROM plans WHERE id=jobs.plan_id),'')='vm')=?)";
@@ -134,7 +141,7 @@ impl Server {
                 s.send_to(&packet, "255.255.255.255:9")
             };
             if let Err(e) = send() {
-                eprintln!("Aufwecken von {agent}: {e}");
+                log!("Aufwecken von {agent}: {e}");
             }
         }
         Ok(())
@@ -172,6 +179,7 @@ impl Server {
         for (id, typ, plan, mut params, retry) in queued {
             // Bis der Auftrag als laufend gilt, darf keine Bereinigung beginnen
             let _one = lock(&self.enqueue);
+            let mut secrets = None;
             let storage = match &*typ {
                 BACKUP => {
                     if let Some(why) = self.backup_waits(plan)? {
@@ -194,15 +202,35 @@ impl Server {
                     }
                     storage
                 }
-                RESTORE_FILES => {
+                RESTORE_FILES | RESTORE_VM | TEST_VM => {
                     let p: Value = serde_json::from_str(&params)?;
+                    if typ == TEST_VM {
+                        if let Err(e) = crate::boottest::still_possible(self, agent, &p) {
+                            self.close_queued(id, "failed", &format!("{e:#}"))?;
+                            continue;
+                        }
+                    }
                     self.snapshot_storage(p["snapshot_id"].as_str().unwrap_or(""))?
                 }
-                UPDATE | UNINSTALL => 0,
-                _ => {
-                    self.hold(id, "In der Rust-Version noch nicht möglich")?;
+                IMPORT if self.cleaning.load(SeqCst) => {
+                    self.hold(id, "wartet, bis die Bereinigung fertig ist")?;
                     continue;
                 }
+                IMPORT | ACRONIS_SCAN | VMWARE_ATTACH => {
+                    let mut p = serde_json::from_str(&params)?;
+                    let r = if typ == VMWARE_ATTACH {
+                        crate::vmware::with_secrets(self, agent, &mut p)
+                    } else {
+                        crate::imports::with_secrets(self, &mut p)
+                    };
+                    if let Err(e) = r {
+                        self.close_queued(id, "failed", &format!("{e:#}"))?;
+                        continue;
+                    }
+                    secrets = Some(p);
+                    if typ == IMPORT { self.default_storage()? } else { 0 }
+                }
+                _ => 0,
             };
             let sql =
                 "UPDATE jobs SET status='running',started=?,updated=?,params=?,storage_id=?,message='' WHERE id=? AND status='queued'";
@@ -213,7 +241,9 @@ impl Server {
                 self.set_agent_store(agent, storage);
             }
             self.publish_job(id);
-            return Ok(Some(json!({"id": id, "type": typ, "params": serde_json::from_str::<Value>(&params)?})));
+            // Zugangsdaten stehen nur in dieser Antwort, nicht in der Datenbank
+            let params = secrets.map_or_else(|| serde_json::from_str::<Value>(&params), Ok)?;
+            return Ok(Some(json!({"id": id, "type": typ, "params": params})));
         }
         Ok(None)
     }
@@ -329,7 +359,7 @@ impl Server {
 
     pub fn retry_after_disconnect(&self, id: i64) {
         if let Err(e) = self.retry_backup(id, "Automatik", true) {
-            eprintln!("Auftrag {id}: keine automatische Wiederholung: {e:#}");
+            log!("Auftrag {id}: keine automatische Wiederholung: {e:#}");
         }
     }
 
@@ -432,7 +462,7 @@ pub struct Row {
     restore: Option<Value>,
     #[serde(skip_serializing_if = "zero")]
     cancel: bool,
-    id: i64,
+    pub id: i64,
     agent_id: String,
     hostname: String,
     os: String,
@@ -512,7 +542,7 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
             if j.status == "running" {
                 (j.speed, j.eta) = s.speeds.get(j.id, j.bytes, j.total);
             }
-            j.title = title(s, &j.typ, &params)?;
+            j.title = title(s, &j.typ, &j.agent_id, &params)?;
             Ok(j)
         })
         .collect()
@@ -532,22 +562,49 @@ fn short(name: &str) -> String {
 }
 
 /// Sagt kurz, was ein Auftrag tut. Leer, wenn der Name der Art genügt.
-fn title(s: &Server, typ: &str, params: &str) -> Result<String> {
+fn title(s: &Server, typ: &str, agent: &str, params: &str) -> Result<String> {
     let Ok(p) = serde_json::from_str::<Value>(params) else { return Ok(String::new()) };
     let text = |k: &str| p[k].as_str().unwrap_or("");
+    let sql = "SELECT s.agent_id,COALESCE(a.hostname,''),s.time FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=?";
+    let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?));
+    let (owner, host, at) = match text("snapshot_id") {
+        "" => Default::default(),
+        id => s.db.row(sql, [id], row)?.unwrap_or_default(),
+    };
+    let time = if at > 0 { local(at, " vom %d.%m. %H:%M") } else { String::new() };
+    let (volume, name) = (text("volume"), text("name"));
+    let what = if volume.is_empty() || text("vm") == crate::vmrestore::IMAGE_TEST { host.clone() } else { format!("VM {volume}") };
+    let agent_name =
+        || -> Result<String> { Ok(s.db.get("SELECT hostname FROM agents WHERE id=?", [text("agent_id")])?.unwrap_or_default()) };
     Ok(match typ {
         RESTORE_FILES => match p["paths"].as_array().map_or(&[][..], |a| a) {
-            [] => format!("{} komplett wiederherstellen", text("volume")).trim().to_owned(),
+            [] => format!("{volume} komplett wiederherstellen").trim().to_owned(),
             [one] => format!("{} wiederherstellen", short(last_part(one.as_str().unwrap_or("")))),
             many => format!("{} Dateien und Ordner wiederherstellen", many.len()),
         },
-        "restore_vm" | "restore_image" => {
-            let sql = "SELECT COALESCE(a.hostname,'') FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=?";
-            let host: String = s.db.get(sql, [text("snapshot_id")])?.unwrap_or_default();
-            let what = if text("volume").is_empty() { host } else { format!("VM {}", text("volume")) };
-            if what.is_empty() { what } else { format!("{} wiederherstellen", short(&what)) }
-        }
+        RESTORE_VM | TEST_VM | "export_file" if what.is_empty() => what,
+        RESTORE_VM if text("restore_mode") == "replace" => format!("{what} durch Stand{time} ersetzen"),
+        RESTORE_VM if name.is_empty() || name == volume => format!("{what} wiederherstellen"),
+        RESTORE_VM if volume.is_empty() => format!("{} als VM {} wiederherstellen", short(&what), short(name)),
+        RESTORE_VM => format!("{} als {} wiederherstellen", short(&what), short(name)),
+        "restore_image" if !volume.is_empty() => format!("{what}{time} wiederherstellen"),
+        "restore_image" if owner != agent && !host.is_empty() => format!("System von {host}{time} wiederherstellen"),
+        "restore_image" => format!("System{time} wiederherstellen"),
+        TEST_VM => format!("Starttest {what}"),
+        IMPORT if !text("archive").is_empty() => format!("Import {}", short(last_part(text("archive")))),
+        ACRONIS_SCAN if !text("path").is_empty() => format!("{} durchsuchen", short(text("path"))),
         UPDATE if !text("version").is_empty() => format!("Agent-Update auf {}", text("version")),
+        VMWARE_ATTACH | VMWARE_DETACH => match agent_name()? {
+            n if n.is_empty() => n,
+            n if typ == VMWARE_ATTACH => format!("VMware-Host {n} verbinden"),
+            n => format!("VMware-Host {n} trennen"),
+        },
+        "export_file" => format!("{what}{time} exportieren"),
+        "import_file" => format!("Import {}", short(name)),
+        "storage_move" => {
+            let to: Option<String> = s.db.get("SELECT name FROM storages WHERE id=?", [p["to"].as_i64()])?;
+            to.map(|n| format!("Backups nach {n} verschieben")).unwrap_or_default()
+        }
         _ => String::new(),
     })
 }

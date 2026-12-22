@@ -234,7 +234,7 @@ fn start(s: &App, ids: Vec<i64>) {
     background(s, "Verteilung", move |s| {
         parallel(8, ids, |id| {
             if let Err(e) = push(s, id) {
-                eprintln!("Verteilung {id}: {e:#}");
+                log!("Verteilung {id}: {e:#}");
             }
         });
         Ok(())

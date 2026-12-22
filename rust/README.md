@@ -26,14 +26,15 @@ Fertig im Server:
 - Mail, Anmeldung über Active Directory, eigenes Zertifikat für den Browser
 - Agents verteilen über SSH und WinRM, `bastion-server update`, Einrichten als Dienst
 - Auslastung, Handbuch, Überwachung von außen, Protokoll als CSV, neu installierte Rechner zusammenführen
+- Sicherungen als neue VM (Hyper-V, Proxmox, VMware) oder als ganzes System zurückspielen, mit eigener oder übernommener Identität
+- Starttests nach Zeitplan
+- Import aus Acronis, VMware-Hosts über einen anderen Agent
+- Rettungssystem als Paket zum Bauen, Hochladen und Verteilen, Netzwerkstart mit `-pxe`
 
-Fehlt noch (der Server antwortet mit 501 und sagt es):
+Fehlt noch:
 
-- VMs, VMware, Proxmox, Hyper-V, Acronis, Boot-Tests, ganze Systeme zurückspielen
-- Rettungssystem, Netzwerkstart
+- WinPE direkt auf einem Windows-Server bauen: Dafür müsste auch der Server unter Windows laufen. Das Paket zum Bauen geht.
 - Agent in Rust, auch für Windows
-
-Reihenfolge: Rest des Servers, Windows-Agent und Rettungssystem, zuletzt Hyper-V, Proxmox, VMware und Acronis.
 
 ## Prüfen
 
@@ -42,6 +43,7 @@ Reihenfolge: Rest des Servers, Windows-Agent und Rettungssystem, zuletzt Hyper-V
 | `cargo test` | einzelne Bausteine |
 | `servertest.py` | Server mit echtem Go-Agent: sichern, zurückspielen, Abstürze, beschädigter Block, Wechsel zum Go-Server und zurück |
 | `dateitest.py` | blättern, herunterladen, Export und Import mit dem Go-Server als Gegenprobe, verschieben, Server neu aufsetzen |
+| `vmtest.py` | VMs, ganze Systeme, Starttests, Import, VMware, Rettungssystem und Netzwerkstart mit gespielten Hosts, dazu jede Antwort im Vergleich zum Go-Server |
 | `netztest.py` | Mail, eigenes Zertifikat, Update, auf Wunsch Verteilung an echte Rechner und Active Directory |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |
 | `kreuztest-speicher.sh` | Go und Rust arbeiten abwechselnd im selben Blockspeicher |

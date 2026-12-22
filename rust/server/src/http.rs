@@ -14,8 +14,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, on};
 use http_body_util::BodyExt;
 use serde::{Serialize, de::DeserializeOwned};
-use std::io::{self, ErrorKind, Read, Write};
+use std::fs::File;
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -44,7 +46,7 @@ impl<E: Into<anyhow::Error>> From<E> for Fail {
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
         if self.0.is_server_error() {
-            eprintln!("Fehler {}: {}", self.0.as_u16(), self.1);
+            log!("Fehler {}: {}", self.0.as_u16(), self.1);
         }
         (self.0, [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")], self.1 + "\n").into_response()
     }
@@ -136,6 +138,15 @@ impl Req {
 
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Fail> {
         serde_json::from_slice(&self.body).or_else(|e| fail(400, format!("ungültige Anfrage: {e}")))
+    }
+
+    /// Wie `json`. Felder mit `null` gelten als nicht angegeben.
+    pub fn fields<T: DeserializeOwned>(&self) -> Result<T, Fail> {
+        let mut v: serde_json::Value = self.json()?;
+        if let Some(o) = v.as_object_mut() {
+            o.retain(|_, v| !v.is_null());
+        }
+        serde_json::from_value(v).or_else(|e| fail(400, format!("ungültige Anfrage: {e}")))
     }
 
     /// Adresse des Clients. Hinter einem Reverse-Proxy auf diesem Rechner die,
@@ -274,22 +285,56 @@ impl Write for Pipe {
     }
 }
 
-/// Datei zum Herunterladen, deren Inhalt erst beim Senden entsteht.
-pub fn download(name: &str, size: Option<u64>, what: String, f: impl FnOnce(&mut dyn Write) -> Any<()> + Send + 'static) -> Reply {
+/// Antwort, deren Inhalt erst beim Senden entsteht.
+fn stream(size: Option<u64>, what: String, f: impl FnOnce(&mut dyn Write) -> Any<()> + Send + 'static) -> Response {
     let (tx, rx) = mpsc::channel(8);
     tokio::task::spawn_blocking(move || {
         let mut out = Pipe { tx, buf: vec![] };
         if let Err(e) = f(&mut out).and_then(|()| Ok(out.flush()?)) {
-            eprintln!("{what} abgebrochen: {e:#}");
+            log!("{what} abgebrochen: {e:#}");
             let _ = out.tx.blocking_send(Err(io::Error::other("abgebrochen")));
         }
     });
     let mut r = Response::new(Body::new(Parts(rx)));
-    attachment(&mut r, name)?;
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     if let Some(n) = size {
         r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
     }
+    r
+}
+
+/// Wie `stream`, als Datei zum Herunterladen.
+pub fn download(name: &str, size: Option<u64>, what: String, f: impl FnOnce(&mut dyn Write) -> Any<()> + Send + 'static) -> Reply {
+    let mut r = stream(size, what, f);
+    attachment(&mut r, name)?;
     Ok(r)
+}
+
+/// Schickt eine Datei des Servers, auf Wunsch erst ab einer Stelle: So geht
+/// ein abgebrochener Download weiter.
+pub fn file(r: &Req, path: &Path, name: Option<&str>) -> Reply {
+    let Some(mut f) = File::open(path).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file())) else {
+        return fail(404, "404 page not found");
+    };
+    let size = f.metadata()?.len();
+    let from = r.header("range").strip_prefix("bytes=").and_then(|v| v.strip_suffix('-')).and_then(|v| v.parse().ok());
+    let from: Option<u64> = from.filter(|f| *f < size);
+    let start = from.unwrap_or(0);
+    f.seek(SeekFrom::Start(start))?;
+    let left = size - start;
+    let mut a = stream(Some(left), path.display().to_string(), move |w| {
+        io::copy(&mut f.take(left), w)?;
+        Ok(())
+    });
+    if let Some(n) = name {
+        attachment(&mut a, n)?;
+    }
+    a.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if from.is_some() {
+        *a.status_mut() = StatusCode::PARTIAL_CONTENT;
+        a.headers_mut().insert(header::CONTENT_RANGE, format!("bytes {start}-{}/{size}", size - 1).parse()?);
+    }
+    Ok(a)
 }
 
 /// Kennzeichnet eine Antwort als Datei mit diesem Namen.
@@ -390,7 +435,7 @@ fn content_type(path: &str) -> &'static str {
 pub async fn web(Extension(Tls(_)): Extension<Tls>, req: Request) -> Response {
     let path = req.uri().path().trim_start_matches('/');
     if path.starts_with("api/") {
-        return Fail(StatusCode::NOT_IMPLEMENTED, "Diese Funktion gibt es in der Rust-Version noch nicht".into()).into_response();
+        return Fail(StatusCode::NOT_IMPLEMENTED, "Diese Adresse gibt es nicht".into()).into_response();
     }
     let get = |path: &str| match path.strip_prefix("ext/") {
         Some(p) => Ext::get(p),

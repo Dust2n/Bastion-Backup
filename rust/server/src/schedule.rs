@@ -25,7 +25,7 @@ const CATCH_UP_DAYS: i64 = 7;
 /// Meldet einen Fehler, ohne den Rest aufzuhalten.
 fn report(what: &str, r: Result<()>) {
     if let Err(e) = r {
-        eprintln!("{what}: {e:#}");
+        log!("{what}: {e:#}");
     }
 }
 
@@ -102,6 +102,8 @@ fn tick(s: &Arc<Server>, last: &ZonedDateTime, cur: &ZonedDateTime) {
     report("Verteilung", crate::rollout::due(s));
     report("Offline-Meldung", gone_offline(s));
     report("Aufträge", expire(s));
+    report("Starttests", crate::boottest::scheduled(s, last, cur));
+    report("Importe", crate::imports::scrub_secrets(s));
     s.flush_stores();
     s.login.sweep();
     s.codes.sweep();
@@ -150,6 +152,10 @@ fn expire(s: &Arc<Server>) -> Result<()> {
         AND status='queued' AND created<? RETURNING id";
     announce(s.db.column(sql, (msg, t, t - RESTORE_QUEUE_HOURS * 3600))?);
 
+    let sql = "UPDATE jobs SET status='failed',message='Starttest nach einer Stunde in der Warteschlange verworfen',finished=?
+        WHERE type='test_vm' AND status='queued' AND created<? RETURNING id";
+    announce(s.db.column(sql, (t, t - 3600))?);
+
     // Agents melden sich bei der Arbeit alle paar Sekunden
     let stall = s.db.setting_int("job_stall_minutes", 30);
     if stall > 0 {
@@ -163,12 +169,21 @@ fn expire(s: &Arc<Server>) -> Result<()> {
             }
         }
         announce(closed.into_iter().map(|c| c.0).collect());
+        // Nach einem Abbruch muss niemand 48 Stunden warten
+        let sql = "UPDATE jobs SET status='canceled',message='Abbruch angefordert, keine Rückmeldung vom Rettungssystem',finished=?
+            WHERE type='restore_image' AND status='running' AND cancel=1 AND MAX(updated,started,created)<? RETURNING id";
+        announce(s.db.column(sql, (t, t - stall * 60))?);
     }
     // Rettungssysteme haben 48 Stunden Zeit
     let sql = "UPDATE jobs SET status='failed',message='Wiederherstellung hat sich innerhalb von 48 Stunden nicht gemeldet',finished=?1
         WHERE (status='waiting' AND created<?2) OR (type='restore_image' AND status='running' AND MAX(updated,started,created)<?2) RETURNING id";
     announce(s.db.column(sql, (t, t - 48 * 3600))?);
-    let sql = "DELETE FROM restore_tokens WHERE expires<? OR job_id IN (SELECT id FROM jobs WHERE status='failed')";
+    s.db.exec("DELETE FROM vm_guest WHERE job_id NOT IN (SELECT id FROM jobs WHERE status='running')", [])?;
+    let sql =
+        "DELETE FROM restore_tokens WHERE expires<? OR job_id NOT IN (SELECT id FROM jobs WHERE status IN ('queued','waiting','running'))";
+    s.db.exec(sql, [t])?;
+    let sql = "DELETE FROM replacement_agents WHERE expires<=? OR job_id NOT IN
+        (SELECT id FROM jobs WHERE status IN ('running','success') AND cancel=0)";
     s.db.exec(sql, [t])?;
     Ok(())
 }

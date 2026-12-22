@@ -2,6 +2,7 @@
 
 pub mod bundle;
 pub mod chunker;
+pub mod layout;
 pub mod model;
 pub mod store;
 pub mod winstream;
