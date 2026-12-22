@@ -35,10 +35,8 @@ jobs:
       - name: go vet für das jeweils andere System
         if: runner.os == 'Linux'
         run: GOOS=windows go vet ./...
-      - run: go test ./...
-      - name: Race-Erkennung
-        if: runner.os == 'Linux'
-        run: go test -race ./...
+      # unter Linux mit Race-Erkennung
+      - run: go test ${{ runner.os == 'Linux' && '-race' || '' }} ./...
 
   webui:
     runs-on: ubuntu-latest
@@ -73,6 +71,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
+      last: ${{ steps.version.outputs.last }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,11 +89,11 @@ jobs:
             refs/tags/v*) v=${GITHUB_REF_NAME#v} ;;
             *) v=${INPUT#v} ;;
           esac
+          last=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "v$v" | sort -V | tail -1)
+          last=${last#v}
           if [ -z "$v" ]; then
             # Zwischenstand: höher als das letzte Release, niedriger als das nächste
             release=false
-            last=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-            last=${last#v}
             v=${last:-0.0.0}+dev$(TZ=UTC0 git log -1 --date=format-local:%Y%m%d%H%M --format=%cd).g$(git rev-parse --short HEAD)
           else
             echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.]+)?$' || { echo "::error::Ungültige Version. Beispiel: 0.7.0"; exit 1; }
@@ -104,6 +103,7 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "last=$last" >> "$GITHUB_OUTPUT"
           echo "Version $v" >> "$GITHUB_STEP_SUMMARY"
       - name: Pakete bauen
         env:
@@ -126,7 +126,6 @@ jobs:
           if systemctl is-active --quiet bastion-server; then echo "Dienst läuft noch"; exit 1; fi
           sudo test -f /var/lib/bastion-server/bastion.db
       - name: Pakete aufheben
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || steps.version.outputs.release == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: bastion-${{ steps.version.outputs.version }}
@@ -134,9 +133,25 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # Letztes Release installieren, sichern, auf den neuen Stand aktualisieren,
+  # zurückspielen, exportieren, Server verlieren und wieder aufbauen
+  praxistest:
+    needs: deb
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bastion-${{ needs.deb.outputs.version }}
+          path: out
+      - run: gh release download "v${{ needs.deb.outputs.last }}" -p '*_amd64.deb' -D alt
+      - run: sudo tools/praxistest.py out/*_amd64.deb alt/*_amd64.deb
+
   # Veröffentlicht genau die Dateien, die der Job deb gebaut und installiert hat
   release:
-    needs: [test, webui, govulncheck, deb]
+    needs: [test, webui, govulncheck, deb, praxistest]
     if: needs.deb.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -144,6 +159,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       V: ${{ needs.deb.outputs.version }}
+      LAST: v${{ needs.deb.outputs.last }}
       DRAFT: ${{ inputs.draft }}
     steps:
       - uses: actions/checkout@v4
@@ -162,11 +178,10 @@ jobs:
             gh release upload "v$V" out/*
             exit
           fi
-          last=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "v$V" | sort -V | tail -1)
           {
-            echo "## Änderungen seit $last"
+            echo "## Änderungen seit $LAST"
             echo
-            git log --reverse --format='- %s' "$last..HEAD"
+            git log --reverse --format='- %s' "$LAST..HEAD"
             echo
             echo "## Update"
             echo
