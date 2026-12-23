@@ -18,7 +18,7 @@ baue() { # Plattform, Ziel, Teil, Befehl
   mkdir -p "dist/$1"
   # eigener Ordner je Programm, sonst warten die Läufe aufeinander
   local t=$ziele/paket/$1-$3
-  (cd rust && CARGO_TARGET_DIR=$t cargo "$4" --locked --release --target "$2" -p "bastion-$3")
+  (cd rust && CARGO_TARGET_DIR=$t CARGO_ZIGBUILD_CACHE_DIR=$t/zigbuild cargo "$4" --locked --release --target "$2" -p "bastion-$3")
   cp "$t/$ziel/release/$datei" "dist/$1/"
   echo "$v" > "dist/$1/VERSION"
 }
