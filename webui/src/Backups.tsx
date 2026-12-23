@@ -15,7 +15,7 @@ export default function Backups({ tab }: { tab: string }) {
         Sicherungen
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "plan" })}>
-            Auftrag erstellen …
+            Auftrag erstellen
           </button>
         )}
       </h2>
@@ -46,7 +46,7 @@ function usePlanActions() {
           }),
       },
       can("admin") && {
-        name: "Bearbeiten …",
+        name: "Bearbeiten",
         icon: Pencil,
         run: () => open({ name: "plan", row: r }),
       },

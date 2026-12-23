@@ -541,7 +541,7 @@ function Profile({ exit, look, wear }: Look) {
       <div className="actions left">
         {!d.user.source && (
           <button onClick={() => open({ name: "password" })}>
-            Passwort ändern …
+            Passwort ändern
           </button>
         )}
         {server && (

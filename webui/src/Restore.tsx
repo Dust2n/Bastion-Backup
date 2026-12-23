@@ -806,7 +806,7 @@ export default function RestoreWizard({
             {step < 3
               ? "Weiter"
               : busy
-                ? "Bitte warten …"
+                ? "Bitte warten"
                 : "Wiederherstellung starten"}
           </button>
         </div>

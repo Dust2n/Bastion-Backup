@@ -139,9 +139,9 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       p.evaluate(() =>
         parseFloat(getComputedStyle(document.documentElement).fontSize),
       );
-    assert.equal(await base(), 13);
+    assert.equal(await base(), 16);
     await p.setViewportSize({ width: 1100, height: 720 });
-    assert.equal(await base(), 13);
+    assert.equal(await base(), 16);
     await p.setViewportSize({ width: 1920, height: 1080 });
     await click("Ein Löschantrag wartet auf Freigabe");
     await p.getByRole("tab", { name: "Freigaben", selected: true }).waitFor();

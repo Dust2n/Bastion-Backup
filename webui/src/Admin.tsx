@@ -192,7 +192,7 @@ function Work({
         })
       }
     >
-      {busy ? "Bitte warten …" : label}
+      {busy ? "Bitte warten" : label}
     </button>
   );
 }
@@ -345,7 +345,7 @@ function Users() {
               </button>
             )}
             <button className="primary" onClick={() => open({ name: "user" })}>
-              Benutzer anlegen …
+              Benutzer anlegen
             </button>
           </>
         }
@@ -558,7 +558,7 @@ export function DirectoryDialog() {
             {error && <Note tone="bad">{error}</Note>}
             <div className="actions left">
               <button disabled={busy}>
-                {busy ? "Bitte warten …" : "Testen"}
+                {busy ? "Bitte warten" : "Testen"}
               </button>
             </div>
           </form>

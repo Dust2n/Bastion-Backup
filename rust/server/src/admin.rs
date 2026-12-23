@@ -60,7 +60,7 @@ fn device(p: &Path) -> Option<u64> {
 
 /// Fehler in der Einrichtung, die erst später wehtun.
 fn warnings(s: &Server) -> Result<Vec<String>> {
-    let mut out = vec!["Dieser Server ist die Rust-Vorschau und nicht für den Einsatz gedacht.".to_owned()];
+    let mut out = vec![];
     if s.db.setting("public_url", "").is_empty() {
         out.push(format!("Die „Adresse für Agenten“ ist nicht eingetragen. Die Rechner verbinden sich deshalb mit dem Rechnernamen \"{}\", den sie oft nicht auflösen können. Unter Verwaltung → Allgemein mit IP-Adresse oder DNS-Namen eintragen.", hostname()));
     }

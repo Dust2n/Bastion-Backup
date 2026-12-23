@@ -479,7 +479,7 @@ export function Form({
           className={danger ? "primary danger" : "primary"}
           disabled={busy || off}
         >
-          {busy ? "Bitte warten …" : label}
+          {busy ? "Bitte warten" : label}
         </button>
       </div>
     </form>

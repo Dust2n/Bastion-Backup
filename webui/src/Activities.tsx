@@ -49,7 +49,7 @@ function useJobActions() {
       },
     can("operator") &&
       ["running", "paused"].includes(j.status) && {
-        name: "Bandbreite ändern …",
+        name: "Bandbreite ändern",
         icon: Gauge,
         off: server && "Im Server noch nicht verfügbar",
         run: () => open({ name: "limit", job: j }),

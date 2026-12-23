@@ -167,7 +167,7 @@ export async function rolloutPage(el, ctx) {
       fold('Im Netzwerk suchen', netForm), fold('Im Active Directory suchen', adForm), results, count),
     block('Agent installieren', installForm),
     history,
-    block('Zugangsdaten', h('p', {}, 'Werden verschlüsselt gespeichert und nur für Suche und Installation verwendet.'), credList, actions(button('Zugangsdaten hinzufügen …', addCred))),
+    block('Zugangsdaten', h('p', {}, 'Werden verschlüsselt gespeichert und nur für Suche und Installation verwendet.'), credList, actions(button('Zugangsdaten hinzufügen', addCred))),
     block('Installationscodes', tokenList),
     block('Agent-Programme auf dem Server', binaries, actions(button('Neu einlesen', async () => {
       await api('agent-binaries/rescan', 'POST');

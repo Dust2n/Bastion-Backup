@@ -24,7 +24,7 @@ export default function Chart({
     const fontFamily = getComputedStyle(node).fontFamily;
     const axis = {
       fontFamily,
-      fontSize: 11,
+      fontSize: 13,
       // Merkfarbe: style.css ersetzt sie durch --muted, passend zum Farbschema
       color: "#7d8796",
     };
@@ -44,7 +44,7 @@ export default function Chart({
         padding: [8, 11],
         textStyle: {
           color: "#ffffff",
-          fontSize: 12,
+          fontSize: 14,
           fontFamily,
         },
         valueFormatter: (x: number) => x.toLocaleString("de-DE") + " " + unit,

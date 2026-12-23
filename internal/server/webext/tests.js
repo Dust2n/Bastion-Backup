@@ -89,7 +89,7 @@ export async function testsPage(el, ctx) {
       ['Test', (t) => testKind(t.vm)],
       ['Zeitplan', (t) => scheduleText(t.rule)],
       ['Letzter Test', (t) => t.last ? h('div', { class: 'two' }, h('button', { type: 'button', onclick: () => openJob(t.last.id) }, jobState(t.last.status, '', t.last.message)), h('small', {}, when(t.last.finished || t.last.created))) : state('off', 'Noch nie')],
-      ['', (t) => h('div', { class: 'inline' }, button('Testen …', () => open(t, data.zone, targets, load)))],
+      ['', (t) => h('div', { class: 'inline' }, button('Testen', () => open(t, data.zone, targets, load)))],
     ], shown, data.tests.length ? 'Kein Test passt zu dieser Auswahl.' : 'Sobald eine Sicherung vorhanden ist, lässt sie sich hier testen.'));
   };
   const load = async () => {

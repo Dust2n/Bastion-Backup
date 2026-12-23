@@ -1053,7 +1053,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       const names = await p.getByRole("menuitem").allInnerTexts();
       assert.deepEqual(
         names.map((n) => n.trim()),
-        ["Wiederherstellen …", "Integrität prüfen", "Exportieren …"],
+        ["Wiederherstellen", "Integrität prüfen", "Exportieren"],
       );
       await p.getByRole("menuitem", { name: "Wiederherstellen" }).click();
       // Ganze Systeme darf diese Rolle ebenfalls zurückspielen
