@@ -1,5 +1,6 @@
 //! Liest einen Ordner mit allen Angaben, die Linux dazu kennt.
 
+use crate::exclude::Excludes;
 use bastion_core::model::{Blob, Kind, Node};
 use rustix::fs::{FileType, Stat, lgetxattr, lgetxattr_query, llistxattr, llistxattr_query, lstat};
 use std::collections::{BTreeMap, HashMap};
@@ -9,8 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub struct Walk<'a, F, E> {
-    /// Wird ausgelassen: die Exportdatei selbst.
-    pub skip: &'a Path,
+    pub skip: &'a Excludes,
     /// Bekommt jeden Eintrag, bei Dateien mit Inhalt auch den Pfad.
     /// `false` bricht ab.
     pub entry: F,
@@ -48,12 +48,23 @@ fn xattrs(p: &Path) -> BTreeMap<String, Blob> {
     out
 }
 
+/// Das Format kennt nur Unicode-Namen. Andere Bytes stehen als `%FF` im
+/// Namen, so bleiben auch zwei solche Dateien verschieden.
+fn unicode(name: &[u8]) -> String {
+    let mut out = String::new();
+    for c in name.utf8_chunks() {
+        out += c.valid();
+        c.invalid().iter().for_each(|b| out += &format!("%{b:02X}"));
+    }
+    out
+}
+
 impl<'a, F, E> Walk<'a, F, E>
 where
     F: FnMut(Node, Option<PathBuf>) -> bool,
     E: FnMut(&str, io::Error),
 {
-    pub fn new(skip: &'a Path, entry: F, error: E) -> Self {
+    pub fn new(skip: &'a Excludes, entry: F, error: E) -> Self {
         Self { skip, entry, error, links: HashMap::new() }
     }
 
@@ -81,12 +92,11 @@ where
         names.sort_unstable();
         for name in names {
             let p = abs.join(&name);
-            if p == self.skip {
+            let shown = unicode(name.as_bytes());
+            let child = if rel.is_empty() { shown } else { format!("{rel}/{shown}") };
+            if self.skip.matches(&child) {
                 continue;
             }
-            // Das Format kennt nur Unicode-Namen.
-            let shown = String::from_utf8_lossy(name.as_bytes());
-            let child = if rel.is_empty() { shown.into_owned() } else { format!("{rel}/{shown}") };
             if name.to_str().is_none() {
                 (self.error)(&child, io::Error::other("Name ist kein gültiges Unicode, wird umbenannt gesichert"));
             }
@@ -139,5 +149,14 @@ where
             _ => return Ok(true),
         }
         Ok((self.entry)(n, content))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names() {
+        assert_eq!(super::unicode("Grüße".as_bytes()), "Grüße");
+        assert_ne!(super::unicode(b"a\xfc"), super::unicode(b"a\xf6"));
     }
 }

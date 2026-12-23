@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Prüft den Rust-Server mit einem unveränderten Go-Agent.
+"""Prüft Server und Agent zusammen, den Agent aus Go oder aus Rust.
 
-  sudo rust/servertest.py ORDNER RUST-SERVER GO-AGENT [GO-SERVER]
+  sudo rust/servertest.py ORDNER RUST-SERVER AGENT [GO-SERVER]
 
 ORDNER darf es noch nicht geben. Der Test legt darin alles an und beendet
 nur Programme, die er selbst gestartet hat. Mit GO-SERVER öffnet danach auch
@@ -42,7 +42,7 @@ def main():
     assert again.returncode, "Einmal-Code ging zweimal"
     agent = start_agent()
     a = s.agent()
-    p.step(f"Go-Agent {a['version']} angebunden")
+    p.step(f"Agent {a['version']} angebunden")
 
     folder = s.get(f"/api/agents/{a['id']}/browse?path={p.SRC}")
     assert {e["name"] for e in folder["entries"]} >= {"ordner", "verweis", "klein.txt"}, folder

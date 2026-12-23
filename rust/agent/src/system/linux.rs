@@ -1,0 +1,502 @@
+//! Linux: Platten, Snapshots und Dienst.
+
+use super::{Nic, first_ok, nics, run};
+use anyhow::{Context, Result, bail, ensure};
+use bastion_core::human;
+use bastion_core::layout::{Disk, Machine, Partition};
+use bastion_core::model::nullable;
+use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+
+const ESP: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+const BIOS_BOOT: &str = "21686148-6449-6e6f-744e-656564454649";
+const SWAP: &str = "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f";
+const LVM: &str = "e6d6d379-f507-44c2-a23c-238f2a3df928";
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Block {
+    #[serde(deserialize_with = "nullable")]
+    name: String,
+    #[serde(deserialize_with = "nullable")]
+    path: String,
+    #[serde(rename = "type", deserialize_with = "nullable")]
+    typ: String,
+    #[serde(deserialize_with = "number")]
+    size: i64,
+    #[serde(deserialize_with = "nullable")]
+    fstype: String,
+    #[serde(deserialize_with = "nullable")]
+    uuid: String,
+    #[serde(deserialize_with = "nullable")]
+    label: String,
+    #[serde(deserialize_with = "nullable")]
+    mountpoint: String,
+    #[serde(deserialize_with = "nullable")]
+    parttype: String,
+    #[serde(deserialize_with = "nullable")]
+    pttype: String,
+    #[serde(deserialize_with = "nullable")]
+    model: String,
+    #[serde(deserialize_with = "nullable")]
+    serial: String,
+    #[serde(deserialize_with = "number")]
+    fsused: i64,
+    #[serde(deserialize_with = "number")]
+    rm: i64,
+    #[serde(deserialize_with = "nullable")]
+    tran: String,
+    #[serde(deserialize_with = "nullable")]
+    children: Vec<Block>,
+}
+
+/// `lsblk` schreibt Zahlen je nach Version auch als Text.
+fn number<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_i64().unwrap_or(0),
+        Value::Bool(b) => b.into(),
+        Value::String(s) => s.parse().unwrap_or(0),
+        _ => 0,
+    })
+}
+
+fn sys(name: &str, what: &str) -> i64 {
+    fs::read_to_string(format!("/sys/class/block/{name}/{what}")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+fn role(b: &Block) -> &'static str {
+    match (&*b.parttype.to_lowercase(), &*b.mountpoint, &*b.fstype) {
+        (ESP | "0xef", ..) | (_, "/boot/efi" | "/efi", _) => "esp",
+        (BIOS_BOOT, ..) => "biosboot",
+        (SWAP | "0x82", ..) | (.., "swap") => "swap",
+        (LVM | "0x8e", ..) | (.., "LVM2_member") => "lvm",
+        (_, "/", _) => "system",
+        (_, "/boot", _) => "boot",
+        (_, "", _) => "other",
+        _ => "data",
+    }
+}
+
+fn partition(b: &Block) -> Partition {
+    let saved = !b.mountpoint.is_empty() && ["ext2", "ext3", "ext4", "xfs", "btrfs", "vfat"].contains(&&*b.fstype);
+    Partition {
+        number: sys(&b.name, "partition"),
+        offset: sys(&b.name, "start") * 512,
+        size: b.size,
+        typ: b.parttype.to_lowercase(),
+        role: role(b).into(),
+        fs: b.fstype.clone(),
+        label: b.label.clone(),
+        uuid: b.uuid.clone(),
+        mount: b.mountpoint.clone(),
+        used: b.fsused,
+        volume: if saved { b.mountpoint.clone() } else { String::new() },
+        ..Partition::default()
+    }
+}
+
+/// Platten, Partitionen und LVM dieses Rechners.
+pub fn layout() -> Result<Machine> {
+    let columns = "NAME,PATH,TYPE,SIZE,FSTYPE,UUID,LABEL,MOUNTPOINT,PARTTYPE,PTTYPE,MODEL,SERIAL,FSUSED,RM,TRAN";
+    let firmware = if uefi() { "uefi" } else { "bios" };
+    parse_layout(&run("lsblk", &["-J", "-b", "-o", columns])?, firmware, &lvm_names())
+}
+
+pub fn uefi() -> bool {
+    Path::new("/sys/firmware/efi").exists()
+}
+
+type Names = HashMap<PathBuf, (String, String)>;
+
+fn parse_layout(lsblk: &str, firmware: &str, lvs: &Names) -> Result<Machine> {
+    #[derive(Deserialize)]
+    struct Out {
+        blockdevices: Vec<Block>,
+    }
+    let out: Out = serde_json::from_str(lsblk).context("lsblk")?;
+    let mut m = Machine { os: "linux".into(), firmware: firmware.into(), ..Machine::default() };
+    for (i, d) in out.blockdevices.iter().enumerate().filter(|(_, d)| d.typ == "disk" && d.rm == 0 && d.tran != "usb") {
+        let mut disk = Disk {
+            number: i as i64,
+            path: d.path.clone(),
+            size: d.size,
+            style: if d.pttype == "dos" { "mbr".into() } else { d.pttype.clone() },
+            model: d.model.trim().into(),
+            serial: d.serial.trim().into(),
+            ..Disk::default()
+        };
+        for c in d.children.iter().filter(|c| c.typ == "part") {
+            let mut p = partition(c);
+            if c.fstype == "zfs_member" {
+                m.not_included.push(format!("ZFS auf {} ({})", c.path, human(c.size)));
+            }
+            for lv in c.children.iter().filter(|_| p.role == "lvm") {
+                if let Some(pool) = lv.name.strip_suffix("_tdata") {
+                    m.not_included.push(format!("LVM-Thin-Pool {pool} ({})", human(lv.size)));
+                }
+                if lv.typ != "lvm" {
+                    continue;
+                }
+                let mut l = Partition { number: 0, offset: 0, ..partition(lv) };
+                if let Some((vg, name)) = lvs.get(&real(&lv.path)) {
+                    p.vg.clone_from(vg);
+                    l.label.clone_from(name);
+                }
+                if ["lvm", "other"].contains(&&*l.role) {
+                    l.role = "data".into();
+                }
+                p.children.push(l);
+            }
+            disk.system |= p.all().any(|p| p.mount == "/");
+            disk.partitions.push(p);
+        }
+        m.disks.push(disk);
+    }
+    Ok(m)
+}
+
+fn real(p: &str) -> PathBuf {
+    fs::canonicalize(p).unwrap_or_else(|_| p.into())
+}
+
+/// Gerät → Volumegruppe und Name.
+fn lvm_names() -> Names {
+    let out = run("lvs", &["--noheadings", "--separator", "|", "-o", "vg_name,lv_name,lv_path"]).unwrap_or_default();
+    let line = |l: &str| match l.trim().split('|').collect::<Vec<_>>()[..] {
+        [vg, lv, path] if !path.is_empty() => Some((real(path), (vg.into(), lv.into()))),
+        _ => None,
+    };
+    out.lines().filter_map(line).collect()
+}
+
+/// Eingefrorener Stand eines Dateisystems. Verschwindet mit `drop`.
+pub struct Snap {
+    pub root: PathBuf,
+    /// `lvm`, `btrfs` oder `none`
+    pub kind: &'static str,
+    pub warning: Option<String>,
+    undo: Vec<Vec<String>>,
+}
+
+impl Drop for Snap {
+    fn drop(&mut self) {
+        for c in &self.undo {
+            let args: Vec<&str> = c[1..].iter().map(String::as_str).collect();
+            let _ = run(&c[0], &args);
+        }
+    }
+}
+
+fn owned(c: &[&str]) -> Vec<String> {
+    c.iter().map(|s| (*s).to_owned()).collect()
+}
+
+impl Snap {
+    pub fn create(mount: &str) -> Result<Self> {
+        let out = run("findmnt", &["-n", "-o", "SOURCE,FSTYPE", "-M", mount])?;
+        let mut f = out.split_whitespace();
+        let (Some(src), Some(fs_type)) = (f.next(), f.next()) else { bail!("findmnt {mount}: {out:?}") };
+        let src = src.split('[').next().unwrap_or(src);
+        let without = |w: String| Ok(Self { root: mount.into(), kind: "none", warning: Some(w), undo: vec![] });
+
+        if fs_type == "btrfs" {
+            let dir = format!("{}/.bastion-snap", mount.trim_end_matches('/'));
+            let delete = ["btrfs", "subvolume", "delete", &dir];
+            if Path::new(&dir).exists() {
+                let _ = run(delete[0], &delete[1..]); // Rest einer abgebrochenen Sicherung
+            }
+            return match run("btrfs", &["subvolume", "snapshot", "-r", mount, &dir]) {
+                Ok(_) => Ok(Self { root: (&dir).into(), kind: "btrfs", warning: None, undo: vec![owned(&delete)] }),
+                Err(e) => without(format!("btrfs-Snapshot fehlgeschlagen: {e:#}")),
+            };
+        }
+        let Some((vg, lv)) = lvm_names().remove(&real(src)) else {
+            return without(format!(
+                "{mount} ({fs_type}) liegt weder auf LVM noch btrfs: Sicherung ohne Snapshot, geöffnete Dateien können inkonsistent sein"
+            ));
+        };
+        let snap = format!("bastion_snap_{lv}");
+        let dir = format!("/run/bastion/snap-{lv}");
+        let name = format!("{vg}/{snap}");
+        // Reste einer abgebrochenen Sicherung
+        if rustix::fs::stat(&*dir).is_ok() {
+            let _ = run("umount", &[&dir]);
+        }
+        let _ = run("lvremove", &["-f", &name]);
+        if let Err(e) = run("lvcreate", &["-s", "-n", &snap, "-l", "20%ORIGIN", &format!("{vg}/{lv}")]) {
+            return without(format!("LVM-Snapshot nicht möglich (freier Platz in VG {vg}?): {e:#}"));
+        }
+        let mut s = Self { root: (&dir).into(), kind: "lvm", warning: None, undo: vec![owned(&["lvremove", "-f", &name])] };
+        fs::create_dir_all(&dir)?;
+        let opts = if fs_type == "xfs" { "ro,nouuid" } else { "ro" };
+        if let Err(e) = run("mount", &["-o", opts, &format!("/dev/{vg}/{snap}"), &dir]) {
+            drop(s);
+            return without(format!("LVM-Snapshot nicht einhängbar: {e:#}"));
+        }
+        s.undo.insert(0, owned(&["umount", &dir]));
+        Ok(s)
+    }
+}
+
+/// Einhängepunkt, in dem `p` liegt, und der Weg darunter.
+pub fn volume_of(p: &str) -> (String, String) {
+    let out = run("findmnt", &["-n", "-o", "TARGET", "--target", p]).unwrap_or_default();
+    let vol = out.lines().next().map(str::trim).filter(|v| !v.is_empty()).unwrap_or("/");
+    (vol.into(), p.strip_prefix(vol).unwrap_or(p).trim_start_matches('/').into())
+}
+
+/// Legt ein Daten-Dateisystem neu an, mit gleicher UUID und gleichem Namen.
+pub fn format_volume(mount: &str, fs_type: &str, label: &str) -> Result<()> {
+    ensure!(
+        !["/", "/boot", "/usr"].contains(&mount),
+        "{mount} kann nicht im laufenden Betrieb formatiert werden (Image-Wiederherstellung verwenden)"
+    );
+    let out = run("findmnt", &["-n", "-o", "SOURCE,UUID", "-M", mount])?;
+    let mut f = out.split_whitespace();
+    let dev = f.next().with_context(|| format!("Quelle von {mount} unbekannt"))?;
+    if let Err(e) = run("umount", &[mount]) {
+        let users = run("fuser", &["-vm", mount]).unwrap_or_else(|e| e.to_string());
+        bail!("{mount} ist in Benutzung: {e:#} {users}");
+    }
+    let made = mkfs(dev, fs_type, f.next().unwrap_or_default(), label);
+    let mounted = run("mount", &[mount]);
+    made?;
+    mounted.map(drop)
+}
+
+pub fn mkfs(dev: &str, fs_type: &str, uuid: &str, label: &str) -> Result<()> {
+    let short = uuid.replace('-', "");
+    let xfs = format!("uuid={uuid}");
+    let program = if fs_type == "swap" { "mkswap".into() } else { format!("mkfs.{fs_type}") };
+    let (mut args, id, name): (Vec<&str>, [&str; 2], &str) = match fs_type {
+        "ext2" | "ext3" | "ext4" => (vec!["-F", "-q"], ["-U", uuid], "-L"),
+        "xfs" => (vec!["-f", "-q"], ["-m", &xfs], "-L"),
+        "btrfs" => (vec!["-f", "-q"], ["-U", uuid], "-L"),
+        "vfat" => (vec!["-F", "32"], ["-i", &short], "-n"),
+        "swap" => (vec![], ["-U", uuid], "-L"),
+        _ => bail!("Dateisystem {fs_type} wird nicht unterstützt"),
+    };
+    if !uuid.is_empty() {
+        args.extend(id);
+    }
+    if !label.is_empty() {
+        args.extend([name, label]);
+    }
+    args.push(dev);
+    run(&program, &args).map(drop)
+}
+
+pub fn reboot(delay: i64, msg: &str) -> Result<()> {
+    if delay <= 0 {
+        return run("systemctl", &["reboot"]).map(drop);
+    }
+    let _ = run("wall", &[msg]);
+    run("shutdown", &["-r", &format!("+{}", (delay + 59) / 60), msg]).map(drop)
+}
+
+pub fn os_version() -> String {
+    let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_owned());
+    name.unwrap_or_else(|| "Linux".into())
+}
+
+/// Einstellungen des Netzes für das Rettungssystem. Ob die Adresse von
+/// DHCP kam, weiß Linux nicht. Deshalb versucht es zuerst DHCP.
+pub fn network() -> Vec<Value> {
+    let gateways = gateways(&fs::read_to_string("/proc/net/route").unwrap_or_default());
+    let dns = ["/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"]
+        .iter()
+        .map(|p| resolvers(&fs::read_to_string(p).unwrap_or_default()))
+        .find(|d| !d.is_empty())
+        .unwrap_or_default();
+    let one = |n: Nic| {
+        let ips: Vec<_> = n.ips.iter().filter(|(ip, _)| ip.is_ipv4()).map(|(ip, bits)| format!("{ip}/{bits}")).collect();
+        let gateway = gateways.get(&n.name).map(ToString::to_string).unwrap_or_default();
+        (!n.mac.is_empty() && !ips.is_empty()).then(|| json!({"mac": n.mac, "dhcp": true, "ips": ips, "gateway": gateway, "dns": dns}))
+    };
+    nics().into_iter().filter_map(one).collect()
+}
+
+fn gateways(route: &str) -> HashMap<String, Ipv4Addr> {
+    let line = |l: &str| match l.split_whitespace().take(3).collect::<Vec<_>>()[..] {
+        [nic, "00000000", gw] => Some((nic.to_owned(), Ipv4Addr::from(u32::from_str_radix(gw, 16).ok()?.swap_bytes()))),
+        _ => None,
+    };
+    route.lines().filter_map(line).collect()
+}
+
+fn resolvers(conf: &str) -> Vec<Ipv4Addr> {
+    let servers = conf.lines().filter_map(|l| l.trim().strip_prefix("nameserver")?.trim().parse().ok());
+    servers.filter_map(|ip| if let IpAddr::V4(v4) = ip { Some(v4) } else { None }).filter(|ip| !ip.is_loopback()).collect()
+}
+
+// ---------- Dienst ----------
+
+pub const PROGRAM: &str = "bastion-agent";
+pub const INSTALL_DIR: &str = "/opt/bastion";
+const UNIT: &str = "/etc/systemd/system/bastion-agent.service";
+
+/// Abweichender Ordner für Versuche.
+fn home() -> Option<PathBuf> {
+    std::env::var_os("BASTION_HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+pub fn state_dir() -> PathBuf {
+    home().unwrap_or_else(|| "/var/lib/bastion".into())
+}
+
+pub fn config_path() -> PathBuf {
+    home().unwrap_or_else(|| "/etc/bastion".into()).join("agent.json")
+}
+
+pub fn install_service(program: &Path) -> Result<()> {
+    let unit = format!(
+        "[Unit]
+Description=Bastion Backup Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart={} run
+Restart=always
+RestartSec=5
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
+",
+        program.display()
+    );
+    fs::write(UNIT, unit).context(UNIT)?;
+    run("systemctl", &["daemon-reload"])?;
+    run("systemctl", &["enable", PROGRAM])?;
+    run("systemctl", &["restart", PROGRAM]).map(drop)
+}
+
+pub fn stop_service() {
+    let _ = run("systemctl", &["stop", PROGRAM]);
+}
+
+pub fn uninstall() {
+    let _ = run("systemctl", &["disable", PROGRAM]);
+    let _ = fs::remove_file(UNIT);
+    for d in ["/etc/bastion".into(), state_dir(), INSTALL_DIR.into()] {
+        let _ = fs::remove_dir_all(d);
+    }
+    stop_service(); // aus dem Dienst heraus endet der Agent hier
+    let _ = run("systemctl", &["daemon-reload"]);
+}
+
+// ---------- Image im laufenden System zurückspielen ----------
+
+const STAGE: &str = "/boot/bastion";
+const GRUB_ENTRY: &str = "/etc/grub.d/42_bastion";
+const ENTRY: &str = "Bastion Restore";
+
+fn update_grub() -> Result<()> {
+    first_ok(&[&["update-grub"], &["grub2-mkconfig", "-o", "/boot/grub2/grub.cfg"], &["grub-mkconfig", "-o", "/boot/grub/grub.cfg"]])
+        .map(drop)
+}
+
+pub fn unstage() {
+    if fs::remove_file(GRUB_ENTRY).is_ok() {
+        let _ = update_grub();
+    }
+    let _ = fs::remove_dir_all(STAGE);
+}
+
+/// Auftrag, für den das Rettungssystem bereitlag.
+pub fn staged_job() -> Option<i64> {
+    let job = fs::read_to_string(format!("{STAGE}/job")).ok();
+    if job.is_some() || Path::new(GRUB_ENTRY).exists() {
+        unstage();
+    }
+    job?.trim().parse().ok()
+}
+
+/// Dateien des Rettungssystems auf dem Server und ihre Namen in `/boot`.
+const RESCUE: [(&str, &str); 2] = [("rescue/linux-vmlinuz", "vmlinuz"), ("rescue/linux-initrd.img", "initrd.img")];
+
+/// Legt das Rettungssystem nach `/boot` und startet es beim nächsten Mal.
+pub fn stage(job: i64, ticket: &Value, fetch: &dyn Fn(&str, &Path) -> Result<()>) -> Result<()> {
+    unstage();
+    let r = (|| {
+        fs::create_dir_all(STAGE)?;
+        fs::set_permissions(STAGE, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        for (from, to) in RESCUE {
+            fetch(from, &Path::new(STAGE).join(to))
+                .context("Rettungssystem nicht verfügbar (auf dem Server mit rescue/linux/build.sh erstellen)")?;
+        }
+        super::write_private(&Path::new(STAGE).join("ticket.json"), &serde_json::to_vec(ticket)?)?;
+        let rel = first_ok(&[&["grub-mkrelpath", STAGE], &["grub2-mkrelpath", STAGE]]).context("GRUB nicht gefunden")?;
+        let script = format!(
+            "#!/bin/sh
+cat <<'EOF'
+menuentry '{ENTRY}' --id bastion-restore {{
+	insmod part_gpt
+	insmod part_msdos
+	insmod ext2
+	insmod xfs
+	insmod btrfs
+	search --no-floppy --file --set=root {rel}/vmlinuz
+	linux {rel}/vmlinuz bastion.auto=1 quiet
+	initrd {rel}/initrd.img
+}}
+EOF
+"
+        );
+        fs::write(GRUB_ENTRY, script)?;
+        fs::set_permissions(GRUB_ENTRY, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        update_grub()?;
+        first_ok(&[&["grub-reboot", ENTRY], &["grub2-reboot", ENTRY]])?;
+        super::write_private(&Path::new(STAGE).join("job"), job.to_string().as_bytes())
+    })();
+    if r.is_err() {
+        unstage();
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disks() {
+        let lsblk = r#"{"blockdevices":[
+          {"name":"sr0","path":"/dev/sr0","type":"rom","size":1,"rm":true},
+          {"name":"sdz","path":"/dev/sdz","type":"disk","size":"34359738368","pttype":"gpt","model":"QEMU ","serial":null,"rm":"0","tran":"sata","children":[
+            {"name":"sdz1","path":"/dev/sdz1","type":"part","size":1048576,"parttype":"21686148-6449-6E6F-744E-656564454649","mountpoint":null},
+            {"name":"sdz2","path":"/dev/sdz2","type":"part","size":536870912,"fstype":"vfat","parttype":"c12a7328-f81f-11d2-ba4b-00a0c93ec93b","mountpoint":"/boot/efi","fsused":"100"},
+            {"name":"sdz3","path":"/dev/sdz3","type":"part","size":100,"fstype":"LVM2_member","children":[
+              {"name":"vg-root","path":"/dev/mapper/vg-root","type":"lvm","size":50,"fstype":"ext4","mountpoint":"/","fsused":7},
+              {"name":"vg-swap","path":"/dev/mapper/vg-swap","type":"lvm","size":5,"fstype":"swap","mountpoint":"[SWAP]"},
+              {"name":"vg-pool_tdata","path":"/dev/mapper/vg-pool_tdata","type":"lvm","size":40}]},
+            {"name":"sdz4","path":"/dev/sdz4","type":"part","size":1073741824,"fstype":"zfs_member"}]}]}"#;
+        let names = Names::from([("/dev/mapper/vg-root".into(), ("vg".into(), "root".into()))]);
+        let m = parse_layout(lsblk, "uefi", &names).unwrap();
+        let [d] = &m.disks[..] else { panic!("{} Platten", m.disks.len()) };
+        assert_eq!((d.number, d.size, d.system, &*d.model), (1, 32 << 30, true, "QEMU"));
+        let roles: Vec<_> = d.partitions.iter().map(|p| &*p.role).collect();
+        assert_eq!(roles, ["biosboot", "esp", "lvm", "other"]);
+        let lvm = &d.partitions[2];
+        assert_eq!((&*lvm.vg, &*lvm.children[0].label, &*lvm.children[0].role, lvm.children[0].used), ("vg", "root", "system", 7));
+        assert_eq!((&*lvm.children[1].role, &*lvm.children[1].volume), ("swap", ""));
+        assert_eq!(m.not_included, ["LVM-Thin-Pool vg-pool (40 B)", "ZFS auf /dev/sdz4 (1 GiB)"]);
+        let keys: Vec<_> = super::super::sources(&m).into_iter().map(|s| s.key).collect();
+        assert_eq!(keys, ["/boot/efi", "/"]);
+    }
+
+    #[test]
+    fn net() {
+        let g = gateways("Iface\tDestination\tGateway\neth0\t00000000\t010200C0\t0003\neth0\t000200C0\t00000000\t0001\n");
+        assert_eq!(g, HashMap::from([("eth0".into(), Ipv4Addr::new(192, 0, 2, 1))]));
+        let dns = resolvers("# nameserver 1.1.1.1\nnameserver 127.0.0.53\nnameserver 2001:db8::1\nnameserver 192.0.2.53\n");
+        assert_eq!(dns, [Ipv4Addr::new(192, 0, 2, 53)]);
+    }
+}

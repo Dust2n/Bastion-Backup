@@ -32,3 +32,12 @@ pub fn decompress(z: &[u8]) -> Result<Vec<u8>> {
     ensure!(size <= MAX_PLAIN, "Datenblock ist zu groß");
     Ok(zstd::bulk::decompress(z, size)?)
 }
+
+pub fn human(n: i64) -> String {
+    let (mut f, mut i) = (n as f64, 0);
+    while f >= 1024.0 && i < 4 {
+        f /= 1024.0;
+        i += 1;
+    }
+    format!("{f:.1} {}", ["B", "KiB", "MiB", "GiB", "TiB"][i]).replace(".0 ", " ")
+}

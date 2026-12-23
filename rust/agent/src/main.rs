@@ -1,38 +1,192 @@
-//! Bastion-Sicherungen ohne Server.
+//! Läuft auf jedem gesicherten Rechner.
 
+mod agent;
 mod backup;
+mod browse;
+mod client;
+mod config;
+mod exclude;
+mod hardware;
+mod install;
+mod offline;
+mod proxmox;
+mod report;
 mod restore;
+mod system;
+mod target;
+mod upload;
+mod vm;
 mod walk;
 
-use anyhow::{Context, Result, bail};
-use std::path::PathBuf;
+use anyhow::{Context, Result, bail, ensure};
+use bastion_core::bundle::MIN_PASS;
+use config::Config;
+use report::Log;
+use std::io::{IsTerminal, Write, stdin, stdout};
+use std::path::Path;
 
-const HELP: &str = "bastion-rs backup --to ORDNER --path PFAD [--path PFAD]...
-bastion-rs restore DATEI --to ORDNER [--full]
-bastion-rs check DATEI
-Das Passwort kommt aus BASTION_FILE_PASSPHRASE.";
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-rust");
 
-fn run() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let cmd = args.next().unwrap_or_default();
-    let (mut to, mut paths, mut file, mut full) = (None, vec![], None, false);
-    while let Some(a) = args.next() {
-        match a.to_str() {
-            Some("--to") => to = args.next().map(PathBuf::from),
-            Some("--path") => paths.push(PathBuf::from(args.next().context(HELP)?)),
-            Some("--full") => full = true,
-            Some(f) if !f.starts_with("--") && file.is_none() => file = Some(f.to_owned()),
-            _ => bail!(HELP),
+const HELP: &str = "Verwendung:
+  bastion-agent install --server https://server:8443 --token TOKEN [--fingerprint SHA256] [--force]
+  bastion-agent enroll --server ... --token ... [--fingerprint ...]   nur anmelden, kein Dienst
+  bastion-agent uninstall
+  bastion-agent run                 im Vordergrund ausführen (sonst als Dienst)
+  bastion-agent status
+  bastion-agent backup-file [--to ORDNER] [--path PFAD]...
+                                    ohne Server in eine Exportdatei sichern (ganzes System oder nur PFAD)
+  bastion-agent check-file DATEI    Exportdatei vollständig lesen und prüfen
+  bastion-agent restore-file DATEI --to ORDNER [--full]
+                                    Exportdatei in einen Ordner zurückspielen
+  bastion-agent version
+Das Passwort einer Exportdatei kann auch in BASTION_FILE_PASSPHRASE stehen.";
+
+/// Angaben nach dem Befehl: `--name wert`, `--name=wert` oder `-name wert`.
+#[derive(Default)]
+struct Args {
+    named: Vec<(String, String)>,
+    plain: Vec<String>,
+}
+
+impl Args {
+    fn parse(args: impl Iterator<Item = String>, flags: &[&str], values: &[&str]) -> Result<Self> {
+        let (mut out, mut args) = (Self::default(), args);
+        while let Some(a) = args.next() {
+            let Some(n) = a.strip_prefix("--").or_else(|| a.strip_prefix('-')).filter(|n| !n.is_empty()) else {
+                out.plain.push(a);
+                continue;
+            };
+            let (n, v) = n.split_once('=').map_or((n, None), |(n, v)| (n, Some(v.to_owned())));
+            if flags.contains(&n) {
+                out.named.push((n.into(), String::new()));
+            } else if values.contains(&n) {
+                let v = v.or_else(|| args.next()).with_context(|| format!("Wert für --{n} fehlt"))?;
+                out.named.push((n.into(), v));
+            } else {
+                bail!("--{n} gibt es hier nicht\n\n{HELP}");
+            }
+        }
+        Ok(out)
+    }
+
+    fn get(&self, name: &str) -> Option<&str> {
+        self.named.iter().rfind(|(n, _)| n == name).map(|(_, v)| &**v)
+    }
+
+    fn file(&self) -> Result<&str> {
+        let [f] = &self.plain[..] else { bail!(HELP) };
+        Ok(f)
+    }
+}
+
+fn ask(question: &str, hidden: bool) -> Result<String> {
+    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+    ensure!(stdin().is_terminal(), "Eingabe nicht möglich. Bitte BASTION_FILE_PASSPHRASE und --to angeben");
+    print!("{question} ");
+    stdout().flush()?;
+    let old = tcgetattr(stdin())?;
+    if hidden {
+        let mut t = old.clone();
+        t.local_modes &= !LocalModes::ECHO;
+        tcsetattr(stdin(), OptionalActions::Flush, &t)?;
+    }
+    let mut line = String::new();
+    let r = stdin().read_line(&mut line);
+    if hidden {
+        tcsetattr(stdin(), OptionalActions::Flush, &old)?;
+        println!();
+    }
+    ensure!(r? > 0, "abgebrochen");
+    Ok(line.trim_end_matches(['\r', '\n']).into())
+}
+
+/// Passwort einer Exportdatei, für eine neue Datei zweimal.
+fn passphrase(new: bool) -> Result<String> {
+    if let Some(p) = std::env::var("BASTION_FILE_PASSPHRASE").ok().filter(|p| !p.is_empty()) {
+        return Ok(p);
+    }
+    if !new {
+        return ask("Passwort:", true);
+    }
+    println!("Das Passwort verschlüsselt die Datei. Ohne das Passwort lässt sie sich nicht wiederherstellen.");
+    loop {
+        let p = ask("Passwort:", true)?;
+        if p.chars().count() < MIN_PASS {
+            println!("Zu kurz, mindestens {MIN_PASS} Zeichen.");
+        } else if ask("Passwort wiederholen:", true)? != p {
+            println!("Die beiden Eingaben stimmen nicht überein.");
+        } else {
+            return Ok(p);
         }
     }
-    let pass = std::env::var("BASTION_FILE_PASSPHRASE").context("BASTION_FILE_PASSPHRASE fehlt")?;
-    match (cmd.to_str(), to, file) {
-        (Some("backup"), Some(to), None) if !paths.is_empty() => println!("Fertig: {}", backup::run(&to, &paths, &pass)?.display()),
-        (Some("restore"), Some(to), Some(f)) => restore::run(&f, &to, full, &pass)?,
-        (Some("check"), None, Some(f)) => println!("In Ordnung: {} Blöcke", bastion_core::bundle::Reader::open(&f, &pass)?.verify()?),
-        _ => bail!(HELP),
+}
+
+fn target(a: &Args) -> install::Target {
+    let get = |n| a.get(n).unwrap_or_default().to_owned();
+    install::Target { server: get("server"), token: get("token"), fingerprint: get("fingerprint") }
+}
+
+fn serve() -> Result<()> {
+    let dir = system::state_dir();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let log = Log::new(Some(&dir.join("agent.log")), true);
+    let cfg = Config::load()
+        .context("Keine Konfiguration. Zuerst 'bastion-agent install' ausführen")
+        .inspect_err(|e| log.line(&format!("{e:#}")))?;
+    // Ein Absturz soll im Protokoll stehen, nicht nur auf dem Bildschirm
+    let out = log.clone();
+    std::panic::set_hook(Box::new(move |p| out.line(&format!("interner Fehler: {p}"))));
+    agent::Agent::new(cfg, log)?.run()
+}
+
+fn run() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let cmd = args.next().unwrap_or_default();
+    let server = ["server", "token", "fingerprint"];
+    match &*cmd {
+        "enroll" => install::enroll(&target(&Args::parse(args, &[], &server)?)),
+        "install" => {
+            let a = Args::parse(args, &["force"], &server)?;
+            install::install(&target(&a), a.get("force").is_some())
+        }
+        "uninstall" => {
+            install::goodbye("auf dem Rechner deinstalliert");
+            system::uninstall();
+            println!("Bastion-Agent entfernt.");
+            Ok(())
+        }
+        "run" => serve(),
+        "status" => {
+            let c = Config::load().context("nicht angemeldet")?;
+            println!("Server:  {}\nAgent:   {}\nVersion: {VERSION} ({}/{})", c.server, c.agent_id, std::env::consts::OS, system::arch());
+            Ok(())
+        }
+        "backup-file" => {
+            let a = Args::parse(args, &[], &["to", "path"])?;
+            let to = match a.get("to") {
+                Some(t) => t.to_owned(),
+                None => ask("Zielordner, zum Beispiel /mnt/usb:", false)?,
+            };
+            let paths = a.named.iter().filter(|(n, _)| n == "path").map(|(_, v)| v.clone()).collect();
+            println!("\nFertig: {}", offline::backup(Path::new(&to), paths, &passphrase(true)?)?.display());
+            Ok(())
+        }
+        "check-file" => {
+            let a = Args::parse(args, &[], &[])?;
+            println!("In Ordnung: {}", offline::check(a.file()?, &passphrase(false)?)?);
+            Ok(())
+        }
+        "restore-file" => {
+            let a = Args::parse(args, &["full"], &["to"])?;
+            offline::restore(a.file()?, Path::new(a.get("to").context(HELP)?), a.get("full").is_some(), &passphrase(false)?)
+        }
+        "version" => {
+            println!("{VERSION}");
+            Ok(())
+        }
+        _ => bail!("Bastion Backup Agent {VERSION}\n\n{HELP}"),
     }
-    Ok(())
 }
 
 fn main() {

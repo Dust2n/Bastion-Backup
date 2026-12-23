@@ -1,0 +1,139 @@
+//! Fortschritt, Protokoll und Ergebnis eines Auftrags.
+
+use crate::upload::{Cancel, lock};
+use bastion_core::model::zero;
+use serde::Serialize;
+use serde_json::Value;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Serialize, Default, Clone)]
+pub struct Progress {
+    pub percent: f64,
+    pub files: i64,
+    pub bytes: i64,
+    pub total: i64,
+    #[serde(skip_serializing_if = "zero")]
+    pub message: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub log: Vec<String>,
+}
+
+impl Progress {
+    pub fn set(&mut self, files: i64, bytes: i64, total: i64) {
+        (self.files, self.bytes, self.total) = (files, bytes, total);
+        if total > 0 {
+            self.percent = (bytes as f64 * 100.0 / total as f64).min(99.0);
+        }
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct Outcome {
+    pub success: bool,
+    pub message: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub snapshot_id: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub log: Vec<String>,
+    /// Es geht nach einem Neustart weiter.
+    #[serde(skip_serializing_if = "zero")]
+    pub waiting: bool,
+    /// Nachweis einer Wiederherstellung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<Value>,
+}
+
+impl Outcome {
+    pub fn ok(message: impl Into<String>) -> Self {
+        Self { success: true, message: message.into(), ..Self::default() }
+    }
+}
+
+/// Protokoll des Agents: Datei bis 10 MB und auf Wunsch der Bildschirm.
+#[derive(Clone)]
+pub struct Log(Arc<Mutex<Out>>);
+
+struct Out {
+    file: Option<(PathBuf, File)>,
+    screen: bool,
+}
+
+const MAX_LOG: u64 = 10 << 20;
+
+fn append(p: &Path) -> Option<File> {
+    OpenOptions::new().create(true).append(true).mode(0o600).open(p).ok()
+}
+
+impl Log {
+    pub fn new(file: Option<&Path>, screen: bool) -> Self {
+        let file = file.and_then(|p| Some((p.to_owned(), append(p)?)));
+        Self(Arc::new(Mutex::new(Out { file, screen })))
+    }
+
+    pub fn line(&self, text: &str) {
+        let line = format!("{} {text}\n", jiff::ZonedDateTime::now().strftime("%Y/%m/%d %H:%M:%S"));
+        let mut o = lock(&self.0);
+        if o.screen {
+            eprint!("{line}");
+        }
+        let Some((path, f)) = &mut o.file else { return };
+        if f.metadata().is_ok_and(|m| m.len() > MAX_LOG) {
+            let _ = fs::rename(&path, format!("{}.1", path.display()));
+            if let Some(new) = append(path) {
+                *f = new;
+            }
+        }
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+#[derive(Default)]
+struct State {
+    progress: Progress,
+    fresh: Vec<String>,
+    lines: usize,
+}
+
+/// Was der Auftrag gerade tut. Der Server fragt es alle paar Sekunden ab.
+pub struct Report {
+    pub job: i64,
+    pub cancel: Cancel,
+    log: Log,
+    state: Mutex<State>,
+}
+
+impl Report {
+    pub fn new(job: i64, log: Log) -> Self {
+        Self { job, cancel: Cancel::default(), log, state: Mutex::default() }
+    }
+
+    pub fn log(&self, text: impl AsRef<str>) {
+        let line = format!("{} {}", jiff::ZonedDateTime::now().strftime("%H:%M:%S"), text.as_ref());
+        self.log.line(&line);
+        let mut s = lock(&self.state);
+        if s.lines < 1000 {
+            s.lines += 1;
+            s.fresh.push(line);
+        }
+    }
+
+    pub fn update(&self, f: impl FnOnce(&mut Progress)) {
+        f(&mut lock(&self.state).progress);
+    }
+
+    /// Stand mit den Zeilen, die der Server noch nicht kennt.
+    pub fn take(&self) -> Progress {
+        let mut s = lock(&self.state);
+        Progress { log: std::mem::take(&mut s.fresh), ..s.progress.clone() }
+    }
+}
+
+/// Zeile ins Protokoll eines Auftrags.
+#[macro_export]
+macro_rules! say {
+    ($rep:expr, $($a:tt)*) => { $rep.log(format!($($a)*)) };
+}

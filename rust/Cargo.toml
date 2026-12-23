@@ -26,17 +26,19 @@ jiff = "1.1.1"
 ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-aws-lc-rs"] }
 lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls", "rustls-native-certs", "smtp-transport"] }
 md-5 = "0.11"
+nix = { version = "0.30", default-features = false, features = ["net"] }
 md4 = "0.11"
 p12-keystore = "0.1.5"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rcgen = "0.14.7"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider", "stream", "system-proxy"] }
 ring = "0.17.14"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 russh = { version = "0.60.3", default-features = false, features = ["aws-lc-rs", "rsa"] }
 rust-embed = "8.14.0"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
-rustix = { version = "1.1.7", features = ["fs", "process", "system"] }
+rustix = { version = "1.1.7", features = ["fs", "process", "system", "termios"] }
 scrypt = { version = "0.12.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }

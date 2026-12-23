@@ -228,7 +228,7 @@ pub enum Kind {
 }
 
 /// Ein Eintrag im Verzeichnisbaum. Ein Ordner steht immer vor seinem Inhalt.
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Node {
     #[serde(rename = "p")]

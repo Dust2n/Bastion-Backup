@@ -8,12 +8,59 @@ use std::collections::{HashMap, HashSet};
 const MIB: i64 = 1 << 20;
 const GIB: i64 = 1 << 30;
 
-#[derive(Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Machine {
+    pub os: String,
     pub firmware: String,
     #[serde(deserialize_with = "nullable")]
     pub disks: Vec<Disk>,
+    /// Speicher, den ein Image nie enthält (LVM-Thin, ZFS), für das Protokoll.
+    #[serde(skip)]
+    pub not_included: Vec<String>,
+}
+
+/// Bringt `/data/` und `f:\` in eine vergleichbare Form.
+fn norm_volume(os: &str, key: &str) -> String {
+    let key = key.trim();
+    match (os, key) {
+        ("windows", _) => drive(key).unwrap_or_else(|| key.to_uppercase()),
+        (_, "/") => key.into(),
+        _ => key.trim_end_matches('/').into(),
+    }
+}
+
+/// Meint das Muster ein ganzes Windows-Laufwerk (`F:`, `F:\`, `F:\*`)?
+pub fn drive(pattern: &str) -> Option<String> {
+    let p = pattern.trim();
+    let (letter, rest) = p.split_once(':')?;
+    let ok = letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic() && ["", "\\", "/", "*", "\\*", "/*"].contains(&rest);
+    ok.then(|| letter.to_uppercase() + ":")
+}
+
+impl Machine {
+    /// Nimmt Volumes aus dem Image. Was zum Starten nötig ist, bleibt.
+    /// Liefert die weggelassenen und die trotzdem gesicherten.
+    pub fn skip_volumes(&mut self, keys: &[String]) -> (Vec<String>, Vec<String>) {
+        let want: HashSet<_> = keys.iter().map(|k| norm_volume(&self.os, k)).filter(|k| !k.is_empty()).collect();
+        let (mut skipped, mut kept) = (vec![], vec![]);
+        let os = &self.os;
+        let mut visit = |p: &mut Partition| {
+            if p.volume.is_empty() || !want.contains(&norm_volume(os, &p.volume)) {
+                return;
+            }
+            if p.boot_critical(os) {
+                kept.push(p.volume.clone());
+            } else {
+                skipped.push(std::mem::take(&mut p.volume));
+            }
+        };
+        for p in self.disks.iter_mut().flat_map(|d| &mut d.partitions) {
+            visit(p);
+            p.children.iter_mut().for_each(&mut visit);
+        }
+        (skipped, kept)
+    }
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -78,6 +125,12 @@ enum Need {
 }
 
 impl Partition {
+    /// Ohne diese Partition startet das System nicht.
+    fn boot_critical(&self, os: &str) -> bool {
+        const MOUNTS: [&str; 6] = ["/", "/boot", "/boot/efi", "/efi", "/usr", "/var"];
+        ["system", "boot", "esp"].contains(&&*self.role) || os != "windows" && MOUNTS.contains(&&*norm_volume(os, &self.mount))
+    }
+
     fn need(&self) -> Need {
         let saved = !self.volume.is_empty();
         match &*self.role {
@@ -105,7 +158,7 @@ impl Partition {
         }
     }
 
-    fn all(&self) -> impl Iterator<Item = &Self> {
+    pub fn all(&self) -> impl Iterator<Item = &Self> {
         std::iter::once(self).chain(&self.children)
     }
 }
@@ -119,6 +172,16 @@ impl Disk {
             Need::AtLeast(n) => n,
         };
         3 * MIB + self.partitions.iter().map(need).sum::<i64>()
+    }
+
+    /// Schätzt, was eine Wiederherstellung schreibt: die belegten Bereiche mit
+    /// etwas Zuschlag für das Dateisystem. Nur das braucht auf einem dünn
+    /// belegten Speicher Platz.
+    pub fn data_size(&self) -> i64 {
+        let leaf = self.partitions.iter().flat_map(|p| if p.children.is_empty() { std::slice::from_ref(p) } else { &p.children });
+        let used: i64 = leaf.filter(|p| !p.volume.is_empty()).map(|p| p.used).sum();
+        let n = used + used / 10 + 512 * MIB;
+        if self.size > 0 { n.min(self.size) } else { n }
     }
 
     /// Rechnet mit dem, was in der Sicherung steckt: Von NTFS komprimierte
@@ -243,6 +306,19 @@ mod tests {
         let s = snap("linux", &[("/", 0)], json!({"firmware": "bios", "disks": [{"style": "mbr", "size": 32 * GIB, "partitions": [pv]}]}));
         let d = image_disks(&s).unwrap();
         assert!(d.len() == 1 && d[0].system && d[0].size == 32 * GIB);
+    }
+
+    #[test]
+    fn skipped_volumes() {
+        assert_eq!(drive(" f:\\* "), Some("F:".into()));
+        assert_eq!(drive("f:\\Daten"), None);
+        let lv = |v: &str| Partition { role: "data".into(), mount: v.into(), volume: v.into(), ..Partition::default() };
+        let pv = Partition { role: "lvm".into(), children: vec![lv("/"), lv("/var"), lv("/srv")], ..Partition::default() };
+        let disks = vec![Disk { partitions: vec![pv, lv("/home")], ..Disk::default() }];
+        let mut m = Machine { os: "linux".into(), disks, ..Machine::default() };
+        let keys = ["/srv/", "/var", "/home", "/fehlt"].map(String::from);
+        assert_eq!(m.skip_volumes(&keys), (vec!["/srv".into(), "/home".into()], vec!["/var".into()]));
+        assert_eq!(m.disks[0].partitions[0].children.iter().filter(|c| !c.volume.is_empty()).count(), 2);
     }
 
     #[test]

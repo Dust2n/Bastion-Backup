@@ -1,6 +1,6 @@
 [package]
-name = "bastion-rs"
-description = "Sichern und Zurückspielen ohne Server"
+name = "bastion-agent"
+description = "Agent auf jedem gesicherten Rechner"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,8 +11,16 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 bastion-core = { path = "../core" }
 crossbeam-channel.workspace = true
 jiff.workspace = true
+nix.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
 rustix.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+zstd.workspace = true

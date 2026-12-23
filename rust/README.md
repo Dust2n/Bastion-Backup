@@ -6,13 +6,13 @@ Hier entsteht Bastion neu in Rust. Noch nicht für den Einsatz gedacht, bis zum 
 |---|---|
 | `core` | Datenmodell, Blockgrenzen, Verschlüsselung, Blockspeicher, Exportdatei |
 | `server` | der Server: gleiche Schnittstelle, gleiche Datenbank und gleicher Speicher wie in Go |
-| `agent` | bisher nur Sichern, Prüfen und Zurückspielen mit Exportdateien |
+| `agent` | der Agent: gleiche Aufträge, gleiche Einstellungen und gleiche Befehle wie in Go, bisher nur für Linux |
 
 Die Oberfläche kommt unverändert aus `internal/server/web` und `internal/server/webext`.
 
 ## Stand
 
-Der Server arbeitet mit unveränderten Go-Agents. Der Go-Server kann denselben Datenordner öffnen und umgekehrt, nur nicht beide gleichzeitig.
+Server und Agent arbeiten in jeder Mischung mit ihren Gegenstücken aus Go. Der Go-Server kann denselben Datenordner öffnen und umgekehrt, nur nicht beide gleichzeitig.
 
 Fertig im Server:
 
@@ -31,19 +31,26 @@ Fertig im Server:
 - Import aus Acronis, VMware-Hosts über einen anderen Agent
 - Rettungssystem als Paket zum Bauen, Hochladen und Verteilen, Netzwerkstart mit `-pxe`
 
+Fertig im Agent für Linux:
+
+- Dateien und ganze Systeme sichern (LVM- und btrfs-Snapshots), zurückspielen, prüfen, Export als Datei
+- Einrichten als Dienst, signierte Updates, Übernahme einer Identität, Start des Rettungssystems
+- Proxmox VE: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
+
 Fehlt noch:
 
 - WinPE direkt auf einem Windows-Server bauen: Dafür müsste auch der Server unter Windows laufen. Das Paket zum Bauen geht.
-- Agent in Rust, auch für Windows
+- Agent: VMware-Hosts betreuen, Rettungssystem, Windows mit Hyper-V und Import aus Acronis
 
 ## Prüfen
 
 | Befehl | Prüft |
 |---|---|
 | `cargo test` | einzelne Bausteine |
-| `servertest.py` | Server mit echtem Go-Agent: sichern, zurückspielen, Abstürze, beschädigter Block, Wechsel zum Go-Server und zurück |
+| `servertest.py` | Server mit echtem Agent (Go oder Rust): sichern, zurückspielen, Abstürze, beschädigter Block, Wechsel zum Go-Server und zurück |
 | `dateitest.py` | blättern, herunterladen, Export und Import mit dem Go-Server als Gegenprobe, verschieben, Server neu aufsetzen |
 | `vmtest.py` | VMs, ganze Systeme, Starttests, Import, VMware, Rettungssystem und Netzwerkstart mit gespielten Hosts, dazu jede Antwort im Vergleich zum Go-Server |
+| `pvetest.py` | Agent auf einem echten Proxmox-Host: sichern, zurückspielen, Kopie starten, Starttest, Abbruch |
 | `netztest.py` | Mail, eigenes Zertifikat, Update, auf Wunsch Verteilung an echte Rechner und Active Directory |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |
 | `kreuztest-speicher.sh` | Go und Rust arbeiten abwechselnd im selben Blockspeicher |

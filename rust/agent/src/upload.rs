@@ -1,0 +1,230 @@
+//! Überträgt Blöcke, die das Ziel noch nicht hat.
+//!
+//! Ein Thread fragt für viele Blöcke auf einmal, welche fehlen, vier
+//! verdichten und schicken sie.
+
+use crate::client::{Store, status};
+use anyhow::{Context, Result, bail};
+use bastion_core::model::Id;
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{Scope, sleep};
+use std::time::{Duration, Instant};
+
+const WORKERS: usize = 4;
+/// So viele Blöcke stehen in einer Frage an den Server. Sie liegen bis zur
+/// Antwort im Speicher.
+const BATCH: usize = 256;
+const BATCH_BYTES: usize = 32 << 20;
+
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Zeichen zum Abbrechen, das alle Teile eines Auftrags sehen.
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn set(&self) {
+        self.0.store(true, Relaxed);
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.0.load(Relaxed)
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if self.is_set() { bail!("abgebrochen") } else { Ok(()) }
+    }
+
+    /// Wartet, aber nicht über einen Abbruch hinaus.
+    pub fn sleep(&self, d: Duration) -> Result<()> {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            self.check()?;
+            sleep(Duration::from_millis(100).min(end - Instant::now().min(end)));
+        }
+        self.check()
+    }
+}
+
+type Item = (Id, Vec<u8>);
+
+struct Shared {
+    store: Arc<dyn Store>,
+    cancel: Cancel,
+    known: Mutex<HashSet<Id>>,
+    error: Mutex<Option<anyhow::Error>>,
+    failed: AtomicBool,
+    /// Zeitpunkt, ab dem die Bandbreite wieder frei ist.
+    next: Mutex<Instant>,
+    rate: f64,
+    new_bytes: AtomicI64,
+}
+
+impl Shared {
+    fn fail(&self, e: anyhow::Error) {
+        lock(&self.error).get_or_insert(e);
+        self.failed.store(true, Relaxed);
+    }
+
+    fn stopped(&self) -> bool {
+        self.failed.load(Relaxed) || self.cancel.is_set()
+    }
+
+    /// Wiederholt, was am Netz oder am Server liegen kann. Ein voller
+    /// Speicher (507) und abgelehnte Anfragen beenden die Sicherung sofort.
+    fn retry<T>(&self, mut f: impl FnMut() -> Result<T>) -> Result<T> {
+        for n in 1.. {
+            match f() {
+                Err(e) => match status(&e) {
+                    Some(507) => return Err(e),
+                    Some(s) if s < 500 && s != 429 => return Err(e),
+                    _ if n == 5 => return Err(e),
+                    _ => self.cancel.sleep(Duration::from_secs(2 * n))?,
+                },
+                r => return r,
+            }
+        }
+        unreachable!()
+    }
+
+    fn throttle(&self, n: usize) -> Result<()> {
+        if self.rate <= 0.0 {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let at = {
+            let mut next = lock(&self.next);
+            let at = (*next).max(now);
+            *next = at + Duration::from_secs_f64(n as f64 / self.rate);
+            at
+        };
+        self.cancel.sleep(at - now)
+    }
+
+    fn send(&self, z: &mut zstd::bulk::Compressor, id: Id, b: &[u8]) -> Result<()> {
+        let z = z.compress(b)?;
+        self.throttle(z.len())?;
+        self.retry(|| self.store.put(id, &z))?;
+        self.new_bytes.fetch_add(z.len() as i64, Relaxed);
+        Ok(())
+    }
+
+    fn flush(&self, batch: &mut Vec<Item>, to: &Sender<Item>) {
+        let batch = std::mem::take(batch);
+        if batch.is_empty() || self.stopped() {
+            return;
+        }
+        let ids: Vec<_> = batch.iter().map(|i| i.0).collect();
+        match self.retry(|| self.store.missing(&ids)) {
+            Ok(m) => {
+                let m: HashSet<_> = m.into_iter().collect();
+                batch.into_iter().filter(|i| m.contains(&i.0)).for_each(|i| _ = to.send(i));
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn ask(&self, pending: &Receiver<Item>, to: &Sender<Item>) {
+        let (mut batch, mut bytes, mut since) = (vec![], 0, Instant::now());
+        const WAIT: Duration = Duration::from_millis(200);
+        loop {
+            let left = if batch.is_empty() { Duration::from_secs(3600) } else { WAIT.saturating_sub(since.elapsed()) };
+            match pending.recv_timeout(left) {
+                Ok(i) => {
+                    if batch.is_empty() {
+                        since = Instant::now();
+                    }
+                    bytes += i.1.len();
+                    batch.push(i);
+                    if batch.len() < BATCH && bytes < BATCH_BYTES {
+                        continue;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return self.flush(&mut batch, to),
+            }
+            self.flush(&mut batch, to);
+            bytes = 0;
+        }
+    }
+}
+
+pub struct Uploader {
+    shared: Arc<Shared>,
+    pending: Sender<Item>,
+    done: Receiver<()>,
+}
+
+impl Uploader {
+    /// `kbps` 0: ohne Grenze.
+    pub fn start<'s>(scope: &'s Scope<'s, '_>, store: Arc<dyn Store>, cancel: &Cancel, kbps: i64) -> Self {
+        let shared = Arc::new(Shared {
+            store,
+            cancel: cancel.clone(),
+            known: Mutex::default(),
+            error: Mutex::default(),
+            failed: AtomicBool::new(false),
+            next: Mutex::new(Instant::now()),
+            rate: kbps.max(0) as f64 * 1024.0,
+            new_bytes: AtomicI64::new(0),
+        });
+        let (pending, asked) = bounded(16);
+        let (to, work) = bounded::<Item>(4);
+        let (alive, done) = bounded::<()>(0);
+        let s = shared.clone();
+        scope.spawn(move || s.ask(&asked, &to));
+        for _ in 0..WORKERS {
+            let (s, work, alive) = (shared.clone(), work.clone(), alive.clone());
+            scope.spawn(move || {
+                let _alive = alive;
+                let mut z = match zstd::bulk::Compressor::new(3) {
+                    Ok(z) => z,
+                    Err(e) => return s.fail(e.into()),
+                };
+                for (id, b) in work {
+                    // nach einem Fehler nur noch leeren, damit niemand wartet
+                    if !s.stopped() {
+                        s.send(&mut z, id, &b).unwrap_or_else(|e| s.fail(e));
+                    }
+                }
+            });
+        }
+        Self { shared, pending, done }
+    }
+
+    /// Diese Blöcke hat das Ziel schon.
+    pub fn mark_known(&self, ids: &[Id]) {
+        lock(&self.shared.known).extend(ids);
+    }
+
+    pub fn failed(&self) -> bool {
+        self.shared.stopped()
+    }
+
+    pub fn add(&self, b: &[u8]) -> Result<Id> {
+        let id = Id::of(b);
+        if self.failed() {
+            bail!("abgebrochen");
+        }
+        if lock(&self.shared.known).insert(id) {
+            self.pending.send((id, b.to_vec())).ok().context("abgebrochen")?;
+        }
+        Ok(id)
+    }
+
+    /// Wartet, bis alles übertragen ist, und liefert die Bytes.
+    pub fn finish(self) -> Result<i64> {
+        drop(self.pending);
+        let _ = self.done.recv(); // endet, wenn der letzte Arbeiter fertig ist
+        if let Some(e) = lock(&self.shared.error).take() {
+            return Err(e);
+        }
+        self.shared.cancel.check()?;
+        Ok(self.shared.new_bytes.load(Relaxed))
+    }
+}

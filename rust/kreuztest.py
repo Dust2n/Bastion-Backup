@@ -97,7 +97,7 @@ def run(*a):
 shutil.rmtree(src, ignore_errors=True)
 build()
 want, files = listing(src), {}
-for name, cmd in (("go", [goagent, "backup-file"]), ("rust", [rust, "backup"])):
+for name, cmd in (("go", [goagent, "backup-file"]), ("rust", [rust, "backup-file"])):
     d = f"{base}/{name}"
     shutil.rmtree(d, ignore_errors=True)
     os.mkdir(d)
@@ -107,8 +107,8 @@ for name, cmd in (("go", [goagent, "backup-file"]), ("rust", [rust, "backup"])):
 bad = 0
 for name, f in files.items():
     run(goagent, "check-file", f)
-    run(rust, "check", f)
-    for reader, cmd in (("go", [gorestore, f, base + "/ziel", "alles"]), ("rust", [rust, "restore", f, "--to", base + "/ziel", "--full"])):
+    run(rust, "check-file", f)
+    for reader, cmd in (("go", [gorestore, f, base + "/ziel", "alles"]), ("rust", [rust, "restore-file", f, "--to", base + "/ziel", "--full"])):
         shutil.rmtree(base + "/ziel", ignore_errors=True)
         run(*cmd)
         got = listing(base + "/ziel")
@@ -129,13 +129,13 @@ def refuses(what, *a, **e):
 
 
 whole = open(files["go"], "rb").read()
-refuses("falsches Passwort", rust, "check", files["go"], BASTION_FILE_PASSPHRASE="falsch-falsch-falsch")
+refuses("falsches Passwort", rust, "check-file", files["go"], BASTION_FILE_PASSPHRASE="falsch-falsch-falsch")
 for what, data in [("abgeschnitten", whole[:-5]), ("halbe Datei", whole[:len(whole) // 2]), ("nur Kopf", whole[:92]), ("leer", b""),
                    ("fremde Datei", b"x" * 5000)] + [
                    (f"Bit gekippt bei {i}", whole[:i] + bytes([whole[i] ^ 1]) + whole[i + 1:])
                    for i in (20, 60, 100, 5000, len(whole) // 2, len(whole) - 25, len(whole) - 100, len(whole) - 200_000)]:
     with open(base + "/kaputt", "wb") as h:
         h.write(data)
-    refuses(what, rust, "check", base + "/kaputt")
+    refuses(what, rust, "check-file", base + "/kaputt")
 os.remove(base + "/kaputt")
 sys.exit(bad > 0)

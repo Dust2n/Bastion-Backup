@@ -7,6 +7,7 @@ use crate::events::Speeds;
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+pub use bastion_core::human;
 use bastion_core::store::{self, Store};
 use bastion_core::{model::Id, random};
 use ring::signature::Ed25519KeyPair;
@@ -124,15 +125,6 @@ pub fn disk_free(p: &Path) -> Option<(i64, i64)> {
     let s = rustix::fs::statvfs(p).ok()?;
     let size = |blocks: u64| i64::try_from(blocks.saturating_mul(s.f_frsize)).unwrap_or(i64::MAX);
     (s.f_blocks > 0).then(|| (size(s.f_bavail), size(s.f_blocks)))
-}
-
-pub fn human(n: i64) -> String {
-    let (mut f, mut i) = (n as f64, 0);
-    while f >= 1024.0 && i < 4 {
-        f /= 1024.0;
-        i += 1;
-    }
-    format!("{f:.1} {}", ["B", "KiB", "MiB", "GiB", "TiB"][i]).replace(".0 ", " ")
 }
 
 pub struct Storage {

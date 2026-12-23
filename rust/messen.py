@@ -30,13 +30,13 @@ for src in sys.argv[5:]:
     subprocess.run(f"find {src} -xdev -type f -print0 | xargs -0 cat > /dev/null", shell=True)  # in den Zwischenspeicher
     res = {}
     for _ in range(3):
-        for name, b in (("Go", [goagent, "backup-file"]), ("Rust", [rust, "backup"])):
+        for name, b in (("Go", [goagent, "backup-file"]), ("Rust", [rust, "backup-file"])):
             d = fresh(f"{base}/{name}")
             res.setdefault(("sichern", name), []).append(run(*b, "--to", d, "--path", src))
         f = f"{base}/Go/" + os.listdir(f"{base}/Go")[0]
         size = {n: os.path.getsize(f"{base}/{n}/" + os.listdir(f"{base}/{n}")[0]) >> 20 for n in ("Go", "Rust")}
         for name, c, r in (("Go", [goagent, "check-file", f], [gorestore, f, base + "/z", "alles"]),
-                           ("Rust", [rust, "check", f], [rust, "restore", f, "--to", base + "/z", "--full"])):
+                           ("Rust", [rust, "check-file", f], [rust, "restore-file", f, "--to", base + "/z", "--full"])):
             res.setdefault(("prüfen", name), []).append(run(*c))
             shutil.rmtree(base + "/z", ignore_errors=True)
             res.setdefault(("zurück", name), []).append(run(*r))
