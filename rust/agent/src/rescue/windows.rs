@@ -462,7 +462,10 @@ fn keep_letters(m: &Mounts) -> Result<()> {
         }
     }
     ensure!(!values.is_empty(), "keine Laufwerke");
-    let k = registry::load(&m.config()?)?.create("MountedDevices")?;
+    // Erst mit dem Aushängen steht alles auf der Platte, und das geht nur,
+    // wenn darin kein Schlüssel mehr offen ist: `k` muss vor `hive` wegfallen
+    let hive = registry::load(&m.config()?)?;
+    let k = hive.create("MountedDevices")?;
     for n in k.names().iter().filter(|n| n.starts_with("\\DosDevices\\")) {
         k.delete(n)?;
     }
