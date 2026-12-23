@@ -1,6 +1,7 @@
 //! Verbindung zum Server. Dessen Zertifikat ist über den Fingerabdruck
 //! hinterlegt, ohne Fingerabdruck gilt der Zertifikatsspeicher des Rechners.
 
+use crate::upload::lock;
 use anyhow::{Context, Result, anyhow, ensure};
 use bastion_core::decompress;
 use bastion_core::model::{Id, Snapshot};
@@ -14,7 +15,7 @@ use rustls::{ClientConfig, DigitallySignedStruct, Error, RootCertStore, Signatur
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -46,6 +47,8 @@ pub fn clean_fingerprint(f: &str) -> String {
 #[derive(Debug)]
 struct Pin {
     print: String,
+    /// Fingerabdruck des gezeigten Zertifikats.
+    seen: Arc<Mutex<String>>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -58,7 +61,9 @@ impl ServerCertVerifier for Pin {
         _: &[u8],
         _: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if Id::of(cert).to_string() == self.print {
+        let shown = Id::of(cert).to_string();
+        lock(&self.seen).clone_from(&shown);
+        if shown == self.print {
             return Ok(ServerCertVerified::assertion());
         }
         Err(Error::General("Server-Zertifikat passt nicht zum hinterlegten Fingerabdruck".into()))
@@ -87,19 +92,36 @@ impl ServerCertVerifier for Pin {
     }
 }
 
-fn tls(print: &str) -> Result<ClientConfig> {
+fn tls(print: &str, seen: Option<Arc<Mutex<String>>>) -> Result<ClientConfig> {
     let provider = Arc::new(aws_lc_rs::default_provider());
-    let verifier: Arc<dyn ServerCertVerifier> = if print.is_empty() {
+    let verifier: Arc<dyn ServerCertVerifier> = if print.is_empty() && seen.is_none() {
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
         WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
             .build()
             .context("Ohne Fingerabdruck braucht der Rechner einen Zertifikatsspeicher")?
     } else {
-        Arc::new(Pin { print: print.into(), provider: provider.clone() })
+        Arc::new(Pin { print: print.into(), seen: seen.unwrap_or_default(), provider: provider.clone() })
     };
     let c = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions()?;
     Ok(c.dangerous().with_custom_certificate_verifier(verifier).with_no_client_auth())
+}
+
+fn http(tls: ClientConfig) -> Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .connect_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(30))
+        .pool_max_idle_per_host(16)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(None)
+        .build()?)
+}
+
+/// Verbindung zu einem Gerät, das genau dieses Zertifikat zeigen muss. In
+/// `seen` steht danach das gezeigte, auch wenn es nicht passt.
+pub fn pinned(print: &str, seen: Arc<Mutex<String>>) -> Result<reqwest::blocking::Client> {
+    http(tls(print, Some(seen))?)
 }
 
 const JSON: &str = "application/json";
@@ -115,14 +137,7 @@ pub struct Client {
 
 impl Client {
     pub fn new(server: &str, fingerprint: &str, auth: String) -> Result<Self> {
-        let http = reqwest::blocking::Client::builder()
-            .tls_backend_preconfigured(tls(&clean_fingerprint(fingerprint))?)
-            .connect_timeout(Duration::from_secs(15))
-            .tcp_keepalive(Duration::from_secs(30))
-            .pool_max_idle_per_host(16)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(None)
-            .build()?;
+        let http = http(tls(&clean_fingerprint(fingerprint), None)?)?;
         Ok(Self { base: server.trim_end_matches('/').into(), auth, http })
     }
 
@@ -164,7 +179,7 @@ impl Client {
 }
 
 /// `reqwest` nennt sonst nur die Adresse und nicht den Grund.
-fn readable(e: reqwest::Error) -> anyhow::Error {
+pub fn readable(e: reqwest::Error) -> anyhow::Error {
     let e = e.without_url();
     let mut last: &dyn std::error::Error = &e;
     while let Some(s) = last.source() {

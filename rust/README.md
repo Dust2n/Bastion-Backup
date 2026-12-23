@@ -36,11 +36,12 @@ Fertig im Agent für Linux:
 - Dateien und ganze Systeme sichern (LVM- und btrfs-Snapshots), zurückspielen, prüfen, Export als Datei
 - Einrichten als Dienst, signierte Updates, Übernahme einer Identität, Start des Rettungssystems
 - Proxmox VE: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
+- VMware: Hosts betreuen und ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM
 
 Fehlt noch:
 
 - WinPE direkt auf einem Windows-Server bauen: Dafür müsste auch der Server unter Windows laufen. Das Paket zum Bauen geht.
-- Agent: VMware-Hosts betreuen, Rettungssystem, Windows mit Hyper-V und Import aus Acronis
+- Agent: Rettungssystem, Windows mit Hyper-V und Import aus Acronis
 
 ## Prüfen
 
@@ -51,6 +52,7 @@ Fehlt noch:
 | `dateitest.py` | blättern, herunterladen, Export und Import mit dem Go-Server als Gegenprobe, verschieben, Server neu aufsetzen |
 | `vmtest.py` | VMs, ganze Systeme, Starttests, Import, VMware, Rettungssystem und Netzwerkstart mit gespielten Hosts, dazu jede Antwort im Vergleich zum Go-Server |
 | `pvetest.py` | Agent auf einem echten Proxmox-Host: sichern, zurückspielen, Kopie starten, Starttest, Abbruch |
+| `esxtest.py` | Agent sichert VMs eines echten ESXi-Hosts und spielt ihre Platten in einen Ordner zurück |
 | `netztest.py` | Mail, eigenes Zertifikat, Update, auf Wunsch Verteilung an echte Rechner und Active Directory |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |
 | `kreuztest-speicher.sh` | Go und Rust arbeiten abwechselnd im selben Blockspeicher |

@@ -14,10 +14,12 @@ anyhow.workspace = true
 base64.workspace = true
 bastion-core = { path = "../core" }
 crossbeam-channel.workspace = true
+flate2.workspace = true
 jiff.workspace = true
 nix.workspace = true
 reqwest.workspace = true
 ring.workspace = true
+roxmltree.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 rustix.workspace = true

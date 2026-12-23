@@ -45,6 +45,9 @@ pub struct Outcome {
     /// Nachweis einer Wiederherstellung.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<Value>,
+    /// Was der Agent beim Verbinden mit einem VMware-Host erfahren hat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vmware: Option<Value>,
 }
 
 impl Outcome {

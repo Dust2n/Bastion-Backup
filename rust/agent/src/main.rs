@@ -16,6 +16,7 @@ mod system;
 mod target;
 mod upload;
 mod vm;
+mod vmware;
 mod walk;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -137,7 +138,8 @@ fn serve() -> Result<()> {
     // Ein Absturz soll im Protokoll stehen, nicht nur auf dem Bildschirm
     let out = log.clone();
     std::panic::set_hook(Box::new(move |p| out.line(&format!("interner Fehler: {p}"))));
-    agent::Agent::new(cfg, log)?.run()
+    agent::Agent::new(cfg, log)?.run();
+    Ok(())
 }
 
 fn run() -> Result<()> {

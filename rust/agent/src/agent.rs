@@ -3,26 +3,30 @@
 use crate::backup::{self, Params};
 use crate::browse;
 use crate::client::{Client, Store, status};
-use crate::config::Config;
+use crate::config::{Config, Remote};
 use crate::hardware::{self, Hardware};
 use crate::install::{self, addresses};
 use crate::proxmox::Proxmox;
 use crate::report::{Log, Outcome, Progress, Report};
 use crate::restore::{self, Existing, Rights, Target};
 use crate::target::{self, Target as VmTarget};
+use crate::upload::lock;
 use crate::vm::{self, Host};
+use crate::vmware::{Unconfirmed, VMware};
 use crate::{VERSION, say, system};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::human;
 use bastion_core::layout::Machine;
-use bastion_core::model::{Volume, nullable};
+use bastion_core::model::{Snapshot, Volume, nullable};
 use crossbeam_channel::{RecvTimeoutError, bounded};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
@@ -55,7 +59,14 @@ pub struct Agent {
     proxmox: Option<Proxmox>,
     vms: Option<Instant>,
     restored: Option<(Value, Instant)>,
+    /// Gesetzt, wenn er für einen VMware-Host fragt.
+    remote: Option<(Remote, VMware)>,
+    about: String,
+    /// Betreute Hosts und das Zeichen, das ihren Thread beendet.
+    remotes: Remotes,
 }
+
+type Remotes = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
 fn restored_path() -> PathBuf {
     system::config_path().with_file_name("restored.json")
@@ -75,10 +86,94 @@ impl Agent {
     pub fn new(cfg: Config, log: Log) -> Result<Self> {
         let client = cfg.client()?;
         let machine = hardware::machine_id(&hardware::collect());
-        Ok(Self { cfg, client, log, machine, layout: None, details: None, proxmox: Proxmox::here(), vms: None, restored: restored() })
+        Ok(Self {
+            cfg,
+            client,
+            log,
+            machine,
+            layout: None,
+            details: None,
+            proxmox: Proxmox::here(),
+            vms: None,
+            restored: restored(),
+            remote: None,
+            about: String::new(),
+            remotes: Remotes::default(),
+        })
+    }
+
+    /// Betreut einen Host in einem eigenen Thread und unter dessen Kennung.
+    fn start_remote(&self, r: Remote) -> Result<()> {
+        let cfg = Config { agent_id: r.agent_id.clone(), secret: r.secret.clone(), remotes: vec![], ..self.cfg.clone() };
+        let agent = Self {
+            client: cfg.client()?,
+            cfg,
+            log: self.log.clone(),
+            machine: String::new(),
+            layout: None,
+            details: None,
+            proxmox: None,
+            vms: None,
+            restored: None,
+            about: String::new(),
+            remotes: self.remotes.clone(),
+            remote: Some((r.clone(), VMware::new(r.vmware))),
+        };
+        self.stop_remote(&r.agent_id);
+        let stop = Arc::new(AtomicBool::new(false));
+        lock(&self.remotes).insert(r.agent_id, stop.clone());
+        self.log.line(&format!("Betreue VMware-Host {}", r.name));
+        thread::spawn(move || agent.poll(&stop));
+        Ok(())
+    }
+
+    fn stop_remote(&self, id: &str) {
+        if let Some(s) = lock(&self.remotes).remove(id) {
+            s.store(true, Relaxed);
+        }
+    }
+
+    /// Was ein betreuter Host an Stelle dieses Rechners meldet.
+    fn remote_info(&mut self) -> Option<Value> {
+        let (r, host) = self.remote.as_ref()?;
+        if self.details.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+            self.details = Some(Instant::now());
+            match host.about() {
+                Ok(a) => self.about = a,
+                Err(e) => self.log.line(&format!("{}: {e:#}", r.name)),
+            }
+        }
+        let address = r.vmware.address();
+        let ip = address.rsplit_once(':').filter(|(h, _)| !h.contains(':')).map_or(address, |(h, _)| h);
+        Some(json!({"hostname": r.name, "os": "vmware", "os_version": self.about, "version": VERSION, "ips": [ip]}))
+    }
+
+    fn host(&self) -> Option<&dyn Host> {
+        match (&self.remote, &self.proxmox) {
+            (Some((_, h)), _) => Some(h),
+            (_, h) => h.as_ref().map(|h| h as &dyn Host),
+        }
     }
 
     fn info(&mut self) -> Value {
+        let mut v = self.remote_info().unwrap_or_else(|| self.own_info());
+        if self.vms.is_none_or(|t| t.elapsed() > VMS_EVERY) {
+            self.vms = Some(Instant::now());
+            match self.host().map(|h| h.list()) {
+                Some(Ok(vms)) => v["vms"] = json!(vms),
+                Some(Err(e)) => self.log.line(&format!("VMs des Hosts: {e:#}")),
+                None => {}
+            }
+            match self.proxmox.as_ref().map(|h| h.info()) {
+                Some(Ok(i)) => v["vm_target"] = json!(i),
+                Some(Err(e)) => self.log.line(&format!("VM-Ziel: {e:#}")),
+                None => {}
+            }
+        }
+        v
+    }
+
+    fn own_info(&mut self) -> Value {
         let (ips, macs) = addresses();
         let mut v = json!({"hostname": system::hostname(), "os": std::env::consts::OS, "os_version": system::os_version(),
             "arch": system::arch(), "version": VERSION, "ips": ips, "macs": macs, "machine_id": self.machine, "lists": true});
@@ -96,21 +191,10 @@ impl Agent {
                 Err(e) => self.log.line(&format!("Layout: {e:#}")),
             }
         }
-        if let Some(h) = self.proxmox.as_ref().filter(|_| self.vms.is_none_or(|t| t.elapsed() > VMS_EVERY)) {
-            self.vms = Some(Instant::now());
-            match h.list() {
-                Ok(vms) => v["vms"] = json!(vms),
-                Err(e) => self.log.line(&format!("VMs des Hosts: {e:#}")),
-            }
-            match h.info() {
-                Ok(i) => v["vm_target"] = json!(i),
-                Err(e) => self.log.line(&format!("VM-Ziel: {e:#}")),
-            }
-        }
         v
     }
 
-    pub fn run(mut self) -> ! {
+    pub fn run(self) {
         self.log.line(&format!("Bastion-Agent {VERSION} verbindet mit {}", self.cfg.server));
         if let Some(job) = system::staged_job() {
             let msg = "Rettungssystem wurde nicht ausgeführt oder vor dem Löschen der Festplatte abgebrochen; das alte System läuft weiter";
@@ -119,8 +203,16 @@ impl Agent {
                 self.log.line(&format!("Auftrag {job} nicht gemeldet: {e:#}"));
             }
         }
+        for r in self.cfg.remotes.clone() {
+            let name = r.name.clone();
+            self.start_remote(r).unwrap_or_else(|e| self.log.line(&format!("{name}: {e:#}")));
+        }
+        self.poll(&AtomicBool::new(false));
+    }
+
+    fn poll(mut self, stop: &AtomicBool) {
         let mut pause = Duration::from_secs(5);
-        loop {
+        while !stop.load(Relaxed) {
             let info = self.info();
             match self.client.post::<Job>("/api/agent/poll", &info, Duration::from_secs(90)) {
                 Ok(job) => {
@@ -129,7 +221,7 @@ impl Agent {
                         self.restored = None;
                         let _ = fs::remove_file(restored_path());
                     }
-                    if let Some(job) = job {
+                    if let Some(job) = job.filter(|_| !stop.load(Relaxed)) {
                         self.handle(job);
                     }
                 }
@@ -157,7 +249,7 @@ impl Agent {
     fn handle(&mut self, job: Job) {
         if let Some(r) = job.list {
             self.list(r);
-        } else if job.kind == "identity" {
+        } else if job.kind == "identity" && self.remote.is_none() {
             self.adopt(job.params).unwrap_or_else(|e| self.log.line(&format!("Neue Identität nicht übernommen: {e:#}")));
         } else if job.id != 0 {
             self.job(job);
@@ -178,9 +270,8 @@ impl Agent {
         }
         let p: Identity = serde_json::from_value(p)?;
         ensure!(!p.agent_id.is_empty() && !p.secret.is_empty(), "Angaben unvollständig");
-        let cfg = Config { agent_id: p.agent_id, secret: p.secret, ..self.cfg.clone() };
         // Erst speichern: Nach einem Neustart darf er nicht wieder der andere sein
-        cfg.save()?;
+        let cfg = Config::change(|c| (c.agent_id, c.secret) = (p.agent_id, p.secret))?;
         self.log.line(&format!("{} – dieser Rechner ist jetzt der eigene Agent {} (bisher {})", p.reason, cfg.agent_id, p.clone_of));
         self.client = cfg.client()?;
         self.cfg = cfg;
@@ -252,6 +343,12 @@ impl Agent {
 
     /// Was erst geschieht, wenn der Server das Ergebnis kennt.
     fn after(&self, job: &Job, out: &Outcome) {
+        if let Some((r, _)) = &self.remote {
+            if job.kind == "uninstall" && out.success {
+                self.stop_remote(&r.agent_id);
+            }
+            return;
+        }
         match &*job.kind {
             "uninstall" => {
                 install::goodbye("über die Weboberfläche deinstalliert");
@@ -276,6 +373,21 @@ impl Agent {
 
     fn work(&self, rep: &Report, job: &Job) -> Result<Outcome> {
         let p = job.params.clone();
+        if let Some((r, _)) = &self.remote {
+            return match &*job.kind {
+                "backup" => {
+                    let p: Params = serde_json::from_value(p).context("Auftrag nicht lesbar")?;
+                    ensure!(p.kind == "vm", "von einem VMware-Host lassen sich nur VMs sichern (Backup-Art „VMs“)");
+                    self.backup(rep, &p)
+                }
+                "uninstall" => {
+                    Config::change(|c| c.remotes.retain(|x| x.agent_id != r.agent_id))?;
+                    Ok(Outcome::ok("VMware-Host vom Proxy entfernt"))
+                }
+                "update" => Ok(Outcome::ok("wird mit dem Agent des Proxys aktualisiert")),
+                k => bail!("auf einem VMware-Host nicht möglich: {k}"),
+            };
+        }
         match &*job.kind {
             "backup" => self.backup(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
             "restore_files" => self.restore_files(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
@@ -288,6 +400,13 @@ impl Agent {
             "restore_image" => self.stage(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
             "update" => install::update(&self.cfg, &self.client, rep, p),
             "uninstall" => Ok(Outcome::ok("Agent wird deinstalliert")),
+            "vmware_attach" => self.attach(rep, serde_json::from_value(p).context("Auftrag nicht lesbar")?),
+            "vmware_detach" => {
+                let id = p["agent_id"].as_str().context("Auftrag unvollständig (Kennung fehlt)")?;
+                self.stop_remote(id);
+                Config::change(|c| c.remotes.retain(|r| r.agent_id != id))?;
+                Ok(Outcome::ok("VMware-Host wird von diesem Agent nicht mehr gesichert"))
+            }
             "import_image" => bail!("der Import von VHDX-Images ist nur mit einem Windows-Agent möglich"),
             "acronis_scan" => bail!("Acronis-Archive lassen sich nur mit einem Windows-Agent durchsuchen"),
             k => bail!("dieser Agent kann den Auftrag {k} noch nicht"),
@@ -296,8 +415,13 @@ impl Agent {
 
     fn backup(&self, rep: &Report, p: &Params) -> Result<Outcome> {
         if p.kind == "vm" {
-            let host = self.proxmox.as_ref().context("Auf diesem Rechner ist kein Proxmox VE installiert")?;
-            return vm::backup(host, Arc::new(self.client.clone()), rep, p, backup::describe(&self.cfg.agent_id, p)?);
+            let host = self.host().context("Auf diesem Rechner ist kein Proxmox VE installiert")?;
+            let mut snap = backup::describe(&self.cfg.agent_id, p)?;
+            if let Some((r, _)) = &self.remote {
+                // Der Rechner, der nur liest, gehört nicht in die Sicherung
+                snap = Snapshot { hostname: r.name.clone(), os: "vmware".into(), os_version: self.about.clone(), machine: None, ..snap };
+            }
+            return vm::backup(host, Arc::new(self.client.clone()), rep, p, snap);
         }
         // Ohne Antwort geht es weiter: Der Server hält Platz zurück und
         // bricht rechtzeitig ab
@@ -319,6 +443,38 @@ impl Agent {
             if r.error.is_empty() { Ok(()) } else { bail!(r.error) }
         };
         backup::run(Arc::new(self.client.clone()), rep, p, backup::describe(&self.cfg.agent_id, p)?, &space)
+    }
+
+    /// Prüft die Verbindung zu einem VMware-Host und betreut ihn ab jetzt.
+    fn attach(&self, rep: &Report, p: AttachParams) -> Result<Outcome> {
+        ensure!(!p.remote.agent_id.is_empty() && !p.remote.secret.is_empty(), "Auftrag unvollständig (Kennung fehlt)");
+        let r = Remote { vmware: p.conn, ..p.remote };
+        let host = VMware::new(r.vmware.clone());
+        say!(rep, "Verbinde mit {}", r.vmware.host);
+        let answer = |success, message: String, about: &str| Outcome {
+            success,
+            message,
+            vmware: Some(json!({"about": about, "thumbprint": host.seen()})),
+            ..Outcome::default()
+        };
+        match host.about() {
+            Ok(about) => {
+                say!(rep, "Verbunden: {about}");
+                let msg = format!("{} wird von diesem Agent gesichert ({about})", r.name);
+                Config::change(|c| {
+                    c.remotes.retain(|x| x.agent_id != r.agent_id);
+                    c.remotes.push(r.clone());
+                })
+                .context("Konfiguration nicht gespeichert")?;
+                self.start_remote(r)?;
+                Ok(answer(true, msg, &about))
+            }
+            Err(e) if e.is::<Unconfirmed>() => {
+                say!(rep, "Zertifikat des Hosts (SHA-256): {}", host.seen());
+                Ok(answer(true, "Zertifikat gelesen, bitte unter Systeme bestätigen".into(), ""))
+            }
+            Err(e) => Ok(answer(false, format!("{e:#}"), "")),
+        }
     }
 
     fn restore_files(&self, rep: &Report, p: &FilesParams) -> Result<Outcome> {
@@ -378,6 +534,14 @@ impl Agent {
         })?;
         Ok(Outcome { waiting: true, ..Outcome::ok(format!("Neustart in das Rettungssystem in {} Sekunden", p.delay_sec)) })
     }
+}
+
+#[derive(Deserialize)]
+struct AttachParams {
+    #[serde(flatten)]
+    remote: Remote,
+    #[serde(flatten)]
+    conn: crate::vmware::Conn,
 }
 
 #[derive(Deserialize, Default)]
