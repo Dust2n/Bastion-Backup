@@ -1254,12 +1254,6 @@ function Maintenance() {
               type: "check",
               fallback: "0",
             },
-            {
-              key: "auto_rescue_build",
-              label: "Windows-Rettungssystem nach Server-Update neu bauen",
-              type: "check",
-              fallback: "1",
-            },
           ]}
           extra={
             <button

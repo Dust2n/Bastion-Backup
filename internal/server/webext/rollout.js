@@ -1,4 +1,4 @@
-// Verwaltung › Agent-Verteilung: Agents über SMB, WinRM oder SSH auf mehreren
+// Verwaltung › Agent-Verteilung: Agents über WinRM oder SSH auf mehreren
 // Systemen installieren. Ein einzelnes System fügt „Systeme“ hinzu.
 import { h, api, state, note, field, block, fold, actions, grid, options, jobState, table, button, dialog, confirm, form, values, toast } from './ui.js';
 import { bytes, when, parseTargets } from './logic.js';
@@ -60,7 +60,7 @@ export async function rolloutPage(el, ctx) {
     const key = h('textarea', { rows: 5, class: 'ext-mono', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----' });
     const keyFold = fold('Privater Schlüssel statt Passwort', key);
     keyFold.hidden = true;
-    const kind = h('select', { name: 'kind', onchange: () => { keyFold.hidden = kind.value !== 'ssh'; if (keyFold.hidden) key.value = ''; key.oninput(); } }, options([['windows', 'Windows (SMB, WinRM, Active Directory)'], ['ssh', 'Linux (SSH)']]));
+    const kind = h('select', { name: 'kind', onchange: () => { keyFold.hidden = kind.value !== 'ssh'; if (keyFold.hidden) key.value = ''; key.oninput(); } }, options([['windows', 'Windows (WinRM, Active Directory)'], ['ssh', 'Linux (SSH)']]));
     key.oninput = () => { secret.required = !key.value.trim(); };
     const d = dialog('Zugangsdaten hinzufügen', form([
       field('Name', h('input', { name: 'name', required: true, placeholder: 'z. B. Domänen-Admin' })),
@@ -100,7 +100,7 @@ export async function rolloutPage(el, ctx) {
       field('Zugangsdaten', credSelect())),
     roleNote,
     fold('Methode, Auftrag und Gruppe', grid(
-      field('Methode', h('select', { name: 'method' }, options([['auto', 'Automatisch'], ['smb', 'SMB und Dienststeuerung'], ['winrm', 'WinRM'], ['ssh', 'SSH (Linux)']])), 'Automatisch nimmt WinRM nur über HTTPS mit vertrauenswürdigem Zertifikat. Ausdrücklich gewählt läuft es auch über HTTP, dann lässt sich der Rechner nicht prüfen: kein Domänen-Admin-Konto verwenden.'),
+      field('Methode', h('select', { name: 'method' }, options([['auto', 'Automatisch'], ['winrm', 'WinRM'], ['ssh', 'SSH (Linux)']])), 'Automatisch nimmt WinRM nur über HTTPS mit vertrauenswürdigem Zertifikat. Ausdrücklich gewählt läuft es auch über HTTP, dann lässt sich der Rechner nicht prüfen: kein Domänen-Admin-Konto verwenden.'),
       field('Sicherungsauftrag', h('select', { name: 'plan_id' }, options([[0, 'Keiner'], ...imagePlans.map((p) => [p.id, p.name])]))),
       field('Gruppe', h('input', { name: 'group' })))),
   ], 'Prüfen und installieren', async (v) => {

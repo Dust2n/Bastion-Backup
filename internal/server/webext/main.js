@@ -106,7 +106,7 @@ function syncDialog() {
   choices.append(h('button', { type: 'button', class: 'ext-push', onclick: () => {
     choices.closest('dialog').querySelector('h2 button')?.click();
     location.hash = '#Verwaltung/Agent-Verteilung';
-  } }, icon('send'), h('strong', {}, 'Mehrere Systeme'), h('small', {}, 'Agent über SMB, WinRM oder SSH verteilen')));
+  } }, icon('send'), h('strong', {}, 'Mehrere Systeme'), h('small', {}, 'Agent über WinRM oder SSH verteilen')));
 }
 
 let queued = false;
