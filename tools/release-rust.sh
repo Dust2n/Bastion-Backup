@@ -1,8 +1,7 @@
 #!/bin/bash
 # Baut die Pakete der Rust-Version: tools/release-rust.sh 1.2.3 [Zielordner]
 # Gleiche Namen, Ordner und Dienste wie bei Go: Ein Update stellt um.
-# Braucht rustup mit den Zielen unten, cargo-zigbuild mit Zig, mingw-w64,
-# nasm und dpkg-deb. Den Server gibt es nur für Linux.
+# Braucht rustup, cargo-zigbuild mit Zig, mingw-w64, cmake, nasm und dpkg-deb. Den Server gibt es nur für Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 v=${1:?Version fehlt} out=$(realpath -m "${2:-out}")
@@ -25,6 +24,7 @@ baue() { # Plattform, Ziel, Teil, Befehl
 }
 # Der Agent läuft ohne jede Bibliothek, auch im Rettungssystem
 laeufe=()
+(cd rust && rustup show active-toolchain >/dev/null) # lädt den Compiler, bevor alle gleichzeitig danach greifen
 baue linux-amd64 x86_64-unknown-linux-musl agent zigbuild & laeufe+=($!)
 baue linux-arm64 aarch64-unknown-linux-musl agent zigbuild & laeufe+=($!)
 baue windows-amd64 x86_64-pc-windows-gnu agent build & laeufe+=($!)

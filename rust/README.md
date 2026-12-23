@@ -59,9 +59,12 @@ Fehlt noch:
 
 ## Prüfen
 
+Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich des Umstiegs vom letzten Release. Den Compiler legt `rust-toolchain.toml` fest.
+
 | Befehl | Prüft |
 |---|---|
 | `cargo test` | einzelne Bausteine |
+| `cargo audit` | bekannte Sicherheitslücken in den Bibliotheken |
 | `servertest.py` | Server mit echtem Agent (Go oder Rust): sichern, zurückspielen, Abstürze, beschädigter Block, Wechsel zum Go-Server und zurück |
 | `dateitest.py` | blättern, herunterladen, Export und Import mit dem Go-Server als Gegenprobe, verschieben, Server neu aufsetzen |
 | `vmtest.py` | VMs, ganze Systeme, Starttests, Import, VMware, Rettungssystem und Netzwerkstart mit gespielten Hosts, dazu jede Antwort im Vergleich zum Go-Server |
