@@ -1,0 +1,167 @@
+//! Angaben über den Rechner und das eigene Programm.
+
+use crate::{text, wide};
+use std::mem::zeroed;
+use std::ptr::{null, null_mut};
+use std::sync::Once;
+use windows_sys::Wdk::Foundation::{NtClose, OBJECT_ATTRIBUTES};
+use windows_sys::Win32::Foundation::{CloseHandle, OBJ_CASE_INSENSITIVE, UNICODE_STRING};
+use windows_sys::Win32::Security::*;
+use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+use windows_sys::Win32::System::SystemInformation::*;
+use windows_sys::Win32::System::Threading::*;
+
+/// Rechte, die ein Administrator hat, aber erst einschalten muss: jede Datei
+/// samt Rechten lesen und schreiben, ohne Rücksicht auf ihre Zugriffsliste.
+const PRIVILEGES: [&str; 6] = [
+    "SeBackupPrivilege",
+    "SeRestorePrivilege",
+    "SeSecurityPrivilege",
+    "SeTakeOwnershipPrivilege",
+    "SeManageVolumePrivilege",
+    "SeCreateSymbolicLinkPrivilege",
+];
+
+pub fn enable_privileges() {
+    static ONCE: Once = Once::new();
+    // SAFETY: `t` hat Platz für genau ein Recht
+    ONCE.call_once(|| unsafe {
+        let mut token = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 {
+            return;
+        }
+        for p in PRIVILEGES {
+            let mut t: TOKEN_PRIVILEGES = zeroed();
+            t.PrivilegeCount = 1;
+            t.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            if LookupPrivilegeValueW(null(), wide(p).as_ptr(), &mut t.Privileges[0].Luid) != 0 {
+                AdjustTokenPrivileges(token, 0, &t, 0, null_mut(), null_mut());
+            }
+        }
+        CloseHandle(token);
+    });
+}
+
+/// Lässt anderen Programmen den Vortritt, solange `true`.
+pub fn low_priority(on: bool) {
+    // SAFETY: betrifft nur dieses Programm
+    unsafe { SetPriorityClass(GetCurrentProcess(), if on { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS }) };
+}
+
+pub fn hostname() -> String {
+    let mut b = [0; 256];
+    let mut n = b.len() as u32;
+    // SAFETY: `b` fasst `n` Zeichen
+    unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, b.as_mut_ptr(), &mut n) };
+    text(&b)
+}
+
+/// Text in der Zeichentabelle, die Programme in der Eingabeaufforderung nutzen.
+pub fn from_dos(b: &[u8]) -> String {
+    use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
+    let mut out = vec![0; b.len()]; // mehr Zeichen als Byte gibt es nicht
+    // SAFETY: beide Bereiche haben die genannte Länge
+    let n = unsafe { MultiByteToWideChar(CP_OEMCP, 0, b.as_ptr(), b.len() as i32, out.as_mut_ptr(), out.len() as i32) };
+    String::from_utf16_lossy(&out[..n.max(0) as usize])
+}
+
+/// Startet der Rechner mit UEFI?
+pub fn uefi() -> bool {
+    let mut t = FirmwareTypeUnknown;
+    // SAFETY: schreibt nur in `t`
+    unsafe { GetFirmwareType(&mut t) != 0 && t == FirmwareTypeUefi }
+}
+
+/// Eingebauter Arbeitsspeicher in Byte.
+pub fn memory() -> u64 {
+    let mut kib = 0;
+    // SAFETY: schreibt nur in die beiden Strukturen
+    unsafe {
+        if GetPhysicallyInstalledSystemMemory(&mut kib) != 0 {
+            return kib << 10;
+        }
+        let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..zeroed() };
+        GlobalMemoryStatusEx(&mut m);
+        m.ullTotalPhys
+    }
+}
+
+/// Tabelle des BIOS über die Hardware, mit einem Kopf aus 8 Byte.
+pub fn smbios() -> Option<Vec<u8>> {
+    const RSMB: u32 = u32::from_be_bytes(*b"RSMB");
+    // SAFETY: Erst die Größe, dann höchstens so viele Byte
+    unsafe {
+        let n = GetSystemFirmwareTable(RSMB, 0, null_mut(), 0);
+        let mut b = vec![0; n as usize];
+        (n > 8 && GetSystemFirmwareTable(RSMB, 0, b.as_mut_ptr(), n) == n).then_some(b)
+    }
+}
+
+/// Buchstaben, die gerade vergeben sind.
+pub fn letters() -> Vec<char> {
+    // SAFETY: ohne Angaben
+    let mask = unsafe { GetLogicalDrives() };
+    ('A'..='Z').enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, c)| c).collect()
+}
+
+/// Feste und wechselbare Laufwerke, ohne CD und Netzwerk.
+pub fn drives() -> Vec<char> {
+    const REMOVABLE: u32 = 2;
+    const FIXED: u32 = 3;
+    // SAFETY: Der Name endet mit null
+    let kind = |c: &char| unsafe { GetDriveTypeW(wide(format!("{c}:\\")).as_ptr()) };
+    letters().into_iter().filter(|c| [REMOVABLE, FIXED].contains(&kind(c))).collect()
+}
+
+fn unicode(s: &mut [u16]) -> UNICODE_STRING {
+    let n = (s.len() as u16 - 1) * 2; // ohne die Null am Ende
+    UNICODE_STRING { Length: n, MaximumLength: n + 2, Buffer: s.as_mut_ptr() }
+}
+
+/// Namen aller Geräte (`\Device\…`).
+pub fn devices() -> Vec<String> {
+    const QUERY: u32 = 1;
+    #[repr(C)]
+    struct Entry {
+        name: UNICODE_STRING,
+        kind: UNICODE_STRING,
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtOpenDirectoryObject(h: *mut *mut core::ffi::c_void, access: u32, a: *const OBJECT_ATTRIBUTES) -> i32;
+        fn NtQueryDirectoryObject(
+            h: *mut core::ffi::c_void,
+            buf: *mut core::ffi::c_void,
+            len: u32,
+            single: u8,
+            restart: u8,
+            context: *mut u32,
+            out: *mut u32,
+        ) -> i32;
+    }
+    let mut out = vec![];
+    // SAFETY: `name` und `buf` leben länger als die Aufrufe. Windows schreibt
+    // Einträge, deren Texte ebenfalls in `buf` stehen
+    unsafe {
+        let mut path = wide("\\Device");
+        let name = unicode(&mut path);
+        let a = OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            ObjectName: &name,
+            Attributes: OBJ_CASE_INSENSITIVE,
+            ..zeroed()
+        };
+        let mut h = null_mut();
+        if NtOpenDirectoryObject(&mut h, QUERY, &a) != 0 {
+            return out;
+        }
+        let (mut buf, mut context, mut first) = ([0_u64; 512], 0, 1);
+        while NtQueryDirectoryObject(h, buf.as_mut_ptr().cast(), size_of_val(&buf) as u32, 1, first, &mut context, null_mut()) == 0 {
+            first = 0;
+            let e = &*buf.as_ptr().cast::<Entry>();
+            out.push(String::from_utf16_lossy(std::slice::from_raw_parts(e.name.Buffer, e.name.Length as usize / 2)));
+        }
+        NtClose(h);
+    }
+    out
+}

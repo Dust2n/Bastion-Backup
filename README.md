@@ -27,7 +27,7 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 <p>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Windows x64 ZIP" src="https://img.shields.io/badge/Windows-x64%20ZIP-087768?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Windows x64 Agent" src="https://img.shields.io/badge/Windows-x64%20Agent-087768?style=for-the-badge"></a>
 </p>
 
 ## Was Bastion sichert
@@ -54,10 +54,10 @@ awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
   sudo apt install "./$pkg"
 ```
 
-**Windows x64** · Entpacke die ZIP-Datei, zum Beispiel nach `C:\Program Files\Bastion`. Öffne dort PowerShell als Administrator und richte den Dienst ein. Einen Windows-Installer gibt es nicht.
+**Andere Linux-Systeme** (ab glibc 2.28) · Entpacke die ZIP-Datei und richte den Dienst ein. Der Server läuft unter Linux, Windows-Rechner sicherst du über den Agent.
 
-```powershell
-.\bastion-server.exe -install-service -data C:\ProgramData\BastionServer -listen :8443
+```bash
+sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
 ### Das erste Backup
@@ -117,25 +117,16 @@ Dazu kommt das Partitionslayout. Bei der Wiederherstellung partitioniert Bastion
 ## Installation aus dem Quellcode und Betrieb
 
 ### 1. Aus dem Quellcode bauen
-Benötigt Go ≥ 1.26.12 (Go ab 1.21 lädt diese Version bei Bedarf selbst nach).
-
-```powershell
-.\build.ps1 -Version x.y.z
-```
-
-Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)` und `VERSION`.
-
-### 2. Server einrichten (Windows oder Linux)
-
-```powershell
-# Windows (als Administrator)
-.\bastion-server.exe -install-service -data C:\BastionData -listen :8443
-# Agent-Programme für Verteilung und Updates bereitstellen:
-.\build.ps1 -Version x.y.z -Publish C:\BastionData
-```
 
 ```bash
-# Linux
+tools/release-rust.sh x.y.z
+```
+
+Die Pakete liegen danach in `out`, die einzelnen Programme in `dist/<os>-<arch>/`. Was der Bau braucht, steht oben im Skript.
+
+### 2. Server einrichten
+
+```bash
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
@@ -171,9 +162,8 @@ Der Befehl lädt den Agent herunter, prüft den Serverschlüssel und die SHA-256
 
 Unter **Weitere Methoden** erstellst du Installationscodes und Befehle für Linux, GPO, Intune und die manuelle Installation. Dort lassen sich Gültigkeit und Anzahl der Verwendungen einstellen.
 
-**Updates** kannst du mit `build.ps1 -Publish` bereitstellen und unter **Maschinen → Agents aktualisieren** verteilen. Die Updates sind mit dem Server-Schlüssel signiert.
+**Updates** kommen mit dem Server-Paket und lassen sich [von dort verteilen](wiki.md#17-wartung-und-updates). Die Updates sind mit dem Server-Schlüssel signiert.
 
-Für SMB-Push mit **lokalen** Administratorkonten muss auf den Clients `LocalAccountTokenFilterPolicy=1` gesetzt sein (Remote-UAC). Domänenkonten benötigen das nicht.
 
 ### 4. Backup-Pläne
 **Backup-Pläne → Neuer Plan:**
@@ -192,7 +182,7 @@ Weitere Einstellungen:
 ### 5. Speicherorte
 Unter **Speicherorte** werden Ziele angelegt:
 - lokales Laufwerk bzw. Ordner, mit Ordnerauswahl und Anzeige des freien Platzes
-- Netzwerkfreigabe (SMB/NAS) mit Benutzer und Passwort
+- Netzwerkfreigabe (NAS), unter Linux über NFS oder CIFS eingehängt
 
 Jeder Backup-Plan wählt seinen Speicherort, z. B. Server-Images auf D:, Arbeitsplätze auf das NAS. Wird der Speicherort eines Plans geändert, bietet Bastion an, die **vorhandenen Backups zu verschieben**:
 1. Die Daten werden kopiert und im Ziel geprüft.
@@ -206,7 +196,7 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 - Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Sicherungen der letzten 30 Tage
 - Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Sicherung und verfügbare Updates
 - Agent-Verteilung, Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche). Es steht auch in der Oberfläche selbst, mit Suche und zum Drucken
-- Hell/dunkel umschaltbar
+- Gestaltet nach Apples Human Interface Guidelines, hell oder dunkel wie das Betriebssystem, im Benutzerprofil auch fest wählbar
 - Der Backup-Browser nutzt einen Index, der nach jedem Backup erzeugt wird:
   - Ordner öffnen sich in Millisekunden, auch bei Hunderttausenden Dateien.
   - Große Ordner werden seitenweise geladen.

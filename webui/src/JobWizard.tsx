@@ -635,7 +635,7 @@ export default function JobWizard({
             {at < pages.length - 1
               ? "Weiter"
               : busy
-                ? "Bitte warten …"
+                ? "Bitte warten"
                 : row
                   ? "Änderungen speichern"
                   : "Auftrag anlegen"}

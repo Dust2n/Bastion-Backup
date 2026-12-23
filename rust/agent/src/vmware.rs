@@ -1,0 +1,260 @@
+//! VMware: Der Agent sichert die VMs eines ESXi-Hosts oder vCenters über das
+//! Netz, auf dem Host selbst läuft nichts.
+//!
+//! Eine VM bekommt einen Snapshot ohne Arbeitsspeicher. Mit VMware Tools im
+//! Gast hält der Host dafür dessen Dateisysteme an. Wie die Platten danach
+//! gelesen werden, steht in `checkpoint`.
+
+mod checkpoint;
+mod soap;
+mod stream;
+
+use crate::report::Report;
+use crate::upload::lock;
+use crate::vm::{Checkpoint, Host, Vm, VmDisk, VmNic};
+use anyhow::{Context, Result};
+use soap::{Node, Obj, Session};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+pub use soap::{Conn, Unconfirmed};
+
+/// Name einer Hilfs-VM zum Lesen der Platten.
+const HELPER: &str = "bastion-helper-";
+
+pub struct VMware {
+    pub conn: Conn,
+    seen: Arc<Mutex<String>>,
+}
+
+type Props = HashMap<String, Node>;
+
+impl VMware {
+    pub fn new(conn: Conn) -> Self {
+        Self { conn, seen: Arc::default() }
+    }
+
+    /// Das zuletzt gezeigte Zertifikat.
+    pub fn seen(&self) -> String {
+        lock(&self.seen).clone()
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&Session) -> Result<T>) -> Result<T> {
+        let s = Session::login(&self.conn, &self.seen)?;
+        let r = f(&s);
+        s.logout();
+        r
+    }
+
+    /// Produkt und Version, etwa `VMware ESXi 7.0.3 build-21686933`.
+    pub fn about(&self) -> Result<String> {
+        self.with(|s| Ok(s.about.clone()))
+    }
+}
+
+fn find(s: &Session, vm: &Vm) -> Result<(Obj, Props)> {
+    let all = s.vms(&["name", "config", "runtime.powerState", "guest.toolsRunningStatus", "snapshot", "parent", "resourcePool"])?;
+    let this = |p: &Props| p.get("config").is_some_and(|c| c.text("template") != "true" && id(c) == vm.id);
+    all.into_iter().find(|(_, p)| this(p)).with_context(|| format!("VM {} gibt es auf dem Host nicht mehr", vm.name))
+}
+
+/// Die Kennung, die auch der Gast sieht.
+fn id(config: &Node) -> &str {
+    match config.text("uuid") {
+        "" => config.text("instanceUuid"),
+        u => u,
+    }
+}
+
+fn text<'a>(p: &'a Props, k: &str) -> &'a str {
+    p.get(k).map_or("", |n| &n.text)
+}
+
+/// Reihenfolge der Controller: SCSI, SATA, NVMe.
+fn rank(slot: &str) -> usize {
+    ["scsi", "sata", "nvme"].iter().position(|p| slot.starts_with(p)).unwrap_or(3)
+}
+
+/// Größe einer Platte in Byte.
+fn capacity(d: &Node) -> i64 {
+    match d.num("capacityInBytes") {
+        0 => d.num("capacityInKB") << 10,
+        n => n,
+    }
+}
+
+/// Eine Platte oder der Grund, warum ein Snapshot sie nicht erfasst.
+fn disk(d: &Node, devices: &HashMap<&str, &Node>) -> Result<VmDisk, String> {
+    let label = Some(d.text("deviceInfo.label")).filter(|l| !l.is_empty()).unwrap_or("Festplatte");
+    let b = d.get("backing").cloned().unwrap_or_default();
+    match &*b.class {
+        "VirtualDiskFlatVer2BackingInfo" | "VirtualDiskSeSparseBackingInfo" | "VirtualDiskSparseVer2BackingInfo" => {}
+        "VirtualDiskRawDiskMappingVer1BackingInfo" if b.text("compatibilityMode") != "physicalMode" => {}
+        "VirtualDiskRawDiskMappingVer1BackingInfo" => return Err(format!("{label} (RDM physisch)")),
+        _ => return Err(format!("{label} (Art nicht unterstützt)")),
+    }
+    if b.text("diskMode").starts_with("independent") {
+        return Err(format!("{label} (unabhängig, nicht im Snapshot)"));
+    }
+    let c = devices.get(d.text("controllerKey"));
+    let class = c.map_or("", |c| &c.class);
+    let (bus, unit) = (c.map_or(0, |c| c.num("busNumber")), d.num("unitNumber"));
+    let kind = match class {
+        "VirtualIDEController" => "ide",
+        "VirtualAHCIController" | "VirtualSATAController" => "sata",
+        "VirtualNVMEController" => "nvme",
+        _ => "scsi",
+    };
+    Ok(VmDisk {
+        path: b.text("fileName").into(),
+        controller: if kind == "ide" { "IDE" } else { "SCSI" }.into(),
+        controller_number: bus,
+        location: unit,
+        size: capacity(d),
+        slot: format!("{kind}{bus}:{unit}"),
+        options: class.into(),
+        ..VmDisk::default()
+    })
+}
+
+/// Übersetzt eine VM in die gemeinsame Beschreibung. Dazu die Platten, die
+/// ein Snapshot nicht erfasst.
+fn vm_of(name: &str, c: &Node, power: &str) -> (Vm, Vec<String>) {
+    let mut vm = Vm {
+        id: id(c).into(),
+        name: name.into(),
+        state: match power {
+            "poweredOn" => "Running",
+            "poweredOff" => "Off",
+            "suspended" => "Saved",
+            p => p,
+        }
+        .into(),
+        generation: 1,
+        version: c.text("version").into(),
+        path: c.text("files.vmPathName").into(),
+        cpus: c.num("hardware.numCPU"),
+        memory_startup: c.num("hardware.memoryMB") << 20,
+        source: "vmware".into(),
+        os_type: c.text("guestId").into(),
+        ..Vm::default()
+    };
+    if c.text("firmware") == "efi" {
+        vm.generation = 2;
+        if c.text("bootOptions.efiSecureBootEnabled") == "true" {
+            vm.secure_boot = true;
+            let windows = vm.os_type.to_lowercase().starts_with("win");
+            vm.secure_boot_template = if windows { "MicrosoftWindows" } else { "MicrosoftUEFICertificateAuthority" }.into();
+        }
+    }
+    let empty = Node::default();
+    let hardware = c.get("hardware").unwrap_or(&empty);
+    let devices: HashMap<_, _> = hardware.all("device").map(|d| (d.text("key"), d)).collect();
+    let mut skipped = vec![];
+    for d in hardware.all("device") {
+        if d.class == "VirtualTPM" {
+            vm.tpm = true;
+        } else if d.class == "VirtualDisk" {
+            match disk(d, &devices) {
+                Ok(d) => vm.disks.push(d),
+                Err(why) => skipped.push(why),
+            }
+        } else if d.get("macAddress").is_some() {
+            let label = d.text("deviceInfo.label");
+            let network = [d.text("backing.deviceName"), d.text("backing.port.portgroupKey")];
+            vm.nics.push(VmNic {
+                name: if label.is_empty() { format!("Netzwerkkarte {}", vm.nics.len() + 1) } else { label.into() },
+                network: network.concat(),
+                mac: d.text("macAddress").replace(':', "").to_uppercase(),
+                static_mac: d.text("addressType") == "manual",
+                model: d.class.trim_start_matches("Virtual").to_lowercase(),
+                ..VmNic::default()
+            });
+        }
+    }
+    // IDE bleibt IDE, alle anderen Controller zählen als SCSI durch
+    let key = |d: &VmDisk| (rank(&d.slot), d.controller_number);
+    let mut keys: Vec<_> = vm.disks.iter().filter(|d| d.controller == "SCSI").map(key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    for d in vm.disks.iter_mut().filter(|d| d.controller == "SCSI") {
+        d.controller_number = keys.iter().position(|k| *k == key(d)).unwrap_or(0) as i64;
+    }
+    vm.disks = vm.boot_order();
+    (vm, skipped)
+}
+
+impl Host for VMware {
+    fn list(&self) -> Result<Vec<Vm>> {
+        let all = self.with(|s| s.vms(&["name", "config", "runtime.powerState"]))?;
+        let mut out: Vec<_> = all
+            .iter()
+            .filter(|(_, p)| !text(p, "name").starts_with(HELPER))
+            .filter_map(|(_, p)| Some((p, p.get("config").filter(|c| c.text("template") != "true")?)))
+            .map(|(p, c)| vm_of(text(p, "name"), c, text(p, "runtime.powerState")).0)
+            .collect();
+        out.sort_by_key(|v| v.name.to_lowercase());
+        Ok(out)
+    }
+
+    fn skipped(&self, vm: &Vm) -> Vec<String> {
+        let r = self.with(|s| find(s, vm));
+        r.ok().and_then(|(_, p)| Some(vm_of("", p.get("config")?, "").1)).unwrap_or_default()
+    }
+
+    fn checkpoint<'a>(&'a self, vm: &Vm, rep: &Report) -> Result<Box<dyn Checkpoint + 'a>> {
+        let s = Session::login(&self.conn, &self.seen)?;
+        Ok(Box::new(checkpoint::Frozen::new(Arc::new(s), vm, rep)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_settings() {
+        let disk = |key: i32, ctl: i32, unit: i32, file: &str, mode: &str| {
+            format!(
+                r#"<device xsi:type="VirtualDisk"><key>{key}</key><deviceInfo><label>Hard disk {key}</label></deviceInfo>
+                <backing xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName>{file}</fileName><diskMode>{mode}</diskMode></backing>
+                <controllerKey>{ctl}</controllerKey><unitNumber>{unit}</unitNumber><capacityInKB>1024</capacityInKB></device>"#
+            )
+        };
+        let ctl = |class: &str, key: i32, bus: i32| {
+            format!(r#"<device xsi:type="{class}"><key>{key}</key><busNumber>{bus}</busNumber></device>"#)
+        };
+        let xml = [
+            r#"<config xmlns="urn:vim25" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><guestId>windows2019srv_64Guest</guestId>
+            <uuid>4210-abcd</uuid><firmware>efi</firmware><bootOptions><efiSecureBootEnabled>true</efiSecureBootEnabled></bootOptions>
+            <hardware><numCPU>4</numCPU><memoryMB>8192</memoryMB>"#
+                .to_owned(),
+            ctl("VirtualAHCIController", 15000, 0),
+            ctl("ParaVirtualSCSIController", 1001, 1),
+            ctl("VirtualLsiLogicSASController", 1000, 0),
+            disk(2001, 1001, 0, "[ds1] w/w_1.vmdk", "persistent"),
+            disk(2000, 1000, 0, "[ds1] w/w.vmdk", "persistent"),
+            disk(3000, 15000, 0, "[ds1] w/w_2.vmdk", "persistent"),
+            disk(2002, 1000, 1, "[ds1] w/ind.vmdk", "independent_persistent"),
+            r#"<device xsi:type="VirtualVmxnet3"><key>4000</key><backing xsi:type="VirtualEthernetCardNetworkBackingInfo">
+            <deviceName>VM Network</deviceName></backing><addressType>assigned</addressType><macAddress>00:50:56:aa:bb:cc</macAddress></device>
+            <device xsi:type="VirtualTPM"><key>11000</key></device></hardware></config>"#
+                .to_owned(),
+        ]
+        .concat();
+        let (vm, skipped) = vm_of("web01", &Node::parse(&xml).unwrap(), "poweredOn");
+        assert_eq!((&*vm.id, &*vm.state, vm.generation, vm.cpus, vm.memory_startup), ("4210-abcd", "Running", 2, 4, 8 << 30));
+        assert_eq!((&*vm.secure_boot_template, vm.tpm), ("MicrosoftWindows", true));
+        assert_eq!(skipped, ["Hard disk 2002 (unabhängig, nicht im Snapshot)"]);
+        let disks: Vec<_> = vm.disks.iter().map(|d| (&*d.path, &*d.slot, &*d.options, d.controller_number)).collect();
+        assert_eq!(
+            disks,
+            [
+                ("[ds1] w/w.vmdk", "scsi0:0", "VirtualLsiLogicSASController", 0),
+                ("[ds1] w/w_1.vmdk", "scsi1:0", "ParaVirtualSCSIController", 1),
+                ("[ds1] w/w_2.vmdk", "sata0:0", "VirtualAHCIController", 2),
+            ]
+        );
+        assert_eq!((&*vm.nics[0].mac, &*vm.nics[0].network, &*vm.nics[0].model), ("005056AABBCC", "VM Network", "vmxnet3"));
+    }
+}

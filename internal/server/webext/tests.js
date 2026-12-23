@@ -23,6 +23,7 @@ async function open(t, zone, targets, reload) {
   else {
     const host = h('select', { name: 'target', required: true }, options([['', 'Bitte wählen'], ...hosts.map((x) => [x.agent_id, x.hostname + ' · ' + (x.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V')])], rule?.target ?? (hosts.length === 1 ? hosts[0] : hosts.find((x) => x.agent_id === t.source))?.agent_id));
     const net = h('select', { name: 'recovery_switch', required: true });
+    const vlan = h('input', { type: 'number', name: 'recovery_vlan', min: 1, max: 4094, placeholder: 'keins', value: rule?.recovery_vlan || '' });
     const storage = h('select', { name: 'storage' });
     const storageField = field('Speicher für die Testkopie', storage);
     const hint = h('p');
@@ -40,11 +41,11 @@ async function open(t, zone, targets, reload) {
     const day = h('select', { name: 'day' }, options([[-1, 'Täglich'], ...days.map((d, i) => [i, d])], rule?.day ?? 0));
     const clock = h('input', { type: 'time', name: 'clock', required: true, value: rule?.clock || '05:30' });
     const error = h('div', { class: 'ext-error' });
-    const target = h('form', { onsubmit: (e) => e.preventDefault() }, check ? null : [field('Testhost', host), storageField, image ? field('Netz für das Rettungssystem', net) : null, hint]);
+    const target = h('form', { onsubmit: (e) => e.preventDefault() }, check ? null : [field('Testhost', host), storageField, image ? field('Netz für das Rettungssystem', net) : null, image ? field('VLAN dieses Netzes', vlan) : null, hint]);
     const run = async (method, el) => {
       error.replaceChildren();
       if (!target.reportValidity() || (method === 'PUT' && !clock.reportValidity())) return;
-      const request = { source: t.source, vm: t.vm, target: check ? '' : host.value, storage: check ? '' : storage.value, recovery_switch: image ? net.value : '', day: Number(day.value), clock: clock.value };
+      const request = { source: t.source, vm: t.vm, target: check ? '' : host.value, storage: check ? '' : storage.value, recovery_switch: image ? net.value : '', recovery_vlan: image ? Number(vlan.value) : 0, day: Number(day.value), clock: clock.value };
       try {
         const r = await api(path, method, request);
         d.close();
@@ -88,7 +89,7 @@ export async function testsPage(el, ctx) {
       ['Test', (t) => testKind(t.vm)],
       ['Zeitplan', (t) => scheduleText(t.rule)],
       ['Letzter Test', (t) => t.last ? h('div', { class: 'two' }, h('button', { type: 'button', onclick: () => openJob(t.last.id) }, jobState(t.last.status, '', t.last.message)), h('small', {}, when(t.last.finished || t.last.created))) : state('off', 'Noch nie')],
-      ['', (t) => h('div', { class: 'inline' }, button('Testen …', () => open(t, data.zone, targets, load)))],
+      ['', (t) => h('div', { class: 'inline' }, button('Testen', () => open(t, data.zone, targets, load)))],
     ], shown, data.tests.length ? 'Kein Test passt zu dieser Auswahl.' : 'Sobald eine Sicherung vorhanden ist, lässt sie sich hier testen.'));
   };
   const load = async () => {

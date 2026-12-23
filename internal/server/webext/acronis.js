@@ -76,7 +76,7 @@ function vmFields(name, targets) {
     grid(field('Host', host), field('Name der VM', h('input', { name: 'vm_name', value: name })),
       field('Prozessorkerne', h('input', { type: 'number', name: 'vm_cpus', min: 1, max: 64, value: 2 })), field('Arbeitsspeicher (GB)', h('input', { type: 'number', name: 'vm_memory', min: 1, max: 1024, value: 8 })),
       storageField),
-    grid(field('Netz während der Wiederherstellung', recovery, 'Mit DHCP und Zugang zum Backup-Server.'), field('Netz danach', network, 'Nicht verbinden, solange das Original läuft.')),
+    grid(field('Netz während der Wiederherstellung', recovery, 'Mit DHCP und Zugang zum Backup-Server.'), field('VLAN dieses Netzes', h('input', { type: 'number', name: 'vm_vlan', min: 1, max: 4094, placeholder: 'keins' })), field('Netz danach', network, 'Nicht verbinden, solange das Original läuft.')),
     check(h('input', { type: 'checkbox', name: 'vm_start', checked: true }), 'VM danach starten')) };
 }
 
@@ -112,7 +112,7 @@ async function importDialog(e, agents) {
     if (!v.target) Object.assign(body, { new_entry: true, hostname: v.hostname.trim() });
     if (asVM) {
       if (!v.vm_name.trim()) throw new Error('Name der VM fehlt.');
-      body.then_vm = { agent_id: v.vm_host, name: v.vm_name.trim(), cpus: Number(v.vm_cpus) || 2, memory_mib: Math.round((Number(v.vm_memory) || 8) * 1024), recovery_switch: v.vm_recovery, network: v.vm_network, start: v.vm_start };
+      body.then_vm = { agent_id: v.vm_host, name: v.vm_name.trim(), cpus: Number(v.vm_cpus) || 2, memory_mib: Math.round((Number(v.vm_memory) || 8) * 1024), recovery_switch: v.vm_recovery, recovery_vlan: Number(v.vm_vlan) || 0, network: v.vm_network, start: v.vm_start };
       if (v.vm_storage) body.then_vm.storage = v.vm_storage;
     }
     const r = await api('import', 'POST', body);
@@ -147,7 +147,7 @@ export async function acronisPage(el, ctx) {
       ['Neuester Zeitpunkt', (e) => h('div', { class: 'two' }, h('span', {}, when(e.backups[0]?.time)), h('small', {}, e.backups.length > 1 ? e.backups.length + ' Zeitpunkte' : ''))],
       ['Größe', (e) => e.archive.size ? bytes(e.archive.size) : '–'],
       ['Status', (e) => { const j = e.active[0] || e.failed; return h('div', { class: 'two' }, j ? h('button', { type: 'button', onclick: () => openJob(j.job_id) }, importState(e)) : importState(e), h('small', {}, e.targetHost && e.targetHost !== e.name ? 'Bei ' + e.targetHost : '')); }],
-      ['', (e) => h('div', { class: 'inline' }, button('Importieren …', () => importDialog(e, agents), '', { hidden: !e.backups.length }))],
+      ['', (e) => h('div', { class: 'inline' }, button('Importieren', () => importDialog(e, agents), '', { hidden: !e.backups.length }))],
     ], shown, entries.length ? 'Kein Archiv passt zu dieser Auswahl.' : scanning ? 'Die Speicherorte werden durchsucht …' : 'Keine Acronis-Archive gefunden.'));
   };
   const renderSources = () => sources.replaceChildren(table([

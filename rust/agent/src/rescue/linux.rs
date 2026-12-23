@@ -1,0 +1,647 @@
+//! Rettungssystem unter Linux: Platten einrichten, Netz, Neustart.
+
+use super::Disk;
+use super::ui::Server;
+use crate::report::Report;
+use crate::say;
+use crate::system::{keep_modes, mkfs, run, uefi};
+use anyhow::{Context, Result, bail, ensure};
+use bastion_core::layout::{self, Machine, Partition, Planned};
+use bastion_core::model::{Snapshot, nullable};
+use crossbeam_channel::{Receiver, unbounded};
+use rustix::fs::{FallocateFlags, OFlags, fallocate, syncfs};
+use rustix::io::Errno;
+use rustix::system::{RebootCommand, reboot as restart};
+use rustix::termios::{InputModes, LocalModes, OptionalActions, SpecialCodeIndex, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write, stdin, stdout};
+use std::net::Ipv4Addr;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+
+const ROOT: &str = "/mnt/bastion-target";
+const CONFIG: &str = "/etc/bastion/rescue.json";
+
+// ---------- Konsole ----------
+
+pub struct Console {
+    pub keys: Receiver<u8>,
+    old: Termios,
+}
+
+impl Console {
+    pub fn open() -> Option<Self> {
+        if !isatty(stdout()) {
+            return None;
+        }
+        let old = tcgetattr(stdin()).ok()?;
+        let mut t = old.clone();
+        t.input_modes &= !(InputModes::ICRNL | InputModes::INLCR | InputModes::IGNCR | InputModes::IXON | InputModes::ISTRIP);
+        t.local_modes &= !(LocalModes::ECHO | LocalModes::ICANON | LocalModes::IEXTEN);
+        t.special_codes[SpecialCodeIndex::VMIN] = 1;
+        t.special_codes[SpecialCodeIndex::VTIME] = 0;
+        tcsetattr(stdin(), OptionalActions::Now, &t).ok()?;
+        let (tx, keys) = unbounded();
+        thread::spawn(move || stdin().lock().bytes().map_while(Result::ok).try_for_each(|b| tx.send(b)));
+        Some(Self { keys, old })
+    }
+
+    pub fn close(&self) {
+        let _ = tcsetattr(stdin(), OptionalActions::Now, &self.old);
+    }
+}
+
+/// Spalten und Zeilen.
+pub fn screen_size() -> (usize, usize) {
+    let s = tcgetwinsize(stdout()).ok().filter(|s| s.ws_col >= 40 && s.ws_row >= 15);
+    s.map_or((80, 25), |s| (s.ws_col.into(), s.ws_row.into()))
+}
+
+/// Zeigt keine Eingaben, solange der Rückgabewert lebt.
+pub fn hide_input() -> impl Drop {
+    struct Echo(Option<Termios>);
+    impl Drop for Echo {
+        fn drop(&mut self) {
+            let _ = self.0.as_ref().map(|t| tcsetattr(stdin(), OptionalActions::Now, t));
+        }
+    }
+    let old = tcgetattr(stdin()).ok();
+    if let Some(mut t) = old.clone() {
+        t.local_modes &= !LocalModes::ECHO;
+        let _ = tcsetattr(stdin(), OptionalActions::Now, &t);
+    }
+    Echo(old)
+}
+
+pub fn set_keyboard(english: bool) -> bool {
+    run("loadkeys", &[if english { "us" } else { "de" }]).is_ok()
+}
+
+// ---------- Rechner ----------
+
+pub fn configured() -> Server {
+    let s: Server = fs::read(CONFIG).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    Server::new(&s.url, &s.fingerprint)
+}
+
+pub fn prepare() {
+    keep_modes();
+    let _ = run("udevadm", &["settle"]);
+    release();
+}
+
+/// Alte Volume-Gruppen halten sonst die Platte fest.
+fn release() {
+    let _ = run("vgchange", &["-an"]);
+}
+
+/// Das Rettungssystem läuft im Arbeitsspeicher, es gibt nichts zu beenden.
+fn leave(cmd: RebootCommand, program: &str) {
+    rustix::fs::sync();
+    let _ = restart(cmd);
+    let _ = run(program, &["-f"]);
+}
+
+pub fn reboot() {
+    leave(RebootCommand::Restart, "reboot");
+}
+
+pub fn power_off() {
+    leave(RebootCommand::PowerOff, "poweroff");
+}
+
+// ---------- Netz ----------
+
+pub fn set_dhcp(card: &str) -> Result<()> {
+    let _ = run("dhclient", &["-r", card]);
+    let _ = run("ip", &["addr", "flush", "dev", card]);
+    run("ip", &["link", "set", card, "up"])?;
+    // dhclient hat selbst keine Grenze für die Dauer
+    run("timeout", &["30", "dhclient", "-1", card]).map(drop)
+}
+
+pub fn set_address(card: &str, ip: Ipv4Addr, bits: u32, gateway: Option<Ipv4Addr>, dns: &[Ipv4Addr]) -> Result<()> {
+    let _ = run("dhclient", &["-r", card]);
+    let _ = run("ip", &["addr", "flush", "dev", card]);
+    run("ip", &["link", "set", card, "up"])?;
+    run("ip", &["addr", "add", &format!("{ip}/{bits}"), "dev", card])?;
+    if let Some(g) = gateway {
+        run("ip", &["route", "replace", "default", "via", &g.to_string(), "dev", card])?;
+    }
+    if !dns.is_empty() {
+        let conf: String = dns.iter().fold(String::new(), |s, d| s + &format!("nameserver {d}\n"));
+        fs::write("/etc/resolv.conf", conf)?;
+    }
+    Ok(())
+}
+
+// ---------- Platten ----------
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Block {
+    #[serde(deserialize_with = "nullable")]
+    path: String,
+    #[serde(rename = "type", deserialize_with = "nullable")]
+    kind: String,
+    #[serde(deserialize_with = "nullable")]
+    fstype: String,
+    size: Value,
+    #[serde(deserialize_with = "nullable")]
+    serial: String,
+    #[serde(deserialize_with = "nullable")]
+    model: String,
+    #[serde(deserialize_with = "nullable")]
+    tran: String,
+    rm: Value,
+    #[serde(deserialize_with = "nullable")]
+    children: Vec<Block>,
+}
+
+impl Block {
+    fn all(&self) -> Vec<&Self> {
+        std::iter::once(self).chain(self.children.iter().flat_map(Self::all)).collect()
+    }
+
+    /// Hängt das Dateisystem zum Lesen ein.
+    fn mount(&self, dir: &Path) -> bool {
+        let (kind, opts) = match &*self.fstype {
+            "ntfs" => ("ntfs3", "ro"),
+            "xfs" => ("xfs", "ro,norecovery"),
+            f @ ("vfat" | "exfat" | "ext2" | "ext3" | "ext4" | "btrfs" | "iso9660" | "udf") => (f, "ro"),
+            _ => return false,
+        };
+        fs::create_dir_all(dir).is_ok() && run("mount", &["-t", kind, "-o", opts, &self.path, &dir.to_string_lossy()]).is_ok()
+    }
+}
+
+fn blocks() -> Result<Vec<Block>> {
+    #[derive(Deserialize)]
+    struct Out {
+        blockdevices: Vec<Block>,
+    }
+    let out = run("lsblk", &["-J", "-b", "-o", "PATH,TYPE,FSTYPE,SIZE,SERIAL,MODEL,TRAN,RM"])?;
+    Ok(serde_json::from_str::<Out>(&out).context("lsblk")?.blockdevices)
+}
+
+fn unmount(dir: &Path) {
+    let _ = run("umount", &[&dir.to_string_lossy()]);
+}
+
+/// Platten, auf die eine Wiederherstellung schreiben darf.
+pub fn disks() -> Result<Vec<Disk>> {
+    // lsblk schreibt je nach Version Zahlen und Wahrheitswerte auch als Text
+    let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+    let usable = |b: &Block| {
+        let virt = ["/dev/loop", "/dev/zram", "/dev/ram"].iter().any(|p| b.path.starts_with(p));
+        b.kind == "disk" && b.tran != "usb" && !["1", "true"].contains(&&*text(&b.rm)) && !virt
+    };
+    let disk = |(i, b): (usize, Block)| Disk {
+        number: i,
+        size: text(&b.size).parse().unwrap_or(0),
+        serial: b.serial.trim().into(),
+        model: b.model.trim().into(),
+        name: b.path.clone(),
+        path: b.path,
+    };
+    Ok(blocks()?.into_iter().enumerate().filter(|(_, b)| usable(b)).map(disk).collect())
+}
+
+/// Sucht auf allen Platten nach einem Auftrag. Der im neuen Gast heißt anders
+/// als der, den ein laufendes System für den Neustart ablegt.
+pub fn find_ticket() -> Option<super::Ticket> {
+    let dir = Path::new("/run/bastion-probe");
+    let _ = run("vgchange", &["-ay"]);
+    let found = blocks().ok()?.iter().flat_map(Block::all).find_map(|b| {
+        if !b.mount(dir) {
+            return None;
+        }
+        let read = |p: &&str| -> Option<super::Ticket> {
+            let t: super::Ticket = serde_json::from_slice(&fs::read(dir.join(p)).ok()?).ok()?;
+            (t.image_vm == (*p == "bastion-vm.json")).then_some(t)
+        };
+        let t = ["bastion-vm.json", "bastion/ticket.json", "boot/bastion/ticket.json"].iter().find_map(read);
+        unmount(dir);
+        t
+    });
+    release();
+    found
+}
+
+/// Sucht auf allen Platten nach Exportdateien. Wo welche liegen, bleibt das
+/// Dateisystem zum Lesen eingehängt.
+pub fn find_exports() -> Vec<super::Export> {
+    let mut out = vec![];
+    for b in blocks().unwrap_or_default().iter().flat_map(Block::all) {
+        let dir = Path::new("/run/bastion-media").join(Path::new(&b.path).file_name().unwrap_or_default());
+        unmount(&dir); // vom letzten Mal
+        if !b.mount(&dir) {
+            continue;
+        }
+        let files = super::exports_in(&dir);
+        if files.is_empty() {
+            unmount(&dir);
+            continue;
+        }
+        // Die Platten darunter, bei LVM oder RAID auch mehrere
+        let below = run("lsblk", &["-snrp", "-o", "PATH,TYPE", &b.path]).unwrap_or_default();
+        let disks = disks_below(&below);
+        out.extend(files.into_iter().map(|(path, size)| super::Export { path, size, disks: disks.clone() }));
+    }
+    out
+}
+
+fn disks_below(lsblk: &str) -> Vec<String> {
+    let fields = lsblk.lines().filter_map(|l| l.split_once(' '));
+    fields.filter(|(_, t)| ["disk", "rom"].contains(&t.trim())).map(|(p, _)| p.into()).collect()
+}
+
+// ---------- Partitionieren ----------
+
+fn part_path(disk: &str, n: usize) -> String {
+    let p = if disk.ends_with(|c: char| c.is_ascii_digit()) { "p" } else { "" };
+    format!("{disk}{p}{n}")
+}
+
+fn part_type(p: &Partition, gpt: bool) -> &str {
+    if !p.typ.is_empty() && gpt == p.typ.contains('-') {
+        return &p.typ;
+    }
+    match (&*p.role, gpt) {
+        ("esp", true) => "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+        ("esp", false) => "ef",
+        ("biosboot", _) => "21686148-6449-6e6f-744e-656564454649",
+        ("swap", true) => "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f",
+        ("swap", false) => "82",
+        ("lvm", true) => "e6d6d379-f507-44c2-a23c-238f2a3df928",
+        ("lvm", false) => "8e",
+        (_, true) => "0fc63daf-8483-4772-8e79-3d69d8477de4",
+        (_, false) => "83",
+    }
+}
+
+/// Eine Platte mit ihrer neuen Aufteilung.
+pub struct Job<'a> {
+    pub disk: &'a Disk,
+    pub source: &'a layout::Disk,
+    pub plan: Vec<Planned<'a>>,
+}
+
+struct Volume<'a> {
+    dev: String,
+    part: &'a Partition,
+    label: &'a str,
+}
+
+fn format<'a>(job: &'a Job) -> Result<Vec<Volume<'a>>> {
+    let (gpt, dev) = (job.source.style == "gpt", &*job.disk.path);
+    ensure!(gpt || job.plan.len() <= 4, "MBR mit mehr als 4 Partitionen wird nicht unterstützt");
+    let _ = run("wipefs", &["-a", "-f", dev]);
+    let (mut table, mut start) = (format!("label: {}\n", if gpt { "gpt" } else { "dos" }), 2048);
+    for p in &job.plan {
+        let boot = if !gpt && p.source.active { ", bootable" } else { "" };
+        table += &format!("start={start}, size={}, type={}{boot}\n", p.size / 512, part_type(p.source, gpt));
+        start += p.size / 512;
+    }
+    let mut c = Command::new("sfdisk")
+        .args(["--no-reread", "-f", dev])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    c.stdin.take().context("sfdisk")?.write_all(table.as_bytes())?;
+    let out = c.wait_with_output()?;
+    ensure!(out.status.success(), "sfdisk: {}", String::from_utf8_lossy(&out.stderr).trim());
+    let _ = run("partprobe", &[dev]);
+    let last = part_path(dev, job.plan.len());
+    for _ in 0..50 {
+        let _ = run("udevadm", &["settle"]);
+        if Path::new(&last).exists() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    let mut out = vec![];
+    for (i, p) in job.plan.iter().enumerate() {
+        let (dev, part) = (part_path(dev, i + 1), p.source);
+        match &*part.role {
+            "biosboot" => {}
+            "lvm" => {
+                run("pvcreate", &["-ff", "-y", &dev])?;
+                run("vgcreate", &["-y", &part.vg, &dev])?;
+                for lv in part.plan(p.size)? {
+                    let size = format!("{}m", lv.size >> 20);
+                    run("lvcreate", &["-y", "-W", "y", "-n", &lv.source.label, "-L", &size, &part.vg])?;
+                    // `label` ist hier der Name des logischen Laufwerks
+                    out.push(Volume { dev: format!("/dev/{}/{}", part.vg, lv.source.label), part: lv.source, label: "" });
+                }
+            }
+            _ => out.push(Volume { dev, part, label: &part.label }),
+        }
+    }
+    for v in out.iter().filter(|v| !v.part.fs.is_empty()) {
+        mkfs(&v.dev, &v.part.fs, &v.part.uuid, v.label)?;
+    }
+    Ok(out)
+}
+
+/// Eingehängte Laufwerke des neuen Systems.
+pub struct Mounts {
+    /// Volume in der Sicherung → Ordner
+    pub dirs: HashMap<String, PathBuf>,
+    order: Vec<PathBuf>,
+}
+
+impl Drop for Mounts {
+    fn drop(&mut self) {
+        self.order.iter().rev().for_each(|d| _ = run("umount", &["-l", &d.to_string_lossy()]));
+    }
+}
+
+/// Richtet die Platten ein und hängt alles ein, was in der Sicherung ist.
+pub fn partition(jobs: &[Job]) -> Result<Mounts> {
+    let mut vols: Vec<_> = jobs.iter().map(format).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
+    // `/` vor `/boot`, auch wenn sie auf verschiedenen Platten liegen
+    vols.retain(|v| !v.part.volume.is_empty() && v.part.fs != "swap");
+    vols.sort_by_key(|v| v.part.volume.len());
+    let mut m = Mounts { dirs: HashMap::new(), order: vec![] };
+    for v in vols {
+        let dir = Path::new(ROOT).join(v.part.volume.trim_start_matches('/'));
+        fs::create_dir_all(&dir)?;
+        run("mount", &[&v.dev, &dir.to_string_lossy()])?;
+        m.order.push(dir.clone());
+        m.dirs.insert(v.part.volume.clone(), dir);
+    }
+    Ok(m)
+}
+
+impl Mounts {
+    /// Bis dahin gibt es die letzten Dateien nur im Arbeitsspeicher.
+    pub fn flush(&self) -> Result<()> {
+        self.dirs
+            .iter()
+            .try_for_each(|(name, dir)| syncfs(File::open(dir)?).with_context(|| format!("{name} nicht vollständig geschrieben")))
+    }
+
+    /// Ordner mit der Konfiguration des Agents im neuen System.
+    pub fn agent_dir(&self, _: &layout::Disk) -> Option<PathBuf> {
+        Some(self.dirs.get("/")?.join("etc/bastion"))
+    }
+}
+
+// ---------- Startfähig machen ----------
+
+fn in_target(cmd: &[&str]) -> Result<()> {
+    run("chroot", &[&[ROOT], cmd].concat()).map(drop)
+}
+
+/// Das erste dieser Programme im neuen System.
+fn have<'a>(names: &[&'a str]) -> Option<&'a str> {
+    let there = |n: &str| ["usr/sbin", "usr/bin", "sbin", "bin"].iter().any(|d| Path::new(ROOT).join(d).join(n).exists());
+    names.iter().copied().find(|n| there(n))
+}
+
+/// Startprogramm der Distribution auf der EFI-Partition: Ordner und Pfad für
+/// die Firmware.
+fn shim(efi: &str) -> Option<String> {
+    let dirs = fs::read_dir(Path::new(ROOT).join(efi.trim_start_matches('/')).join("EFI")).ok()?;
+    let one = dirs.flatten().find(|d| d.path().join("shimx64.efi").exists())?;
+    Some(format!("\\EFI\\{}\\shimx64.efi", one.file_name().to_string_lossy()))
+}
+
+/// `job` ist die Platte mit dem System.
+pub fn make_bootable(job: &Job, m: &mut Mounts, _: &Report, snap: &Snapshot, machine: &Machine) -> Result<()> {
+    ensure!(m.dirs.contains_key("/"), "Root-Dateisystem nicht eingehängt");
+    fix_fstab(machine, &m.dirs).context("/etc/fstab anpassen")?;
+    for d in ["dev", "proc", "sys", "run"] {
+        let dir = Path::new(ROOT).join(d);
+        fs::create_dir_all(&dir)?;
+        if run("mount", &["--rbind", &format!("/{d}"), &dir.to_string_lossy()]).is_ok() {
+            m.order.push(dir);
+        }
+    }
+    let mut steps = vec![];
+    let grub = have(&["grub-install", "grub2-install"]);
+    if uefi() {
+        let efi = if m.dirs.contains_key("/efi") { "/efi" } else { "/boot/efi" };
+        if grub == Some("grub-install") {
+            steps.push(in_target(&["grub-install", "--target=x86_64-efi", &format!("--efi-directory={efi}"), "--recheck"]));
+        } else if let Some(loader) = shim(efi) {
+            let n = job.plan.iter().position(|p| p.source.role == "esp").unwrap_or(0) + 1;
+            let args = ["-c", "-d", &job.disk.path, "-p", &n.to_string(), "-L", &snap.hostname, "-l", &loader];
+            steps.push(run("efibootmgr", &args).map(drop));
+        }
+    } else if let Some(g) = grub {
+        steps.push(in_target(&[g, "--target=i386-pc", "--recheck", &job.disk.path]));
+    }
+    match have(&["update-initramfs", "dracut"]) {
+        Some("dracut") => steps.push(in_target(&["dracut", "-f", "--regenerate-all"])),
+        Some(u) => steps.push(in_target(&[u, "-u", "-k", "all"])),
+        None => {}
+    }
+    match have(&["update-grub", "grub2-mkconfig"]) {
+        Some("update-grub") => steps.push(in_target(&["update-grub"])),
+        Some(g) => steps.push(in_target(&[g, "-o", "/boot/grub2/grub.cfg"])),
+        None => {}
+    }
+    let bad: Vec<_> = steps.into_iter().filter_map(Result::err).map(|e| format!("{e:#}")).collect();
+    ensure!(bad.is_empty(), "{}", bad.join("; "));
+    Ok(())
+}
+
+/// Treiber für die virtuelle Hardware der neuen VM.
+pub fn prepare_guest(proxmox: bool, _: &Mounts) -> Result<()> {
+    ensure!(
+        have(&["grub-install", "grub2-install"]).is_some() || uefi() && shim("/boot/efi").is_some(),
+        "kein unterstützter Bootloader im Image"
+    );
+    let (name, mods) = if proxmox {
+        ("proxmox", ["virtio_pci", "virtio_scsi", "virtio_blk", "virtio_net", "ahci", "sd_mod"].as_slice())
+    } else {
+        ("hyperv", ["hv_vmbus", "hv_storvsc", "hv_netvsc"].as_slice())
+    };
+    let etc = Path::new(ROOT).join("etc");
+    match have(&["update-initramfs", "dracut"]) {
+        Some("dracut") => {
+            fs::create_dir_all(etc.join("dracut.conf.d"))?;
+            let line = format!("add_drivers+=\" {} \"\n", mods.join(" "));
+            fs::write(etc.join(format!("dracut.conf.d/90-bastion-{name}.conf")), line)?;
+        }
+        Some(_) => {
+            let mut f = OpenOptions::new().create(true).append(true).open(etc.join("initramfs-tools/modules"))?;
+            f.write_all(format!("\n{}\n", mods.join("\n")).as_bytes())?;
+        }
+        None => bail!("initramfs kann nicht für die neue VM vorbereitet werden"),
+    }
+    Ok(())
+}
+
+/// Die neuen Partitionen haben andere Kennungen und keine Namen. Die der
+/// Dateisysteme bleiben gleich. Was nicht mit zurückkam, darf den Start nicht
+/// aufhalten: Sonst endet er im Notfallmodus.
+fn fix_fstab(m: &Machine, dirs: &HashMap<String, PathBuf>) -> Result<()> {
+    let path = Path::new(ROOT).join("etc/fstab");
+    let Ok(old) = fs::read_to_string(&path) else { return Ok(()) };
+    let parts: Vec<_> = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all).filter(|p| !p.volume.is_empty()).collect();
+    let ids = parts.iter().filter(|p| !p.uuid.is_empty() && p.fs != "swap").map(|p| (&*p.volume, &*p.uuid)).collect();
+    let missing = parts.iter().map(|p| &*p.volume).filter(|v| !dirs.contains_key(*v)).collect();
+    let new = rewrite_fstab(&old, &ids, &missing);
+    if new != old {
+        fs::write(path, new)?;
+    }
+    Ok(())
+}
+
+fn rewrite_fstab(fstab: &str, ids: &BTreeMap<&str, &str>, missing: &BTreeSet<&str>) -> String {
+    let line = |l: &str| {
+        let f: Vec<_> = l.split_whitespace().collect();
+        let [what, at, kind, ref rest @ ..] = f[..] else { return l.to_owned() };
+        if what.starts_with('#') {
+            return l.to_owned();
+        }
+        let mount = at.replace("\\040", " ");
+        let by_part = what.starts_with("PARTUUID=") || what.starts_with("PARTLABEL=");
+        // Auch ein Swap kann auf der Platte gelegen haben, die fehlt
+        if missing.contains(&*mount) || kind == "swap" && !missing.is_empty() {
+            let options = rest.first().copied().unwrap_or("defaults");
+            let options = if options.split(',').any(|o| o == "nofail") { options.into() } else { format!("{options},nofail") };
+            let tail = rest.iter().skip(1).copied().collect::<Vec<_>>().join(" ");
+            return format!("{}\n", format!("{what} {at} {kind} {options} {tail}").trim_end());
+        }
+        match ids.get(&*mount).filter(|_| by_part) {
+            Some(id) => l.replacen(what, &format!("UUID={id}"), 1),
+            None => l.to_owned(),
+        }
+    };
+    fstab.split_inclusive('\n').map(line).collect()
+}
+
+pub fn check_empty(d: &Disk) -> Result<()> {
+    let empty = run("wipefs", &["--noheadings", "--output", "TYPE", &d.path]).is_ok_and(|s| s.is_empty());
+    ensure!(empty && d.is_virtual(), "{} ist keine leere virtuelle Festplatte", d.path);
+    Ok(())
+}
+
+// ---------- Ganze Platte schreiben ----------
+
+/// Wie leere Bereiche auf die Platte kommen.
+#[derive(PartialEq)]
+enum Zero {
+    /// Die Platte gibt den Platz frei und garantiert Nullen.
+    Punch,
+    /// Verworfen, aber ohne Garantie: nachlesen und nur Reste überschreiben.
+    Check,
+    Write,
+}
+
+pub struct Raw<'a> {
+    f: File,
+    disk: &'a Disk,
+    rep: &'a Report,
+    zero: Zero,
+}
+
+const BLOCK: usize = 1 << 20;
+
+impl<'a> Raw<'a> {
+    /// Schlägt fehl, solange etwas auf der Platte eingehängt ist.
+    pub fn open(disk: &'a Disk, rep: &'a Report) -> Result<Self> {
+        release();
+        let f = OpenOptions::new().read(true).write(true).custom_flags(OFlags::EXCL.bits() as i32).open(&disk.path)?;
+        Ok(Self { f, disk, rep, zero: Zero::Punch })
+    }
+
+    pub fn write_at(&self, b: &[u8], at: u64) -> Result<()> {
+        Ok(self.f.write_all_at(b, at)?)
+    }
+
+    pub fn zero(&mut self, mut at: u64, len: u64) -> Result<()> {
+        if self.zero == Zero::Punch {
+            match fallocate(&self.f, FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE, at, len) {
+                Err(Errno::OPNOTSUPP | Errno::INVAL | Errno::NODEV | Errno::NOTTY) => {}
+                r => return Ok(r?),
+            }
+            // Ab hier ist noch nichts geschrieben
+            let discard = run("blkdiscard", &["-f", "-o", &at.to_string(), &self.disk.path]);
+            self.zero = if discard.is_ok() { Zero::Check } else { Zero::Write };
+            if self.zero == Zero::Write {
+                say!(self.rep, "Datenträger kann Bereiche nicht verwerfen, schreibe Nullen");
+            }
+        }
+        let (end, mut b) = (at + len, vec![0; BLOCK]);
+        while at < end {
+            let b = &mut b[..(end - at).min(BLOCK as u64) as usize];
+            if self.zero == Zero::Check {
+                self.f.read_exact_at(b, at)?;
+            }
+            if self.zero == Zero::Write || b.iter().any(|b| *b != 0) {
+                b.fill(0);
+                self.f.write_all_at(b, at)?;
+            }
+            at += b.len() as u64;
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<()> {
+        self.f.sync_all()?;
+        let mut b = [0; 8];
+        let gpt = [512, 4096].iter().any(|o| self.f.read_exact_at(&mut b, *o).is_ok() && &b == b"EFI PART");
+        drop(self.f);
+        // Die zweite Tabelle gehört ans Ende der größeren Platte. Eine
+        // MBR-Platte würde sgdisk umwandeln.
+        if gpt {
+            let _ = run("sgdisk", &["-e", &self.disk.path]);
+        }
+        let _ = run("partprobe", &[&self.disk.path]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fstab() {
+        let ids = BTreeMap::from([("/", "0b1c"), ("/boot/efi", "A1B2-C3D4"), ("/daten", "x")]);
+        let old = "# /etc/fstab\nPARTUUID=f906 / ext4 rw,discard 0 1\nPARTUUID=083b /boot/efi vfat umask=077 0 2\n\
+                   LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
+        let new = "# /etc/fstab\nUUID=0b1c / ext4 rw,discard 0 1\nUUID=A1B2-C3D4 /boot/efi vfat umask=077 0 2\n\
+                   LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
+        assert_eq!(rewrite_fstab(old, &ids, &BTreeSet::new()), new);
+        let new = "# /etc/fstab\nUUID=0b1c / ext4 rw,discard 0 1\nPARTUUID=083b /boot/efi vfat umask=077,nofail 0 2\n\
+                   LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw,nofail 0 0\n";
+        assert_eq!(rewrite_fstab(old, &ids, &BTreeSet::from(["/boot/efi", "/daten"])), new);
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!((part_path("/dev/sda", 2), part_path("/dev/nvme0n1", 2)), ("/dev/sda2".into(), "/dev/nvme0n1p2".into()));
+        assert_eq!(disks_below("/dev/vg-a lvm\n/dev/sda2 part\n/dev/sda disk\n/dev/sdb disk\n"), ["/dev/sda", "/dev/sdb"]);
+    }
+
+    /// Eine Datei statt einer Platte: Löcher lassen sich ausstanzen.
+    #[test]
+    fn raw() {
+        let path = std::env::temp_dir().join(format!("bastion-raw-{}", std::process::id()));
+        fs::write(&path, vec![7; 3 * BLOCK]).unwrap();
+        let disk = Disk { path: path.to_string_lossy().into(), size: 3 * BLOCK as i64, ..Disk::default() };
+        let rep = Report::new(0, crate::report::Log::to(|_| ()));
+        for zero in [Zero::Punch, Zero::Check, Zero::Write] {
+            let f = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            f.write_all_at(&vec![7; 3 * BLOCK], 0).unwrap();
+            let mut r = Raw { f, disk: &disk, rep: &rep, zero };
+            r.zero(BLOCK as u64 - 5, BLOCK as u64 + 10).unwrap();
+            let b = fs::read(&path).unwrap();
+            assert!(b.iter().enumerate().all(|(i, b)| *b == if (BLOCK - 5..2 * BLOCK + 5).contains(&i) { 0 } else { 7 }));
+        }
+        fs::remove_file(path).unwrap();
+    }
+}

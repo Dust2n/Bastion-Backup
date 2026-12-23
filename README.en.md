@@ -27,7 +27,7 @@ Run Bastion on your own server. Schedule backups, spot missing recovery points a
 <p>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Windows x64 ZIP" src="https://img.shields.io/badge/Windows-x64%20ZIP-087768?style=for-the-badge"></a>
+  <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Windows x64 Agent" src="https://img.shields.io/badge/Windows-x64%20Agent-087768?style=for-the-badge"></a>
 </p>
 
 ## What Bastion protects
@@ -53,10 +53,10 @@ awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
   sudo apt install "./$pkg"
 ```
 
-**Windows x64** · Extract the ZIP file, for example to `C:\Program Files\Bastion`. Open PowerShell there as an administrator and install the service. There is no Windows installer.
+**Other Linux systems** (glibc 2.28 or later) · Extract the ZIP file and install the service. The server runs on Linux, Windows machines are backed up through the agent.
 
-```powershell
-.\bastion-server.exe -install-service -data C:\ProgramData\BastionServer -listen :8443
+```bash
+sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
 ### Your first backup

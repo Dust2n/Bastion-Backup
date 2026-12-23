@@ -1,4 +1,4 @@
-import { start } from "./app.mjs";
+import { start, titled } from "./app.mjs";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -230,14 +230,14 @@ const flow = (name, role, run, change = {}) =>
     // Bei offenem Fenster ist nur dessen Inhalt gemeint
     const click = async (name) =>
       ((await p.locator("dialog").count()) ? p.locator("dialog") : p)
-        .getByRole("button", { name, exact: true })
+        .getByRole("button", { name: titled(name) })
         .first()
         .click();
     // Menüs gehören zur Seite: erst muss das vorige Fenster zu sein
     const menu = async (label, item) => {
       await p.locator("dialog.center").waitFor({ state: "detached" });
       await click("Aktionen " + label);
-      await p.getByRole("menuitem", { name: item, exact: true }).click();
+      await p.getByRole("menuitem", { name: titled(item) }).click();
     };
     // Erst wenn das Fenster zu ist, gehört die Meldung zur letzten Aktion
     const said = async (text) => {
@@ -793,7 +793,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         .getByRole("button", { name: /^Aktionen/ });
       const item = async (name) => {
         await row.click();
-        await p.getByRole("menuitem", { name, exact: true }).click();
+        await p.getByRole("menuitem", { name: titled(name) }).click();
       };
       await item("Integrität prüfen");
       await said("Prüfung eingereiht");
@@ -835,6 +835,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.locator("dialog").getByText("Als neue virtuelle").click();
       await next.click();
       await p.getByLabel("Name der VM").waitFor();
+      await p.getByLabel("VLAN dieses Netzwerks").fill("100");
       await next.click();
       await click("Wiederherstellung starten");
       await said("Wiederherstellung eingereiht");
@@ -845,6 +846,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         network: "",
         start: true,
         recovery_switch: "LAN",
+        recovery_vlan: 100,
         cpus: 4,
         memory_mib: 8192,
         volume: "",
@@ -899,7 +901,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         .first()
         .click();
       await p
-        .getByRole("menuitem", { name: "Wiederherstellen", exact: true })
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
         .click();
       const dialog = p.locator("dialog"),
         next = dialog.getByText("Weiter", { exact: true });
@@ -1084,10 +1086,9 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       );
       assert.ok(Math.abs(await top("Löschschutz")) < 40);
     }
-    assert.equal(
-      await p.locator(".contents [aria-current]").innerText(),
-      "2. Schutz",
-    );
+    await p
+      .locator(".contents [aria-current]", { hasText: "2. Schutz" })
+      .waitFor();
     await p.getByLabel("Handbuch durchsuchen").fill("sperrfrist tage");
     const hits = p.locator(".contents a");
     assert.equal(await hits.count(), 1);

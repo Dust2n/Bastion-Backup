@@ -21,3 +21,7 @@ export async function start(outDir, port) {
     },
   };
 }
+
+// Die ganze Beschriftung, nicht nur ein Teil davon
+export const titled = (name) =>
+  new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);

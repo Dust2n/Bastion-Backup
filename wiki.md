@@ -55,8 +55,8 @@ Bastion ist eine selbst gehostete, zentral verwaltete Backup-Lösung für Window
 | Image-Backups | bootfähig, Wiederherstellung auch auf **kleinere** oder größere Festplatten |
 | Image-Restore per Klick | Rechner startet selbst in WinPE/Linux im RAM, spielt das Image ein, startet neu |
 | Datei-Restore | an den Originalort, anderswohin, oder Download im Browser |
-| Agent-Verteilung | PowerShell, AD-Suche, IP-Scan, Push per SMB/WinRM/SSH, Vorab-Prüfung, automatische Wiederholung |
-| Speicher | Deduplizierung, zstd, AES-256-GCM, mehrere Speicherziele (lokal, SMB) |
+| Agent-Verteilung | PowerShell, AD-Suche, IP-Scan, Push per WinRM/SSH, Vorab-Prüfung, automatische Wiederholung |
+| Speicher | Deduplizierung, zstd, AES-256-GCM, mehrere Speicherziele, auch eingehängte Freigaben |
 | Restore-Prüfung | liest Backups vollständig und prüft Startfähigkeit, auch automatisch |
 | Server-Sicherung | Datenbank + Schlüssel verschlüsselt in jedes Speicherziel, Wiederherstellung per Befehl |
 
@@ -183,15 +183,13 @@ Der Befehl enthält einen vertraulichen Installationscode und lässt sich nach d
    - `ldap_insecure = 1` schaltet die Prüfung ab (verschlüsselt, aber ohne Echtheitsprüfung wie bis 0.3.2). Nicht empfohlen.
 3. Zugangsdaten wählen, bei Bedarf unter **Methode, Auftrag und Gruppe** mehr festlegen. Für Hyper-V-Hosts die Rolle **Hyper-V-Host** wählen.
 4. **Prüfen und installieren** zeigt je System, ob es bereit ist:
-   - Namensauflösung, offene Ports (SMB 445, WinRM 5986/5985, SSH 22)
-   - SMB: Anmeldung, ADMIN$-Zugriff, Dienststeuerung
+   - Namensauflösung, offene Ports (WinRM 5986/5985, SSH 22)
    - WinRM: Anmeldung, Adminrechte, **Verbindung vom Rechner zum Server**
    - SSH: Anmeldung, Agent-Programm für die Architektur, sudo, Verbindung zum Server
 5. **Auf … Systemen installieren** startet nur auf den bereiten Systemen. **Ohne Prüfung installieren** überspringt die Prüfung.
 
 | Methode | Voraussetzung |
 |---|---|
-| SMB + Dienststeuerung | Server läuft unter Windows; Datei- und Druckerfreigabe auf dem Client |
 | WinRM | HTTPS (5986) mit einem Zertifikat, dem der Server vertraut. Über HTTP (`winrm quickconfig`, 5985) nur, wenn die Methode WinRM ausdrücklich gewählt ist: der Rechner lässt sich dann nicht prüfen und könnte die Anmeldung weiterreichen, deshalb kein Domänen-Admin-Konto verwenden |
 | SSH | root oder sudo; bei Schlüsseln `NOPASSWD` |
 
@@ -233,8 +231,7 @@ Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Lis
 
 Unter **Speicher → Speicherziel hinzufügen**:
 
-- **Lokal:** Laufwerk oder Ordner des Servers. Unter Linux gehören dazu auch eingehängte NFS- und CIFS-Freigaben.
-- **SMB/CIFS:** Netzwerkfreigabe (NAS) mit Benutzer und Passwort, wenn der Server unter Windows läuft
+- **Lokal:** Laufwerk oder Ordner des Servers. Dazu gehören auch eingehängte NFS- und CIFS-Freigaben.
 
 Jeder Auftrag wählt sein Speicherziel. Gleiche Daten werden **je Speicherziel** nur einmal gespeichert.
 
@@ -403,7 +400,7 @@ Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers
 
 - WinPE braucht Windows ADK + WinPE-Add-on. Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
 - **Nach jedem Agent-Update das WinPE neu bauen**, damit Rettungsprogramm und Agent zusammenpassen.
-- **Bauen auf dem Server:** Ist auf dem (Windows-)Server das ADK mit WinPE-Add-on installiert, baut die Seite **Rettungssysteme** das WinPE per Knopf („Auf dem Server erstellen“) als Vorgang mit Protokoll. Nach einem Server-Update geschieht das automatisch, wenn bereits ein WinPE vorhanden ist (Einstellung `auto_rescue_build`). Zusätzliche Treiber (z. B. VirtIO für virtuelle Maschinen) aus `<data>\rescue\drivers` werden eingebunden. Die vorhandenen Dateien werden erst nach einem vollständigen Bau ersetzt.
+- **Neu bauen:** Das WinPE entsteht auf einem Windows-PC, siehe [Erstellen auf einem anderen PC](#erstellen-auf-einem-anderen-pc-server-ohne-internet). Zusätzliche Treiber gehören dort in den Ordner `treiber`.
 - Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch.
 
 ### Bedienung
@@ -480,13 +477,13 @@ Danach wird täglich in **jedes** Speicherziel unter `server-backup\` geschriebe
    - `-from`: Ordner eines Speicherziels (die neueste Sicherung wird gewählt) oder eine `.bsb`-Datei
    - Passwort wird abgefragt (oder Umgebungsvariable `BASTION_RESTORE_PASSPHRASE`)
    - `-force`: vorhandene Daten überschreiben (alte Dateien werden in `*.before-restore-*` umbenannt)
-   - Bei SMB-Freigaben vorher ggf. `net use \\NAS\Backups /user:…` ausführen
+   - Netzwerkfreigaben vorher einhängen
 4. Dienst einrichten:
    ```powershell
    bastion-server.exe -install-service -data C:\BastionData
    ```
 5. Beim ersten Start übernimmt der Server automatisch alle Backups, die **nach** der Server-Sicherung entstanden sind (aus `snapshots\*.json` der Speicherziele, nur wenn alle Datenblöcke vorhanden sind).
-6. Agent-Programme bereitstellen und WinPE neu bauen. Das Debian-Paket bringt die Agent-Programme mit, unter Windows übernimmt sie `bastion-server.exe update` ([Kapitel 17](#17-wartung-und-updates)).
+6. Agent-Programme bereitstellen und WinPE neu bauen. Das Debian-Paket bringt die Agent-Programme mit, sonst übernimmt sie `bastion-server update` ([Kapitel 17](#17-wartung-und-updates)).
 
 Die Agents verbinden sich von selbst wieder, sobald der Server unter der alten Adresse erreichbar ist (gleicher Zertifikats-Fingerabdruck).
 
@@ -586,7 +583,6 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `ldap_fingerprints` | leer | vertraute Zertifikate von Domänencontrollern (SHA-256, durch Leerzeichen getrennt) | Benutzer |
 | `ldap_insecure` | 0 | 1 = AD-Suche ohne Zertifikatsprüfung; gilt nicht für die Anmeldung |  |
 | `auto_update_agents` | 0 | 1 = nach einem Server-Update erhalten alle Agents die neue Version | Updates und Wartung |
-| `auto_rescue_build` | 1 | nach einem Server-Update ein vorhandenes WinPE-Rettungssystem neu bauen; 0 = aus | Updates und Wartung |
 | `gc_time` | 03:30 | tägliche Bereinigung (nicht mehr benötigte Chunks löschen) | Updates und Wartung |
 | `scrub_time` | aus | tägliche Integritätsprüfung aller Chunks | Updates und Wartung |
 | `verify_time` | 04:30 | Uhrzeit der automatischen Restore-Prüfung | Updates und Wartung |
@@ -641,13 +637,11 @@ Agent-Dateien:
 | Richtung | Port | Zweck |
 |---|---|---|
 | Clients → Server | TCP 8443 | Agents, Weboberfläche, Rettungssystem |
-| Server → Clients | TCP 445 | Verteilung per SMB (nur bei Push) |
 | Server → Clients | TCP 5986 (5985) | Verteilung per WinRM (nur bei Push) |
 | Server → Clients | TCP 22 | Verteilung per SSH (nur bei Push) |
 | Server → Clients | UDP 9 (Broadcast) | Wake-on-LAN |
 | Clients → Server | UDP 67, 69, 4011, TCP 8080 | PXE (optional) |
 | Server → DC | TCP 389/636 | AD-Suche und Anmeldung (optional) |
-| Server → NAS | TCP 445 | SMB-Speicherziele |
 
 ---
 
@@ -669,21 +663,18 @@ Agent-Dateien:
 
 **Server aktualisieren**
 
-Unter Windows das Release-Archiv entpacken und als Administrator ausführen:
-```powershell
-.\bastion-server.exe update -from <Ordner>
+Ohne Debian-Paket das Release-Archiv entpacken und als root ausführen:
+```bash
+bastion-server update -from <Ordner>
 ```
 `update` erledigt alles in einem Schritt:
 
 1. Agent-Pakete aller Plattformen nach `<data>\agents` (der Server bietet sie danach zum Update an)
 2. Rettungsskripte und Dokumentation neben das Server-Programm
-3. Server-Programm ersetzen; das alte bleibt als `bastion-server.exe.old` daneben liegen (Rückweg)
+3. Server-Programm ersetzen; das alte bleibt als `bastion-server.old` daneben liegen (Rückweg)
 4. Dienst neu starten und warten, bis er läuft
 
-Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Datenbank-Änderungen werden beim Start automatisch nachgezogen. Nach dem Start in einer neuen Version
-
-- baut der Server ein vorhandenes WinPE-Rettungssystem neu (Einstellung `auto_rescue_build`, Standard an),
-- aktualisiert er die Agents, wenn `auto_update_agents` auf 1 steht (Standard aus).
+Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Datenbank-Änderungen werden beim Start automatisch nachgezogen. Nach dem Start in einer neuen Version aktualisiert der Server die Agents, wenn `auto_update_agents` auf 1 steht (Standard aus).
 
 **Server aus dem Debian-Paket:** einfach das neue Paket installieren (`sudo apt install ./bastion-server_x.y.z_amd64.deb`). Es stellt die neuen Agents bereit und startet den Dienst neu; `/etc/default/bastion-server` bleibt erhalten. `bastion-server update` lehnt eine Paket-Installation ab, weil dpkg sonst nichts von den geänderten Dateien weiß (`-force` überschreibt trotzdem).
 
@@ -720,7 +711,6 @@ Protokolle:
 - Server: `<data>\server.log`
 - Agent: `C:\ProgramData\Bastion\agent.log`
 - Rettungssystem: Protokoll des Auftrags in der Weboberfläche
-- Verteilung per SMB: `C:\Windows\Temp\bastion-install.log` auf dem Client (wird nach Auswertung gelöscht)
 
 ---
 
@@ -731,7 +721,7 @@ Protokolle:
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
 - **EFS-Dateien** werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
-- **Speicherziele:** lokal und SMB; kein S3 / unveränderlicher Speicher.
+- **Speicherziele:** Ordner und eingehängte Freigaben; kein S3 / unveränderlicher Speicher.
 - **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).
 - Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk, also etwa 1 GB je 10 TB Repository bei 1 MB mittlerer Chunk-Größe). Sehr große Umgebungen (> 200 Rechner) brauchen außerdem eine externe Datenbank.
 

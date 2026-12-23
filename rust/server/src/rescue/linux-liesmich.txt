@@ -1,0 +1,19 @@
+Bastion-Rettungssystem (Linux) bauen
+====================================
+
+Für den Bastion-Server {SERVER}
+Zertifikat (SHA-256) {FINGERPRINT}
+Agent {AGENT}
+
+Auf einem Debian- oder Ubuntu-PC mit Internet (für die Pakete). Er muss den
+Bastion-Server nicht erreichen.
+
+1. Werkzeuge installieren:
+   sudo apt install debootstrap cpio zstd grub-pc-bin grub-efi-amd64-bin xorriso mtools
+2. Bauen (etwa 5 bis 15 Minuten):
+   sudo bash bauen.sh
+3. Die Datei "bastion-rescue-linux-upload.tar.gz" auf den Rechner mit Zugriff
+   auf die Bastion-Weboberfläche bringen (z. B. per USB-Stick) und unter
+   Verwaltung → Rettungssysteme → "Rettungssystem hochladen" auswählen.
+
+Die Datei gehört nur zu diesem Bastion-Server. Ein anderer Server lehnt sie ab.

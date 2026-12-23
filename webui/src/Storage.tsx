@@ -204,7 +204,9 @@ export function StoreDialog({ store }: { store?: Volume }) {
                 on={kind === key}
                 title={name}
                 hint={hint}
-                off={server && key === "nfs" && "Als lokalen Ordner einhängen"}
+                off={
+                  server && key !== "local" && "Als lokalen Ordner einhängen"
+                }
                 pick={() => pick(key)}
               />
             ))}
@@ -224,9 +226,7 @@ export function StoreDialog({ store }: { store?: Volume }) {
           hint={
             store && server
               ? "Der Pfad lässt sich nachträglich nicht ändern."
-              : kind === "smb" && server
-                ? "Unter Linux die Freigabe per CIFS einhängen und als lokalen Ordner eintragen."
-                : undefined
+              : undefined
           }
         >
           <span className="join">

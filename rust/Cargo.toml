@@ -1,0 +1,64 @@
+[workspace]
+members = ["core", "windows", "agent", "server"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Die Einträge liegen in kurzen Warteschlangen, ein Umweg über den Heap lohnt nicht
+large_enum_variant = "allow"
+
+[workspace.dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "matched-path", "tokio"] }
+axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
+base64 = "0.23.1"
+crossbeam-channel = "0.5.17"
+http-body = "1.0"
+http-body-util = "0.1"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+hmac = "0.13.0"
+jiff = "1.1.1"
+ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-aws-lc-rs"] }
+lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls", "rustls-native-certs", "smtp-transport"] }
+md-5 = "0.11"
+nix = { version = "0.32", default-features = false, features = ["net"] }
+md4 = "0.11"
+p12-keystore = "0.4.3"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+rcgen = "0.14.7"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider", "stream", "system-proxy"] }
+ring = "0.17.14"
+roxmltree = "0.21"
+rusqlite = { version = "0.44", features = ["bundled"] }
+russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "rsa"] }
+rust-embed = "8.14.0"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+rustix = { version = "1.1.7", features = ["fs", "process", "system", "termios"] }
+scrypt = { version = "0.12.0", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+x509-parser = { version = "0.18.1", features = ["verify"] }
+socket2 = "0.6"
+tar = { version = "0.4", default-features = false }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zstd = "0.14.6"
+
+# Schlüsselableitung und Kompression sind sonst in den Tests sehr langsam
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

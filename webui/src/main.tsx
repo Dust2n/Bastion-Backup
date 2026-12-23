@@ -10,10 +10,9 @@ import {
   History,
   LayoutGrid,
   Monitor,
-  Moon,
+  PanelLeft,
   Search,
   Settings,
-  Sun,
 } from "lucide-react";
 import "@fontsource-variable/inter/wght.css";
 import "./style.css";
@@ -121,11 +120,8 @@ const Brand = () => (
 );
 function App() {
   const [place, show] = useState(readPlace),
-    [light, theme] = useState(() =>
-      localStorage.theme === "system"
-        ? matchMedia("(prefers-color-scheme: light)").matches
-        : localStorage.theme !== "dark",
-    );
+    [look, wear] = useState<string>(() => localStorage.theme ?? "system"),
+    [wide, fold] = useState(localStorage.sidebar === "off");
   const [q, query] = useState(""),
     [dialog, open] = useState<Dialog | undefined>(() =>
       place.job ? { name: "job", id: place.job } : undefined,
@@ -172,9 +168,32 @@ function App() {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
+  // Ohne eigene Wahl folgt die Oberfläche dem Betriebssystem, auch im Betrieb
   useEffect(() => {
-    document.documentElement.dataset.mode = light ? "light" : "dark";
-  }, [light]);
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    const paint = () => {
+      document.documentElement.dataset.mode =
+        look === "dark" || (look !== "light" && dark.matches)
+          ? "dark"
+          : "light";
+    };
+    paint();
+    localStorage.theme = look;
+    dark.addEventListener("change", paint);
+    return () => dark.removeEventListener("change", paint);
+  }, [look]);
+  useEffect(() => {
+    localStorage.sidebar = wide ? "off" : "on";
+  }, [wide]);
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      document.querySelector<HTMLInputElement>(".search input")?.focus();
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, []);
   useEffect(() => {
     if (signedOut) open(undefined);
   }, [signedOut]);
@@ -282,7 +301,7 @@ function App() {
   const count = alerts(d).filter((a) => a.tone !== "off").length;
   return (
     <AppContext.Provider value={context}>
-      <div className="app">
+      <div className={wide ? "app wide" : "app"}>
         <aside>
           <Brand />
           <nav>
@@ -303,6 +322,18 @@ function App() {
         </aside>
         <main>
           <header>
+            <button
+              aria-label={
+                wide ? "Seitenleiste einblenden" : "Seitenleiste ausblenden"
+              }
+              title={
+                wide ? "Seitenleiste einblenden" : "Seitenleiste ausblenden"
+              }
+              onClick={() => fold(!wide)}
+            >
+              <PanelLeft />
+            </button>
+            {!server && <span className="mode">Demodaten</span>}
             <div
               className="search"
               onBlur={(e) => {
@@ -313,6 +344,7 @@ function App() {
               <input
                 placeholder="Suchen"
                 aria-label="Suchen"
+                title="Strg+K"
                 value={q}
                 onChange={(e) => query(e.target.value)}
                 onKeyDown={(e) => {
@@ -334,7 +366,6 @@ function App() {
                 </div>
               )}
             </div>
-            {!server && <span className="mode">Demodaten</span>}
             {page !== pages[0] && count > 0 && (
               <button
                 aria-label={
@@ -348,15 +379,6 @@ function App() {
                 <span className="count">{count}</span>
               </button>
             )}
-            <button
-              aria-label="Farbschema wechseln"
-              onClick={() => {
-                localStorage.theme = light ? "dark" : "light";
-                theme(!light);
-              }}
-            >
-              {light ? <Moon /> : <Sun />}
-            </button>
             <button className="user" onClick={() => open({ name: "profile" })}>
               <b aria-hidden="true">{d.user.name.slice(0, 1).toUpperCase()}</b>
               {d.user.name}
@@ -380,21 +402,22 @@ function App() {
           ) : page === "Speicher" ? (
             <Storage />
           ) : page === "Verwaltung" ? (
-            <Admin
-              tab={tab || adminTabs[0]}
-              system={() => {
-                localStorage.theme = "system";
-                theme(matchMedia("(prefers-color-scheme: light)").matches);
-                message("Farbschema des Betriebssystems übernommen");
-              }}
-            />
+            <Admin tab={tab || adminTabs[0]} />
           ) : page === "Handbuch" ? (
             <Manual at={tab} />
           ) : (
             <Dashboard />
           )}
         </main>
-        {dialog && <Window key={serial(dialog)} dialog={dialog} exit={exit} />}
+        {dialog && (
+          <Window
+            key={serial(dialog)}
+            dialog={dialog}
+            exit={exit}
+            look={look}
+            wear={wear}
+          />
+        )}
         {notice.text && <Toast key={"n" + notice.id} text={notice.text} />}
       </div>
     </AppContext.Provider>
@@ -420,11 +443,10 @@ function serial(dialog: Dialog) {
 }
 function Window({
   dialog: x,
-  exit,
+  ...profile
 }: {
   dialog: Dialog;
-  exit: () => Promise<void>;
-}) {
+} & Look) {
   switch (x.name) {
     case "add":
       return <AddSystem />;
@@ -471,7 +493,7 @@ function Window({
     case "password":
       return <PasswordDialog />;
     case "profile":
-      return <Profile exit={exit} />;
+      return <Profile {...profile} />;
     case "confirm":
       return (
         <Confirm
@@ -484,7 +506,13 @@ function Window({
       );
   }
 }
-function Profile({ exit }: { exit: () => Promise<void> }) {
+type Look = {
+  exit: () => Promise<void>;
+  look: string;
+  wear: (look: string) => void;
+};
+const looks = { system: "Automatisch", light: "Hell", dark: "Dunkel" };
+function Profile({ exit, look, wear }: Look) {
   const { d, open } = useApp();
   const { busy, error, run } = useRun();
   return (
@@ -493,6 +521,20 @@ function Profile({ exit }: { exit: () => Promise<void> }) {
         rows={[
           ["Name", d.user.name],
           ["Rolle", roles[d.user.role] ?? d.user.role],
+          [
+            "Erscheinungsbild",
+            <div className="filters" role="group" aria-label="Erscheinungsbild">
+              {Object.entries(looks).map(([key, name]) => (
+                <button
+                  key={key}
+                  aria-pressed={key === look}
+                  onClick={() => wear(key)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>,
+          ],
         ]}
       />
       {error && <Note tone="bad">{error}</Note>}
