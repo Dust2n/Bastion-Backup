@@ -7,7 +7,7 @@
 mod os;
 
 use super::menu::{SHORT, day, login, network, show_error};
-use super::ui::Ui;
+use super::ui::{OFF, ON, Ui};
 use super::{Export, cards, exports_in, span};
 use crate::backup::{self, Params};
 use crate::client::{Client, status};
@@ -17,7 +17,7 @@ use crate::{clock, offline, say};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::bundle::{MIN_PASS, Reader};
 use bastion_core::human;
-use bastion_core::layout::Machine;
+use bastion_core::layout::{Machine, Partition};
 use bastion_core::model::{Info, Snapshot, Zone};
 use crossbeam_channel::{TryRecvError, bounded};
 use serde::Deserialize;
@@ -160,6 +160,9 @@ pub fn start(ui: &Ui, rep: &Report) -> Result<()> {
         let Some(n) = ui.input(TITLE, &lines, "Name:", "").filter(|n| !n.is_empty()) else { return Ok(()) };
         src.hostname = n;
     }
+    if !select(ui, rep, &mut src)? {
+        return Ok(());
+    }
     loop {
         let items = [
             ("USB-Platte oder andere Platte", "Als verschlüsselte Datei, ohne Netzwerk".into()),
@@ -182,6 +185,41 @@ pub fn start(ui: &Ui, rep: &Report) -> Result<()> {
             Err(e) => show_error(ui, Err(e)),
         }
     }
+}
+
+/// Fragt, welche Laufwerke mitkommen. Was zum Starten nötig ist, steht fest.
+/// `false`: zurück.
+fn select(ui: &Ui, rep: &Report, src: &mut Offline) -> Result<bool> {
+    let os = &src.machine.os;
+    let mut rows = vec![];
+    for d in &src.machine.disks {
+        for p in d.partitions.iter().flat_map(Partition::all).filter(|p| src.paths.contains_key(&p.volume)) {
+            let mark = if p.boot_critical(os) { "immer" } else { ON };
+            let disk = format!("{} · {} · {}", d.number, d.model, human(d.size));
+            rows.push(vec![mark.into(), p.volume.clone(), p.label.clone(), human(p.used), disk]);
+        }
+    }
+    if rows.iter().all(|r| r[0] != ON) {
+        return Ok(true);
+    }
+    let lines = ["Leertaste: Laufwerk an- oder abwählen. Enter: weiter.".into()];
+    let cols = [("", 5), ("Laufwerk", 14), ("Name", 16), ("Belegt", 10), ("Datenträger", 36)];
+    if !ui.check("Was soll gesichert werden?", &lines, &cols, &mut rows) {
+        return Ok(false);
+    }
+    let mut off: Vec<_> = rows.into_iter().filter(|r| r[0] == OFF).map(|mut r| r.swap_remove(1)).collect();
+    // `/srv/a` ist in `/srv` eingehängt
+    off.sort_by_key(|k| std::cmp::Reverse(k.len()));
+    for k in src.machine.skip_volumes(&off).0 {
+        say!(rep, "Ohne Laufwerk {k} (abgewählt)");
+        src.machine.not_included.push(format!("{k} (abgewählt)"));
+    }
+    for k in &off {
+        // Bleibt eingehängt, wenn darin ein ausgewähltes liegt
+        let _ = os::release(src, k);
+        src.paths.remove(k);
+    }
+    Ok(true)
 }
 
 fn find(ui: &Ui, rep: &Report) -> Result<Option<Offline>> {
@@ -249,14 +287,17 @@ fn new_password(ui: &Ui) -> Option<String> {
 }
 
 fn to_disk(ui: &Ui, rep: &Report, src: &mut Offline) -> Result<bool> {
-    let places = os::places(src)?;
+    let mut places = os::places(src)?;
+    places.sort_by_key(|p| !p.usb);
     ensure!(!places.is_empty(), "keine weitere Platte gefunden. Bitte eine USB-Platte mit NTFS oder exFAT anschließen");
     let row = |p: &Place| {
         let free = p.free.map_or("–".into(), human);
-        vec![p.at.clone(), p.label.clone(), if p.usb { "USB" } else { "intern" }.into(), p.fs.clone(), human(p.size), free]
+        // Buchstaben und Namen sind hier andere als im gesicherten System
+        let own = p.key.as_ref().filter(|k| **k != p.at).map_or_else(String::new, |k| format!(" (dort {k})"));
+        vec![format!("{}{own}", p.at), p.label.clone(), if p.usb { "USB" } else { "intern" }.into(), p.fs.clone(), human(p.size), free]
     };
     let rows: Vec<_> = places.iter().map(row).collect();
-    let cols = [("Laufwerk", 14), ("Name", 20), ("Art", 6), ("Format", 6), ("Größe", 10), ("Frei", 10)];
+    let cols = [("Laufwerk", 24), ("Name", 20), ("Art", 6), ("Format", 6), ("Größe", 10), ("Frei", 10)];
     let Some(i) = ui.choose("Ziel wählen", &["Die Datei kommt ins Hauptverzeichnis. Vorhandenes bleibt.".into()], &cols, &rows) else {
         return Ok(false);
     };

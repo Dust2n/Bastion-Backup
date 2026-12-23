@@ -134,6 +134,11 @@ class Machine:
             p.until(text, there, seconds)
         except SystemExit:
             raise SystemExit(f"FEHLER: {self.name}: {text!r} erscheint nicht:\n{self.screen()}") from None
+        # Der Rest des Bildes kann noch unterwegs sein
+        n = -1
+        while n != len(self.raw):
+            n = len(self.raw)
+            time.sleep(0.2)
 
     def keys(self, text):
         self.con.sendall(text.encode())
@@ -246,7 +251,7 @@ def main():
     installed = True
     mark = f"bastion-{time.time_ns()}"
     guest(source, f"echo {mark} > /home/probe.txt; sync")
-    want_system, want_data = guest(source, SYSTEM), guest(source, DATA)
+    want_system, want_data, want_srv = guest(source, SYSTEM), guest(source, DATA), guest(source, content("/srv"))
 
     def plan(kind, agent, paths):
         body = {"name": kind, "kind": kind, "paths": paths, "schedule": "0 3 * * *", "keep_last": 9, "enabled": True, "use_snapshot": True,
@@ -431,15 +436,24 @@ def main():
         m.see("Bastion Rettungssystem", 90)
         m.see("erreichbar")
 
-        def begin(target):
+        def begin(target, without=None):
             m.keys("5")
+            m.see("Was soll gesichert werden", 60)
+            rows = [l.split()[0:3] for l in m.screen().splitlines() if "[x]" in l or " immer " in l]
+            assert ["immer", "/"] in [r[:2] for r in rows] and ["[x]", "/srv"] in [r[:2] for r in rows], m.screen()
+            m.keys(" ")  # Fest, ändert nichts
+            if without:
+                m.keys("\x1b[B" * next(i for i, r in enumerate(rows) if r[1] == without) + " ")
+                m.see("[ ]")
+            m.keys("\r")
             m.see("Wohin soll die Sicherung", 60)
             assert src["hostname"] in m.screen(), m.screen()
             m.keys(target)
 
-        def new_file():
+        def new_file(without=None):
             m.see("Zusammenfassung")
             assert "Hinweis" not in m.screen() and "/srv" in m.screen() and "/daten2" in m.screen(), m.screen()
+            assert ("/daten2 (abgewählt)" in m.screen()) == bool(without), m.screen()
             m.keys("1")
             m.see("Neues Passwort")
             m.keys("kurz\r")
@@ -469,14 +483,14 @@ def main():
             m.see("Passwort:")
             m.keys(password + "\r")
 
-        begin("2")
+        begin("2", "/daten2")
         sign_in("falsches Passwort")
         m.see("error(13)")  # keine Berechtigung
         m.keys("\r")
         m.see("Wohin soll die Sicherung")
         m.keys("2")
         sign_in(PASS)
-        new_file()
+        new_file("/daten2")
 
         # Eine abgebrochene Wiederherstellung bleibt offen und darf nicht stören
         r = s.call("POST", f"/api/snapshots/{image}/restore-image", {"mode": "media"})
@@ -505,21 +519,37 @@ def main():
         [os.remove(f) for f in own]
         p.step(f"Rechner im Rettungssystem gesichert: auf Platte, Freigabe und Server ({offline['new_bytes'] >> 20} MiB neu), seine Platten sind unverändert")
 
-        def restored(name, disks, choose, net=True):
-            target = disk(name, 8 * GIB)
-            m = Machine(name, *disks, (target, "ZIEL"), net=net)
+        def restored(name, disks, choose, net=True, data=True, daten2=True):
+            """`data`: auch die zweite Platte zurückspielen"""
+            target, second = disk(name, 8 * GIB), disk(name + "-daten", 3 * GIB)
+            with open(second, "r+b") as f:
+                f.write(os.urandom(1 << 20))
+            untouched = p.sh("sha256sum", second)
+            m = Machine(name, *disks, (target, "ZIEL"), (second, "ZWEITE"), net=net)
             m.rescue()
             m.see("Bastion Rettungssystem", 90)
             choose(m)
             m.see("Zieldatenträger wählen")
             m.keys("\r")
+            m.see("Weitere Platte: ")
+            assert "ZWEITE" in m.screen() and "ZIEL" not in m.screen(), m.screen()
+            m.keys("\r" if data else "\x1b")
             m.see("ALLE DATEN")
+            assert ("Dazu:" in m.screen(), "Ohne:" in m.screen()) == (data, not data), m.screen()
             m.keys("JA\r")
             m.done()
+            assert (p.sh("sha256sum", second) == untouched) != data, "zweite Platte"
             run = m.system()
             assert run(SYSTEM) == want_system and run("cat /home/probe.txt") == mark, "Inhalt anders"
+            at = run("findmnt -rno TARGET").split()
+            assert ("/srv" in at, "/daten2" in at) == (data, data and daten2), at
+            if data and daten2:
+                assert run(DATA) == want_data and "vgdaten-swap" in run("cat /proc/swaps; ls -l /dev/mapper"), "Daten anders"
+            elif data:
+                assert run(content("/srv")) == want_srv, "/srv anders"
             m.off()
             os.remove(target)
+            os.remove(second)
 
         def open_file(m):
             m.see("Exportdatei wählen")
@@ -548,11 +578,11 @@ def main():
             m.see("8-stelligen")
             m.keys(code + "\r")
 
-        at_once(lambda: restored("platte", [(usb, "USB")], from_disk, net=False), lambda: restored("freigabe-ziel", [], from_share),
-                lambda: restored("server-ziel", [], from_server))
+        at_once(lambda: restored("platte", [(usb, "USB")], from_disk, net=False), lambda: restored("freigabe-ziel", [], from_share, daten2=False),
+                lambda: restored("server-ziel", [], from_server, data=False))
         stop(smbd)
         os.remove(usb)
-        p.step("Alle drei Sicherungen auf leere Rechner zurückgespielt: starten, Inhalt gleich")
+        p.step("Alle drei Sicherungen zurückgespielt: mit zweiter Platte, ohne abgewähltes Laufwerk und nur das System")
 
     at_once(as_vm, by_code, raw_vm, from_file, save)
 

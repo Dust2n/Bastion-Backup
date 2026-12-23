@@ -342,7 +342,7 @@ Unter **Wiederherstellung** im Menü einer Sicherung **Wiederherstellen** wähle
 
 **Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst.
 
-**Mehrere Platten:** Geschrieben wird nur die Systemplatte. Daten von weiteren Platten sind im Backup enthalten und lassen sich danach als Dateien zurückholen.
+**Mehrere Platten:** Am Rettungsmedium fragt Bastion nach der Systemplatte zu jeder weiteren Platte der Sicherung, auf welchen Datenträger sie soll. Mit Esc bleibt sie weg, und die übrigen Datenträger bleiben unverändert. Startet die Wiederherstellung aus dem laufenden System, wird nur die Systemplatte geschrieben. Was fehlt, lässt sich danach als Dateien zurückholen.
 
 **Windows-Reparaturumgebung (WinRE):** Die Wiederherstellungspartition von Windows wird nicht mit angelegt. Windows läuft ohne sie, bei Startproblemen hilft das Rettungssystem.
 
@@ -430,7 +430,8 @@ Vor dem Start: Zusammenfassung mit neuem Partitionsplan und rote Sicherheitsabfr
 Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nichts, das System darauf bleibt unverändert. Windows braucht das WinPE-Medium, Linux das Linux-Medium.
 
 1. Rechner vom Rettungsmedium starten, „Diesen Rechner sichern“ wählen.
-2. Ziel wählen:
+2. Laufwerke wählen. Alle internen sind angekreuzt, die Leertaste wählt einzelne ab. Was zum Starten nötig ist, kommt immer mit.
+3. Ziel wählen:
 
 | Ziel | Ergebnis | Voraussetzung |
 |---|---|---|
@@ -438,7 +439,7 @@ Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nich
 | Netzwerkfreigabe | Exportdatei im angegebenen Ordner | `\\server\freigabe\ordner` mit Benutzer und Passwort, unter Linux auch NFS als `server:/pfad` |
 | Bastion-Server | Sicherung im Standardspeicher, auch zu einem System, das es dort schon gibt. Übertragen wird nur, was der Server noch nicht hat | Benutzer mit der Rolle Administrator oder Backup-Operator |
 
-3. Zusammenfassung prüfen und starten. Eine Datei lässt sich danach gleich prüfen.
+4. Zusammenfassung prüfen und starten. Eine Datei lässt sich danach gleich prüfen.
 
 - **Windows vorher ganz herunterfahren:** `shutdown /s /t 0`. Nach „Herunterfahren“ mit Schnellstart ist Windows nur im Ruhezustand. Bastion weist darauf hin.
 - **BitLocker:** Bastion fragt nach dem 48-stelligen Wiederherstellungsschlüssel. Die Sicherung enthält die Daten entschlüsselt, die Datei selbst ist mit ihrem Passwort verschlüsselt. Nach dem Wiederherstellen BitLocker neu einschalten.

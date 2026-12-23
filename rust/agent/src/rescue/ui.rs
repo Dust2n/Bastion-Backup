@@ -31,6 +31,10 @@ const YELLOW: &str = "\x1b[38;5;221m";
 const WHITE: &str = "\x1b[38;5;255m";
 
 const PICK: &str = "↑↓ wählen · Enter OK · Esc zurück";
+const TICK: &str = "↑↓ wählen · Leertaste an/aus · Enter weiter · Esc zurück";
+/// Kästchen in der ersten Spalte von `check`.
+pub const ON: &str = "[x]";
+pub const OFF: &str = "[ ]";
 /// So oft erneuert sich der Bildschirm ohne Tastendruck.
 const REFRESH: Duration = Duration::from_secs(2);
 
@@ -405,9 +409,9 @@ impl Ui {
         l.trim_start_matches('\u{feff}').trim().into()
     }
 
-    fn number(&self, max: usize) -> Option<usize> {
+    fn number(&self, max: usize, empty: &str) -> Option<usize> {
         loop {
-            let v = self.ask("Auswahl (Enter = zurück):", false);
+            let v = self.ask(&format!("Auswahl (Enter = {empty}):"), false);
             match v.parse::<usize>() {
                 _ if v.is_empty() => return None,
                 Ok(n) if (1..=max).contains(&n) => return Some(n - 1),
@@ -422,7 +426,7 @@ impl Ui {
         let Some(c) = &self.console else {
             header(title, lines);
             items.iter().enumerate().for_each(|(i, (l, _))| println!("  {}) {l}", i + 1));
-            return self.number(items.len());
+            return self.number(items.len(), "zurück");
         };
         let mut sel = 0;
         loop {
@@ -464,10 +468,27 @@ impl Ui {
 
     /// Tabelle zum Auswählen. Zu jeder Spalte gehören Name und Breite.
     pub fn choose(&self, title: &str, lines: &[String], cols: &[(&str, usize)], rows: &[Vec<String>]) -> Option<usize> {
+        self.table(title, lines, cols, &mut rows.to_vec(), PICK)
+    }
+
+    /// Tabelle zum Ankreuzen. Zeilen, die nicht mit `ON` oder `OFF` anfangen,
+    /// stehen fest. `false`: zurück.
+    pub fn check(&self, title: &str, lines: &[String], cols: &[(&str, usize)], rows: &mut [Vec<String>]) -> bool {
+        if self.console.is_some() {
+            return self.table(title, lines, cols, rows, TICK).is_some();
+        }
+        println!("Nummer eingeben, um eine Zeile an- oder abzuwählen.");
+        while let Some(i) = self.table(title, lines, cols, rows, TICK) {
+            tick(&mut rows[i]);
+        }
+        true
+    }
+
+    fn table(&self, title: &str, lines: &[String], cols: &[(&str, usize)], rows: &mut [Vec<String>], hint: &str) -> Option<usize> {
         let Some(c) = &self.console else {
             header(title, lines);
             rows.iter().enumerate().for_each(|(i, r)| println!("  [{}] {}", i + 1, r.join("  ")));
-            return self.number(rows.len());
+            return self.number(rows.len(), if hint == TICK { "weiter" } else { "zurück" });
         };
         let widths = narrow(cols.iter().map(|(_, w)| *w).collect(), rows, os::screen_size().0);
         let row = |cells: Vec<&str>| cells.iter().zip(&widths).fold(" ".to_owned(), |s, (t, w)| s + &fit(t, *w) + "  ");
@@ -477,7 +498,7 @@ impl Ui {
             let seen = rows.len().min((os::screen_size().1).saturating_sub(10 + lines.len())).max(1);
             top = top.clamp((sel + 1).saturating_sub(seen), sel);
             let wide = widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN;
-            let mut p = lock(&self.view).page(PICK, title, BOX, wide, seen + lines.len() + 6);
+            let mut p = lock(&self.view).page(hint, title, BOX, wide, seen + lines.len() + 6);
             p.lines(DIM, lines);
             let first = lines.len() + 1;
             p.text(first, &(BLUE.to_owned() + BOLD), &row(cols.iter().map(|(n, _)| *n).collect()));
@@ -495,6 +516,10 @@ impl Ui {
                 Some(Key::PageDown) => sel + seen,
                 Some(Key::Home) => 0,
                 Some(Key::End) => rows.len(),
+                Some(Key::Char(' ')) if hint == TICK => {
+                    tick(&mut rows[sel]);
+                    sel
+                }
                 Some(Key::Enter) => return Some(sel),
                 Some(Key::Esc) => return None,
                 _ => sel,
@@ -597,6 +622,14 @@ enum Kind {
     Warning,
 }
 
+fn tick(row: &mut [String]) {
+    match &*row[0] {
+        ON => row[0] = OFF.into(),
+        OFF => row[0] = ON.into(),
+        _ => {}
+    }
+}
+
 fn header(title: &str, lines: &[String]) {
     println!("\n== {title} ==");
     lines.iter().for_each(|l| println!("  {}", plain(l)));
@@ -665,6 +698,16 @@ mod tests {
         let mut next = || read_key(&rx, Duration::from_millis(10));
         let all: Vec<_> = std::iter::from_fn(&mut next).collect();
         assert_eq!(all, [Key::Char('a'), Key::Up, Key::Other, Key::PageDown, Key::Char('ä'), Key::Enter, Key::Back, Key::Esc]);
+    }
+
+    #[test]
+    fn ticks() {
+        let after = |t: &str| {
+            let mut r = [t.to_owned()];
+            tick(&mut r);
+            r[0].clone()
+        };
+        assert_eq!((&*after(ON), &*after(OFF), &*after("immer")), (OFF, ON, "immer"));
     }
 
     #[test]

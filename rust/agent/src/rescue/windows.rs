@@ -367,7 +367,9 @@ impl Mounts {
                 "esp" => {
                     let l = self.letter('S')?;
                     s += &format!("create partition efi{size}\nformat quick fs=fat32 label=\"System\"\nassign letter={l}\n");
-                    self.boot = self.boot.or(Some(l)).filter(|_| first);
+                    if first {
+                        self.boot = self.boot.or(Some(l));
+                    }
                 }
                 _ => {
                     let l = self.letter(match role {

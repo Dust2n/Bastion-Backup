@@ -311,8 +311,6 @@ struct Volume<'a> {
 
 fn format<'a>(job: &'a Job) -> Result<Vec<Volume<'a>>> {
     let (gpt, dev) = (job.source.style == "gpt", &*job.disk.path);
-    ensure!(gpt || job.plan.len() <= 4, "MBR mit mehr als 4 Partitionen wird nicht unterstützt");
-    let _ = run("wipefs", &["-a", "-f", dev]);
     let (mut table, mut start) = (format!("label: {}\n", if gpt { "gpt" } else { "dos" }), 2048);
     for p in &job.plan {
         let boot = if !gpt && p.source.active { ", bootable" } else { "" };
@@ -377,6 +375,15 @@ impl Drop for Mounts {
 
 /// Richtet die Platten ein und hängt alles ein, was in der Sicherung ist.
 pub fn partition(jobs: &[Job]) -> Result<Mounts> {
+    let fits = |j: &Job| j.source.style == "gpt" || j.plan.len() <= 4;
+    ensure!(jobs.iter().all(fits), "MBR mit mehr als 4 Partitionen wird nicht unterstützt");
+    release();
+    // Zuerst alle leeren: Eine alte Volume-Gruppe auf der zweiten Platte kann
+    // so heißen wie die neue auf der ersten
+    for j in jobs {
+        let _ = run("wipefs", &["-a", "-f", &j.disk.path]);
+        let _ = run("partprobe", &[&j.disk.path]);
+    }
     let mut vols: Vec<_> = jobs.iter().map(format).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
     // `/` vor `/boot`, auch wenn sie auf verschiedenen Platten liegen
     vols.retain(|v| !v.part.volume.is_empty() && v.part.fs != "swap");
@@ -501,7 +508,10 @@ fn fix_fstab(m: &Machine, dirs: &HashMap<String, PathBuf>) -> Result<()> {
     let Ok(old) = fs::read_to_string(&path) else { return Ok(()) };
     let parts: Vec<_> = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all).filter(|p| !p.volume.is_empty()).collect();
     let ids = parts.iter().filter(|p| !p.uuid.is_empty() && p.fs != "swap").map(|p| (&*p.volume, &*p.uuid)).collect();
-    let missing = parts.iter().map(|p| &*p.volume).filter(|v| !dirs.contains_key(*v)).collect();
+    // Abgewählte Laufwerke haben nur noch ihren alten Ort
+    let all = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all);
+    let missing = all.map(|p| if p.volume.is_empty() { &*p.mount } else { &*p.volume });
+    let missing = missing.filter(|v| v.starts_with('/') && !dirs.contains_key(*v)).collect();
     let new = rewrite_fstab(&old, &ids, &missing);
     if new != old {
         fs::write(path, new)?;
