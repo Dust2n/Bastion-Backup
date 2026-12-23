@@ -200,6 +200,23 @@ func TestCheckpointCrashWithoutAgent(t *testing.T) {
 	}
 }
 
+// After a restart of the host the volumes of stopped VMs have no device node.
+func TestStoppedVMActivatesVolume(t *testing.T) {
+	ctx := context.Background()
+	f, h := newPVE(t)
+	vms, _ := h.List(ctx)
+	h.OpenRead = func(string) (*os.File, error) { return os.Open(os.DevNull) }
+	cp := &checkpoint{h: h, types: map[string]string{}}
+	d := vms[1].Disks[0]
+	cp.types[d.Path] = "lvmthin"
+	r, err := cp.Open(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	f.has(t, "lvchange -ay -Ky pve/vm-101-disk-1")
+}
+
 func TestCheckpointStoppedLocks(t *testing.T) {
 	ctx := context.Background()
 	f, h := newPVE(t)

@@ -363,6 +363,13 @@ func (c *checkpoint) Open(d hyperv.Disk) (hyperv.DiskReader, error) {
 		return nil, err
 	}
 	p := strings.TrimSpace(out)
+	if t := c.types[d.Path]; c.snap == "" && (t == "lvm" || t == "lvmthin") {
+		// after a restart of the host the volumes of VMs that were not
+		// started since then have no device node
+		if _, err := c.h.Run(ctx, "lvchange", "-ay", "-Ky", filepath.Base(filepath.Dir(p))+"/"+filepath.Base(p)); err != nil {
+			return nil, err
+		}
+	}
 	if c.snap != "" {
 		switch c.types[d.Path] {
 		case "lvmthin":
