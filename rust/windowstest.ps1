@@ -109,7 +109,7 @@ try {
     Remove-Item "$ziel\bastion-neu-0.tmp"
     if ("$aus" -notlike '*Neustart*') { throw "Kein Hinweis auf den Neustart: $aus" }
     Gleich 'Überschrieben' ($soll | select -Skip 1) (Bestand $ziel | select -Skip 1) # die Zeit des Zielordners änderte gerade der Test
-    if (Get-ChildItem $ziel -Recurse -Force -Filter '*bastion-tmp*') { throw 'Hilfsdatei liegen geblieben' }
+    if (Get-ChildItem -LiteralPath "\\?\$ziel" -Recurse -Force -Filter '*bastion-tmp*') { throw 'Hilfsdatei liegen geblieben' }
     Schritt 'Vorhandenes ersetzt, eine benutzte Datei für den Neustart vorgemerkt'
     Schritt 'Fertig, alles bestanden'
 } catch { "FEHLER: $_"; $_.ScriptStackTrace; exit 1 } finally {

@@ -40,15 +40,18 @@ Fertig im Agent für Linux:
 - VMware: Hosts betreuen und ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM
 - Rettungssystem: mit Code, aus einer Exportdatei ohne Netz oder als laufendes System, auch auf kleinere Platten
 
-Im Agent für Windows geschrieben, die Prüfung an echten Rechnern läuft noch:
+Fertig im Agent für Windows:
 
 - Dateien und ganze Systeme sichern (VSS), zurückspielen, prüfen, Export als Datei
-- Einrichten als Dienst, Rettungssystem unter WinPE
-- Hyper-V mit Cluster: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
+- Einrichten als Dienst
+- Hyper-V: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
 - Import aus Acronis
+- Rettungssystem unter WinPE: mit Code oder als laufendes System, auch auf kleinere Platten
 
 Fehlt noch:
 
+- Systemabbild als VM direkt auf ein Cluster-Volume (CSV): geschrieben, aber noch nicht bis zum Ende geprüft, die Testumgebung war dafür zu langsam. Auf eine lokale Platte des Hosts ist es geprüft.
+- Startet Windows so träge, dass ein Dienst das Limit von 30 Sekunden reißt, bleibt der Agent aus (Go ebenso). Eine geplante Aufgabe könnte ihn nachstarten.
 - WinPE direkt auf einem Windows-Server bauen: Dafür müsste auch der Server unter Windows laufen. Das Paket zum Bauen geht.
 
 ## Prüfen
