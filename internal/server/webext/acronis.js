@@ -162,7 +162,7 @@ export async function acronisPage(el, ctx) {
     }],
     ['', (s) => h('div', { class: 'inline' },
       button('Durchsuchen', async () => { await api(`acronis/${s.id}/scan`, 'POST'); await load(); }),
-      button('Bearbeiten', () => sourceDialog(s, readers, load)),
+      button('Bearbeiten …', () => sourceDialog(s, readers, load)),
       button('Entfernen', () => confirm('Speicherort entfernen', `„${s.name}“ wird entfernt. Importierte Sicherungen und die Acronis-Archive bleiben erhalten.`, 'Entfernen', async () => { await api('acronis/' + s.id, 'DELETE'); await load(); }, true), 'danger'))],
   ], data.sources, 'Noch kein Speicherort. Hinzufügen, wo Acronis die .tibx-Archive ablegt.'));
   const load = async () => {
@@ -176,8 +176,8 @@ export async function acronisPage(el, ctx) {
     noReader.hidden = !!readers.length;
     add.disabled = single.disabled = !readers.length;
   };
-  const add = button('Speicherort hinzufügen', () => sourceDialog(null, readers, load), 'primary');
-  const single = button('Einzelne Datei importieren', () => fileDialog(agents, readers));
+  const add = button('Speicherort hinzufügen …', () => sourceDialog(null, readers, load), 'primary');
+  const single = button('Einzelne Datei importieren …', () => fileDialog(agents, readers));
   const noReader = note('', 'Zum Lesen der Archive braucht es ein Windows-System mit Bastion-Agent und Acronis-Agent (Cyber Protect).');
   const archives = h('div', { class: 'card' }, h('div', { class: 'tools' }, search, show), list);
   search.oninput = renderList;

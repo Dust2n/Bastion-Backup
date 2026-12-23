@@ -54,31 +54,31 @@ export function systemActions(
     operator = can("operator");
   return [
     operator && {
-      name: "Sicherung starten",
+      name: "Sicherung starten …",
       icon: CirclePlay,
       off: !imageable(a) && "Von VMware-Hosts werden nur die VMs gesichert",
       run: () => open({ name: "backup", agents: [a] }),
     },
     can("files") && {
-      name: "Wiederherstellung starten",
+      name: "Wiederherstellung starten …",
       icon: History,
       run: () => open({ name: "restore", agent: a }),
     },
     admin && {
-      name: "Sicherungsauftrag zuweisen",
+      name: "Sicherungsauftrag zuweisen …",
       icon: CalendarPlus,
       off: !imageable(a) && "Von VMware-Hosts werden nur die VMs gesichert",
       run: () => open({ name: "assign", agents: [a] }),
     },
     operator && {
-      name: "System bearbeiten",
+      name: "System bearbeiten …",
       icon: Pencil,
       off: server && !!a.parentId && "VMs werden auf dem Host verwaltet",
       run: () => open({ name: "edit", agent: a }),
     },
     admin &&
       !!a.proxy && {
-        name: "Verbindung ändern",
+        name: "Verbindung ändern …",
         icon: Plug,
         run: () => open({ name: "connection", agent: a }),
       },
@@ -129,7 +129,7 @@ export default function Systems({ filter }: { filter: string }) {
         Systeme
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "add" })}>
-            System hinzufügen
+            System hinzufügen …
           </button>
         )}
       </h2>
@@ -360,7 +360,7 @@ function Bulk({ list, clear }: { list: Agent[]; clear: () => void }) {
           disabled={!backups.length}
           onClick={() => open({ name: "backup", agents: backups })}
         >
-          Sicherung starten
+          Sicherung starten …
         </button>
       )}
       {can("admin") && (
@@ -369,7 +369,7 @@ function Bulk({ list, clear }: { list: Agent[]; clear: () => void }) {
             disabled={!backups.length}
             onClick={() => open({ name: "assign", agents: backups })}
           >
-            Auftrag zuweisen
+            Auftrag zuweisen …
           </button>
           <button
             disabled={!updates.length}
@@ -431,11 +431,11 @@ export function SystemDetails({ agent }: { agent: Agent }) {
               disabled={!imageable(a)}
               onClick={() => open({ name: "backup", agents: [a] })}
             >
-              Sicherung starten
+              Sicherung starten …
             </button>
           )}
           <button onClick={() => open({ name: "restore", agent: a })}>
-            Wiederherstellen
+            Wiederherstellen …
           </button>
         </div>
       )}
@@ -620,7 +620,7 @@ export function AssignDialog({ agents }: { agents: Agent[] }) {
         off={!plans.length}
         extra={
           <button type="button" onClick={() => open({ name: "plan", agents })}>
-            Neuer Auftrag
+            Neuer Auftrag …
           </button>
         }
         submit={async (f) => {

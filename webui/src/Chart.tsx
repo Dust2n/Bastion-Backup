@@ -21,8 +21,9 @@ export default function Chart({
   useEffect(() => {
     const node = ref.current!,
       chart = init(node, undefined, { renderer: "svg" });
+    const fontFamily = getComputedStyle(node).fontFamily;
     const axis = {
-      fontFamily: "Inter Variable",
+      fontFamily,
       fontSize: 11,
       // Merkfarbe: style.css ersetzt sie durch --muted, passend zum Farbschema
       color: "#7d8796",
@@ -44,7 +45,7 @@ export default function Chart({
         textStyle: {
           color: "#ffffff",
           fontSize: 12,
-          fontFamily: "Inter Variable",
+          fontFamily,
         },
         valueFormatter: (x: number) => x.toLocaleString("de-DE") + " " + unit,
       },

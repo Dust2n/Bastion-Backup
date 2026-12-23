@@ -24,7 +24,7 @@ export default function Recovery({ tab }: { tab: string }) {
         <div className="tools">
           {can("admin") && (
             <button onClick={() => open({ name: "import" })}>
-              Datei importieren
+              Datei importieren …
             </button>
           )}
           {can("files") && (
@@ -32,7 +32,7 @@ export default function Recovery({ tab }: { tab: string }) {
               className="primary"
               onClick={() => open({ name: "restore" })}
             >
-              Wiederherstellen
+              Wiederherstellen …
             </button>
           )}
         </div>
@@ -68,7 +68,7 @@ function useSnapshotActions() {
     });
   return (s: Snapshot) => [
     can("files") && {
-      name: "Wiederherstellen",
+      name: "Wiederherstellen …",
       icon: History,
       run: () => open({ name: "restore", snapshot: s }),
     },
@@ -78,7 +78,7 @@ function useSnapshotActions() {
       run: () => void run(() => act.verify(s)),
     },
     can("restore") && {
-      name: "Exportieren",
+      name: "Exportieren …",
       icon: FileDown,
       run: () => open({ name: "export", snapshot: s }),
     },
@@ -174,7 +174,7 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
             className="primary"
             onClick={() => open({ name: "restore", snapshot: s })}
           >
-            Wiederherstellen
+            Wiederherstellen …
           </button>
         </div>
       )}

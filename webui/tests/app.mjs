@@ -21,3 +21,7 @@ export async function start(outDir, port) {
     },
   };
 }
+
+// Beschriftung ohne das „ …“, das ein Fenster ankündigt
+export const titled = (name) =>
+  new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( …)?$`);

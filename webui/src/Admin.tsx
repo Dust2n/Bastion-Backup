@@ -42,13 +42,7 @@ export const adminTabs = [
   "Zertifikate",
   "Updates und Wartung",
 ];
-export default function Admin({
-  tab,
-  system,
-}: {
-  tab: string;
-  system: () => void;
-}) {
+export default function Admin({ tab }: { tab: string }) {
   const { go, can } = useApp();
   const tabs = can("admin") ? adminTabs : adminTabs.slice(0, 2);
   const Page =
@@ -63,14 +57,14 @@ export default function Admin({
       "Updates und Wartung": Maintenance,
     }[tabs.includes(tab) ? tab : ""] ?? null;
   return (
-    <section className="panel list">
+    <section className="panel list areas">
       <h2>Verwaltung</h2>
       <Tabs
         tabs={tabs}
         tab={Page ? tab : tabs[0]}
         go={(t) => go("Verwaltung", t)}
       />
-      {Page ? <Page key={tab} /> : <General system={system} />}
+      {Page ? <Page key={tab} /> : <General />}
     </section>
   );
 }
@@ -208,7 +202,7 @@ const Block = ({ title, children }: { title: string; children: ReactNode }) => (
     {children}
   </section>
 );
-function General({ system }: { system: () => void }) {
+function General() {
   const { d, can } = useApp();
   return (
     <div className="scroll blocks">
@@ -321,13 +315,6 @@ function General({ system }: { system: () => void }) {
           />
         </Block>
       )}
-      <Block title="Darstellung">
-        <div className="actions left">
-          <button onClick={system}>
-            Farbschema des Betriebssystems übernehmen
-          </button>
-        </div>
-      </Block>
     </div>
   );
 }
@@ -358,7 +345,7 @@ function Users() {
               </button>
             )}
             <button className="primary" onClick={() => open({ name: "user" })}>
-              Benutzer anlegen
+              Benutzer anlegen …
             </button>
           </>
         }

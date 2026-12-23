@@ -1,4 +1,4 @@
-import { start } from "./app.mjs";
+import { start, titled } from "./app.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
@@ -30,12 +30,15 @@ const flow = (name, hash, run) =>
     const area = async () =>
       (await p.locator("dialog").count()) ? p.locator("dialog") : p;
     const click = async (name) =>
-      (await area()).getByRole("button", { name, exact: true }).first().click();
+      (await area())
+        .getByRole("button", { name: titled(name) })
+        .first()
+        .click();
     // Menüs gehören zur Seite: erst muss das vorige Fenster zu sein
     const menu = async (label, item) => {
       await p.locator("dialog.center").waitFor({ state: "detached" });
       await click("Aktionen " + label);
-      await p.getByRole("menuitem", { name: item, exact: true }).click();
+      await p.getByRole("menuitem", { name: titled(item) }).click();
     };
     // Erst wenn das Fenster zu ist, gehört die Meldung zur letzten Aktion
     const said = async (text) => {
@@ -136,18 +139,29 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       p.evaluate(() =>
         parseFloat(getComputedStyle(document.documentElement).fontSize),
       );
-    assert.equal(await base(), 14);
+    assert.equal(await base(), 13);
     await p.setViewportSize({ width: 1100, height: 720 });
-    assert.equal(await base(), 14);
+    assert.equal(await base(), 13);
     await p.setViewportSize({ width: 1920, height: 1080 });
     await click("Ein Löschantrag wartet auf Freigabe");
     await p.getByRole("tab", { name: "Freigaben", selected: true }).waitFor();
     await p.goBack();
     await p.locator(".dashboard").waitFor();
     const mode = () => p.locator("html").getAttribute("data-mode");
-    assert.equal(await mode(), "light");
-    await click("Farbschema wechseln");
+    // Ohne eigene Wahl folgt die Oberfläche dem Betriebssystem
     assert.equal(await mode(), "dark");
+    await p.emulateMedia({ colorScheme: "light" });
+    await p.waitForFunction(
+      () => document.documentElement.dataset.mode === "light",
+    );
+    await p.locator(".user").click();
+    await click("Dunkel");
+    assert.equal(await mode(), "dark");
+    await p.keyboard.press("Escape");
+    await click("Seitenleiste ausblenden");
+    await p.locator("aside").waitFor({ state: "hidden" });
+    await click("Seitenleiste einblenden");
+    await p.locator("aside").waitFor();
   });
   flow("Frühere Adressen", "", async ({ p }) => {
     for (const [old, page, tab] of [
@@ -539,7 +553,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     },
   );
   flow("Verwaltung", "Verwaltung", async ({ p, click, menu, said }) => {
-    const tab = (name) => p.getByRole("tab", { name, exact: true }).click();
+    const tab = (name) => p.getByRole("tab", { name: titled(name) }).click();
     await p.getByLabel("Gleichzeitige Sicherungen").fill("4");
     await click("Speichern");
     await said("Einstellungen gespeichert");

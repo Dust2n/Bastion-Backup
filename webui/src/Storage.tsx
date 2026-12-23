@@ -40,7 +40,7 @@ function useStoreActions() {
       run: () => go("Wiederherstellung"),
     },
     admin && {
-      name: "Bearbeiten",
+      name: "Bearbeiten …",
       icon: Pencil,
       run: () => open({ name: "store", store: v }),
     },
@@ -51,7 +51,7 @@ function useStoreActions() {
       run: () => void run(() => act.standard(v)),
     },
     admin && {
-      name: "Sicherungen verschieben",
+      name: "Sicherungen verschieben …",
       icon: ArrowRightLeft,
       off: d.stores.length < 2 && "Kein weiteres Speicherziel",
       run: () => open({ name: "move", store: v }),
@@ -88,7 +88,7 @@ export default function Storage() {
         Speicher
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "store" })}>
-            Speicherziel hinzufügen
+            Speicherziel hinzufügen …
           </button>
         )}
       </h2>
