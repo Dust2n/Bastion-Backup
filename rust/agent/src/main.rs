@@ -33,7 +33,11 @@ use report::Log;
 use std::io::{IsTerminal, Write, stdin, stdout};
 use std::path::Path;
 
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-rust");
+/// `tools/release-rust.sh` gibt die Version vor.
+pub const VERSION: &str = match option_env!("BASTION_VERSION") {
+    Some(v) => v,
+    None => "0.0.0-rust",
+};
 
 const HELP: &str = "Verwendung:
   bastion-agent install --server https://server:8443 --token TOKEN [--fingerprint SHA256] [--force]

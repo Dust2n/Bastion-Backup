@@ -469,6 +469,8 @@ pub fn run_service(serve: fn() -> Result<()>, stop: fn()) -> Result<()> {
         if let Ok(me) = std::env::current_exe() {
             register(&me); // Version nach einem Update
         }
+        // Windows braucht dafür mitunter Sekunden, die Aufträge warten nicht
+        std::thread::spawn(restart_task);
         if serve().is_err() {
             std::process::exit(1); // Windows startet ihn neu
         }
@@ -478,7 +480,39 @@ pub fn run_service(serve: fn() -> Result<()>, stop: fn()) -> Result<()> {
 
 pub fn install_service(program: &Path) -> Result<()> {
     register(program);
-    Ok(service::install(SERVICE, TITLE, ABOUT, &format!("\"{}\" run", program.display()))?)
+    service::install(SERVICE, TITLE, ABOUT, &format!("\"{}\" run", program.display()))?;
+    restart_task();
+    Ok(())
+}
+
+const RESTART_TASK: &str = "Bastion-Agent nachstarten";
+
+/// Reißt der Dienst beim Hochfahren das Startlimit von Windows, versucht es
+/// Windows nicht noch einmal. Das übernimmt eine Aufgabe: zwei Minuten nach
+/// jedem gescheiterten Start und zehn Minuten nach dem Hochfahren. Einen von
+/// Hand angehaltenen Dienst lässt sie in Ruhe.
+fn restart_task() {
+    let failed = format!(
+        "<QueryList><Query Id='0' Path='System'><Select Path='System'>*[System[Provider[@Name='Service Control Manager'] and \
+         (EventID=7000 or EventID=7009)] and EventData[Data='{TITLE}']]</Select></Query></QueryList>"
+    );
+    let xml = format!(
+        "<Task version='1.2' xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'>\
+         <RegistrationInfo><Description>Startet den Dienst {SERVICE}, wenn Windows damit gescheitert ist.</Description></RegistrationInfo>\
+         <Triggers><BootTrigger><Delay>PT10M</Delay></BootTrigger>\
+         <EventTrigger><Subscription>{}</Subscription><Delay>PT2M</Delay></EventTrigger></Triggers>\
+         <Principals><Principal id='a'><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\
+         <Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\
+         <ExecutionTimeLimit>PT5M</ExecutionTimeLimit></Settings>\
+         <Actions Context='a'><Exec><Command>%SystemRoot%\\System32\\sc.exe</Command><Arguments>start {SERVICE}</Arguments></Exec></Actions></Task>",
+        failed.replace('<', "&lt;").replace('>', "&gt;")
+    );
+    let file = state_dir().join("nachstart.xml");
+    let utf16: Vec<u8> = std::iter::once(0xfeff).chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+    if write_private(&file, &utf16).is_ok() {
+        let _ = run("schtasks.exe", &["/Create", "/F", "/TN", RESTART_TASK, "/XML", &file.display().to_string()]);
+        let _ = fs::remove_file(&file);
+    }
 }
 
 pub fn stop_service() {
@@ -529,6 +563,7 @@ fn detached(script: &str) -> io::Result<()> {
 /// sich nicht selbst löschen, das übernimmt danach ein Befehl.
 pub fn uninstall() {
     let _ = registry::delete_machine(PROGRAMS);
+    let _ = run("schtasks.exe", &["/Delete", "/F", "/TN", RESTART_TASK]);
     let (program, state) = (install_dir(), state_dir());
     let wait = "ping -n 4 127.0.0.1 >nul";
     let _ = service::remove(SERVICE); // verschwindet, sobald er steht

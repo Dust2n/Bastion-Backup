@@ -63,7 +63,11 @@ use std::time::Duration;
 
 /// Übliches Datenverzeichnis.
 pub const DATA: &str = "/var/lib/bastion-server";
-pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-rust");
+/// `tools/release-rust.sh` gibt die Version vor.
+pub const VERSION: &str = match option_env!("BASTION_VERSION") {
+    Some(v) => v,
+    None => "0.0.0-rust",
+};
 
 fn routes(s: App) -> Router {
     Router::new()

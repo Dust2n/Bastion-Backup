@@ -43,7 +43,7 @@ Fertig im Agent für Linux:
 Fertig im Agent für Windows:
 
 - Dateien und ganze Systeme sichern (VSS), zurückspielen, prüfen, Export als Datei
-- Einrichten als Dienst
+- Einrichten als Dienst, mit einer Aufgabe, die ihn nach einem gescheiterten Start nachstartet
 - Hyper-V: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
 - Import aus Acronis
 - Rettungssystem unter WinPE: mit Code oder als laufendes System, auch auf kleinere Platten
@@ -51,8 +51,11 @@ Fertig im Agent für Windows:
 Fehlt noch:
 
 - Systemabbild als VM direkt auf ein Cluster-Volume (CSV): geschrieben, aber noch nicht bis zum Ende geprüft, die Testumgebung war dafür zu langsam. Auf eine lokale Platte des Hosts ist es geprüft.
-- Startet Windows so träge, dass ein Dienst das Limit von 30 Sekunden reißt, bleibt der Agent aus (Go ebenso). Eine geplante Aufgabe könnte ihn nachstarten.
-- WinPE direkt auf einem Windows-Server bauen: Dafür müsste auch der Server unter Windows laufen. Das Paket zum Bauen geht.
+- Server unter Windows, damit auch der Windows-Installer und das Bauen von WinPE direkt auf dem Server. Das Paket zum Bauen geht.
+
+## Pakete
+
+`tools/release-rust.sh 0.8.0` baut Debian-Pakete und Archive für amd64 und arm64. Namen, Ordner und Dienst sind dieselben wie bei Go: `apt install ./bastion-server_0.8.0_amd64.deb` stellt einen vorhandenen Server um. Die Agents aktualisiert man danach wie nach jedem Server-Update. Was der Bau braucht, steht oben im Skript.
 
 ## Prüfen
 
@@ -66,6 +69,7 @@ Fehlt noch:
 | `rettungstest.py` | Rettungssystem mit echten Starts auf einem Proxmox-Host: ganze VM, mit Code, ohne Netz aus einer Exportdatei, laufendes System |
 | `windowstest.ps1` | auf einem Windows-Rechner: Rechte, Ströme, Verweise, Löcher, lange Namen; Go und Rust lesen gegenseitig ihre Exportdateien |
 | `esxtest.py` | Agent sichert VMs eines echten ESXi-Hosts und spielt ihre Platten in einen Ordner zurück |
+| `../tools/praxistest.py` | fertige Pakete: Go installieren, sichern, auf Rust aktualisieren, zurückspielen, Server neu aufbauen |
 | `netztest.py` | Mail, eigenes Zertifikat, Update, auf Wunsch Verteilung an echte Rechner und Active Directory |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |
 | `kreuztest-speicher.sh` | Go und Rust arbeiten abwechselnd im selben Blockspeicher |
