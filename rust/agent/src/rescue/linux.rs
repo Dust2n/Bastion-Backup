@@ -144,28 +144,36 @@ pub fn set_address(card: &str, ip: Ipv4Addr, bits: u32, gateway: Option<Ipv4Addr
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct Block {
+pub struct Block {
     #[serde(deserialize_with = "nullable")]
-    path: String,
+    pub path: String,
     #[serde(rename = "type", deserialize_with = "nullable")]
     kind: String,
     #[serde(deserialize_with = "nullable")]
-    fstype: String,
+    pub fstype: String,
+    #[serde(deserialize_with = "nullable")]
+    pub uuid: String,
+    #[serde(deserialize_with = "nullable")]
+    pub label: String,
     size: Value,
     #[serde(deserialize_with = "nullable")]
     serial: String,
     #[serde(deserialize_with = "nullable")]
     model: String,
     #[serde(deserialize_with = "nullable")]
-    tran: String,
+    pub tran: String,
     rm: Value,
     #[serde(deserialize_with = "nullable")]
     children: Vec<Block>,
 }
 
 impl Block {
-    fn all(&self) -> Vec<&Self> {
+    pub fn all(&self) -> Vec<&Self> {
         std::iter::once(self).chain(self.children.iter().flat_map(Self::all)).collect()
+    }
+
+    pub fn bytes(&self) -> i64 {
+        text(&self.size).parse().unwrap_or(0)
     }
 
     /// Hängt das Dateisystem zum Lesen ein.
@@ -180,12 +188,17 @@ impl Block {
     }
 }
 
-fn blocks() -> Result<Vec<Block>> {
+/// lsblk schreibt je nach Version Zahlen und Wahrheitswerte auch als Text.
+fn text(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_owned)
+}
+
+pub fn blocks() -> Result<Vec<Block>> {
     #[derive(Deserialize)]
     struct Out {
         blockdevices: Vec<Block>,
     }
-    let out = run("lsblk", &["-J", "-b", "-o", "PATH,TYPE,FSTYPE,SIZE,SERIAL,MODEL,TRAN,RM"])?;
+    let out = run("lsblk", &["-J", "-b", "-o", "PATH,TYPE,FSTYPE,UUID,LABEL,SIZE,SERIAL,MODEL,TRAN,RM"])?;
     Ok(serde_json::from_str::<Out>(&out).context("lsblk")?.blockdevices)
 }
 
@@ -195,15 +208,13 @@ fn unmount(dir: &Path) {
 
 /// Platten, auf die eine Wiederherstellung schreiben darf.
 pub fn disks() -> Result<Vec<Disk>> {
-    // lsblk schreibt je nach Version Zahlen und Wahrheitswerte auch als Text
-    let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
     let usable = |b: &Block| {
         let virt = ["/dev/loop", "/dev/zram", "/dev/ram"].iter().any(|p| b.path.starts_with(p));
         b.kind == "disk" && b.tran != "usb" && !["1", "true"].contains(&&*text(&b.rm)) && !virt
     };
     let disk = |(i, b): (usize, Block)| Disk {
         number: i,
-        size: text(&b.size).parse().unwrap_or(0),
+        size: b.bytes(),
         serial: b.serial.trim().into(),
         model: b.model.trim().into(),
         name: b.path.clone(),

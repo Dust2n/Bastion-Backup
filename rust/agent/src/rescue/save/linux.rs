@@ -1,0 +1,296 @@
+//! Findet im Linux-Rettungssystem das installierte Linux und mögliche Ziele.
+
+use super::super::os::{Block, blocks};
+use super::super::ui::Ui;
+use super::{Folder, Offline, Place, Share};
+use crate::report::Report;
+use crate::system::{self, run};
+use anyhow::{Context, Result, bail, ensure};
+use bastion_core::model::zones;
+use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const SOURCE: &str = "/run/bastion-source";
+const TARGET: &str = "/run/bastion-target";
+const PROBE: &str = "/run/bastion-probe";
+/// Diese Dateisysteme sichert der Agent auch im laufenden System.
+const SAVED: [&str; 6] = ["ext2", "ext3", "ext4", "xfs", "btrfs", "vfat"];
+
+/// Eingehängte Dateisysteme in der Reihenfolge, in der sie dazukamen, mit
+/// den Geräten, die solange gegen Schreiben gesperrt sind.
+#[derive(Default)]
+struct Mounts(Vec<(PathBuf, Option<String>)>);
+
+impl Mounts {
+    fn add(&mut self, what: &str, at: &Path, kind: &str, options: &str) -> Result<()> {
+        fs::create_dir_all(at).or_else(|e| if at.is_dir() { Ok(()) } else { Err(e) })?;
+        let kind = if kind.is_empty() { "auto" } else { kind };
+        run("mount", &["-t", kind, "-o", options, "--", what, &at.to_string_lossy()])?;
+        self.0.push((at.into(), None));
+        Ok(())
+    }
+
+    /// Hängt zum Lesen ein. XFS schreibt sonst auch dabei in sein Journal.
+    fn read(&mut self, dev: &str, at: &Path, kind: &str, options: &str) -> Result<()> {
+        let locked = run("blockdev", &["--setro", dev]).is_ok();
+        // Nach einem Absturz lässt sich das Journal nur beschreibbar nachholen
+        self.add(dev, at, kind, options).or_else(|_| {
+            unlock_device(dev);
+            self.add(dev, at, kind, options)
+        })?;
+        if let Some(m) = self.0.last_mut().filter(|_| locked) {
+            m.1 = Some(dev.into());
+        }
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<()> {
+        while let Some((d, dev)) = self.0.last() {
+            run("umount", &[&d.to_string_lossy()])?;
+            dev.iter().for_each(|d| unlock_device(d));
+            self.0.pop();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Mounts {
+    fn drop(&mut self) {
+        while let Some((d, dev)) = self.0.pop() {
+            let _ = run("umount", &[&d.to_string_lossy()]).or_else(|_| run("umount", &["-l", &d.to_string_lossy()]));
+            dev.iter().for_each(|d| unlock_device(d));
+        }
+    }
+}
+
+fn unlock_device(dev: &str) {
+    let _ = run("blockdev", &["--setrw", dev]);
+}
+
+pub fn nothing() -> &'static str {
+    let all = blocks().unwrap_or_default();
+    let has = |k: &str| all.iter().flat_map(Block::all).any(|b| b.fstype == k);
+    match () {
+        () if has("crypto_LUKS") => "die Festplatte ist verschlüsselt (LUKS). Das kann das Rettungssystem nicht sichern",
+        () if has("linux_raid_member") => "das System liegt auf einem Software-RAID. Das kann das Rettungssystem nicht sichern",
+        () if has("BitLocker") || has("ntfs") => "kein installiertes Linux gefunden. Für Windows das Windows-Rettungssystem starten",
+        () => "kein installiertes Linux gefunden",
+    }
+}
+
+pub fn unlock(_: &Ui, _: &Report) -> Result<()> {
+    Ok(())
+}
+
+// ---------- System ----------
+
+/// `PRETTY_NAME` des Systems in diesem Ordner.
+fn release_name(root: &Path) -> Option<String> {
+    let name = |p: &str| system::pretty_name(&fs::read_to_string(root.join(p)).ok()?);
+    root.join("etc/fstab").exists().then(|| name("etc/os-release").or_else(|| name("usr/lib/os-release"))).flatten()
+}
+
+fn read_only(kind: &str) -> &'static str {
+    // Eine Kopie desselben Dateisystems darf schon eingehängt sein
+    if kind == "xfs" { "ro,nouuid" } else { "ro" }
+}
+
+/// Ort eines Systems: Gerät und bei btrfs der Unterordner dahinter.
+pub fn systems() -> Result<Vec<(String, String)>> {
+    let _ = run("vgchange", &["-ay"]);
+    let mut out = vec![];
+    for b in blocks()?.iter().flat_map(Block::all).filter(|b| SAVED.contains(&&*b.fstype) && b.fstype != "vfat") {
+        let mut m = Mounts::default();
+        if m.read(&b.path, Path::new(PROBE), &b.fstype, read_only(&b.fstype)).is_err() {
+            continue;
+        }
+        let subs: &[&str] = if b.fstype == "btrfs" { &["", "@", "root"] } else { &[""] };
+        if let Some((sub, name)) = subs.iter().find_map(|s| Some((s, release_name(&Path::new(PROBE).join(s))?))) {
+            out.push((if sub.is_empty() { b.path.clone() } else { format!("{}|{sub}", b.path) }, name));
+        }
+    }
+    Ok(out)
+}
+
+struct Line<'a> {
+    what: &'a str,
+    at: String,
+    kind: &'a str,
+    options: &'a str,
+}
+
+/// Weitere Dateisysteme aus der `fstab`, die übergeordneten zuerst.
+fn fstab(text: &str) -> Vec<Line<'_>> {
+    let mut out = vec![];
+    for l in text.lines() {
+        let f: Vec<_> = l.split_whitespace().collect();
+        let [what, at, kind, ref rest @ ..] = f[..] else { continue };
+        let options = rest.first().copied().unwrap_or("defaults");
+        let off = options.split(',').any(|o| ["noauto", "bind", "rbind"].contains(&o));
+        if what.starts_with('#') || !at.starts_with('/') || at == "/" || off || !(SAVED.contains(&kind) || kind == "auto") {
+            continue;
+        }
+        out.push(Line { what, at: at.trim_end_matches('/').replace("\\040", " "), kind, options });
+    }
+    out.sort_by_key(|l| l.at.len());
+    out
+}
+
+fn device(what: &str) -> Option<PathBuf> {
+    let what = what.replace('"', "");
+    let is_tag = ["UUID=", "LABEL=", "PARTUUID=", "PARTLABEL="].iter().any(|t| what.starts_with(t));
+    let path = if is_tag { run("findfs", &[&what]).ok()? } else { what };
+    fs::canonicalize(path).ok().filter(|p| p.starts_with("/dev"))
+}
+
+pub fn open(at: &str) -> Result<Offline> {
+    let (dev, sub) = at.split_once('|').unwrap_or((at, ""));
+    let root = Path::new(SOURCE);
+    let mut m = Mounts::default();
+    let kind = blocks()?.iter().flat_map(Block::all).find(|b| b.path == dev).map(|b| b.fstype.clone()).unwrap_or_default();
+    let options = if sub.is_empty() { read_only(&kind).to_owned() } else { format!("ro,subvol={sub}") };
+    m.read(dev, root, &kind, &options).context("System nicht lesbar")?;
+    let mut mounted = HashMap::from([(fs::canonicalize(dev)?, "/".to_owned())]);
+    let mut warnings = vec![];
+    for l in fstab(&fs::read_to_string(root.join("etc/fstab")).unwrap_or_default()) {
+        let Some(d) = device(l.what) else {
+            warnings.push(format!("{} ({}) nicht gefunden und nicht enthalten", l.at, l.what));
+            continue;
+        };
+        if mounted.contains_key(&d) {
+            let same = l.options.split(',').any(|o| o.starts_with("subvol"));
+            if same && !l.at.contains("/.snapshots") {
+                warnings.push(format!("{} ist ein eigenes btrfs-Subvolume und nicht enthalten", l.at));
+            }
+            continue;
+        }
+        let kind = if l.kind == "auto" { "" } else { l.kind };
+        let mut options = read_only(kind).to_owned();
+        for o in l.options.split(',').filter(|o| o.starts_with("subvol")) {
+            options += &format!(",{o}");
+        }
+        match m.read(&d.to_string_lossy(), &root.join(l.at.trim_start_matches('/')), kind, &options) {
+            Ok(()) => _ = mounted.insert(d, l.at),
+            Err(e) => warnings.push(format!("{} nicht lesbar und nicht enthalten: {e:#}", l.at)),
+        }
+    }
+    let machine = system::layout_with(Some(&mounted))?;
+    ensure!(
+        machine.disks.iter().any(|d| d.system),
+        "die Platte mit dem System hat eine Aufteilung, die sich nicht wiederherstellen lässt (zum Beispiel RAID oder ohne Partitionen)"
+    );
+    let paths = mounted.into_values().map(|k| (k.clone(), root.join(k.trim_start_matches('/')).to_string_lossy().into_owned())).collect();
+    let zone = fs::read(root.join("etc/localtime")).or_else(|_| {
+        // Eine Verknüpfung mit vollem Pfad zeigt sonst ins Rettungssystem
+        let to = fs::read_link(root.join("etc/localtime"))?;
+        fs::read(root.join(to.strip_prefix("/").unwrap_or(&to)))
+    });
+    let zone = zone.ok().and_then(|b| TimeZone::tzif("", &b).ok()).unwrap_or(TimeZone::UTC);
+    Ok(Offline {
+        machine,
+        hostname: fs::read_to_string(root.join("etc/hostname")).unwrap_or_default().trim().into(),
+        version: release_name(root).unwrap_or_else(|| "Linux".into()),
+        zones: zones(&ZonedDateTime::now().with_time_zone(zone)),
+        now: None,
+        paths,
+        warnings,
+        mounts: Box::new(m),
+    })
+}
+
+// ---------- Ziele ----------
+
+pub fn places(src: &Offline) -> Result<Vec<Place>> {
+    const FORMATS: [&str; 8] = ["ntfs", "exfat", "vfat", "ext4", "ext3", "ext2", "xfs", "btrfs"];
+    let parts = || src.machine.disks.iter().flat_map(|d| &d.partitions).flat_map(bastion_core::layout::Partition::all);
+    let mut out = vec![];
+    for d in blocks()? {
+        for b in d.all().into_iter().filter(|b| FORMATS.contains(&&*b.fstype) && b.bytes() >= super::GIB) {
+            let here = parts().find(|p| !p.uuid.is_empty() && p.uuid == b.uuid && !p.volume.is_empty());
+            if here.is_some_and(|p| p.role == "system") {
+                continue;
+            }
+            out.push(Place {
+                at: b.path.clone(),
+                key: here.map(|p| p.volume.clone()),
+                label: b.label.clone(),
+                fs: b.fstype.clone(),
+                size: b.bytes(),
+                free: None,
+                usb: d.tran == "usb",
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Hängt ein Volume aus, damit es als Ziel beschreibbar wird.
+pub fn release(src: &mut Offline, key: &str) -> Result<()> {
+    let Some(dir) = src.paths.remove(key) else { return Ok(()) };
+    run("umount", &[&dir])?;
+    if let Some(m) = src.mounts.downcast_mut::<Mounts>()
+        && let Some(i) = m.0.iter().position(|(d, _)| *d == Path::new(&dir))
+    {
+        m.0.remove(i).1.iter().for_each(|d| unlock_device(d));
+    }
+    Ok(())
+}
+
+fn mounted(what: &str, kind: &str, options: &str) -> Result<Folder> {
+    let mut m = Mounts::default();
+    m.add(what, Path::new(TARGET), kind, options)?;
+    Ok(Folder { path: TARGET.into(), hold: Box::new(m) })
+}
+
+pub fn attach(p: &Place) -> Result<Folder> {
+    let kind = if p.fs == "ntfs" { "ntfs3" } else { &p.fs };
+    let hint =
+        if p.fs == "ntfs" { ". Wurde die Platte unter Windows nicht sicher entfernt, dort einmal anschließen und auswerfen" } else { "" };
+    mounted(&p.at, kind, "rw").with_context(|| format!("{} lässt sich nicht beschreiben{hint}", p.at))
+}
+
+pub fn free(p: &Path) -> Option<i64> {
+    let s = rustix::fs::statvfs(p).ok()?;
+    i64::try_from(s.f_bavail * s.f_frsize).ok()
+}
+
+pub fn connect(s: &Share, user: &str, password: &str, write: bool) -> Result<Folder> {
+    let mode = if write { "rw" } else { "ro" };
+    let (what, dir) = match s {
+        Share::Nfs(a) => return mounted(a, "nfs", &format!("{mode},nolock,soft,timeo=600")),
+        Share::Smb(server, share, dir) => (format!("//{server}/{share}"), dir),
+    };
+    // Das Passwort soll in keiner Prozessliste stehen
+    ensure!(!password.contains(['\n', '\r']) && !user.contains(['\n', '\r']), "Zugangsdaten ungültig");
+    let (domain, name) = user.split_once('\\').unwrap_or(("", user));
+    let login = PathBuf::from("/run/bastion/freigabe");
+    let domain = if domain.is_empty() { String::new() } else { format!("domain={domain}\n") };
+    system::write_private(&login, format!("username={name}\npassword={password}\n{domain}").as_bytes())?;
+    let r = mounted(&what, "cifs", &format!("{mode},credentials={},iocharset=utf8", login.display()));
+    let _ = fs::remove_file(&login);
+    let mut f = r?;
+    f.path.push(dir);
+    if !f.path.is_dir() {
+        bail!("Ordner {dir} ist nicht vorhanden");
+    }
+    Ok(f)
+}
+
+/// Danach kann man eine USB-Platte abziehen.
+pub fn detach(mut f: Folder) -> Result<()> {
+    f.hold.downcast_mut::<Mounts>().map_or(Ok(()), Mounts::close)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn more_mounts() {
+        let t = "# x\nUUID=1 / ext4 defaults 0 1\nUUID=2 /srv/a\\040b xfs noatime 0 2\n/dev/sdb1 /boot ext4\nUUID=3 none swap sw\n\
+            nas:/x /mnt nfs defaults\nUUID=4 /usb vfat noauto\n/a /b none bind\nUUID=5 /home btrfs subvol=@home,compress 0 0";
+        let l: Vec<_> = super::fstab(t).iter().map(|l| format!("{} {} {} {}", l.what, l.at, l.kind, l.options)).collect();
+        assert_eq!(l, ["/dev/sdb1 /boot ext4 defaults", "UUID=5 /home btrfs subvol=@home,compress", "UUID=2 /srv/a b xfs noatime"]);
+    }
+}

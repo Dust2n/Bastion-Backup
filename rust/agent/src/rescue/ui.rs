@@ -66,6 +66,7 @@ impl Server {
 
 struct Work {
     title: String,
+    hint: &'static str,
     percent: f64,
     lines: Vec<String>,
 }
@@ -115,6 +116,34 @@ fn fit(t: &str, n: usize) -> String {
         }
     }
     out + &" ".repeat(n - seen)
+}
+
+/// Bricht zu lange Zeilen an Leerzeichen um. Was unter einer Angabe wie
+/// `Ziel:    ` weitergeht, steht auch unter ihr.
+fn wrap(lines: &[String], room: usize) -> Vec<String> {
+    let mut out = vec![];
+    for l in lines {
+        if width(l) <= room {
+            out.push(l.clone());
+            continue;
+        }
+        let indent = l.split_once(": ").filter(|(name, _)| width(name) < 10 && !name.contains(' '));
+        let indent = indent.map_or(0, |(name, rest)| width(name) + 2 + rest.len() - rest.trim_start().len());
+        let mut line = String::new();
+        for word in l.split_inclusive(' ') {
+            if width(&line) + width(word.trim_end()) > room && !line.trim().is_empty() {
+                out.push(std::mem::replace(&mut line, " ".repeat(indent)));
+            }
+            line += word;
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// So breit darf ein Text in einem Fenster sein.
+fn room() -> usize {
+    os::screen_size().0.saturating_sub(8).min(100)
 }
 
 /// Rahmen und Abstände um eine Tabelle.
@@ -172,7 +201,7 @@ impl View {
         let (w, h) = os::screen_size();
         let mut out = format!("{RESET}{BACK}\x1b[2J");
         (1..h - 1).for_each(|y| out += &(at(0, y) + &" ".repeat(w)));
-        let head = format!("  {BOLD}▓ BASTION{RESET}{BAR}  {DIM}│{WHITE} Wiederherstellung {VERSION}");
+        let head = format!("  {BOLD}▓ BASTION{RESET}{BAR}  {DIM}│{WHITE} Rettungssystem {VERSION}");
         let _ = write!(out, "{}{BAR}{}", at(0, 0), fit(&head, w));
         let state = match self.reached {
             _ if self.server.url.is_empty() => format!("{YELLOW}keine Adresse{WHITE}"),
@@ -212,7 +241,7 @@ impl View {
         let Some(k) = &self.work else { return };
         let (w, h) = os::screen_size();
         let rows = (h.saturating_sub(16)).max(3);
-        let mut p = self.page("", &k.title, BOX, w.saturating_sub(8).min(100), rows + 10);
+        let mut p = self.page(k.hint, &k.title, BOX, w.saturating_sub(8).min(100), rows + 10);
         p.lines("", &k.lines[..k.lines.len().min(3)]);
         let all = p.width - 8;
         let done = ((all as f64 * k.percent / 100.0) as usize).min(all);
@@ -235,6 +264,18 @@ pub fn addresses() -> String {
 pub struct Progress<'a>(&'a Ui);
 
 impl Progress<'_> {
+    /// Wartet höchstens so lange auf Esc.
+    pub fn escaped(&self, wait: Duration) -> bool {
+        let Some(c) = &self.0.console else {
+            sleep(wait);
+            return false;
+        };
+        if let Some(w) = &mut lock(&self.0.view).work {
+            w.hint = "Esc abbrechen";
+        }
+        self.0.key(c, wait) == Some(Key::Esc)
+    }
+
     pub fn set(&self, percent: f64, lines: &[&str]) {
         if let Some(w) = &mut lock(&self.0.view).work {
             (w.percent, w.lines) = (percent, lines.iter().map(|l| (*l).to_owned()).collect());
@@ -385,7 +426,9 @@ impl Ui {
         };
         let mut sel = 0;
         loop {
-            let widest = lines.iter().map(|l| width(l) + 6).max().unwrap_or(0);
+            let lines = &wrap(lines, room());
+            let about = items.iter().map(|(_, a)| width(a) + 8);
+            let widest = lines.iter().map(|l| width(l)).chain(about).max().unwrap_or(0) + 6;
             // Auf einem kleinen Bildschirm steht nur die Erklärung zur Auswahl
             let tall = lines.len() + items.len() * 2 + 5;
             let roomy = tall <= os::screen_size().1 - 4;
@@ -428,6 +471,7 @@ impl Ui {
         };
         let widths = narrow(cols.iter().map(|(_, w)| *w).collect(), rows, os::screen_size().0);
         let row = |cells: Vec<&str>| cells.iter().zip(&widths).fold(" ".to_owned(), |s, (t, w)| s + &fit(t, *w) + "  ");
+        let lines = &wrap(lines, (widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN).saturating_sub(4).min(room()));
         let (mut sel, mut top) = (0usize, 0usize);
         loop {
             let seen = rows.len().min((os::screen_size().1).saturating_sub(10 + lines.len())).max(1);
@@ -465,6 +509,7 @@ impl Ui {
             _ => (BOX, "Enter OK · Esc zurück"),
         };
         let mut v: Vec<char> = value.chars().collect();
+        let lines = &wrap(lines, room());
         loop {
             let widest = lines.iter().map(|l| width(l) + 6).max().unwrap_or(0);
             let mut p = lock(&self.view).page(hint, title, style, widest.max(70), lines.len() + 7);
@@ -522,6 +567,7 @@ impl Ui {
             return sleep(limit.unwrap_or_default());
         };
         let end = limit.map(|l| Instant::now() + l);
+        let lines = &wrap(lines, room());
         loop {
             let widest = lines.iter().map(|l| width(l) + 6).max().unwrap_or(0);
             let mut p = lock(&self.view).page("beliebige Taste", title, if bad { RED } else { BOX }, widest.max(60), lines.len() + 4);
@@ -539,7 +585,7 @@ impl Ui {
         if self.console.is_none() {
             println!("\n== {title} ==");
         }
-        lock(&self.view).work = Some(Work { title: title.into(), percent: 0.0, lines: vec![] });
+        lock(&self.view).work = Some(Work { title: title.into(), hint: "", percent: 0.0, lines: vec![] });
         Progress(self)
     }
 }
@@ -627,6 +673,8 @@ mod tests {
         assert_eq!(fit("Seriennummer", 6), "Serie~");
         assert_eq!(fit(&format!("{GREEN}gut{WHITE}"), 2), format!("{GREEN}g~{WHITE}"));
         assert_eq!(width(&format!("{GREEN}gut{WHITE}")), 3);
+        let t = ["Hinweis: eins zwei drei".to_owned(), "kurz".into(), "ein sehr langes Wort".into()];
+        assert_eq!(wrap(&t, 14), ["Hinweis: eins ", "         zwei ", "         drei", "kurz", "ein sehr ", "langes Wort"]);
         let rows = [vec!["pc".to_owned(), "x".repeat(28), "23.12.2026 07:58".into()]];
         assert_eq!(narrow(vec![20, 40, 16], &rows, 200), [20, 40, 16]);
         let n = narrow(vec![20, 40, 16], &rows, 80);

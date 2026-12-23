@@ -342,6 +342,10 @@ Unter **Wiederherstellung** im Menü einer Sicherung **Wiederherstellen** wähle
 
 **Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst.
 
+**Mehrere Platten:** Geschrieben wird nur die Systemplatte. Daten von weiteren Platten sind im Backup enthalten und lassen sich danach als Dateien zurückholen.
+
+**Windows-Reparaturumgebung (WinRE):** Die Wiederherstellungspartition von Windows wird nicht mit angelegt. Windows läuft ohne sie, bei Startproblemen hilft das Rettungssystem.
+
 **Tipp:** Ist der Zielrechner ein Klon eines noch laufenden Systems, vor dem ersten Start das Netzwerk trennen (gleicher Name/IP).
 
 ### Virtuelle Maschine
@@ -361,7 +365,8 @@ Eine Exportdatei (`*.bastion`) enthält eine Sicherung vollständig und verschl�
 |---|---|
 | Sicherung in eine Datei schreiben | **Wiederherstellung** → Menü der Sicherung → „Exportieren“. Ziel ist der Browser-Download oder ein Ordner des Servers, etwa eine USB-Platte (nur Administratoren). Bei der Sicherung eines Hosts lässt sich eine einzelne VM wählen |
 | System daraus wiederherstellen | Datei ins Hauptverzeichnis einer Platte oder in einen Ordner darin legen, Rechner vom [Rettungssystem](#bedienung) starten, „Von Datenträger wiederherstellen“. Netzwerk und Server sind nicht nötig |
-| Rechner ohne Verbindung sichern | Agent-Programm auf eine USB-Platte kopieren und auf dem Rechner als Administrator bzw. root `bastion-agent backup-file --to E:\` ausführen. Eine Installation ist nicht nötig. Mit `--path` werden nur einzelne Ordner gesichert |
+| Rechner ohne Verbindung und ohne Agent sichern | Vom Rettungssystem starten, [„Diesen Rechner sichern“](#rechner-ohne-agent-sichern) |
+| Laufenden Rechner ohne Verbindung sichern | Agent-Programm auf eine USB-Platte kopieren und auf dem Rechner als Administrator bzw. root `bastion-agent backup-file --to E:\` ausführen. Eine Installation ist nicht nötig. Mit `--path` werden nur einzelne Ordner gesichert |
 | Datei auf einen Server übernehmen | **Wiederherstellung** → „Datei importieren“, vom eigenen Computer oder von einem Pfad auf dem Server. Danach verhält sie sich wie jede andere Sicherung |
 | Datei prüfen | `bastion-agent check-file DATEI` liest alles und vergleicht die Prüfsummen |
 
@@ -370,7 +375,7 @@ Eine Exportdatei (`*.bastion`) enthält eine Sicherung vollständig und verschl�
 - FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
 - Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.
 - Beim Import ordnet Bastion die Sicherung dem bekannten System zu. Kennt es das System nicht, legt es einen Eintrag ohne Agent an. Eine Sicherung, die schon vorhanden ist, wird nicht doppelt importiert.
-- Rettungsmedien aus 0.6.0 und älter kennen den Menüpunkt noch nicht. Bitte neu bauen.
+- Fehlt ein Menüpunkt im Rettungssystem, ist das Medium älter als er. Bitte neu bauen.
 - USB-Platten gehören nie zur Sicherung des Systems, interne Platten schon.
 - Dateisicherungen lassen sich nur über einen Server zurückholen, das Rettungssystem stellt ganze Systeme und VMs wieder her.
 
@@ -401,7 +406,7 @@ Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers
 - WinPE braucht Windows ADK + WinPE-Add-on. Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
 - **Nach jedem Agent-Update das WinPE neu bauen**, damit Rettungsprogramm und Agent zusammenpassen.
 - **Neu bauen:** Das WinPE entsteht auf einem Windows-PC, siehe [Erstellen auf einem anderen PC](#erstellen-auf-einem-anderen-pc-server-ohne-internet). Zusätzliche Treiber gehören dort in den Ordner `treiber`.
-- Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch.
+- Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch. Nur ohne `WinPE-SecureStartup` lassen sich keine BitLocker-Laufwerke sichern.
 
 ### Bedienung
 Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf US).
@@ -411,12 +416,35 @@ Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf
 | Von Datenträger wiederherstellen | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) von einer Platte dieses Rechners, ohne Netzwerk. Der Datenträger mit der Datei wird nicht als Ziel angeboten |
 | Backup auswählen | als Bastion-Administrator anmelden, Rechner und Image wählen |
 | Wiederherstellungs-Code | 8-stelligen Code aus der Weboberfläche ([Ganzes System](#ganzes-system) → Rettungsmedium) eingeben |
+| Von Netzwerkfreigabe wiederherstellen | Exportdatei von einem NAS oder Server, ohne Bastion-Server |
+| Diesen Rechner sichern | [Sicherung ohne Agent](#rechner-ohne-agent-sichern) auf eine Platte, eine Freigabe oder den Bastion-Server |
 | Netzwerk einstellen | DHCP oder statisch (IP/Präfix, Gateway, DNS) |
 | Server-Adresse ändern | falls der Server umgezogen ist |
 | Tastatur umschalten | DE ↔ US |
 | Beenden | Eingabeaufforderung zur Diagnose (`wpeutil reboot` zum Neustart) |
 
 Vor dem Start: Zusammenfassung mit neuem Partitionsplan und rote Sicherheitsabfrage („JA“).
+
+### Rechner ohne Agent sichern
+
+Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nichts, das System darauf bleibt unverändert. Windows braucht das WinPE-Medium, Linux das Linux-Medium.
+
+1. Rechner vom Rettungsmedium starten, „Diesen Rechner sichern“ wählen.
+2. Ziel wählen:
+
+| Ziel | Ergebnis | Voraussetzung |
+|---|---|---|
+| USB-Platte oder andere Platte | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) im Hauptverzeichnis | NTFS oder exFAT, kein Netzwerk nötig |
+| Netzwerkfreigabe | Exportdatei im angegebenen Ordner | `\\server\freigabe\ordner` mit Benutzer und Passwort, unter Linux auch NFS als `server:/pfad` |
+| Bastion-Server | Sicherung im Standardspeicher, auch zu einem System, das es dort schon gibt. Übertragen wird nur, was der Server noch nicht hat | Benutzer mit der Rolle Administrator oder Backup-Operator |
+
+3. Zusammenfassung prüfen und starten. Eine Datei lässt sich danach gleich prüfen.
+
+- **Windows vorher ganz herunterfahren:** `shutdown /s /t 0`. Nach „Herunterfahren“ mit Schnellstart ist Windows nur im Ruhezustand. Bastion weist darauf hin.
+- **BitLocker:** Bastion fragt nach dem 48-stelligen Wiederherstellungsschlüssel. Die Sicherung enthält die Daten entschlüsselt, die Datei selbst ist mit ihrem Passwort verschlüsselt. Nach dem Wiederherstellen BitLocker neu einschalten.
+- Nicht möglich sind Linux-Systeme mit LUKS oder Software-RAID und Laufwerke auf mehreren Platten (Speicherplätze, übergreifende Volumes).
+- Ist das Ziel ein Laufwerk desselben Rechners, wird es selbst nicht mitgesichert.
+- Der Eintrag auf dem Server hat keinen Agent. Eine Sicherung aus dem Rettungssystem wiederholt Bastion nicht von selbst.
 
 ---
 

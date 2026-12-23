@@ -144,6 +144,40 @@ def main():
     note = p.until("Integritätsprüfung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "scrub" and " 0 fehlerhaft" in x["detail"]), None))
     p.step(f"Gelöscht nach Freigabe durch zweite Person. {note}")
 
+    # Sicherung aus dem Rettungssystem, hier nur gespielt
+    login = nobody.call("POST", "/api/rescue/login", {"name": "admin", "password": password, "backup": True})
+    me = {"Authorization": f"Bearer session:{login['token']}"}
+    machine = {"hostname": "nackt", "os": "linux", "os_version": "Debian", "arch": "amd64", "macs": [], "layout": {}}
+    refused(401, nobody, "POST", "/api/rescue/backup", machine)
+    refused(400, nobody, "POST", "/api/rescue/backup", {**machine, "os": "dos"}, me)
+    refused(409, nobody, "POST", "/api/rescue/backup", {**machine, "agent_id": "x" * 32}, me)
+    b = nobody.call("POST", "/api/rescue/backup", machine, me)
+    refused(409, nobody, "POST", "/api/rescue/backup", {**machine, "agent_id": b["agent_id"]}, me)
+    tok, own = {"Authorization": f"Bearer backup:{b['token']}"}, f"/api/agent/jobs/{b['job_id']}"
+    assert nobody.call("POST", "/api/agent/chunks/missing", {"ids": []}, tok) is not None
+    assert not nobody.call("POST", own + "/progress", {"percent": 5}, tok).get("cancel")
+    refused(403, nobody, "POST", f"/api/agent/jobs/{b['job_id'] - 1}/progress", {}, tok)
+    refused(403, nobody, "POST", "/api/agent/poll", {}, tok)
+    refused(401, nobody, "GET", f"/api/agent/snapshots/{snap1}", None, tok)
+    refused(401, nobody, "GET", "/api/agents", None, tok)
+    s.call("POST", f"/api/jobs/{b['job_id']}/cancel")
+    assert nobody.call("POST", own + "/progress", {"percent": 6}, tok)["cancel"], "Abbruch kommt nicht an"
+    refused(401, nobody, "POST", "/api/agent/chunks/missing", {"ids": []}, tok)
+    nobody.call("POST", own + "/result", {"success": False, "message": "abgebrochen"}, tok)
+    refused(401, nobody, "POST", own + "/progress", {}, tok)
+    assert s.get(f"/api/jobs/{b['job_id']}")["status"] == "canceled"
+    refused(409, s, "POST", f"/api/jobs/{b['job_id']}/retry")
+    new = next(x for x in s.get("/api/agents") if x["id"] == b["agent_id"])
+    assert (new["hostname"], new["online"], new["imported"]) == ("nackt", False, True), new
+    b = nobody.call("POST", "/api/rescue/backup", {**machine, "agent_id": a["id"]}, me)
+    stop(agent)
+    agent = start_agent()
+    s.agent()
+    time.sleep(1)
+    assert s.get(f"/api/jobs/{b['job_id']}")["status"] == "running", "Der Agent hat den fremden Auftrag beendet"
+    nobody.call("POST", f"/api/agent/jobs/{b['job_id']}/result", {"success": False, "message": "Ende"}, {"Authorization": f"Bearer backup:{b['token']}"})
+    p.step("Sicherung aus dem Rettungssystem: eigener Eintrag, Zugang gilt nur für diesen Auftrag, Abbruch kommt an")
+
     for page in ("dashboard", "stats?days=30", "agents?health=1", f"agents/{a['id']}", "plan-machines", "plans", "storages", "tokens",
                  "install-info", "settings", "settings/web-certificate", "server-backup", "identity-notices", "server/metrics", "manual", "rescue-status", "users", "audit",
                  "deletion-requests", f"snapshots/{snap1}", "jobs?status=failed&limit=300"):

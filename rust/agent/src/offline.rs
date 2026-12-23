@@ -2,7 +2,7 @@
 
 use crate::backup::{self, Params};
 use crate::client::{Refused, Store};
-use crate::report::{Log, Report};
+use crate::report::{Log, Outcome, Report};
 use crate::restore::{self, Existing, Rights, Target};
 use crate::system::{self, canonical, private};
 use crate::upload::{Cancel, lock};
@@ -12,6 +12,7 @@ use bastion_core::human;
 use bastion_core::model::{Id, Info, Snapshot};
 use crossbeam_channel::bounded;
 use std::fs::{self, File, OpenOptions};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -20,12 +21,17 @@ use std::time::Duration;
 /// Nimmt Blöcke an wie der Server und schreibt sie in die Datei.
 struct Bundle {
     /// `None`, sobald die Datei abgeschlossen ist.
-    w: RwLock<Option<Writer<File>>>,
-    done: Mutex<Option<File>>,
+    w: RwLock<Option<Writer<Out>>>,
+    done: Mutex<Option<Out>>,
 }
 
+/// Auf USB-Platten schreibt Windows jeden Aufruf sofort weg. Kleine Stücke
+/// bremsen dort auf wenige MB/s.
+type Out = BufWriter<File>;
+const BUFFER: usize = 16 << 20;
+
 impl Bundle {
-    fn with<T>(&self, f: impl FnOnce(&Writer<File>) -> Result<T>) -> Result<T> {
+    fn with<T>(&self, f: impl FnOnce(&Writer<Out>) -> Result<T>) -> Result<T> {
         let w = self.w.read().ok().context("abgebrochen")?;
         // Eine volle oder abgezogene Platte: Wiederholen hilft nicht
         f(w.as_ref().context("Exportdatei ist schon abgeschlossen")?).map_err(|e| Refused { status: 507, text: format!("{e:#}") }.into())
@@ -65,20 +71,37 @@ pub fn backup(to: &Path, paths: Vec<String>, pass: &str) -> Result<PathBuf> {
     let mut p = Params { kind: kind.into(), paths, use_snapshot: true, ..Params::default() };
     let snap = backup::describe("", &p)?;
     let info = Info::of(&snap);
-    let file = to.join(info.file_name());
-    let part = PathBuf::from(format!("{}.teil", file.display()));
     // Sonst sicherte sich die Datei selbst
-    p.excludes.push(part.to_string_lossy().replace(['[', '*', '?'], "?"));
-    let f = private(OpenOptions::new().write(true).create_new(true)).open(&part).with_context(|| part.display().to_string())?;
-    let r = store(f, pass, &info, &p, snap).and_then(|()| Ok(fs::rename(&part, &file)?));
+    p.excludes.push(unfinished(&to.join(info.file_name())).to_string_lossy().replace(['[', '*', '?'], "?"));
+    write(&to, pass, &info, |b| show(b, &p, snap)).map(|(file, _)| file)
+}
+
+fn unfinished(file: &Path) -> PathBuf {
+    format!("{}.teil", file.display()).into()
+}
+
+/// Schreibt eine neue Datei in den Ordner `to`. Was hineinkommt, sichert `f`.
+pub fn write(to: &Path, pass: &str, info: &Info, f: impl FnOnce(Arc<dyn Store>) -> Result<Outcome>) -> Result<(PathBuf, Outcome)> {
+    let file = to.join(info.file_name());
+    ensure!(!file.exists(), "{} gibt es schon", file.display());
+    let part = unfinished(&file);
+    let new = private(OpenOptions::new().write(true).create_new(true)).open(&part).with_context(|| part.display().to_string())?;
+    let r = Writer::new(BufWriter::with_capacity(BUFFER, new), pass, info).and_then(|w| {
+        let b = Arc::new(Bundle { w: RwLock::new(Some(w)), done: Mutex::default() });
+        let out = f(b.clone())?;
+        let end = lock(&b.done).take().context("Exportdatei nicht abgeschlossen")?;
+        end.into_inner()?.sync_all().context("Exportdatei schreiben")?;
+        fs::rename(&part, &file)?;
+        Ok(out)
+    });
     if r.is_err() {
         let _ = fs::remove_file(&part);
     }
-    r.map(|()| file)
+    r.map(|out| (file, out))
 }
 
-fn store(f: File, pass: &str, info: &Info, p: &Params, snap: Snapshot) -> Result<()> {
-    let b = Arc::new(Bundle { w: RwLock::new(Some(Writer::new(f, pass, info)?)), done: Mutex::default() });
+/// Sichert und zeigt den Stand auf der Konsole.
+fn show(b: Arc<dyn Store>, p: &Params, snap: Snapshot) -> Result<Outcome> {
     let rep = Report::new(0, Log::new(None, true));
     let out = thread::scope(|s| {
         let (stop, stopped) = bounded::<()>(0);
@@ -93,17 +116,17 @@ fn store(f: File, pass: &str, info: &Info, p: &Params, snap: Snapshot) -> Result
                 }
             }
         });
-        let r = backup::run(b.clone(), rep, p, snap, &|_, _| Ok(()));
+        let r = backup::run(b, rep, p, snap, &|_, _| Ok(()));
         drop(stop);
         r
     })?;
     println!("{}", out.message);
-    lock(&b.done).take().context("Exportdatei nicht abgeschlossen")?.sync_all().context("Exportdatei schreiben")
+    Ok(out)
 }
 
 pub fn check(file: &str, pass: &str) -> Result<String> {
     let r = Reader::open(file, pass)?;
-    r.verify()?;
+    r.verify(|_| ())?;
     let i = Info::of(&r.snapshot);
     Ok(format!("{} vom {} ({})", i.name(), i.local_time().strftime("%d.%m.%Y %H:%M"), human(i.bytes)))
 }

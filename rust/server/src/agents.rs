@@ -269,7 +269,7 @@ pub fn progress(s: &App, r: &Req, p: &Principal) -> Reply {
     s.speeds.track(j.id, x.bytes);
     s.publish_job(j.id);
     let mut reply = json!({"cancel": s.db.count("SELECT cancel FROM jobs WHERE id=?", [j.id])? != 0});
-    if p.restore.is_none() {
+    if p.restore.is_none() && !p.rescue {
         // Während eines Auftrags fragt der Agent nicht nach neuen
         s.db.exec("UPDATE agents SET last_seen=? WHERE id=?", (now(), &p.agent))?;
         if let Some(l) = lock(&s.lists).next(&p.agent) {
@@ -333,7 +333,7 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
         VMWARE_ATTACH if res["vmware"].is_object() => vmware::attached(s, j.id, flag("success"), &res["vmware"])?,
         _ => {}
     }
-    if status != "waiting" && is_restore(&j.typ) {
+    if status != "waiting" && (is_restore(&j.typ) || p.rescue) {
         s.db.exec("DELETE FROM vm_guest WHERE job_id=?", [j.id])?;
         s.db.exec("DELETE FROM restore_tokens WHERE job_id=?", [j.id])?;
     }

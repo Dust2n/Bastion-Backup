@@ -37,21 +37,25 @@ pub struct Job {
 }
 
 /// Eine eingebundene Sicherung. Verschwindet mit `drop`.
-struct Imported {
-    layout: Machine,
+pub struct Imported {
+    pub layout: Machine,
     /// Laufwerk auf dem Rechner (`C:`) → wo es hier liegt (`Z:\`).
-    source: HashMap<String, String>,
-    system: Origin,
-    warnings: Vec<String>,
+    pub source: HashMap<String, String>,
+    pub system: Origin,
+    pub warnings: Vec<String>,
     time: Option<jiff::Timestamp>,
     _mount: Box<dyn std::any::Any>,
 }
 
 /// Was die Registrierung im Image über den Rechner sagt.
 #[derive(Default)]
-struct Origin {
-    hostname: String,
-    version: String,
+pub struct Origin {
+    pub hostname: String,
+    pub version: String,
+    /// So viele Minuten liegt die Ortszeit hinter UTC.
+    pub bias: Option<i32>,
+    /// Die Uhr im BIOS zeigt UTC.
+    pub utc: bool,
     /// Laufwerksbuchstabe → Kennung der Partition
     devices: BTreeMap<char, Vec<u8>>,
 }
@@ -107,7 +111,7 @@ pub fn run(store: Arc<dyn Store>, rep: &Report, p: Job) -> Result<Outcome> {
         warnings: im.warnings.clone(),
         ..Snapshot::default()
     };
-    let r = backup::save(store, rep, &Params { kind: "image".into(), ..Params::default() }, snap, &sources, None, true);
+    let r = backup::save(store, rep, &Params { kind: "image".into(), ..Params::default() }, snap, &sources, None, Some("import"));
     drop(im);
     rep.log("Images wieder getrennt");
     r
@@ -160,7 +164,7 @@ foreach ($f in $files) {
 }
 ConvertTo-Json -InputObject @($out) -Depth 6 -Compress"#;
 
-fn has_windows(letter: &str) -> bool {
+pub fn has_windows(letter: &str) -> bool {
     Path::new(&format!("{letter}:\\Windows\\System32\\config\\SYSTEM")).exists()
 }
 
@@ -175,14 +179,22 @@ fn attach(files: &[String]) -> Result<Imported> {
     let mount = Images(list.clone()); // auch nach einem Fehler wieder trennen
     let script = format!("$files = @({list})\n{}", ATTACH.replace("PARTITION", PARTITION));
     let mut disks: Vec<PsDisk> = powershell_json(&script).context("Image einbinden")?;
-    let all = disks.iter().flat_map(|d| &d.partitions).map(|p| p.letter.clone());
-    let system = all.filter(|l| !l.is_empty()).find(|l| has_windows(l)).unwrap_or_default();
-    let (origin, mut warnings) = origin(&system, "Image");
-    let (letters, more) = original_letters(&disks, &origin.devices, &system);
-    warnings.extend(more);
-    let mut source = HashMap::new();
     for (i, d) in disks.iter_mut().enumerate() {
         d.number = i as i64; // die erste Datei ist die erste Platte
+    }
+    let all = disks.iter().flat_map(|d| &d.partitions).map(|p| p.letter.clone());
+    let system = all.filter(|l| !l.is_empty()).find(|l| has_windows(l)).unwrap_or_default();
+    Ok(Imported { _mount: Box::new(mount), ..foreign(disks, &system, "Image") })
+}
+
+/// Beschreibt Platten mit einem Windows, das nicht läuft. `system` ist hier
+/// sein Laufwerk.
+pub fn foreign(mut disks: Vec<PsDisk>, system: &str, what: &str) -> Imported {
+    let (origin, mut warnings) = origin(system, what);
+    let (letters, more) = original_letters(&disks, &origin.devices, system);
+    warnings.extend(more);
+    let mut source = HashMap::new();
+    for d in &mut disks {
         for p in &mut d.partitions {
             let here = std::mem::take(&mut p.letter);
             if let Some(l) = letters.get(&here) {
@@ -192,11 +204,11 @@ fn attach(files: &[String]) -> Result<Imported> {
             }
         }
     }
-    let windows = letters.get(&system).map(|l| format!("{l}:")).unwrap_or_default();
+    let windows = letters.get(system).map(|l| format!("{l}:")).unwrap_or_default();
     let mut layout = system::machine(&disks, &windows);
     let uefi = layout.disks.iter().flat_map(|d| &d.partitions).any(|p| p.role == "esp");
     layout.firmware = if uefi { "uefi" } else { "bios" }.into();
-    Ok(Imported { layout, source, system: origin, warnings, time: None, _mount: Box::new(mount) })
+    Imported { layout, source, system: origin, warnings, time: None, _mount: Box::new(()) }
 }
 
 /// Liest die Registrierung aus `system:\Windows`.
@@ -246,11 +258,16 @@ fn read_registry(dir: &str) -> Result<Origin> {
             }
         }
         let set = k.open("Select").ok().and_then(|s| s.number("Current")).filter(|n| *n > 0).unwrap_or(1);
+        let zone = k.open(&format!("ControlSet{set:03}\\Control\\TimeZoneInformation")).ok();
+        o.utc = zone.as_ref().and_then(|k| k.number("RealTimeIsUniversal")) == Some(1);
+        o.bias = zone.and_then(|k| k.number("ActiveTimeBias")).map(|n| n as u32 as i32);
         let name = k.open(&format!("ControlSet{set:03}\\Control\\ComputerName\\ComputerName")).ok();
         o.hostname = name.and_then(|k| k.text("ComputerName")).unwrap_or_default();
     }
-    let k = registry::load(&tmp.0.join("SOFTWARE")).context("SOFTWARE")?;
-    if let Ok(v) = k.open("Microsoft\\Windows NT\\CurrentVersion") {
+    // Ohne fehlt nur der genaue Name von Windows
+    if let Ok(k) = registry::load(&tmp.0.join("SOFTWARE"))
+        && let Ok(v) = k.open("Microsoft\\Windows NT\\CurrentVersion")
+    {
         o.version = system::version_of(&v);
     }
     Ok(o)

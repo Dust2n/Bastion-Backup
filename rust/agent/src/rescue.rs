@@ -8,6 +8,7 @@ mod menu;
 #[cfg_attr(windows, path = "rescue/windows.rs")]
 #[cfg_attr(unix, path = "rescue/linux.rs")]
 mod os;
+mod save;
 mod ui;
 mod vm;
 
@@ -123,10 +124,21 @@ fn sync_clock(s: &Server) -> bool {
     }
 }
 
+/// Gibt der Server die Zeit vor?
+fn server_time(ui: &Ui) -> bool {
+    let s = ui.server();
+    !s.url.is_empty() && cards().iter().any(|c| !c.v4().is_empty()) && sync_clock(&s)
+}
+
 /// Woher die Blöcke kommen.
 enum Source {
     Server(Client),
-    File { file: Box<Reader>, disks: Vec<String> },
+    /// `share` hält die Freigabe offen, auf der die Datei liegt.
+    File {
+        file: Box<Reader>,
+        disks: Vec<String>,
+        _share: Option<save::Folder>,
+    },
 }
 
 impl Source {
@@ -584,7 +596,7 @@ enum End {
 
 fn session(ui: &Ui, log: &Log, auto: bool) -> Result<End> {
     let rep = Report::new(0, log.clone());
-    say!(rep, "Bastion Wiederherstellung {VERSION}");
+    say!(rep, "Bastion Rettungssystem {VERSION}");
     os::prepare();
     let found = os::find_ticket();
     let guest = found.as_ref().is_some_and(|t| t.image_vm);

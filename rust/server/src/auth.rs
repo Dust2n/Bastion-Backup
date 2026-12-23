@@ -116,6 +116,8 @@ pub struct User {
 pub struct Principal {
     pub agent: String,
     pub restore: Option<Restore>,
+    /// Das Rettungssystem sichert den Rechner. Der Agent selbst läuft nicht.
+    pub rescue: bool,
 }
 
 pub struct Restore {
@@ -316,7 +318,10 @@ impl Server {
             if !(known || first() && crate::clones::take_over(self, id, &sha(secret))?) {
                 return fail(401, "Agent-Geheimnis falsch");
             }
-            return Ok(Principal { agent: id.to_owned(), restore: None });
+            return Ok(Principal { agent: id.to_owned(), restore: None, rescue: false });
+        }
+        if let Some(tok) = tok.strip_prefix("backup:") {
+            return self.rescue_backup(tok, r);
         }
         let Some(tok) = tok.strip_prefix("restore:") else { return fail(401, "ungültiges Token") };
         let sql = format!(
@@ -327,7 +332,7 @@ impl Server {
         );
         let row = self.db.row(&sql, (sha(tok), now()), |r| {
             let restore = Restore { job: r.get(0)?, snapshot: r.get(1)?, guest: r.get(3)? };
-            Ok((Principal { agent: r.get(2)?, restore: Some(restore) }, r.get::<_, bool>(4)?))
+            Ok((Principal { agent: r.get(2)?, restore: Some(restore), rescue: false }, r.get::<_, bool>(4)?))
         })?;
         let Some((p, active)) = row else { return fail(401, "Wiederherstellungs-Token ungültig oder abgelaufen") };
         // Nach einem Abbruch darf das Rettungssystem noch melden, dass es
@@ -336,6 +341,21 @@ impl Server {
             return fail(401, "Die Wiederherstellung wurde beendet oder abgebrochen");
         }
         Ok(p)
+    }
+
+    /// Token für genau eine Sicherung. Es darf nur schreiben: Wer sichern darf,
+    /// darf noch lange nicht wiederherstellen.
+    fn rescue_backup(&self, tok: &str, r: &Req) -> Result<Principal, Fail> {
+        let sql = "SELECT t.job_id,t.agent_id,j.status='running' AND j.cancel=0 FROM restore_tokens t JOIN jobs j ON j.id=t.job_id
+            WHERE t.hash=? AND t.expires>? AND j.type='backup'";
+        let row = self.db.row(sql, (sha(tok), now()), |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, bool>(2)?)))?;
+        let Some((job, agent, active)) = row else { return fail(401, "Token der Sicherung ungültig oder abgelaufen") };
+        let report = r.path.starts_with(&format!("/api/agent/jobs/{job}/"));
+        let data = r.path.starts_with("/api/agent/chunks/") || r.path.starts_with("/api/agent/snapshots");
+        if r.method == Method::GET || !report && !(data && active) {
+            return fail(if data { 401 } else { 403 }, "Die Sicherung wurde beendet oder darf das nicht");
+        }
+        Ok(Principal { agent, restore: None, rescue: true })
     }
 
     pub fn agent_only(&self, r: &Req) -> Result<Principal, Fail> {

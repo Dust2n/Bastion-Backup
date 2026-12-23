@@ -4,6 +4,7 @@
 //! Der Baum entsteht in der Reihenfolge des Durchlaufs.
 
 use crate::client::Store;
+use crate::clock;
 use crate::exclude::{self, Excludes};
 use crate::hardware;
 use crate::report::{Outcome, Report};
@@ -15,7 +16,7 @@ use anyhow::{Context, Result, bail, ensure};
 use bastion_core::chunker::{self, Chunker};
 use bastion_core::model::{Blob, ChunkReader, Id, Kind, Node, Snapshot, Volume, nullable, read_tree};
 use bastion_core::{human, layout, random};
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::io::{self, Read};
@@ -93,7 +94,7 @@ enum Ordered {
     Wait(Receiver<Done>),
 }
 
-fn content(n: &mut Node, place: &Place, ch: &mut Chunker, up: &Uploader) -> Result<()> {
+fn content(n: &mut Node, place: &Place, ch: &mut Chunker, up: &Uploader, read: &AtomicI64) -> Result<()> {
     let mut f = place.open()?;
     let mut head = Vec::with_capacity(INLINE + 1);
     (&mut f).take(INLINE as u64 + 1).read_to_end(&mut head)?;
@@ -106,6 +107,7 @@ fn content(n: &mut Node, place: &Place, ch: &mut Chunker, up: &Uploader) -> Resu
     while let Some(b) = ch.next(&mut f)? {
         n.chunks.push(up.add(b)?);
         n.stream_size += b.len() as i64;
+        read.fetch_add(b.len() as i64, Relaxed);
     }
     Ok(())
 }
@@ -137,8 +139,8 @@ struct Run<'a> {
     rep: &'a Report,
     p: &'a Params,
     up: &'a Uploader,
-    /// Die Quellen sind eingebundene Sicherungen eines anderen Programms.
-    imported: bool,
+    /// Das System auf den Quellen läuft nicht: `import` oder `offline`.
+    idle: Option<&'static str>,
     total: i64,
     files: i64,
     bytes: i64,
@@ -176,9 +178,10 @@ impl Run<'_> {
             ..Volume::default()
         };
         let mut snap = None;
-        if self.imported {
-            // Schreibgeschützt eingebunden, da ändert sich nichts
-            (vol.root, vol.snapshot) = (format!("{}\\", src.key), "import".into());
+        if let Some(how) = self.idle {
+            // Da ändert sich nichts
+            vol.root = if cfg!(windows) { format!("{}\\", src.key) } else { src.key.clone() };
+            vol.snapshot = how.into();
         } else if self.p.use_snapshot || self.p.kind == "image" {
             let (mount, rel) = system::volume_of(&src.path);
             say!(rep, "Erstelle Snapshot von {mount}");
@@ -208,7 +211,7 @@ impl Run<'_> {
         };
         say!(rep, "Sichere {}", src.key);
         self.read(&root, &skip, &known, &mut vol)?;
-        say!(rep, "{}: {} Dateien, {}", src.key, vol.files, human(vol.bytes));
+        say!(rep, "{}: {} Dateien, {}", src.key.trim_end_matches(':'), vol.files, human(vol.bytes));
         Ok(vol)
     }
 
@@ -220,6 +223,8 @@ impl Run<'_> {
                 say!(rep, "Nicht lesbar: {path}: {e:#}");
             }
         };
+        // Gelesen, auch aus Dateien, die noch nicht fertig sind
+        let read = &AtomicI64::new(0);
         let (jobs, todo) = bounded::<Job>(512);
         let (order, ordered) = bounded::<Ordered>(4096);
         let (mut tree, mut last) = (Tree::default(), Instant::now());
@@ -229,7 +234,7 @@ impl Run<'_> {
                 s.spawn(move || {
                     let mut ch = Chunker::default();
                     for mut j in todo {
-                        let r = content(&mut j.node, &j.place, &mut ch, up);
+                        let r = content(&mut j.node, &j.place, &mut ch, up, read);
                         let _ = j.done.send((j.node, r));
                     }
                 });
@@ -250,11 +255,33 @@ impl Run<'_> {
             });
             // Bei einem Fehler endet die Schleife. `ordered` fällt dann weg,
             // und der Durchlauf hört von selbst auf.
+            let mut show = |vol: &Volume, unread: i64, path: &str| {
+                if last.elapsed() > Duration::from_secs(2) {
+                    last = Instant::now();
+                    rep.update(|p| {
+                        p.set(self.files + vol.files, self.bytes + vol.bytes.max(unread + read.load(Relaxed)), self.total);
+                        if !path.is_empty() {
+                            p.message = format!("{}: {path}", vol.key.trim_end_matches(':'));
+                        }
+                    });
+                }
+            };
+            let mut unread = 0; // steht schon fertig im Verzeichnis oder in der vorigen Sicherung
             for o in ordered {
                 ensure!(!up.failed(), "abgebrochen");
                 let node = match o {
-                    Ordered::Ready(n) => n,
-                    Ordered::Wait(r) => match r.recv().context("abgebrochen")? {
+                    Ordered::Ready(n) => {
+                        unread += if n.kind == Kind::File { n.size } else { 0 };
+                        n
+                    }
+                    Ordered::Wait(r) => match loop {
+                        match r.recv_timeout(Duration::from_secs(2)) {
+                            Err(RecvTimeoutError::Timeout) => show(vol, unread, ""),
+                            done => break done,
+                        }
+                    }
+                    .context("abgebrochen")?
+                    {
                         (n, Ok(())) => n,
                         (n, Err(e)) => {
                             ensure!(!up.failed(), "abgebrochen");
@@ -270,13 +297,7 @@ impl Run<'_> {
                     vol.files += 1;
                     vol.bytes += node.size;
                 }
-                if last.elapsed() > Duration::from_secs(2) {
-                    last = Instant::now();
-                    rep.update(|p| {
-                        p.set(self.files + vol.files, self.bytes + vol.bytes, self.total);
-                        p.message = format!("{}: {}", vol.key, node.path);
-                    });
-                }
+                show(vol, unread, &node.path);
                 tree.write(&node, up)?;
             }
             walk.join().expect("Durchlauf abgestürzt").with_context(|| format!("Quelle {} nicht lesbar", root.display()))
@@ -291,7 +312,7 @@ impl Run<'_> {
 
 pub fn new_id() -> Result<String> {
     let [a, b, c] = random::<3>()?;
-    Ok(format!("{}-{a:02x}{b:02x}{c:02x}", jiff::Timestamp::now().strftime("%Y%m%dT%H%M%S")))
+    Ok(format!("{}-{a:02x}{b:02x}{c:02x}", clock::utc().strftime("%Y%m%dT%H%M%S")))
 }
 
 /// Kopf einer neuen Sicherung dieses Rechners.
@@ -303,7 +324,7 @@ pub fn describe(agent: &str, p: &Params) -> Result<Snapshot> {
         os: std::env::consts::OS.into(),
         plan_id: p.plan_id,
         kind: p.kind.clone(),
-        time: jiff::Timestamp::now().to_string(),
+        time: clock::utc().to_string(),
         parent: p.parent.clone(),
         machine: Some(serde_json::to_value(hardware::collect())?),
         os_version: hardware::environment(),
@@ -326,7 +347,7 @@ pub fn run(store: Arc<dyn Store>, rep: &Report, p: &Params, mut snap: Snapshot, 
         _ => folders(rep, p, &mut missing, &mut snap.warnings)?,
     };
     space(sources.iter().map(|s| s.used).sum(), p.parent.is_empty())?;
-    let mut out = save(store, rep, p, snap, &sources, old.as_ref(), false)?;
+    let mut out = save(store, rep, p, snap, &sources, old.as_ref(), None)?;
     if !missing.is_empty() {
         out.message += &format!(". Nicht gefunden: {}", missing.join(", "));
     }
@@ -341,12 +362,13 @@ pub fn save(
     mut snap: Snapshot,
     sources: &[Source],
     old: Option<&Snapshot>,
-    imported: bool,
+    idle: Option<&'static str>,
 ) -> Result<Outcome> {
     let total = sources.iter().map(|s| s.used).sum();
     let (files, bytes, new) = thread::scope(|s| -> Result<_> {
         let up = Uploader::start(s, store.clone(), &rep.cancel, p.bandwidth_kbps);
-        let mut run = Run { store: &*store, rep, p, up: &up, imported, total, files: 0, bytes: 0, named: AtomicI64::new(0) };
+        rep.update(|p| p.set(0, 0, total));
+        let mut run = Run { store: &*store, rep, p, up: &up, idle, total, files: 0, bytes: 0, named: AtomicI64::new(0) };
         let read = sources.iter().try_for_each(|src| {
             let old = old.iter().flat_map(|o| &o.volumes).find(|v| v.key == src.key);
             snap.volumes.push(run.volume(src, old, &mut snap.warnings).with_context(|| src.key.clone())?);
@@ -391,7 +413,7 @@ fn folders(rep: &Report, p: &Params, missing: &mut Vec<String>, warnings: &mut V
 fn image(rep: &Report, p: &Params, snap: &mut Snapshot) -> Result<Vec<Source>> {
     let mut m = system::layout()?;
     for n in &m.not_included {
-        say!(rep, "Nicht im Systemabbild: {n}. VMs darauf mit einem VM-Backup sichern");
+        say!(rep, "Nicht im Systemabbild: {n}. VMs darauf mit einem VM-Backup sichern, Ordner mit einer Dateisicherung");
     }
     let mut skip = p.skip_volumes.clone();
     if cfg!(windows) {

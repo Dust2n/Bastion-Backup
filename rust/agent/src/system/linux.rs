@@ -221,9 +221,49 @@ fn partition(b: &Block) -> Partition {
 
 /// Platten, Partitionen und LVM dieses Rechners.
 pub fn layout() -> Result<Machine> {
+    let mut m = layout_with(None)?;
+    subvolumes(&mut m, &run("findmnt", &["-rn", "-t", "btrfs", "-o", "UUID,FSROOT,TARGET"]).unwrap_or_default());
+    Ok(m)
+}
+
+/// lsblk nennt zu einem btrfs nur einen seiner Einhängepunkte. Gesichert wird
+/// das Subvolume mit dem System, die anderen sollen nicht unbemerkt fehlen.
+fn subvolumes(m: &mut Machine, findmnt: &str) {
+    let all: Vec<[&str; 3]> = findmnt.lines().filter_map(|l| l.split_whitespace().collect::<Vec<_>>().try_into().ok()).collect();
+    let mut check = |p: &mut Partition| {
+        let here: Vec<_> = all.iter().filter(|[uuid, ..]| !p.uuid.is_empty() && *uuid == p.uuid).collect();
+        if here.iter().any(|m| m[2] == "/") && p.mount != "/" {
+            (p.mount, p.volume, p.role) = ("/".into(), "/".into(), "system".into());
+        }
+        let main = here.iter().find(|m| m[2] == p.mount).map(|m| m[1]);
+        let mut seen: Vec<_> = main.into_iter().collect();
+        for [_, sub, at] in here {
+            if !seen.contains(sub) && !at.contains("/.snapshots") {
+                seen.push(sub);
+                m.not_included.push(format!("{at} (eigenes btrfs-Subvolume)"));
+            }
+        }
+    };
+    for d in &mut m.disks {
+        for p in &mut d.partitions {
+            check(p);
+            p.children.iter_mut().for_each(&mut check);
+        }
+        d.system |= d.partitions.iter().flat_map(Partition::all).any(|p| p.mount == "/");
+    }
+}
+
+/// `mounts`: Wo die Geräte in einem System liegen, das gerade nicht läuft.
+pub fn layout_with(mounts: Option<&HashMap<PathBuf, String>>) -> Result<Machine> {
     let columns = "NAME,PATH,TYPE,SIZE,FSTYPE,UUID,LABEL,MOUNTPOINT,PARTTYPE,PTTYPE,MODEL,SERIAL,FSUSED,RM,TRAN";
     let firmware = if uefi() { "uefi" } else { "bios" };
-    parse_layout(&run("lsblk", &["-J", "-b", "-o", columns])?, firmware, &lvm_names())
+    let mut m = parse_layout(&run("lsblk", &["-J", "-b", "-o", columns])?, firmware, &lvm_names(), mounts)?;
+    if mounts.is_some() {
+        // Das Rettungssystem kann anders gestartet sein als das installierte
+        let esp = m.disks.iter().filter(|d| d.system).flat_map(|d| &d.partitions).any(|p| p.role == "esp");
+        m.firmware = if esp { "uefi" } else { "bios" }.into();
+    }
+    Ok(m)
 }
 
 pub fn uefi() -> bool {
@@ -232,12 +272,19 @@ pub fn uefi() -> bool {
 
 type Names = HashMap<PathBuf, (String, String)>;
 
-fn parse_layout(lsblk: &str, firmware: &str, lvs: &Names) -> Result<Machine> {
+fn parse_layout(lsblk: &str, firmware: &str, lvs: &Names, mounts: Option<&HashMap<PathBuf, String>>) -> Result<Machine> {
     #[derive(Deserialize)]
     struct Out {
         blockdevices: Vec<Block>,
     }
-    let out: Out = serde_json::from_str(lsblk).context("lsblk")?;
+    fn place(b: &mut Block, mounts: &HashMap<PathBuf, String>) {
+        b.mountpoint = mounts.get(&real(&b.path)).cloned().unwrap_or_default();
+        b.children.iter_mut().for_each(|c| place(c, mounts));
+    }
+    let mut out: Out = serde_json::from_str(lsblk).context("lsblk")?;
+    if let Some(m) = mounts {
+        out.blockdevices.iter_mut().for_each(|b| place(b, m));
+    }
     let mut m = Machine { os: "linux".into(), firmware: firmware.into(), ..Machine::default() };
     for (i, d) in out.blockdevices.iter().enumerate().filter(|(_, d)| d.typ == "disk" && d.rm == 0 && d.tran != "usb") {
         let mut disk = Disk {
@@ -421,9 +468,12 @@ pub fn reboot(delay: i64, msg: &str) -> Result<()> {
 }
 
 pub fn os_version() -> String {
-    let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
-    let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_owned());
-    name.unwrap_or_else(|| "Linux".into())
+    fs::read_to_string("/etc/os-release").ok().and_then(|t| pretty_name(&t)).unwrap_or_else(|| "Linux".into())
+}
+
+/// Name aus einer `os-release`.
+pub fn pretty_name(text: &str) -> Option<String> {
+    text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_owned())
 }
 
 /// Einstellungen des Netzes für das Rettungssystem. Ob die Adresse von
@@ -605,7 +655,7 @@ mod tests {
               {"name":"vg-pool_tdata","path":"/dev/mapper/vg-pool_tdata","type":"lvm","size":40}]},
             {"name":"sdz4","path":"/dev/sdz4","type":"part","size":1073741824,"fstype":"zfs_member"}]}]}"#;
         let names = Names::from([("/dev/mapper/vg-root".into(), ("vg".into(), "root".into()))]);
-        let m = parse_layout(lsblk, "uefi", &names).unwrap();
+        let m = parse_layout(lsblk, "uefi", &names, None).unwrap();
         let [d] = &m.disks[..] else { panic!("{} Platten", m.disks.len()) };
         assert_eq!((d.number, d.size, d.system, &*d.model), (1, 32 << 30, true, "QEMU"));
         let roles: Vec<_> = d.partitions.iter().map(|p| &*p.role).collect();
@@ -624,5 +674,16 @@ mod tests {
         assert_eq!(g, HashMap::from([("eth0".into(), Ipv4Addr::new(192, 0, 2, 1))]));
         let dns = resolvers("# nameserver 1.1.1.1\nnameserver 127.0.0.53\nnameserver 2001:db8::1\nnameserver 192.0.2.53\n");
         assert_eq!(dns, [Ipv4Addr::new(192, 0, 2, 53)]);
+    }
+
+    #[test]
+    fn btrfs_subvolumes() {
+        let part = Partition { uuid: "u1".into(), mount: "/home".into(), role: "data".into(), ..Partition::default() };
+        let mut m = Machine { disks: vec![Disk { partitions: vec![part], ..Disk::default() }], ..Machine::default() };
+        subvolumes(&mut m, "u1 /@ /\nu1 /@home /home\nu1 /@/.snapshots /.snapshots\nu1 /@home /srv/home\nu2 / /mnt\n");
+        assert_eq!(
+            (m.disks[0].system, &*m.disks[0].partitions[0].role, m.not_included),
+            (true, "system", vec!["/home (eigenes btrfs-Subvolume)".into()])
+        );
     }
 }

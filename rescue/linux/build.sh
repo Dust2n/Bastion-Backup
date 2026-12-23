@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 
 echo "== Basissystem ($SUITE)"
 debootstrap --variant=minbase \
-  --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,kbd,console-setup \
+  --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,kbd,console-setup,cifs-utils,nfs-common \
   "$SUITE" "$ROOT" "$MIRROR"
 
 echo "== Bastion einrichten"
@@ -109,7 +109,7 @@ if [ "$ISO" = 1 ] && command -v grub-mkrescue >/dev/null; then
   cp "$OUT/linux-initrd.img" "$ISOD/boot/initrd.img"
   cat > "$ISOD/boot/grub/grub.cfg" <<EOF
 set timeout=5
-menuentry "Bastion Wiederherstellung" {
+menuentry "Bastion Rettungssystem" {
   linux /boot/vmlinuz quiet
   initrd /boot/initrd.img
 }

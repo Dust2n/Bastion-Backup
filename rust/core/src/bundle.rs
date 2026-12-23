@@ -319,11 +319,16 @@ impl Reader {
         read_tree(ChunkReader::new(ids, |id| self.get(id)), f)
     }
 
-    /// Liest alles einmal und vergleicht die Prüfsummen.
-    pub fn verify(&self) -> Result<usize> {
+    /// Liest alles einmal und vergleicht die Prüfsummen. `step` bekommt den
+    /// Stand in Prozent.
+    pub fn verify(&self, mut step: impl FnMut(f64)) -> Result<usize> {
         let mut need = HashSet::new();
         self.snapshot.refs(|id| self.get(id), |id| _ = need.insert(id))?;
-        for id in &need {
+        // In der Reihenfolge der Datei, sonst springt eine Festplatte hin und her
+        let mut need: Vec<_> = need.into_iter().collect();
+        need.sort_unstable_by_key(|id| self.index.get(id).map(|i| i.0));
+        for (n, id) in need.iter().enumerate() {
+            step(n as f64 * 100.0 / need.len() as f64);
             ensure!(Id::of(&self.get(id)?) == *id, "Datenblock {id}: Prüfsumme falsch");
         }
         Ok(need.len())

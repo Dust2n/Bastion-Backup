@@ -7,7 +7,7 @@ QUELLE ist die Nummer einer laufenden Linux-VM mit UEFI, QEMU-Gastagent und
 curl, ohne Bastion-Agent, aber mit Daten unter /srv und /daten2. VM ist eine
 ausgeschaltete VM mit einer Raw-Platte. In MEDIUM liegen die Dateien von rescue/linux/build.sh, der
 Test legt den AGENT selbst hinein. NETZ ist eine Bridge mit DHCP, ADRESSE die
-des Hosts darin. Alles, was der Test anlegt, entfernt er wieder.
+des Hosts darin. Auf dem Host braucht es smbd, sein Port 445 muss frei sein. Alles, was der Test anlegt, entfernt er wieder.
 """
 import base64, json, re, shutil, socket, threading, time, traceback
 
@@ -228,6 +228,7 @@ def main():
     password = p.first_password()
     s = p.setup(password)
     store = next(x["id"] for x in s.get("/api/storages") if x["path"] == p.STORE)
+    s.call("PUT", f"/api/storages/{store}", {"is_default": True})  # auch für die Sicherung aus dem Rettungssystem
     cmd = enroll(s)
     finger = cmd[cmd.index("--fingerprint") + 1]
     start_agent()
@@ -285,15 +286,17 @@ def main():
         small, target = disk("klein", GIB), disk("ziel", 4 * GIB)
         m = Machine("code", (small, "KLEIN"), (target, "ZIEL"))
         m.rescue()
-        m.see("Bastion Wiederherstellung", 90)
+        m.see("Bastion Rettungssystem", 90)
         m.see("erreichbar")
         m.keys("3")
         m.see("8-stelligen")
         m.keys(r["code"].lower() + "\r")
         m.see("Zieldatenträger wählen")
         # In welcher Reihenfolge Linux die Platten findet, ist Zufall
-        rows = [l for l in m.screen().splitlines() if "QEMU HARDDISK" in l]
-        assert len(rows) == 2, m.screen()
+        def both():
+            found = [l for l in m.screen().splitlines() if "QEMU HARDDISK" in l]
+            return len(found) == 2 and found
+        rows = p.until("beide Platten in der Liste", both, 20)
         down = {size: "\x1b[B" * next(i for i, l in enumerate(rows) if size in l) + "\r" for size in ("1 GiB", "4 GiB")}
         m.keys(down["1 GiB"])
         m.see("Zu klein")
@@ -325,7 +328,7 @@ def main():
                 f.write(b"alt" * 1000)
         m = Machine("roh", (target, "ZIEL"), uefi=conf(plain).get("bios") == "ovmf")
         m.rescue()
-        m.see("Bastion Wiederherstellung", 90)
+        m.see("Bastion Rettungssystem", 90)
         m.see("erreichbar")
         m.keys("2")
         m.see("Benutzer:")
@@ -380,7 +383,7 @@ def main():
         m.keys("falsch\r")
         m.see("Passwort falsch")
         m.keys("\r")
-        m.see("Bastion Wiederherstellung")
+        m.see("Bastion Rettungssystem")
         m.keys("1")
         m.see("sicherung.bastion")
         m.keys("\r")
@@ -400,7 +403,158 @@ def main():
         os.remove(usb)
         p.step("Ohne Netz aus einer Exportdatei: falsches Passwort abgelehnt, startet, Inhalt gleich")
 
-    at_once(as_vm, by_code, raw_vm, from_file)
+    def save():
+        """Ein Rechner mit Kopien der beiden Platten der Quelle sichert sich selbst."""
+        qm("shutdown", source, "--timeout", "90")
+        own = []
+        for n in ("scsi0", "scsi1"):
+            own.append(f"{root}/eigen-{n}.raw")
+            volume = conf(source)[n].split(",")[0]
+            p.sh("lvchange", "-ay", "-K", dev := p.sh("pvesm", "path", volume).strip())
+            p.sh("dd", f"if={dev}", f"of={own[-1]}", "bs=4M", "conv=sparse", "status=none")
+        qm("start", source)
+        share = root + "/freigabe"
+        os.makedirs(share + "/pc")
+        smb = f"{root}/smb.conf"
+        with open(smb, "w") as f:
+            f.write("[global]\nserver role = standalone server\nmap to guest = never\nload printers = no\ndisable spoolss = yes\nbind interfaces only = yes\n"
+                    f"interfaces = {address}\nsmb ports = 445\nprivate dir = {root}/smb\nstate directory = {root}/smb\ncache directory = {root}/smb\n"
+                    f"lock directory = {root}/smb\npid directory = {root}/smb\nncalrpc dir = {root}/smb/rpc\n[daten]\npath = {share}\nread only = no\n")
+        os.makedirs(root + "/smb")
+        p.sh("smbpasswd", "-c", smb, "-a", "-s", "root", input=f"{PASS}\n{PASS}\n")
+        smbd = start("smbd", "smbd", "-F", "-s", smb)
+        usb = disk("sicher-usb", 3 * GIB)
+        p.sh("mkfs.ext4", "-qFL", "BACKUP", usb)
+        m = Machine("sichern", (own[0], "SYSTEM"), (own[1], "DATEN"), (usb, "USB"))
+        old = p.sh("sha256sum", *own)
+        m.rescue()
+        m.see("Bastion Rettungssystem", 90)
+        m.see("erreichbar")
+
+        def begin(target):
+            m.keys("5")
+            m.see("Wohin soll die Sicherung", 60)
+            assert src["hostname"] in m.screen(), m.screen()
+            m.keys(target)
+
+        def new_file():
+            m.see("Zusammenfassung")
+            assert "Hinweis" not in m.screen() and "/srv" in m.screen() and "/daten2" in m.screen(), m.screen()
+            m.keys("1")
+            m.see("Neues Passwort")
+            m.keys("kurz\r")
+            m.see("braucht mindestens")
+            m.keys("\r")
+            for _ in range(2):
+                m.see("Neues Passwort" if _ == 0 else "wiederholen")
+                m.keys(PASS + "\r")
+            m.see("Sicherung fertig", 240)
+            m.keys("1")
+            m.see("Geprüft: Die Datei ist vollständig", 120)
+            m.keys("2")
+            m.see("Bastion Rettungssystem")
+
+        begin("1")
+        m.see("Ziel wählen")
+        m.see("BACKUP")
+        rows = [l for l in m.screen().splitlines() if "/dev/" in l]
+        m.keys("\x1b[B" * next(i for i, l in enumerate(rows) if "BACKUP" in l) + "\r")
+        new_file()
+
+        def sign_in(password):
+            m.see("Freigabe: ")
+            m.keys(f"\\\\{address}\\daten\\pc\r")
+            m.see("Benutzer:")
+            m.keys("root\r")
+            m.see("Passwort:")
+            m.keys(password + "\r")
+
+        begin("2")
+        sign_in("falsches Passwort")
+        m.see("error(13)")  # keine Berechtigung
+        m.keys("\r")
+        m.see("Wohin soll die Sicherung")
+        m.keys("2")
+        sign_in(PASS)
+        new_file()
+
+        # Eine abgebrochene Wiederherstellung bleibt offen und darf nicht stören
+        r = s.call("POST", f"/api/snapshots/{image}/restore-image", {"mode": "media"})
+        t = s.call("POST", "/api/rescue/code", {"code": r["code"]})["token"]
+        s.call("GET", "/api/rescue/info", None, {"Authorization": "Bearer restore:" + t})
+        assert s.get(f"/api/jobs/{r['job_id']}")["status"] == "running"
+        known = {x["id"] for x in s.get("/api/snapshots")}
+        begin("3")
+        m.see("Benutzer:")
+        m.keys("\r")
+        m.see("Passwort:")
+        m.keys(password + "\r")
+        m.see("System wählen")
+        m.keys("\r")
+        m.see("Zusammenfassung")
+        m.keys("1")
+        m.see("Sicherung fertig", 240)
+        m.keys("\r")
+        m.see("Bastion Rettungssystem")
+        m.off()
+        assert p.sh("sha256sum", *own) == old, "Die gesicherten Platten haben sich verändert"
+        offline = next(x for x in s.get("/api/snapshots") if x["id"] not in known)
+        keys = {v["key"] for v in s.get(f"/api/snapshots/{offline['id']}")["volumes"]}
+        assert {"/", "/srv", "/daten2", "/boot/efi"} <= keys, keys
+        assert offline["agent_id"] == src["id"] and offline["new_bytes"] < offline["bytes"] / 20, offline
+        [os.remove(f) for f in own]
+        p.step(f"Rechner im Rettungssystem gesichert: auf Platte, Freigabe und Server ({offline['new_bytes'] >> 20} MiB neu), seine Platten sind unverändert")
+
+        def restored(name, disks, choose, net=True):
+            target = disk(name, 8 * GIB)
+            m = Machine(name, *disks, (target, "ZIEL"), net=net)
+            m.rescue()
+            m.see("Bastion Rettungssystem", 90)
+            choose(m)
+            m.see("Zieldatenträger wählen")
+            m.keys("\r")
+            m.see("ALLE DATEN")
+            m.keys("JA\r")
+            m.done()
+            run = m.system()
+            assert run(SYSTEM) == want_system and run("cat /home/probe.txt") == mark, "Inhalt anders"
+            m.off()
+            os.remove(target)
+
+        def open_file(m):
+            m.see("Exportdatei wählen")
+            m.keys("\r")
+            m.see("Passwort der Datei")
+            m.keys(PASS + "\r")
+
+        def from_disk(m):
+            m.keys("1")
+            open_file(m)
+
+        def from_share(m):
+            m.keys("4")
+            m.see("Freigabe: ")
+            m.keys(f"//{address}/daten/pc\r")
+            m.see("Benutzer:")
+            m.keys("root\r")
+            m.see("Passwort:")
+            m.keys(PASS + "\r")
+            open_file(m)
+
+        def from_server(m):
+            m.see("erreichbar")
+            code = s.call("POST", f"/api/snapshots/{offline['id']}/restore-image", {"mode": "media"})["code"]
+            m.keys("3")
+            m.see("8-stelligen")
+            m.keys(code + "\r")
+
+        at_once(lambda: restored("platte", [(usb, "USB")], from_disk, net=False), lambda: restored("freigabe-ziel", [], from_share),
+                lambda: restored("server-ziel", [], from_server))
+        stop(smbd)
+        os.remove(usb)
+        p.step("Alle drei Sicherungen auf leere Rechner zurückgespielt: starten, Inhalt gleich")
+
+    at_once(as_vm, by_code, raw_vm, from_file, save)
 
     # Die neue VM spielt sich im laufenden Betrieb selbst zurück
     id = clone["id"]

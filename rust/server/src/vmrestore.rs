@@ -367,7 +367,11 @@ pub fn by_code(s: &App, r: &Req, (): &()) -> Reply {
 /// Anmeldung im Rettungssystem, um dort eine Sicherung auszuwählen.
 pub fn login(s: &App, r: &Req, (): &()) -> Reply {
     let u = s.sign_in(r, "rescue_login_failed")?;
-    if !allowed(&u.role, Right::Restore) {
+    let backup = r.json::<Value>()?["backup"] == true;
+    if backup && !crate::rescuebackup::may(&u.role) {
+        return fail(403, "Zum Sichern ist die Rolle Administrator oder Backup-Operator nötig");
+    }
+    if !backup && !allowed(&u.role, Right::Restore) {
         return fail(403, "Für eine Image-Wiederherstellung ist die Rolle Administrator oder Restore-Operator nötig");
     }
     let tok = token()?;
