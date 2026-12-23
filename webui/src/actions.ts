@@ -41,6 +41,7 @@ export type VmOptions = {
   cluster?: string;
   csv?: string;
   recovery_switch?: string;
+  recovery_vlan?: number;
   cpus?: number;
   memory_mib?: number;
   start: boolean;

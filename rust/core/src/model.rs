@@ -146,7 +146,7 @@ fn zones(now: &jiff::ZonedDateTime) -> Vec<Zone> {
     z
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Zone {
     pub from: i64,
     pub offset: i32,
@@ -263,6 +263,11 @@ pub struct Node {
     pub file_id: String,
     #[serde(rename = "x", skip_serializing_if = "zero", deserialize_with = "nullable")]
     pub xattrs: BTreeMap<String, Blob>,
+    /// Die Datei belegt weniger Platz als ihre Länge: Bereiche aus Nullen
+    /// kommen als Lücken zurück. Swap-Dateien dürfen keine haben, deshalb
+    /// nur, wenn das Original welche hatte.
+    #[serde(rename = "sp", skip_serializing_if = "zero")]
+    pub sparse: bool,
     /// Kleine Dateien stehen direkt im Baum.
     #[serde(rename = "i", skip_serializing_if = "Option::is_none")]
     pub inline: Option<Blob>,

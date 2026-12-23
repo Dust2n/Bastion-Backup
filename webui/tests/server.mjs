@@ -835,6 +835,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.locator("dialog").getByText("Als neue virtuelle").click();
       await next.click();
       await p.getByLabel("Name der VM").waitFor();
+      await p.getByLabel("VLAN dieses Netzwerks").fill("100");
       await next.click();
       await click("Wiederherstellung starten");
       await said("Wiederherstellung eingereiht");
@@ -845,6 +846,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         network: "",
         start: true,
         recovery_switch: "LAN",
+        recovery_vlan: 100,
         cpus: 4,
         memory_mib: 8192,
         volume: "",

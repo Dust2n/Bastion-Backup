@@ -424,6 +424,7 @@ impl Target for Proxmox {
             image_vm: iso,
             storages: self.vm_storages()?,
             bridges: self.bridges(),
+            ..Info::default()
         })
     }
 

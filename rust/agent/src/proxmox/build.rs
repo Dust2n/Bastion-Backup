@@ -434,7 +434,8 @@ impl target::Build for Build<'_> {
         drop(f);
         say!(self.rep, "Rettungsmedium als {volume} abgelegt");
         self.ticket_disk(ticket)?;
-        self.set_net(&format!(",bridge={net}"))?;
+        let tag = if self.opt.recovery_vlan > 0 { format!(",tag={}", self.opt.recovery_vlan) } else { String::new() };
+        self.set_net(&format!(",bridge={net}{tag}"))?;
         self.host.qm(&["set", &self.id, "--ide2", &format!("{volume},media=cdrom"), "--boot", "order=ide2"])?;
         self.start()?;
         say!(self.rep, "VM {} startet das Rettungssystem im Netzwerk {net}", self.id);

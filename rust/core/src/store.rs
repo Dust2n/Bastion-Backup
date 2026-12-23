@@ -118,17 +118,17 @@ pub struct ChunkInfo {
 // ---------- Hilfen ----------
 
 #[cfg(unix)]
-fn read_at(f: &File, b: &mut [u8], off: u64) -> io::Result<()> {
+pub fn read_at(f: &File, b: &mut [u8], off: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(f, b, off)
 }
 
 #[cfg(unix)]
-fn write_at(f: &File, b: &[u8], off: u64) -> io::Result<()> {
+pub fn write_at(f: &File, b: &[u8], off: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::write_all_at(f, b, off)
 }
 
 #[cfg(windows)]
-fn read_at(f: &File, mut b: &mut [u8], mut off: u64) -> io::Result<()> {
+pub fn read_at(f: &File, mut b: &mut [u8], mut off: u64) -> io::Result<()> {
     while !b.is_empty() {
         match std::os::windows::fs::FileExt::seek_read(f, b, off)? {
             0 => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -139,10 +139,12 @@ fn read_at(f: &File, mut b: &mut [u8], mut off: u64) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn write_at(f: &File, mut b: &[u8], mut off: u64) -> io::Result<()> {
+pub fn write_at(f: &File, mut b: &[u8], mut off: u64) -> io::Result<()> {
     while !b.is_empty() {
-        let n = std::os::windows::fs::FileExt::seek_write(f, b, off)?;
-        (b, off) = (&b[n..], off + n as u64);
+        match std::os::windows::fs::FileExt::seek_write(f, b, off)? {
+            0 => return Err(io::ErrorKind::WriteZero.into()),
+            n => (b, off) = (&b[n..], off + n as u64),
+        }
     }
     Ok(())
 }

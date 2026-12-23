@@ -16,7 +16,6 @@ use ldap3::exop::{WhoAmI, WhoAmIResp};
 use ldap3::{LdapConn, LdapConnSettings, Scope, SearchEntry, ldap_escape};
 use serde::Deserialize;
 use serde_json::json;
-use std::fmt::Write;
 use std::time::Duration;
 
 /// Mächtigste zuerst, für Konten in mehreren Gruppen.
@@ -142,10 +141,7 @@ impl Server {
         // Als Text kommt die Kennung, wenn ihre Bytes zufällig einer sind
         let raw = e.bin_attrs.get("objectSid").and_then(|v| v.first().cloned());
         let raw = raw.or_else(|| Some(e.attrs.get("objectSid")?.first()?.clone().into_bytes())).context("Konto ohne SID")?;
-        let sid = raw.iter().fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        });
+        let sid = bastion_core::hex(&raw);
         let mut role = None;
         for r in ROLES {
             let group = self.db.setting(&format!("ad_group_{r}"), "");

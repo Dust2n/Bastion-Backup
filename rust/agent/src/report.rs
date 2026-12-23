@@ -1,12 +1,13 @@
 //! Fortschritt, Protokoll und Ergebnis eines Auftrags.
 
+use crate::clock;
+use crate::system::private;
 use crate::upload::{Cancel, lock};
 use bastion_core::model::zero;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -48,6 +49,9 @@ pub struct Outcome {
     /// Was der Agent beim Verbinden mit einem VMware-Host erfahren hat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vmware: Option<Value>,
+    /// Was die Suche nach Archiven von Acronis gefunden hat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<Value>,
 }
 
 impl Outcome {
@@ -60,28 +64,39 @@ impl Outcome {
 #[derive(Clone)]
 pub struct Log(Arc<Mutex<Out>>);
 
+type Show = Box<dyn Fn(&str) + Send>;
+
 struct Out {
     file: Option<(PathBuf, File)>,
-    screen: bool,
+    show: Option<Show>,
+}
+
+fn dated(text: &str) -> String {
+    format!("{} {text}\n", clock::now().strftime("%Y/%m/%d %H:%M:%S"))
 }
 
 const MAX_LOG: u64 = 10 << 20;
 
 fn append(p: &Path) -> Option<File> {
-    OpenOptions::new().create(true).append(true).mode(0o600).open(p).ok()
+    private(OpenOptions::new().create(true).append(true)).open(p).ok()
 }
 
 impl Log {
     pub fn new(file: Option<&Path>, screen: bool) -> Self {
         let file = file.and_then(|p| Some((p.to_owned(), append(p)?)));
-        Self(Arc::new(Mutex::new(Out { file, screen })))
+        let show = screen.then(|| Box::new(|t: &str| eprint!("{}", dated(t))) as Show);
+        Self(Arc::new(Mutex::new(Out { file, show })))
+    }
+
+    /// Jede Zeile geht nur an `show`.
+    pub fn to(show: impl Fn(&str) + Send + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Out { file: None, show: Some(Box::new(show)) })))
     }
 
     pub fn line(&self, text: &str) {
-        let line = format!("{} {text}\n", jiff::ZonedDateTime::now().strftime("%Y/%m/%d %H:%M:%S"));
         let mut o = lock(&self.0);
-        if o.screen {
-            eprint!("{line}");
+        if let Some(show) = &o.show {
+            show(text);
         }
         let Some((path, f)) = &mut o.file else { return };
         if f.metadata().is_ok_and(|m| m.len() > MAX_LOG) {
@@ -90,7 +105,7 @@ impl Log {
                 *f = new;
             }
         }
-        let _ = f.write_all(line.as_bytes());
+        let _ = f.write_all(dated(text).as_bytes());
     }
 }
 
@@ -115,7 +130,7 @@ impl Report {
     }
 
     pub fn log(&self, text: impl AsRef<str>) {
-        let line = format!("{} {}", jiff::ZonedDateTime::now().strftime("%H:%M:%S"), text.as_ref());
+        let line = format!("{} {}", clock::now().strftime("%H:%M:%S"), text.as_ref());
         self.log.line(&line);
         let mut s = lock(&self.state);
         if s.lines < 1000 {

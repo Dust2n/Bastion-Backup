@@ -4,6 +4,7 @@ use crate::backup::{self, Params};
 use crate::client::{Refused, Store};
 use crate::report::{Log, Report};
 use crate::restore::{self, Existing, Rights, Target};
+use crate::system::{self, canonical, private};
 use crate::upload::{Cancel, lock};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::bundle::{Reader, Writer};
@@ -11,7 +12,6 @@ use bastion_core::human;
 use bastion_core::model::{Id, Info, Snapshot};
 use crossbeam_channel::bounded;
 use std::fs::{self, File, OpenOptions};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -58,7 +58,7 @@ impl Store for Bundle {
 
 /// Sichert das ganze System oder nur `paths` in eine neue Datei in `to`.
 pub fn backup(to: &Path, paths: Vec<String>, pass: &str) -> Result<PathBuf> {
-    let to = fs::canonicalize(to).with_context(|| format!("Zielordner {} ist nicht vorhanden", to.display()))?;
+    let to = canonical(to).with_context(|| format!("Zielordner {} ist nicht vorhanden", to.display()))?;
     let absolute = |p: String| Ok(std::path::absolute(p)?.to_string_lossy().into_owned());
     let paths = paths.into_iter().map(absolute).collect::<Result<Vec<_>>>()?;
     let kind = if paths.is_empty() { "image" } else { "files" };
@@ -69,7 +69,7 @@ pub fn backup(to: &Path, paths: Vec<String>, pass: &str) -> Result<PathBuf> {
     let part = PathBuf::from(format!("{}.teil", file.display()));
     // Sonst sicherte sich die Datei selbst
     p.excludes.push(part.to_string_lossy().replace(['[', '*', '?'], "?"));
-    let f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).with_context(|| part.display().to_string())?;
+    let f = private(OpenOptions::new().write(true).create_new(true)).open(&part).with_context(|| part.display().to_string())?;
     let r = store(f, pass, &info, &p, snap).and_then(|()| Ok(fs::rename(&part, &file)?));
     if r.is_err() {
         let _ = fs::remove_file(&part);
@@ -111,11 +111,11 @@ pub fn check(file: &str, pass: &str) -> Result<String> {
 /// Spielt eine Datei in einen Ordner zurück. Mehrere Volumes bekommen
 /// eigene Unterordner.
 pub fn restore(file: &str, to: &Path, full: bool, pass: &str) -> Result<()> {
-    rustix::process::umask(rustix::fs::Mode::empty());
+    system::keep_modes();
     let r = Reader::open(file, pass)?;
     let mut bad = 0;
     for (i, v) in r.snapshot.volumes.iter().enumerate() {
-        ensure!(!v.win_stream, "Die Sicherung stammt von einem anderen Betriebssystem");
+        ensure!(v.fs == "hyperv" || v.win_stream == cfg!(windows), "Die Sicherung stammt von einem anderen Betriebssystem");
         let to = if r.snapshot.volumes.len() == 1 { to.to_owned() } else { to.join((i + 1).to_string()) };
         let rights = match (v.fs == "hyperv", full) {
             (true, _) => Rights::Plain,
@@ -126,6 +126,10 @@ pub fn restore(file: &str, to: &Path, full: bool, pass: &str) -> Result<()> {
         let st = restore::volume(&|id| r.get(id), v, &mut t, &[], &Cancel::default(), &mut |_| ())?;
         st.named.iter().for_each(|e| eprintln!("Fehler: {e}"));
         println!("{} nach {}: {} Dateien, {}, {} Fehler", v.key, to.display(), st.files, human(st.bytes), st.errors);
+        #[cfg(windows)]
+        if t.reboot {
+            println!("Benutzte Dateien werden beim nächsten Neustart ersetzt");
+        }
         bad += st.errors;
     }
     ensure!(bad == 0, "{bad} Einträge nicht wiederhergestellt");

@@ -1,5 +1,6 @@
 //! Platten und Partitionen eines Rechners, gleich mit `internal/layout`.
 
+use crate::human;
 use crate::model::{Snapshot, nullable, zero};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -124,7 +125,42 @@ enum Need {
     AtLeast(i64),
 }
 
+/// Partition auf einer neuen Platte.
+#[derive(Clone)]
+pub struct Planned<'a> {
+    pub source: &'a Partition,
+    pub size: i64,
+}
+
+/// Verteilt `usable` Bytes. Reicht der Platz, behalten alle ihre Größe und
+/// das System bekommt den Rest. Sonst schrumpfen sie im gleichen Verhältnis,
+/// aber nie unter das, was ihr Inhalt braucht.
+fn distribute(parts: Vec<&Partition>, usable: i64) -> Result<Vec<Planned<'_>>> {
+    // kleinste und gewünschte Größe, `true` bei veränderlicher
+    let limits = |p: &Partition| match p.need() {
+        Need::Nothing => None,
+        Need::Fixed(n) => Some((align(n), align(n), false)),
+        Need::AtLeast(n) => Some((n, align(p.size).max(n), true)),
+    };
+    let parts: Vec<_> = parts.into_iter().filter_map(|p| Some((p, limits(p)?))).collect();
+    let main = parts.iter().enumerate().filter(|(_, (_, (.., scalable)))| *scalable);
+    let main = main.max_by_key(|(i, (p, _))| (p.role == "system", p.size, std::cmp::Reverse(*i))).map(|(i, _)| i);
+    let main = main.context("keine gesicherten Partitionen auf dem Datenträger")?;
+    let (min, want) = parts.iter().fold((0, 0), |(a, b), (_, (min, want, _))| (a + min, b + want));
+    ensure!(min <= usable, "Ziel zu klein: benötigt mindestens {}, verfügbar {}", human(min), human(usable));
+    let share = if want <= usable { 1.0 } else { (usable - min) as f64 / (want - min) as f64 };
+    let size = |(min, want, _): &(i64, i64, bool)| min + ((want - min) as f64 * share) as i64 / MIB * MIB;
+    let mut plan: Vec<_> = parts.iter().map(|(p, l)| Planned { source: p, size: size(l) }).collect();
+    plan[main].size += (usable - plan.iter().map(|p| p.size).sum::<i64>()) / MIB * MIB;
+    Ok(plan)
+}
+
 impl Partition {
+    /// Verteilt die logischen Laufwerke auf ein LVM dieser Größe.
+    pub fn plan(&self, size: i64) -> Result<Vec<Planned<'_>>> {
+        distribute(self.children.iter().collect(), (size - 62 * MIB) / MIB * MIB)
+    }
+
     /// Ohne diese Partition startet das System nicht.
     fn boot_critical(&self, os: &str) -> bool {
         const MOUNTS: [&str; 6] = ["/", "/boot", "/boot/efi", "/efi", "/usr", "/var"];
@@ -164,6 +200,14 @@ impl Partition {
 }
 
 impl Disk {
+    /// Verteilt die Partitionen auf eine Platte dieser Größe. Vorn und hinten
+    /// bleibt Platz für die Partitionstabelle.
+    pub fn plan(&self, size: i64) -> Result<Vec<Planned<'_>>> {
+        let mut parts: Vec<_> = self.partitions.iter().collect();
+        parts.sort_by_key(|p| p.offset);
+        distribute(parts, size / MIB * MIB - if self.style == "gpt" { 3 } else { 2 } * MIB)
+    }
+
     /// Kleinste Platte, auf die alles passt.
     pub fn required(&self) -> i64 {
         let need = |p: &Partition| match p.need() {
@@ -319,6 +363,37 @@ mod tests {
         let keys = ["/srv/", "/var", "/home", "/fehlt"].map(String::from);
         assert_eq!(m.skip_volumes(&keys), (vec!["/srv".into(), "/home".into()], vec!["/var".into()]));
         assert_eq!(m.disks[0].partitions[0].children.iter().filter(|c| !c.volume.is_empty()).count(), 2);
+    }
+
+    #[test]
+    fn plans() {
+        let sum = |p: &[Planned]| p.iter().map(|p| p.size).sum::<i64>();
+        let d: Disk = serde_json::from_value(json!({"style": "gpt", "size": 500 * GIB, "partitions": [
+            {"role": "esp", "offset": MIB, "size": 260 * MIB}, {"role": "msr", "offset": 261 * MIB, "size": 16 * MIB},
+            {"role": "system", "volume": "C:", "offset": 277 * MIB, "size": 498 * GIB, "used": 80 * GIB},
+            {"role": "recovery", "offset": 499 * GIB, "size": 900 * MIB}]}))
+        .unwrap();
+        assert!(d.plan(64 * GIB).is_err());
+        assert!(d.plan(d.required()).is_ok() && d.plan(d.required() - MIB).is_err());
+        for size in [128 * GIB, 1000 * GIB, 1000 * GIB + 12345] {
+            let p = d.plan(size).unwrap();
+            assert!(p.len() == 3 && p[0].size == 260 * MIB && p[2].size >= 88 * GIB && p.iter().all(|p| p.size % MIB == 0));
+            assert_eq!(sum(&p), size / MIB * MIB - 3 * MIB);
+        }
+        let d: Disk = serde_json::from_value(json!({"style": "gpt", "partitions": [
+            {"role": "data", "volume": "/home", "offset": 9, "size": 120 * GIB, "used": 10 * GIB},
+            {"role": "system", "volume": "/", "offset": 5, "size": 100 * GIB, "used": 20 * GIB},
+            {"role": "swap", "offset": 10, "size": 100 * MIB}]}))
+        .unwrap();
+        let p = d.plan(60 * GIB).unwrap();
+        assert!(p[0].source.volume == "/" && p[0].size >= 22 * GIB && p[1].size >= 11 * GIB && p[2].size == 512 * MIB);
+        assert!(p[1].size > p[0].size - 11 * GIB && sum(&p) == 60 * GIB - 3 * MIB);
+        let p = d.plan(300 * GIB).unwrap();
+        assert!(p[1].size == 120 * GIB && p[0].size > 170 * GIB, "der Rest gehört dem System");
+        let pv: Partition = serde_json::from_value(json!({"role": "lvm", "children": [
+            {"role": "system", "volume": "/", "size": 30 * GIB, "used": GIB}, {"role": "swap", "size": GIB}]}))
+        .unwrap();
+        assert!(matches!(pv.need(), Need::AtLeast(n) if pv.plan(n).is_ok()));
     }
 
     #[test]

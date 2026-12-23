@@ -1,16 +1,136 @@
 //! Linux: Platten, Snapshots und Dienst.
 
-use super::{Nic, first_ok, nics, run};
+use super::{Nic, first_ok, home, run};
+use crate::proxmox::Proxmox;
+use crate::target::Hypervisor;
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::human;
 use bastion_core::layout::{Disk, Machine, Partition};
 use bastion_core::model::nullable;
+use nix::net::if_::InterfaceFlags;
+use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Programme laufen ohne eigenes Fenster.
+pub fn quiet(c: &mut Command) -> &mut Command {
+    c
+}
+
+/// Ausgabe eines Programms als Text.
+pub fn output(b: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(b)
+}
+
+/// Neue Dateien bekommen genau die Rechte, die der Agent nennt.
+pub fn keep_modes() {
+    rustix::process::umask(rustix::fs::Mode::empty());
+}
+
+/// Lässt anderen Programmen den Vortritt. Hier regelt das der Dienst.
+pub fn low_priority(_: bool) {}
+
+pub fn hypervisor() -> Option<Box<dyn Hypervisor>> {
+    Some(Box::new(Proxmox::here()?))
+}
+
+/// Der wirkliche Pfad, ohne Verknüpfungen.
+pub fn canonical(p: &Path) -> io::Result<PathBuf> {
+    fs::canonicalize(p)
+}
+
+/// Legt einen Ordner an, in den nur der Administrator kommt.
+pub fn private_dir(p: &Path) -> Result<()> {
+    fs::create_dir_all(p)?;
+    Ok(fs::set_permissions(p, PermissionsExt::from_mode(0o700))?)
+}
+
+/// Neue Dateien sind nur für den Administrator lesbar.
+pub fn private(o: &mut OpenOptions) -> &mut OpenOptions {
+    o.mode(0o600)
+}
+
+/// Neue Dateien sind ausführbar.
+pub fn executable(o: &mut OpenOptions) -> &mut OpenOptions {
+    o.mode(0o755)
+}
+
+/// Zeigt nicht, was getippt wird, bis `Hidden` wegfällt.
+pub struct Hidden(Termios);
+
+impl Hidden {
+    pub fn new() -> Result<Self> {
+        let old = tcgetattr(io::stdin())?;
+        let mut t = old.clone();
+        t.local_modes &= !LocalModes::ECHO;
+        tcsetattr(io::stdin(), OptionalActions::Flush, &t)?;
+        Ok(Self(old))
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        let _ = tcsetattr(io::stdin(), OptionalActions::Flush, &self.0);
+    }
+}
+
+pub fn hostname() -> String {
+    rustix::system::uname().nodename().to_string_lossy().into_owned()
+}
+
+pub fn nics() -> Vec<Nic> {
+    let mut out: Vec<Nic> = vec![];
+    for a in nix::ifaddrs::getifaddrs().into_iter().flatten() {
+        if a.flags.contains(InterfaceFlags::IFF_LOOPBACK) || !a.flags.contains(InterfaceFlags::IFF_UP) {
+            continue;
+        }
+        let at = out.iter().position(|n| n.name == a.interface_name).unwrap_or_else(|| {
+            out.push(Nic { name: a.interface_name.clone(), ..Nic::default() });
+            out.len() - 1
+        });
+        let Some(addr) = a.address else { continue };
+        if let Some(l) = addr.as_link_addr() {
+            let mac = l.addr().filter(|m| *m != [0; 6]);
+            out[at].mac = mac.map(|m| m.map(|b| format!("{b:02x}")).join(":")).unwrap_or_default();
+        } else if let Some(v4) = addr.as_sockaddr_in() {
+            let bits = a.netmask.and_then(|m| Some(u32::from(m.as_sockaddr_in()?.ip()).count_ones())).unwrap_or(32);
+            if !v4.ip().is_link_local() {
+                out[at].ips.push((v4.ip().into(), bits));
+            }
+        } else if let Some(v6) = addr.as_sockaddr_in6() {
+            let bits = a.netmask.and_then(|m| Some(u128::from(m.as_sockaddr_in6()?.ip()).count_ones())).unwrap_or(128);
+            if !v6.ip().is_unicast_link_local() {
+                out[at].ips.push((v6.ip().into(), bits));
+            }
+        }
+    }
+    out
+}
+
+/// Schreibt eine Datei, die nur der Administrator lesen darf. Sie ist
+/// immer ganz da: Ein Abbruch lässt die alte stehen.
+pub fn write_private(p: &std::path::Path, b: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if let Some(d) = p.parent() {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)?;
+    }
+    let tmp = p.with_extension("neu");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f =
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).with_context(|| tmp.display().to_string())?;
+    f.write_all(b)?;
+    f.sync_all()?;
+    Ok(std::fs::rename(&tmp, p)?)
+}
 
 const ESP: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
 const BIOS_BOOT: &str = "21686148-6449-6e6f-744e-656564454649";
@@ -178,6 +298,8 @@ pub struct Snap {
     pub root: PathBuf,
     /// `lvm`, `btrfs` oder `none`
     pub kind: &'static str,
+    /// Was dazu ins Protokoll gehört.
+    pub info: &'static str,
     pub warning: Option<String>,
     undo: Vec<Vec<String>>,
 }
@@ -201,7 +323,7 @@ impl Snap {
         let mut f = out.split_whitespace();
         let (Some(src), Some(fs_type)) = (f.next(), f.next()) else { bail!("findmnt {mount}: {out:?}") };
         let src = src.split('[').next().unwrap_or(src);
-        let without = |w: String| Ok(Self { root: mount.into(), kind: "none", warning: Some(w), undo: vec![] });
+        let without = |w: String| Ok(Self { root: mount.into(), kind: "none", info: "", warning: Some(w), undo: vec![] });
 
         if fs_type == "btrfs" {
             let dir = format!("{}/.bastion-snap", mount.trim_end_matches('/'));
@@ -210,7 +332,7 @@ impl Snap {
                 let _ = run(delete[0], &delete[1..]); // Rest einer abgebrochenen Sicherung
             }
             return match run("btrfs", &["subvolume", "snapshot", "-r", mount, &dir]) {
-                Ok(_) => Ok(Self { root: (&dir).into(), kind: "btrfs", warning: None, undo: vec![owned(&delete)] }),
+                Ok(_) => Ok(Self { root: (&dir).into(), kind: "btrfs", info: "", warning: None, undo: vec![owned(&delete)] }),
                 Err(e) => without(format!("btrfs-Snapshot fehlgeschlagen: {e:#}")),
             };
         }
@@ -230,7 +352,7 @@ impl Snap {
         if let Err(e) = run("lvcreate", &["-s", "-n", &snap, "-l", "20%ORIGIN", &format!("{vg}/{lv}")]) {
             return without(format!("LVM-Snapshot nicht möglich (freier Platz in VG {vg}?): {e:#}"));
         }
-        let mut s = Self { root: (&dir).into(), kind: "lvm", warning: None, undo: vec![owned(&["lvremove", "-f", &name])] };
+        let mut s = Self { root: (&dir).into(), kind: "lvm", info: "", warning: None, undo: vec![owned(&["lvremove", "-f", &name])] };
         fs::create_dir_all(&dir)?;
         let opts = if fs_type == "xfs" { "ro,nouuid" } else { "ro" };
         if let Err(e) = run("mount", &["-o", opts, &format!("/dev/{vg}/{snap}"), &dir]) {
@@ -314,7 +436,7 @@ pub fn network() -> Vec<Value> {
         .find(|d| !d.is_empty())
         .unwrap_or_default();
     let one = |n: Nic| {
-        let ips: Vec<_> = n.ips.iter().filter(|(ip, _)| ip.is_ipv4()).map(|(ip, bits)| format!("{ip}/{bits}")).collect();
+        let ips = n.v4();
         let gateway = gateways.get(&n.name).map(ToString::to_string).unwrap_or_default();
         (!n.mac.is_empty() && !ips.is_empty()).then(|| json!({"mac": n.mac, "dhcp": true, "ips": ips, "gateway": gateway, "dns": dns}))
     };
@@ -337,12 +459,11 @@ fn resolvers(conf: &str) -> Vec<Ipv4Addr> {
 // ---------- Dienst ----------
 
 pub const PROGRAM: &str = "bastion-agent";
-pub const INSTALL_DIR: &str = "/opt/bastion";
+const INSTALL_DIR: &str = "/opt/bastion";
 const UNIT: &str = "/etc/systemd/system/bastion-agent.service";
 
-/// Abweichender Ordner für Versuche.
-fn home() -> Option<PathBuf> {
-    std::env::var_os("BASTION_HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+pub fn install_dir() -> PathBuf {
+    INSTALL_DIR.into()
 }
 
 pub fn state_dir() -> PathBuf {
@@ -376,6 +497,11 @@ WantedBy=multi-user.target
     run("systemctl", &["daemon-reload"])?;
     run("systemctl", &["enable", PROGRAM])?;
     run("systemctl", &["restart", PROGRAM]).map(drop)
+}
+
+/// Führt den Agent aus. Als Dienst beendet ihn systemd, `stop` ist hier unnötig.
+pub fn run_service(serve: fn() -> Result<()>, _stop: fn()) -> Result<()> {
+    serve()
 }
 
 pub fn stop_service() {
@@ -427,7 +553,7 @@ pub fn stage(job: i64, ticket: &Value, fetch: &dyn Fn(&str, &Path) -> Result<()>
     unstage();
     let r = (|| {
         fs::create_dir_all(STAGE)?;
-        fs::set_permissions(STAGE, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        fs::set_permissions(STAGE, PermissionsExt::from_mode(0o700))?;
         for (from, to) in RESCUE {
             fetch(from, &Path::new(STAGE).join(to))
                 .context("Rettungssystem nicht verfügbar (auf dem Server mit rescue/linux/build.sh erstellen)")?;
@@ -451,7 +577,7 @@ EOF
 "
         );
         fs::write(GRUB_ENTRY, script)?;
-        fs::set_permissions(GRUB_ENTRY, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        fs::set_permissions(GRUB_ENTRY, PermissionsExt::from_mode(0o755))?;
         update_grub()?;
         first_ok(&[&["grub-reboot", ENTRY], &["grub2-reboot", ENTRY]])?;
         super::write_private(&Path::new(STAGE).join("job"), job.to_string().as_bytes())

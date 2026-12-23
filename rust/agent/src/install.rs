@@ -5,7 +5,7 @@ use crate::client::{Client, clean_fingerprint};
 use crate::config::Config;
 use crate::report::{Outcome, Report};
 use crate::say;
-use crate::system::{self, INSTALL_DIR, PROGRAM, arch, config_path, hostname, nics};
+use crate::system::{self, PROGRAM, arch, config_path, hostname, nics};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -66,7 +65,7 @@ pub fn enroll(t: &Target) -> Result<()> {
 
 pub fn install(t: &Target, force: bool) -> Result<()> {
     let me = std::env::current_exe()?;
-    let program = Path::new(INSTALL_DIR).join(PROGRAM);
+    let program = system::install_dir().join(PROGRAM);
     let old = Config::load().ok().filter(|c| !c.agent_id.is_empty());
     let replace = !same_file(&me, &program);
     let keep = old.is_some_and(|c| !force && (t.token.is_empty() || c.server == t.server));
@@ -118,8 +117,7 @@ fn diagnose(t: &Target, e: anyhow::Error) -> anyhow::Error {
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    let id = |p| fs::metadata(p).map(|m| (m.dev(), m.ino()));
-    matches!((id(a), id(b)), (Ok(a), Ok(b)) if a == b)
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn with(p: &Path, end: &str) -> PathBuf {
@@ -140,7 +138,7 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
 
 fn program_file(p: &Path) -> Result<File> {
     let _ = fs::remove_file(p);
-    Ok(OpenOptions::new().write(true).create_new(true).mode(0o755).open(p)?)
+    Ok(system::executable(OpenOptions::new().write(true).create_new(true)).open(p)?)
 }
 
 /// Sagt dem Server, dass dieser Agent geht. Das Entfernen klappt auch ohne.
@@ -203,7 +201,7 @@ fn download(c: &Client, p: &Update, to: &Path) -> Result<()> {
         f.write_all(&buf[..n])?;
     }
     f.sync_all()?;
-    let got = hash.finish().as_ref().iter().fold(String::new(), |s, b| s + &format!("{b:02x}"));
+    let got = bastion_core::hex(hash.finish().as_ref());
     ensure!(got == p.sha256, "Prüfsumme des Updates falsch");
     Ok(())
 }

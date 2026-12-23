@@ -76,6 +76,9 @@ pub struct Options {
     /// Netz, über das das Rettungssystem den Server erreicht.
     #[serde(skip_serializing_if = "zero")]
     pub recovery_switch: String,
+    /// 0: ohne VLAN
+    #[serde(skip_serializing_if = "zero")]
+    pub recovery_vlan: i64,
     #[serde(skip_serializing_if = "zero")]
     pub cpus: i64,
     #[serde(skip_serializing_if = "zero")]
@@ -109,6 +112,11 @@ pub struct Order {
     pub options: Options,
 }
 
+pub fn check_vlan(id: i64) -> Result<()> {
+    ensure!((0..=4094).contains(&id), "VLAN muss zwischen 1 und 4094 liegen");
+    Ok(())
+}
+
 /// Prüft Ziel und Angaben und verwirft, was dieser Host nicht braucht.
 pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
     let t = all_targets(s)?.into_iter().find(|t| t.agent == o.agent_id);
@@ -126,8 +134,9 @@ pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
             host && (1..=64).contains(&x.cpus) && (2048..=1 << 20).contains(&x.memory_mib),
             "Image-VM benötigt ein Wiederherstellungsnetz des Zielhosts, 1–64 CPUs und 2048–1048576 MiB RAM"
         );
+        check_vlan(x.recovery_vlan)?;
     } else {
-        ensure!(x.recovery_switch.is_empty(), "Wiederherstellungsnetz nur für Images");
+        ensure!(x.recovery_switch.is_empty() && x.recovery_vlan == 0, "Wiederherstellungsnetz nur für Images");
     }
     let network = x.network.is_empty() || t.has_network(&x.network);
     if t.proxmox() {

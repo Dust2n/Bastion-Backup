@@ -10,16 +10,14 @@ use crate::report::{Outcome, Report};
 use crate::say;
 use crate::system::{self, Snap, Source};
 use crate::upload::Uploader;
-use crate::walk::Walk;
+use crate::walk::{Place, Walk};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::chunker::{self, Chunker};
 use bastion_core::model::{Blob, ChunkReader, Id, Kind, Node, Snapshot, Volume, nullable, read_tree};
-use bastion_core::{human, random};
+use bastion_core::{human, layout, random};
 use crossbeam_channel::{Receiver, Sender, bounded};
-use rustix::fs::{Mode, OFlags};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -86,7 +84,7 @@ type Done = (Node, Result<()>);
 
 struct Job {
     node: Node,
-    path: PathBuf,
+    place: Place,
     done: Sender<Done>,
 }
 
@@ -95,10 +93,8 @@ enum Ordered {
     Wait(Receiver<Done>),
 }
 
-fn content(n: &mut Node, path: &Path, ch: &mut Chunker, up: &Uploader) -> Result<()> {
-    // NONBLOCK: Wird die Datei gerade durch eine Pipe ersetzt, nicht warten.
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NOATIME | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let mut f = File::from(rustix::fs::open(path, flags, Mode::empty()).map_err(io::Error::from)?);
+fn content(n: &mut Node, place: &Place, ch: &mut Chunker, up: &Uploader) -> Result<()> {
+    let mut f = place.open()?;
     let mut head = Vec::with_capacity(INLINE + 1);
     (&mut f).take(INLINE as u64 + 1).read_to_end(&mut head)?;
     if head.len() <= INLINE {
@@ -125,7 +121,7 @@ fn unchanged(old: &Node, n: &Node) -> bool {
 fn known(store: &dyn Store, old: &Volume) -> Result<Known> {
     let mut known = Known::new();
     read_tree(ChunkReader::new(&old.tree, |id| store.get(id)), |mut n| {
-        if n.kind == Kind::File {
+        if n.kind == Kind::File || cfg!(windows) && n.kind == Kind::Dir {
             let path = std::mem::take(&mut n.path);
             n.xattrs.clear();
             n.file_id = String::new();
@@ -141,6 +137,8 @@ struct Run<'a> {
     rep: &'a Report,
     p: &'a Params,
     up: &'a Uploader,
+    /// Die Quellen sind eingebundene Sicherungen eines anderen Programms.
+    imported: bool,
     total: i64,
     files: i64,
     bytes: i64,
@@ -158,7 +156,7 @@ impl Run<'_> {
             }
         }
         if self.p.kind == "image" {
-            exclude::LINUX.iter().for_each(|x| e.add("", x));
+            exclude::SYSTEM.iter().for_each(|x| e.add("", x));
         }
         e
     }
@@ -174,14 +172,21 @@ impl Run<'_> {
             size: src.size,
             used: src.used,
             snapshot: "none".into(),
+            win_stream: cfg!(windows),
             ..Volume::default()
         };
         let mut snap = None;
-        if self.p.use_snapshot || self.p.kind == "image" {
+        if self.imported {
+            // Schreibgeschützt eingebunden, da ändert sich nichts
+            (vol.root, vol.snapshot) = (format!("{}\\", src.key), "import".into());
+        } else if self.p.use_snapshot || self.p.kind == "image" {
             let (mount, rel) = system::volume_of(&src.path);
             say!(rep, "Erstelle Snapshot von {mount}");
             let s = Snap::create(&mount)?;
             vol.snapshot = s.kind.into();
+            if !s.info.is_empty() {
+                rep.log(s.info);
+            }
             if let Some(w) = &s.warning {
                 say!(rep, "Warnung: {w}");
                 warnings.push(w.clone());
@@ -224,22 +229,22 @@ impl Run<'_> {
                 s.spawn(move || {
                     let mut ch = Chunker::default();
                     for mut j in todo {
-                        let r = content(&mut j.node, &j.path, &mut ch, up);
+                        let r = content(&mut j.node, &j.place, &mut ch, up);
                         let _ = j.done.send((j.node, r));
                     }
                 });
             }
             drop(todo);
             let walk = s.spawn(move || {
-                let entry = |mut node: Node, path: Option<PathBuf>| {
-                    let Some(path) = path else { return order.send(Ordered::Ready(node)).is_ok() };
-                    if let Some(old) = known.get(&node.path).filter(|o| unchanged(o, &node)) {
+                let entry = |mut node: Node, place: Option<Place>| {
+                    let Some(place) = place else { return order.send(Ordered::Ready(node)).is_ok() };
+                    if let Some(old) = known.get(&node.path).filter(|o| unchanged(o, &node) && !exclude::always_read(&node.path)) {
                         up.mark_known(&old.chunks);
                         (node.chunks, node.inline, node.stream_size) = (old.chunks.clone(), old.inline.clone(), old.stream_size);
                         return order.send(Ordered::Ready(node)).is_ok();
                     }
                     let (done, wait) = bounded(1);
-                    order.send(Ordered::Wait(wait)).is_ok() && jobs.send(Job { node, path, done }).is_ok()
+                    order.send(Ordered::Wait(wait)).is_ok() && jobs.send(Job { node, place, done }).is_ok()
                 };
                 Walk::new(skip, entry, |p: &str, e: io::Error| problem(p, &e)).run(root)
             });
@@ -254,7 +259,10 @@ impl Run<'_> {
                         (n, Err(e)) => {
                             ensure!(!up.failed(), "abgebrochen");
                             problem(&n.path, &e);
-                            continue;
+                            if n.kind != Kind::Dir {
+                                continue;
+                            }
+                            Node { chunks: vec![], inline: None, stream_size: 0, ..n } // ohne Rechte, aber mit Inhalt
                         }
                     },
                 };
@@ -317,12 +325,28 @@ pub fn run(store: Arc<dyn Store>, rep: &Report, p: &Params, mut snap: Snapshot, 
         "image" => image(rep, p, &mut snap)?,
         _ => folders(rep, p, &mut missing, &mut snap.warnings)?,
     };
-    let total = sources.iter().map(|s| s.used).sum();
-    space(total, p.parent.is_empty())?;
+    space(sources.iter().map(|s| s.used).sum(), p.parent.is_empty())?;
+    let mut out = save(store, rep, p, snap, &sources, old.as_ref(), false)?;
+    if !missing.is_empty() {
+        out.message += &format!(". Nicht gefunden: {}", missing.join(", "));
+    }
+    Ok(out)
+}
 
+/// Liest `sources` und schließt die Sicherung ab.
+pub fn save(
+    store: Arc<dyn Store>,
+    rep: &Report,
+    p: &Params,
+    mut snap: Snapshot,
+    sources: &[Source],
+    old: Option<&Snapshot>,
+    imported: bool,
+) -> Result<Outcome> {
+    let total = sources.iter().map(|s| s.used).sum();
     let (files, bytes, new) = thread::scope(|s| -> Result<_> {
         let up = Uploader::start(s, store.clone(), &rep.cancel, p.bandwidth_kbps);
-        let mut run = Run { store: &*store, rep, p, up: &up, total, files: 0, bytes: 0, named: AtomicI64::new(0) };
+        let mut run = Run { store: &*store, rep, p, up: &up, imported, total, files: 0, bytes: 0, named: AtomicI64::new(0) };
         let read = sources.iter().try_for_each(|src| {
             let old = old.iter().flat_map(|o| &o.volumes).find(|v| v.key == src.key);
             snap.volumes.push(run.volume(src, old, &mut snap.warnings).with_context(|| src.key.clone())?);
@@ -344,9 +368,6 @@ pub fn run(store: Arc<dyn Store>, rep: &Report, p: &Params, mut snap: Snapshot, 
     let errors: i64 = snap.volumes.iter().map(|v| v.errors).sum();
     if errors > 0 {
         msg += &format!(", {errors} Dateien nicht lesbar");
-    }
-    if !missing.is_empty() {
-        msg += &format!(". Nicht gefunden: {}", missing.join(", "));
     }
     Ok(Outcome { snapshot_id: snap.id, ..Outcome::ok(msg) })
 }
@@ -372,7 +393,11 @@ fn image(rep: &Report, p: &Params, snap: &mut Snapshot) -> Result<Vec<Source>> {
     for n in &m.not_included {
         say!(rep, "Nicht im Systemabbild: {n}. VMs darauf mit einem VM-Backup sichern");
     }
-    let (skipped, kept) = m.skip_volumes(&p.skip_volumes);
+    let mut skip = p.skip_volumes.clone();
+    if cfg!(windows) {
+        skip.extend(p.excludes.iter().filter_map(|e| layout::drive(e))); // `F:\*` meint das Laufwerk selbst
+    }
+    let (skipped, kept) = m.skip_volumes(&skip);
     for k in skipped {
         say!(rep, "Ohne Volume {k} (im Plan abgewählt)");
     }

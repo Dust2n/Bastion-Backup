@@ -1,7 +1,10 @@
 //! Ausschlüsse eines Plans. Die Regeln sind gleich mit `internal/fsx`.
 
+use std::borrow::Cow;
+
 /// Für eine Wiederherstellung nie nötig.
-pub const LINUX: [&str; 11] = [
+#[cfg(unix)]
+pub const SYSTEM: [&str; 11] = [
     "tmp/*",
     "var/tmp/*",
     "var/cache/apt/archives/*.deb",
@@ -15,6 +18,41 @@ pub const LINUX: [&str; 11] = [
     "run/bastion",
 ];
 
+#[cfg(windows)]
+pub const SYSTEM: [&str; 12] = [
+    "pagefile.sys",
+    "hiberfil.sys",
+    "swapfile.sys",
+    "dumpstack.log.tmp",
+    "System Volume Information",
+    "$WINDOWS.~BT",
+    "$WINDOWS.~WS",
+    "Windows/SoftwareDistribution/Download/*",
+    "Windows/Temp/*",
+    "Users/*/AppData/Local/Temp/*",
+    "ProgramData/Bastion/cache/*",
+    "BastionRecovery",
+];
+
+/// Windows schreibt Dateien der Registrierung, ohne ihre Zeiten zu ändern.
+/// Eine alte neben neuen Protokollen passt nicht zusammen, das System startet
+/// damit nicht. Sie werden deshalb immer gelesen.
+pub fn always_read(rel: &str) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let rel = rel.to_lowercase();
+    let name = rel.rsplit('/').next().unwrap_or(&rel);
+    rel.starts_with("windows/system32/config/")
+        || ["ntuser.dat", "usrclass.dat"].iter().any(|p| name.starts_with(p))
+        || [".log1", ".log2", ".blf", ".regtrans-ms", ".hve"].iter().any(|e| name.ends_with(e))
+}
+
+/// Windows unterscheidet nicht zwischen Groß und klein.
+fn norm(s: &str) -> Cow<'_, str> {
+    if cfg!(windows) { s.replace('\\', "/").to_lowercase().into() } else { s.into() }
+}
+
 #[derive(Default)]
 pub struct Excludes(Vec<String>);
 
@@ -22,7 +60,7 @@ impl Excludes {
     /// Ein vollständiger Pfad gilt nur innerhalb von `root`, alles andere
     /// ist schon relativ dazu.
     pub fn add(&mut self, root: &str, pattern: &str) {
-        let p = below(root, pattern).filter(|r| !r.is_empty()).unwrap_or(pattern).replace('\\', "/");
+        let p = below(root, pattern).filter(|r| !r.is_empty()).unwrap_or_else(|| norm(pattern).replace('\\', "/"));
         let p = p.trim_matches('/');
         if !p.is_empty() {
             self.0.push(p.into());
@@ -38,6 +76,7 @@ impl Excludes {
     }
 
     pub fn matches(&self, rel: &str) -> bool {
+        let rel = &*norm(rel);
         self.0.iter().any(|p| {
             // `Temp/*` meint auch alles in den Ordnern darunter
             p == rel || p.strip_suffix('*').is_some_and(|d| d.ends_with('/') && rel.starts_with(d)) || glob(p.as_bytes(), rel.as_bytes())
@@ -45,9 +84,10 @@ impl Excludes {
     }
 }
 
-fn below<'a>(root: &str, path: &'a str) -> Option<&'a str> {
+fn below(root: &str, path: &str) -> Option<String> {
+    let (root, path) = (norm(root), norm(path));
     let r = path.trim_end_matches('/').strip_prefix(root.trim_end_matches('/'))?;
-    if r.is_empty() { Some(r) } else { r.strip_prefix('/') }
+    if r.is_empty() { Some(String::new()) } else { Some(r.strip_prefix('/')?.into()) }
 }
 
 /// `*` und `?` gelten innerhalb eines Namens, `[a-z]` für ein Zeichen.

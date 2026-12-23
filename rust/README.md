@@ -6,9 +6,10 @@ Hier entsteht Bastion neu in Rust. Noch nicht für den Einsatz gedacht, bis zum 
 |---|---|
 | `core` | Datenmodell, Blockgrenzen, Verschlüsselung, Blockspeicher, Exportdatei |
 | `server` | der Server: gleiche Schnittstelle, gleiche Datenbank und gleicher Speicher wie in Go |
-| `agent` | der Agent: gleiche Aufträge, gleiche Einstellungen und gleiche Befehle wie in Go, bisher nur für Linux |
+| `agent` | der Agent: gleiche Aufträge, gleiche Einstellungen und gleiche Befehle wie in Go |
+| `windows` | Aufrufe von Windows für den Agent, der einzige Ort mit `unsafe` |
 
-Die Oberfläche kommt unverändert aus `internal/server/web` und `internal/server/webext`.
+Die Oberfläche kommt aus `internal/server/web` und `internal/server/webext`.
 
 ## Stand
 
@@ -37,11 +38,18 @@ Fertig im Agent für Linux:
 - Einrichten als Dienst, signierte Updates, Übernahme einer Identität, Start des Rettungssystems
 - Proxmox VE: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
 - VMware: Hosts betreuen und ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM
+- Rettungssystem: mit Code, aus einer Exportdatei ohne Netz oder als laufendes System, auch auf kleinere Platten
+
+Im Agent für Windows geschrieben, die Prüfung an echten Rechnern läuft noch:
+
+- Dateien und ganze Systeme sichern (VSS), zurückspielen, prüfen, Export als Datei
+- Einrichten als Dienst, Rettungssystem unter WinPE
+- Hyper-V mit Cluster: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
+- Import aus Acronis
 
 Fehlt noch:
 
 - WinPE direkt auf einem Windows-Server bauen: Dafür müsste auch der Server unter Windows laufen. Das Paket zum Bauen geht.
-- Agent: Rettungssystem, Windows mit Hyper-V und Import aus Acronis
 
 ## Prüfen
 
@@ -52,6 +60,8 @@ Fehlt noch:
 | `dateitest.py` | blättern, herunterladen, Export und Import mit dem Go-Server als Gegenprobe, verschieben, Server neu aufsetzen |
 | `vmtest.py` | VMs, ganze Systeme, Starttests, Import, VMware, Rettungssystem und Netzwerkstart mit gespielten Hosts, dazu jede Antwort im Vergleich zum Go-Server |
 | `pvetest.py` | Agent auf einem echten Proxmox-Host: sichern, zurückspielen, Kopie starten, Starttest, Abbruch |
+| `rettungstest.py` | Rettungssystem mit echten Starts auf einem Proxmox-Host: ganze VM, mit Code, ohne Netz aus einer Exportdatei, laufendes System |
+| `windowstest.ps1` | auf einem Windows-Rechner: Rechte, Ströme, Verweise, Löcher, lange Namen; Go und Rust lesen gegenseitig ihre Exportdateien |
 | `esxtest.py` | Agent sichert VMs eines echten ESXi-Hosts und spielt ihre Platten in einen Ordner zurück |
 | `netztest.py` | Mail, eigenes Zertifikat, Update, auf Wunsch Verteilung an echte Rechner und Active Directory |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |

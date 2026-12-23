@@ -33,6 +33,23 @@ pub fn decompress(z: &[u8]) -> Result<Vec<u8>> {
     Ok(zstd::bulk::decompress(z, size)?)
 }
 
+pub fn hex(b: &[u8]) -> String {
+    b.iter().fold(String::new(), |s, b| s + &format!("{b:02x}"))
+}
+
+/// Kennung aus 16 Byte. Windows legt ihre ersten drei Zahlen verkehrt herum
+/// ab.
+pub fn guid(b: &[u8], windows: bool) -> String {
+    let part = |r: std::ops::Range<usize>| {
+        let mut p = b[r.clone()].to_vec();
+        if windows && r.end <= 8 {
+            p.reverse();
+        }
+        hex(&p)
+    };
+    [part(0..4), part(4..6), part(6..8), part(8..10), part(10..16)].join("-")
+}
+
 pub fn human(n: i64) -> String {
     let (mut f, mut i) = (n as f64, 0);
     while f >= 1024.0 && i < 4 {

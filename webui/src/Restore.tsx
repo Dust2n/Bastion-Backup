@@ -83,6 +83,7 @@ export default function RestoreWizard({
       storage: "",
       csv: "",
       recovery: "",
+      vlan: 0,
       cpus: 4,
       memory: 8,
       start: true,
@@ -267,6 +268,7 @@ export default function RestoreWizard({
         ...(image
           ? {
               recovery_switch: vm.recovery,
+              recovery_vlan: vm.vlan,
               cpus: vm.cpus,
               memory_mib: vm.memory * 1024,
             }
@@ -674,6 +676,18 @@ export default function RestoreWizard({
                                   <option key={n}>{n}</option>
                                 ))}
                               </select>
+                            </Field>
+                            <Field label="VLAN dieses Netzwerks">
+                              <input
+                                type="number"
+                                min={1}
+                                max={4094}
+                                placeholder="keins"
+                                value={vm.vlan || ""}
+                                onChange={(e) =>
+                                  setVm({ ...vm, vlan: +e.target.value })
+                                }
+                              />
                             </Field>
                             <Field label="Prozessorkerne">
                               <input

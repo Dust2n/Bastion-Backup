@@ -44,24 +44,44 @@ pub fn answer(c: &Client, log: &Log, r: &Request) {
     }
 }
 
+/// Der Pfad ohne `..`.
 fn clean(p: &Path) -> PathBuf {
-    let mut out = PathBuf::from("/");
+    let mut out = PathBuf::new();
     for c in p.components() {
         match c {
-            Component::Normal(n) => out.push(n),
             Component::ParentDir => _ = out.pop(),
-            _ => {}
+            Component::CurDir => {}
+            c => out.push(c),
         }
     }
     out
 }
 
+#[cfg(windows)]
+fn drives() -> Reply {
+    let one = |c: char| Entry { name: format!("{c}:\\"), path: format!("{c}:\\"), dir: true, size: 0 };
+    let entries: Vec<_> = bastion_windows::system::drives().into_iter().map(one).collect();
+    Reply { total: entries.len(), entries, ..Reply::default() }
+}
+
 fn list(path: &str) -> Reply {
-    let path = Path::new(if path.is_empty() { "/" } else { path });
+    #[cfg(windows)]
+    if path.is_empty() {
+        return drives();
+    }
+    // `D:` allein wäre dort der gerade offene Ordner
+    let drive = cfg!(windows) && path.len() == 2 && path.ends_with(':');
+    let path = PathBuf::from(if drive {
+        format!("{path}\\")
+    } else if path.is_empty() {
+        "/".into()
+    } else {
+        path.to_owned()
+    });
     if !path.is_absolute() {
         return Reply { error: "Bitte einen vollständigen Pfad angeben".into(), ..Reply::default() };
     }
-    let path = clean(path);
+    let path = clean(&path);
     let mut out = Reply {
         path: path.display().to_string(),
         parent: path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
@@ -97,12 +117,15 @@ fn read(path: &Path) -> io::Result<Vec<Entry>> {
         if path == Path::new("/") && ["proc", "sys", "dev", "run"].contains(&&*name) {
             continue;
         }
+        if cfg!(windows) && ["system volume information", "$recycle.bin"].contains(&&*name.to_lowercase()) {
+            continue;
+        }
         out.push(Entry { path: path.join(&name).display().to_string(), name, dir: e.file_type()?.is_dir(), size: 0 });
     }
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

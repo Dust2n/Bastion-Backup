@@ -1,13 +1,13 @@
 //! Die Exportdatei (`*.bastion`). Aufbau siehe `internal/bundle/bundle.go`.
 
 use crate::model::{ChunkReader, Id, Info, Node, Snapshot, read_tree};
+use crate::store::read_at;
 use crate::{decompress, key, random};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use ring::aead::{Aad, LessSafeKey, NONCE_LEN, Nonce};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::FileExt;
 use std::sync::Mutex;
 
 /// Wer die Datei findet, kann in Ruhe Passwörter probieren.
@@ -192,6 +192,7 @@ impl<W: Write> Writer<W> {
 // ---------- Lesen ----------
 
 pub struct Reader {
+    pub info: Info,
     pub snapshot: Snapshot,
     f: File,
     key: LessSafeKey,
@@ -223,6 +224,12 @@ fn part(r: &mut impl Read, k: &LessSafeKey, role: &str, limit: u64) -> Result<Ve
     b.copy_within(NONCE_LEN..NONCE_LEN + len, 0);
     b.truncate(len);
     Ok(b)
+}
+
+/// Beginnt die Datei wie eine Exportdatei?
+pub fn is_bundle(mut r: impl Read) -> bool {
+    let mut b = [0; MAGIC.len()];
+    r.read_exact(&mut b).is_ok() && &b == MAGIC
 }
 
 /// Liest den Anfang einer Exportdatei.
@@ -279,10 +286,10 @@ impl<R: Read> Scanner<R> {
 impl Reader {
     pub fn open(path: &str, pass: &str) -> Result<Self> {
         let mut f = File::open(path).with_context(|| path.to_owned())?;
-        let (k, _) = begin(&mut f, pass)?;
+        let (k, info) = begin(&mut f, pass)?;
         let size = f.metadata()?.len();
         let mut tail = [0; TAIL];
-        ensure!(size > TAIL as u64 && f.read_exact_at(&mut tail, size - TAIL as u64).is_ok() && tail.ends_with(END), INCOMPLETE);
+        ensure!(size > TAIL as u64 && read_at(&f, &mut tail, size - TAIL as u64).is_ok() && tail.ends_with(END), INCOMPLETE);
         let mut at = |off: &[u8], role| {
             f.seek(SeekFrom::Start(u64::from_be_bytes(array(off))))?;
             part(&mut f, &k, role, MAX_PART)
@@ -292,7 +299,7 @@ impl Reader {
             .chunks_exact(44)
             .map(|e| (Id(array(&e[..32])), (u64::from_be_bytes(array(&e[32..40])), u32::from_be_bytes(array(&e[40..])))))
             .collect();
-        Ok(Self { snapshot: serde_json::from_slice(&snap)?, f, key: k, index })
+        Ok(Self { info, snapshot: serde_json::from_slice(&snap)?, f, key: k, index })
     }
 
     /// Inhalt eines Blocks.
@@ -300,7 +307,7 @@ impl Reader {
         let Some(&(off, n)) = self.index.get(id) else { bail!("Datenblock {id} fehlt") };
         ensure!(n as usize <= MAX_CHUNK, DAMAGED);
         let mut b = vec![0; n as usize];
-        self.f.read_exact_at(&mut b, off).context(INCOMPLETE)?;
+        read_at(&self.f, &mut b, off).context(INCOMPLETE)?;
         let z = open(&self.key, &mut b, &chunk_role(id))?;
         decompress(z).context(DAMAGED)
     }

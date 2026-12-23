@@ -181,10 +181,7 @@ fn answer(first: &[u8], challenge: &[u8], user: &str, password: &str, nonce: [u8
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn hex(b: &[u8]) -> String {
-        b.iter().fold(String::new(), |s, b| s + &format!("{b:02x}"))
-    }
+    use bastion_core::hex;
 
     /// Beispiel aus [MS-NLMP] 4.2.4: Konto „User“ in „Domain“, Passwort „Password“.
     #[test]

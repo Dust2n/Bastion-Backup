@@ -14,6 +14,7 @@ const SCHEMA: &str = include_str!("schema.sql");
 /// Spalten, die nach der ersten Version dazukamen.
 const COLUMNS: &[(&str, &str, &str)] = &[
     ("boot_rules", "recovery_switch", "TEXT NOT NULL DEFAULT ''"),
+    ("boot_rules", "recovery_vlan", "INTEGER NOT NULL DEFAULT 0"),
     ("plans", "storage_id", "INTEGER DEFAULT 0"),
     ("agents", "hardware", "TEXT DEFAULT ''"),
     ("restores", "source_info", "TEXT DEFAULT '{}'"),

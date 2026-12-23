@@ -4,13 +4,20 @@ mod agent;
 mod backup;
 mod browse;
 mod client;
+mod clock;
 mod config;
 mod exclude;
 mod hardware;
+#[cfg(windows)]
+mod hyperv;
+#[cfg(windows)]
+mod import;
 mod install;
 mod offline;
+#[cfg(unix)]
 mod proxmox;
 mod report;
+mod rescue;
 mod restore;
 mod system;
 mod target;
@@ -39,6 +46,7 @@ const HELP: &str = "Verwendung:
   bastion-agent check-file DATEI    Exportdatei vollständig lesen und prüfen
   bastion-agent restore-file DATEI --to ORDNER [--full]
                                     Exportdatei in einen Ordner zurückspielen
+  bastion-agent rescue [--auto]     im Rettungssystem: ganzes System oder VM auf diesen Rechner zurückspielen
   bastion-agent version
 Das Passwort einer Exportdatei kann auch in BASTION_FILE_PASSPHRASE stehen.";
 
@@ -81,20 +89,15 @@ impl Args {
 }
 
 fn ask(question: &str, hidden: bool) -> Result<String> {
-    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
     ensure!(stdin().is_terminal(), "Eingabe nicht möglich. Bitte BASTION_FILE_PASSPHRASE und --to angeben");
     print!("{question} ");
     stdout().flush()?;
-    let old = tcgetattr(stdin())?;
-    if hidden {
-        let mut t = old.clone();
-        t.local_modes &= !LocalModes::ECHO;
-        tcsetattr(stdin(), OptionalActions::Flush, &t)?;
-    }
     let mut line = String::new();
-    let r = stdin().read_line(&mut line);
+    let r = {
+        let _hidden = hidden.then(system::Hidden::new).transpose()?;
+        stdin().read_line(&mut line)
+    };
     if hidden {
-        tcsetattr(stdin(), OptionalActions::Flush, &old)?;
         println!();
     }
     ensure!(r? > 0, "abgebrochen");
@@ -129,8 +132,7 @@ fn target(a: &Args) -> install::Target {
 
 fn serve() -> Result<()> {
     let dir = system::state_dir();
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    system::private_dir(&dir)?;
     let log = Log::new(Some(&dir.join("agent.log")), true);
     let cfg = Config::load()
         .context("Keine Konfiguration. Zuerst 'bastion-agent install' ausführen")
@@ -158,7 +160,7 @@ fn run() -> Result<()> {
             println!("Bastion-Agent entfernt.");
             Ok(())
         }
-        "run" => serve(),
+        "run" => system::run_service(serve, agent::stop),
         "status" => {
             let c = Config::load().context("nicht angemeldet")?;
             println!("Server:  {}\nAgent:   {}\nVersion: {VERSION} ({}/{})", c.server, c.agent_id, std::env::consts::OS, system::arch());
@@ -168,7 +170,7 @@ fn run() -> Result<()> {
             let a = Args::parse(args, &[], &["to", "path"])?;
             let to = match a.get("to") {
                 Some(t) => t.to_owned(),
-                None => ask("Zielordner, zum Beispiel /mnt/usb:", false)?,
+                None => ask(&format!("Zielordner, zum Beispiel {}:", if cfg!(windows) { "E:\\" } else { "/mnt/usb" }), false)?,
             };
             let paths = a.named.iter().filter(|(n, _)| n == "path").map(|(_, v)| v.clone()).collect();
             println!("\nFertig: {}", offline::backup(Path::new(&to), paths, &passphrase(true)?)?.display());
@@ -183,6 +185,7 @@ fn run() -> Result<()> {
             let a = Args::parse(args, &["full"], &["to"])?;
             offline::restore(a.file()?, Path::new(a.get("to").context(HELP)?), a.get("full").is_some(), &passphrase(false)?)
         }
+        "rescue" => rescue::run(Args::parse(args, &["auto"], &[])?.get("auto").is_some()),
         "version" => {
             println!("{VERSION}");
             Ok(())

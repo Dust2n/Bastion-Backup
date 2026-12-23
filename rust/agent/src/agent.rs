@@ -6,11 +6,10 @@ use crate::client::{Client, Store, status};
 use crate::config::{Config, Remote};
 use crate::hardware::{self, Hardware};
 use crate::install::{self, addresses};
-use crate::proxmox::Proxmox;
 use crate::report::{Log, Outcome, Progress, Report};
 use crate::restore::{self, Existing, Rights, Target};
-use crate::target::{self, Target as VmTarget};
-use crate::upload::lock;
+use crate::target::{self, Hypervisor};
+use crate::upload::{Cancel, lock};
 use crate::vm::{self, Host};
 use crate::vmware::{Unconfirmed, VMware};
 use crate::{VERSION, say, system};
@@ -34,6 +33,19 @@ use std::time::{Duration, Instant};
 const DETAILS_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// So oft meldet ein Hypervisor seine VMs.
 const VMS_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Der Auftrag, der gerade läuft.
+static CURRENT: Mutex<Option<Cancel>> = Mutex::new(None);
+
+/// Bricht den laufenden Auftrag ab und wartet kurz, bis er aufgeräumt hat.
+#[cfg_attr(unix, allow(dead_code))]
+pub fn stop() {
+    let end = Instant::now() + Duration::from_secs(20);
+    while let Some(c) = lock(&CURRENT).clone().filter(|_| Instant::now() < end) {
+        c.set();
+        sleep(Duration::from_millis(100));
+    }
+}
+
 /// So lange meldet ein wiederhergestelltes System seine Herkunft. Es kann
 /// starten, bevor der Server vom Erfolg weiß.
 const RESTORED_FOR: Duration = Duration::from_secs(30 * 60);
@@ -56,7 +68,8 @@ pub struct Agent {
     machine: String,
     layout: Option<Machine>,
     details: Option<Instant>,
-    proxmox: Option<Proxmox>,
+    /// Der Hypervisor, auf dem er läuft.
+    local: Option<Box<dyn Hypervisor>>,
     vms: Option<Instant>,
     restored: Option<(Value, Instant)>,
     /// Gesetzt, wenn er für einen VMware-Host fragt.
@@ -93,7 +106,7 @@ impl Agent {
             machine,
             layout: None,
             details: None,
-            proxmox: Proxmox::here(),
+            local: system::hypervisor(),
             vms: None,
             restored: restored(),
             remote: None,
@@ -112,7 +125,7 @@ impl Agent {
             machine: String::new(),
             layout: None,
             details: None,
-            proxmox: None,
+            local: None,
             vms: None,
             restored: None,
             about: String::new(),
@@ -149,9 +162,9 @@ impl Agent {
     }
 
     fn host(&self) -> Option<&dyn Host> {
-        match (&self.remote, &self.proxmox) {
+        match (&self.remote, &self.local) {
             (Some((_, h)), _) => Some(h),
-            (_, h) => h.as_ref().map(|h| h as &dyn Host),
+            (_, h) => h.as_ref().map(|h| h.host()),
         }
     }
 
@@ -164,7 +177,7 @@ impl Agent {
                 Some(Err(e)) => self.log.line(&format!("VMs des Hosts: {e:#}")),
                 None => {}
             }
-            match self.proxmox.as_ref().map(|h| h.info()) {
+            match self.local.as_ref().map(|h| h.target().info()) {
                 Some(Ok(i)) => v["vm_target"] = json!(i),
                 Some(Err(e)) => self.log.line(&format!("VM-Ziel: {e:#}")),
                 None => {}
@@ -282,6 +295,7 @@ impl Agent {
     fn job(&mut self, job: Job) {
         self.log.line(&format!("Auftrag {} ({}) gestartet", job.id, job.kind));
         let rep = Report::new(job.id, self.log.clone());
+        *lock(&CURRENT) = Some(rep.cancel.clone());
         let mut out = thread::scope(|s| {
             let (stop, stopped) = bounded::<()>(0);
             let (this, rep) = (&*self, &rep);
@@ -306,6 +320,7 @@ impl Agent {
         out.log = rep.take().log;
         self.result(job.id, &out);
         self.log.line(&format!("Auftrag {} beendet: {} {}", job.id, if out.success { "Erfolg" } else { "Fehler" }, out.message));
+        *lock(&CURRENT) = None;
         self.after(&job, &out);
     }
 
@@ -392,7 +407,7 @@ impl Agent {
             "backup" => self.backup(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
             "restore_files" => self.restore_files(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
             "restore_vm" | "test_vm" => {
-                let target = self.proxmox.as_ref().context("Dieser Rechner ist kein Proxmox-Host")?;
+                let target = self.local.as_ref().context("Auf diesem Rechner läuft weder Hyper-V noch Proxmox VE")?.target();
                 let (server, fingerprint) = (&*self.cfg.server, &*self.cfg.fingerprint);
                 let r = target::Restore { client: &self.client, target, rep, server, fingerprint };
                 r.run(serde_json::from_value(p).context("Auftrag nicht lesbar")?, job.kind == "test_vm")
@@ -407,7 +422,16 @@ impl Agent {
                 Config::change(|c| c.remotes.retain(|r| r.agent_id != id))?;
                 Ok(Outcome::ok("VMware-Host wird von diesem Agent nicht mehr gesichert"))
             }
+            #[cfg(windows)]
+            "import_image" => {
+                let p = serde_json::from_value(p).context("Auftrag nicht lesbar")?;
+                crate::import::run(Arc::new(self.client.clone()), rep, p)
+            }
+            #[cfg(windows)]
+            "acronis_scan" => crate::import::acronis::scan(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
+            #[cfg(unix)]
             "import_image" => bail!("der Import von VHDX-Images ist nur mit einem Windows-Agent möglich"),
+            #[cfg(unix)]
             "acronis_scan" => bail!("Acronis-Archive lassen sich nur mit einem Windows-Agent durchsuchen"),
             k => bail!("dieser Agent kann den Auftrag {k} noch nicht"),
         }
@@ -415,7 +439,7 @@ impl Agent {
 
     fn backup(&self, rep: &Report, p: &Params) -> Result<Outcome> {
         if p.kind == "vm" {
-            let host = self.host().context("Auf diesem Rechner ist kein Proxmox VE installiert")?;
+            let host = self.host().context("Auf diesem Rechner läuft weder Hyper-V noch Proxmox VE")?;
             let mut snap = backup::describe(&self.cfg.agent_id, p)?;
             if let Some((r, _)) = &self.remote {
                 // Der Rechner, der nur liest, gehört nicht in die Sicherung
@@ -442,7 +466,10 @@ impl Agent {
             }
             if r.error.is_empty() { Ok(()) } else { bail!(r.error) }
         };
-        backup::run(Arc::new(self.client.clone()), rep, p, backup::describe(&self.cfg.agent_id, p)?, &space)
+        system::low_priority(true);
+        let r = backup::run(Arc::new(self.client.clone()), rep, p, backup::describe(&self.cfg.agent_id, p)?, &space);
+        system::low_priority(false);
+        r
     }
 
     /// Prüft die Verbindung zu einem VMware-Host und betreut ihn ab jetzt.
@@ -482,7 +509,7 @@ impl Agent {
         let vol = snap.volumes.iter().find(|v| v.key == p.volume).with_context(|| format!("Volume {} nicht im Backup", p.volume))?;
         let disks = vol.fs == "hyperv"; // Platten von VMs, ohne Angaben eines Dateisystems
         ensure!(
-            disks || !vol.win_stream,
+            disks || vol.win_stream == cfg!(windows),
             "Backup stammt von einem anderen Betriebssystem; Dateien bitte über die Weboberfläche herunterladen"
         );
         ensure!(!disks || !p.target.is_empty(), "Für VM-Backups bitte einen Zielordner angeben oder als VM wiederherstellen");
@@ -512,6 +539,10 @@ impl Agent {
         let mut msg = format!("{} Dateien ({}) wiederhergestellt", st.files, human(st.bytes));
         if st.errors > 0 {
             msg += &format!(", {} Fehler", st.errors);
+        }
+        #[cfg(windows)]
+        if target.reboot {
+            msg += ", benutzte Dateien werden beim nächsten Neustart ersetzt";
         }
         let (software, environment, hw) = this_machine();
         let report = json!({"software": software, "environment": environment, "target": root, "items": items(vol, &sel),

@@ -11,10 +11,10 @@ use crate::hardware::{Hardware, HardwareDisk};
 use crate::report::{Outcome, Progress, Report};
 use crate::restore::{self, Content, Sink};
 use crate::upload::Cancel;
-use crate::vm::{Meta, Vm, VmDisk};
+use crate::vm::{Host, Meta, Vm, VmDisk};
 use crate::{say, system};
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use bastion_core::model::{Kind, Node, Snapshot, Volume};
+use bastion_core::model::{Kind, Node, Snapshot, Volume, zero};
 use bastion_core::{human, layout, random};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,6 +33,8 @@ pub struct Options {
     pub csv: String,
     /// Netz, in dem das Rettungssystem den Server erreicht.
     pub recovery_switch: String,
+    /// VLAN dieses Netzes, 0: keins.
+    pub recovery_vlan: i64,
     pub cpus: i64,
     pub memory_mib: i64,
     pub name: String,
@@ -75,6 +77,26 @@ pub struct Info {
     pub image_vm: bool,
     pub storages: Vec<Storage>,
     pub bridges: Vec<String>,
+    #[serde(skip_serializing_if = "zero")]
+    pub switches: Vec<String>,
+    /// Ordner für neue VMs.
+    #[serde(skip_serializing_if = "zero")]
+    pub path: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub cluster: String,
+    #[serde(skip_serializing_if = "zero")]
+    pub csvs: Vec<Csv>,
+    #[serde(skip_serializing_if = "zero")]
+    pub cluster_error: String,
+}
+
+/// Gemeinsames Volume eines Clusters.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
+#[serde(default)]
+pub struct Csv {
+    pub id: String,
+    pub path: String,
+    pub free: i64,
 }
 
 pub trait Target {
@@ -82,6 +104,22 @@ pub trait Target {
     /// Prüft die Auswahl und legt die leere VM an. Bei einem Fehler bleibt
     /// nichts zurück.
     fn create<'a>(&'a self, vm: Vm, opt: Options, rep: &'a Report) -> Result<Box<dyn Build + 'a>>;
+}
+
+/// Der Host, auf dem der Agent läuft: Er sichert dessen VMs und legt neue an.
+pub trait Hypervisor: Send + Sync {
+    fn host(&self) -> &dyn Host;
+    fn target(&self) -> &dyn Target;
+}
+
+impl<T: Host + Target> Hypervisor for T {
+    fn host(&self) -> &dyn Host {
+        self
+    }
+
+    fn target(&self) -> &dyn Target {
+        self
+    }
 }
 
 /// Eine VM im Bau.
@@ -152,7 +190,7 @@ impl Sink for Disks<'_> {
     }
 }
 
-fn hypervisor(kind: &str) -> &'static str {
+pub fn hypervisor(kind: &str) -> &'static str {
     match kind {
         "proxmox" => "Proxmox VE",
         "vmware" => "VMware ESXi",
@@ -188,7 +226,7 @@ fn host_record(kind: &str) -> Value {
 }
 
 /// Die gesicherte VM und ihr Host.
-fn source(vm: &Vm, host: &str, snap: &Snapshot) -> Value {
+pub fn source(vm: &Vm, host: &str, snap: &Snapshot) -> Value {
     let kind = match &*vm.source {
         "proxmox" => "Proxmox-VM",
         "vmware" => "VMware-VM",
@@ -219,7 +257,7 @@ impl Restore<'_> {
             p.options = Options { test, name: test_name()?, storage: o.storage, ..Options::default() };
             if p.vm == "@image" {
                 ensure!(snap.kind == "image" && !o.recovery_switch.is_empty(), "Systemabbild oder Rettungsnetz fehlt");
-                p.options.recovery_switch = o.recovery_switch;
+                (p.options.recovery_switch, p.options.recovery_vlan) = (o.recovery_switch, o.recovery_vlan);
                 (p.options.cpus, p.options.memory_mib) = (2, if snap.os == "windows" { 4096 } else { 2048 });
             } else {
                 ensure!(snap.kind == "vm", "Starttest erfordert ein VM-Backup");

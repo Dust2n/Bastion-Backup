@@ -9,7 +9,7 @@ use crate::machines::{vm_backups, vm_names};
 use crate::schedule::clock;
 use crate::snapshots::start_verify;
 use crate::state::{Server, lock};
-use crate::vmrestore::{IMAGE_TEST, all_targets};
+use crate::vmrestore::{IMAGE_TEST, all_targets, check_vlan};
 use anyhow::{Context, Result, bail, ensure};
 use axum::http::Method;
 use bastion_core::layout::image_disks;
@@ -25,6 +25,7 @@ use std::collections::HashMap;
 #[serde(default)]
 pub struct Rule {
     recovery_switch: String,
+    recovery_vlan: i64,
     source: String,
     vm: String,
     target: String,
@@ -34,7 +35,7 @@ pub struct Rule {
     clock: String,
 }
 
-const RULE: &str = "SELECT source,vm,target,storage,recovery_switch,weekday,clock FROM boot_rules";
+const RULE: &str = "SELECT source,vm,target,storage,recovery_switch,weekday,clock,recovery_vlan FROM boot_rules";
 
 fn rule(r: &Row) -> rusqlite::Result<Rule> {
     Ok(Rule {
@@ -45,6 +46,7 @@ fn rule(r: &Row) -> rusqlite::Result<Rule> {
         recovery_switch: r.get(4)?,
         day: r.get(5)?,
         clock: r.get(6)?,
+        recovery_vlan: r.get(7)?,
     })
 }
 
@@ -85,7 +87,8 @@ fn prepare(s: &Server, r: &Rule) -> Result<Value> {
     if image {
         let fits = t.can("image_vm") && t.can("image_boot_test") && t.has_network(&r.recovery_switch);
         ensure!(fits, "Aktuellen Testhost und Rettungsnetz für das Systemabbild wählen");
-        p["recovery_switch"] = json!(r.recovery_switch);
+        check_vlan(r.recovery_vlan)?;
+        (p["recovery_switch"], p["recovery_vlan"]) = (json!(r.recovery_switch), json!(r.recovery_vlan));
     }
     if t.proxmox() {
         ensure!(t.has("storages", &r.storage), "Test-Speicherort ist nicht verfügbar");
@@ -140,10 +143,10 @@ pub fn change(s: &App, r: &Req, u: &User) -> Reply {
         };
         prepare(s, &x).code(400)?;
         x.clock = at.strftime("%H:%M").to_string();
-        let sql = "INSERT INTO boot_rules(source,vm,target,storage,recovery_switch,weekday,clock) VALUES(?,?,?,?,?,?,?)
+        let sql = "INSERT INTO boot_rules(source,vm,target,storage,recovery_switch,weekday,clock,recovery_vlan) VALUES(?,?,?,?,?,?,?,?)
             ON CONFLICT(source,vm) DO UPDATE SET target=excluded.target,storage=excluded.storage,recovery_switch=excluded.recovery_switch,
-            weekday=excluded.weekday,clock=excluded.clock";
-        s.db.exec(sql, (&x.source, &x.vm, &x.target, &x.storage, &x.recovery_switch, x.day, &x.clock))?;
+            weekday=excluded.weekday,clock=excluded.clock,recovery_vlan=excluded.recovery_vlan";
+        s.db.exec(sql, (&x.source, &x.vm, &x.target, &x.storage, &x.recovery_switch, x.day, &x.clock, x.recovery_vlan))?;
     }
     s.db.audit(&u.name, "test_vm_schedule", &format!("{} {}", r.method, json!(x)));
     json(&json!({"ok": true}))
