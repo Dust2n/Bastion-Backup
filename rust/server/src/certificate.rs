@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bastion_core::model::Id;
-use p12_keystore::{KeyStore, KeyStoreEntry};
+use p12_keystore::{KeyStore, KeyStoreEntry, Pkcs12ImportPolicy};
 use rustls::crypto::aws_lc_rs::sign::any_supported_type;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::server::{ClientHello, ParsedCertificate, ResolvesServerCert};
@@ -93,15 +93,16 @@ fn valid_host(host: &str) -> bool {
 /// Prüft eine PFX-Datei und liefert Kette und Schlüssel daraus.
 fn parse(host: &str, pfx: &[u8], password: &str) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
     ensure!(valid_host(host), "Vollständigen DNS-Namen ohne Protokoll und Port eingeben");
-    let store = KeyStore::from_pkcs12(pfx, password).ok();
+    let store = KeyStore::from_pkcs12(pfx, password, Pkcs12ImportPolicy::Relaxed).ok();
     let found = store.as_ref().and_then(|s| Some(s.private_key_chain()?.1));
     let found = found.context("PFX konnte nicht geöffnet werden. Passwort, Dateiformat und enthaltenen privaten Schlüssel prüfen.")?;
     let others =
         store.iter().flat_map(KeyStore::entries).filter_map(|e| if let KeyStoreEntry::Certificate(c) = e.1 { Some(c) } else { None });
-    let ders: Vec<&[u8]> = found.chain().iter().chain(others).map(p12_keystore::Certificate::as_der).collect();
+    let ders: Vec<&[u8]> = found.certs().iter().chain(others).map(p12_keystore::Certificate::as_der).collect();
     let all = ders.iter().map(|d| Ok(X509Certificate::from_der(d)?.1)).collect::<Result<Vec<_>>>().context("Zertifikat nicht lesbar")?;
 
-    let signer = any_supported_type(&PrivatePkcs8KeyDer::from(found.key()).into()).context("Nicht unterstützter privater Schlüssel")?;
+    let signer =
+        any_supported_type(&PrivatePkcs8KeyDer::from(found.key().as_der()).into()).context("Nicht unterstützter privater Schlüssel")?;
     let public = signer.public_key().context("Nicht unterstützter privater Schlüssel")?;
     let leaf = all.iter().find(|c| !c.is_ca() && c.public_key().raw == &*public);
     let leaf = leaf.context("Kein passendes Serverzertifikat zum privaten Schlüssel gefunden")?;
@@ -129,7 +130,7 @@ fn parse(host: &str, pfx: &[u8], password: &str) -> Result<(Vec<Vec<u8>>, Vec<u8
             .iter()
             .find(|p| p.is_ca() && c.issuer().as_raw() == p.subject().as_raw() && c.verify_signature(Some(p.public_key())).is_ok());
     }
-    Ok((chain, found.key().to_vec()))
+    Ok((chain, found.key().as_der().to_vec()))
 }
 
 fn pem(kind: &str, der: &[u8]) -> String {

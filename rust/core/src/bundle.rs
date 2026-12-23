@@ -296,7 +296,9 @@ impl Reader {
         };
         let (snap, idx) = (at(&tail[..8], "snapshot")?, at(&tail[8..16], "index")?);
         let index = idx
-            .chunks_exact(44)
+            .as_chunks::<44>()
+            .0
+            .iter()
             .map(|e| (Id(array(&e[..32])), (u64::from_be_bytes(array(&e[32..40])), u32::from_be_bytes(array(&e[40..])))))
             .collect();
         Ok(Self { info, snapshot: serde_json::from_slice(&snap)?, f, key: k, index })

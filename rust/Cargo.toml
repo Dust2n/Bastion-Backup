@@ -5,11 +5,15 @@ resolver = "3"
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.100"
 publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Die Einträge liegen in kurzen Warteschlangen, ein Umweg über den Heap lohnt nicht
+large_enum_variant = "allow"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
@@ -26,16 +30,16 @@ jiff = "1.1.1"
 ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-aws-lc-rs"] }
 lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls", "rustls-native-certs", "smtp-transport"] }
 md-5 = "0.11"
-nix = { version = "0.30", default-features = false, features = ["net"] }
+nix = { version = "0.32", default-features = false, features = ["net"] }
 md4 = "0.11"
-p12-keystore = "0.1.5"
+p12-keystore = "0.4.3"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rcgen = "0.14.7"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider", "stream", "system-proxy"] }
 ring = "0.17.14"
 roxmltree = "0.21"
-rusqlite = { version = "0.40.2", features = ["bundled"] }
-russh = { version = "0.60.3", default-features = false, features = ["aws-lc-rs", "rsa"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "rsa"] }
 rust-embed = "8.14.0"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
@@ -47,7 +51,7 @@ tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "s
 x509-parser = { version = "0.18.1", features = ["verify"] }
 socket2 = "0.6"
 tar = { version = "0.4", default-features = false }
-zip = { version = "7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = "0.14.6"
 
 # Schlüsselableitung und Kompression sind sonst in den Tests sehr langsam

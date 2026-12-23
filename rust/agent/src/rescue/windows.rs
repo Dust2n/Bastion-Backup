@@ -201,7 +201,7 @@ const MSR: [u8; 16] = [0x16, 0xe3, 0xc9, 0xe3, 0x5c, 0x0b, 0xb8, 0x4d, 0x81, 0x7
 
 fn entries(b: &[u8]) -> Vec<Entry> {
     let gpt = u32_at(b, 0) == 1;
-    let one = |e: &[u8]| {
+    let one = |e: &[u8; 144]| {
         let (offset, len) = (u64_at(e, 8), u64_at(e, 16));
         let (kind, id) = if gpt {
             (e[32..48].to_vec(), [b"DMIO:ID:", &e[48..64]].concat())
@@ -210,7 +210,7 @@ fn entries(b: &[u8]) -> Vec<Entry> {
         };
         (len > 0).then(|| Entry { number: u32_at(e, 24), offset, kind, id })
     };
-    b.get(48..).unwrap_or_default().chunks_exact(144).take(u32_at(b, 4) as usize).filter_map(one).collect()
+    b.get(48..).unwrap_or_default().as_chunks::<144>().0.iter().take(u32_at(b, 4) as usize).filter_map(one).collect()
 }
 
 fn table(disk: usize) -> Result<Vec<Entry>> {

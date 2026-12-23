@@ -262,7 +262,7 @@ fn unpack(file: &[u8], data: &Path, pass: &str, force: bool) -> Result<()> {
     for i in 0..z.len() {
         let (mut f, mut b) = (z.by_index(i)?, vec![]);
         f.read_to_end(&mut b).context("Inhalt beschädigt")?;
-        files.insert(f.name().to_owned(), b);
+        files.insert(f.name().context("Inhalt beschädigt")?.into_owned(), b);
     }
     let m: Manifest = serde_json::from_slice(files.get("manifest.json").map_or(&[], |b| b)).context("Inhalt beschädigt (manifest.json)")?;
     let need = || ["bastion.db", "keys/repo.key"].into_iter().chain(FILES);

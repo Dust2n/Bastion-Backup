@@ -96,10 +96,10 @@ pub fn import(s: &App, r: &Req, u: &User) -> Reply {
         let sql = "SELECT id FROM jobs WHERE type='import_image' AND lower(json_extract(params,'$.archive'))=lower(?)
             AND COALESCE(json_extract(params,'$.backup_id'),'')=? AND status IN ('queued','running','success')
             AND (status<>'success' OR snapshot_id IN (SELECT id FROM snapshots WHERE deleted=0)) LIMIT 1";
-        if !p.backup_id.is_empty() {
-            if let Some(job) = s.db.get::<i64>(sql, [&p.archive, &p.backup_id])? {
-                return fail(409, format!("dieses Backup wurde schon importiert oder wird gerade importiert (Auftrag {job})"));
-            }
+        if !p.backup_id.is_empty()
+            && let Some(job) = s.db.get::<i64>(sql, [&p.archive, &p.backup_id])?
+        {
+            return fail(409, format!("dieses Backup wurde schon importiert oder wird gerade importiert (Auftrag {job})"));
         }
     }
     match (p.archive.is_empty(), p.files.is_empty()) {

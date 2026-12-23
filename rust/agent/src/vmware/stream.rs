@@ -56,7 +56,7 @@ fn skip(r: &mut impl Read, n: u64) -> io::Result<()> {
 
 fn inflate(z: &[u8], max: usize) -> Result<Vec<u8>> {
     // Manche Hosts lassen den Kopf von zlib weg
-    let zlib = z.len() > 2 && z[0] & 15 == 8 && u16::from_be_bytes([z[0], z[1]]) % 31 == 0;
+    let zlib = z.len() > 2 && z[0] & 15 == 8 && u16::from_be_bytes([z[0], z[1]]).is_multiple_of(31);
     let mut out = Vec::with_capacity(max + 1);
     Decompress::new(zlib).decompress_vec(z, &mut out, FlushDecompress::Finish)?;
     ensure!(out.len() <= max, "größer als erlaubt");
@@ -223,10 +223,10 @@ impl<F: FnMut(u64) -> Result<Body>> Direct<F> {
     }
 
     fn part(&mut self, b: &mut [u8], at: u64) -> Result<()> {
-        if let Some((r, pos)) = &mut self.body {
-            if at < *pos || at - *pos > GAP || skip(r, at - *pos).is_err() {
-                self.body = None;
-            }
+        if let Some((r, pos)) = &mut self.body
+            && (at < *pos || at - *pos > GAP || skip(r, at - *pos).is_err())
+        {
+            self.body = None;
         }
         let r = match &mut self.body {
             Some((r, pos)) => {

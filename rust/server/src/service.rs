@@ -62,10 +62,10 @@ fn parse(unit: &str, read: impl Fn(&str) -> String) -> (Option<String>, Option<S
             env.extend(words(v).iter().filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())));
         } else if let Some(v) = line.strip_prefix("EnvironmentFile=") {
             files.push(v.trim_start_matches('-').to_owned());
-        } else if let Some(v) = line.strip_prefix("ExecStart=") {
-            if exec.is_empty() {
-                exec = words(v);
-            }
+        } else if let Some(v) = line.strip_prefix("ExecStart=")
+            && exec.is_empty()
+        {
+            exec = words(v);
         }
     }
     for f in files {

@@ -297,7 +297,7 @@ fn transfer(mut f: File, words: &[String], to: SocketAddr) -> Result<()> {
     };
     let (mut size, mut accepted) = (512, vec![]);
     // Nach der Übertragungsart stehen die Wünsche paarweise
-    for pair in words.get(1..).unwrap_or_default().chunks_exact(2) {
+    for pair in words.get(1..).unwrap_or_default().as_chunks::<2>().0 {
         let (key, value) = (pair[0].to_lowercase(), pair[1].parse::<usize>());
         let value = match (&*key, value) {
             ("blksize", Ok(n)) if n >= 8 => {

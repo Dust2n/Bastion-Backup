@@ -8,6 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use russh::ChannelMsg;
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse as Answer};
+use russh::keys::PublicKeyOrCertificate as Shown;
 use russh::keys::{Algorithm, PrivateKeyWithHashAlg, PublicKey, PublicKeyBase64, decode_secret_key};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -38,7 +39,12 @@ impl Host {
 impl client::Handler for Host {
     type Error = anyhow::Error;
 
-    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool> {
+    async fn check_server_key(&mut self, shown: &Shown) -> Result<bool> {
+        // Auch hinter einem Zertifikat zählt der Schlüssel selbst
+        let key = match shown {
+            Shown::PublicKey { key, .. } => key.clone(),
+            Shown::Certificate(c) => PublicKey::from(c.public_key().clone()),
+        };
         let (name, got) = (self.setting(), key.public_key_base64());
         let known = self.s.db.setting(&name, "");
         if known.is_empty() {
@@ -71,7 +77,8 @@ impl Ssh {
         tcp.set_nonblocking(true)?;
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let host = Host { s: s.clone(), target: target.to_owned() };
-        let mut config = client::Config { keepalive_interval: Some(Duration::from_secs(15)), ..client::Config::default() };
+        let mut config = client::Config::default();
+        config.keepalive_interval = Some(Duration::from_secs(15));
         if let Some(a) = algorithm(&s.db.setting(&host.setting(), "")) {
             let same = |k: &&Algorithm| **k == a || matches!((*k, &a), (Algorithm::Rsa { .. }, Algorithm::Rsa { .. }));
             config.preferred.key = Cow::Owned(config.preferred.key.iter().filter(same).cloned().collect());

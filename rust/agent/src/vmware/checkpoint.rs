@@ -488,10 +488,10 @@ impl Frozen {
     }
 
     fn end_export(&mut self) -> Result<()> {
-        if let Some(l) = self.lease.take() {
-            if self.s.call(&l.lease, "HttpNfcLeaseComplete", "").is_err() {
-                let _ = self.s.call(&l.lease, "HttpNfcLeaseAbort", "");
-            }
+        if let Some(l) = self.lease.take()
+            && self.s.call(&l.lease, "HttpNfcLeaseComplete", "").is_err()
+        {
+            let _ = self.s.call(&l.lease, "HttpNfcLeaseAbort", "");
         }
         self.helper.take().map_or(Ok(()), |(vm, dir)| self.remove_helper(&vm, &dir))
     }

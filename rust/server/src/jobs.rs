@@ -186,11 +186,11 @@ impl Server {
                         self.hold(id, &why)?;
                         continue;
                     }
-                    if retry.parent != 0 {
-                        if let Err(e) = self.retry_valid(&retry, plan, agent, &params) {
-                            self.close_queued(id, "canceled", &format!("{e:#}"))?;
-                            continue;
-                        }
+                    if retry.parent != 0
+                        && let Err(e) = self.retry_valid(&retry, plan, agent, &params)
+                    {
+                        self.close_queued(id, "canceled", &format!("{e:#}"))?;
+                        continue;
                     }
                     let storage = self.plan_storage(plan)?;
                     match self.prepare_backup(plan, &params, agent, storage) {
@@ -204,11 +204,11 @@ impl Server {
                 }
                 RESTORE_FILES | RESTORE_VM | TEST_VM => {
                     let p: Value = serde_json::from_str(&params)?;
-                    if typ == TEST_VM {
-                        if let Err(e) = crate::boottest::still_possible(self, agent, &p) {
-                            self.close_queued(id, "failed", &format!("{e:#}"))?;
-                            continue;
-                        }
+                    if typ == TEST_VM
+                        && let Err(e) = crate::boottest::still_possible(self, agent, &p)
+                    {
+                        self.close_queued(id, "failed", &format!("{e:#}"))?;
+                        continue;
                     }
                     self.snapshot_storage(p["snapshot_id"].as_str().unwrap_or(""))?
                 }

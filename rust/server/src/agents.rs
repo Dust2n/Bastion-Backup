@@ -287,10 +287,11 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
         return ignored();
     }
     if j.in_vm(p) {
-        if j.typ == RESTORE_VM && res["success"] == true {
-            if let Err(e) = check_identity(s, j.id) {
-                (res["success"], res["message"]) = (json!(false), json!(format!("{e:#}")));
-            }
+        if j.typ == RESTORE_VM
+            && res["success"] == true
+            && let Err(e) = check_identity(s, j.id)
+        {
+            (res["success"], res["message"]) = (json!(false), json!(format!("{e:#}")));
         }
         s.db.exec("UPDATE vm_guest SET result=? WHERE job_id=? AND result='null'", (res.to_string(), j.id))?;
         s.db.exec("DELETE FROM restore_tokens WHERE job_id=?", [j.id])?;
@@ -424,11 +425,12 @@ pub fn put_chunk(s: &App, r: &Req, p: &Principal) -> Reply {
     let id = chunk_id(r)?;
     backing_up(s, p)?;
     let (st, _) = store(s, p)?;
-    if let Some((free, reserve)) = space(st.dir()) {
-        if free - (r.body.len() as i64) < reserve && !st.has(&id) {
-            // 507 beendet die Sicherung ohne neuen Versuch
-            return fail(507, storage_full(free, reserve));
-        }
+    if let Some((free, reserve)) = space(st.dir())
+        && free - (r.body.len() as i64) < reserve
+        && !st.has(&id)
+    {
+        // 507 beendet die Sicherung ohne neuen Versuch
+        return fail(507, storage_full(free, reserve));
     }
     st.put_compressed(id, &r.body).code(400)?;
     empty()

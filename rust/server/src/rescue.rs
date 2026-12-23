@@ -358,7 +358,7 @@ fn unpack(archive: &Path, dir: &Path) -> Result<()> {
             let mut e = z.by_index(i).context("ZIP-Datei beschädigt")?;
             if e.is_file() {
                 {
-                    let name = e.name().to_owned();
+                    let name = e.name().context("ZIP-Datei beschädigt")?.into_owned();
                     write(&name, &mut e)?;
                 };
             }

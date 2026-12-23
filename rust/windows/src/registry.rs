@@ -104,7 +104,7 @@ impl Key {
 
     pub fn text(&self, name: &str) -> Option<String> {
         let (kind, b) = self.value(name)?;
-        let w: Vec<_> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let w: Vec<_> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         (kind == REG_SZ || kind == REG_EXPAND_SZ).then(|| text(&w))
     }
 

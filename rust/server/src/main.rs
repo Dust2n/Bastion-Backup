@@ -297,10 +297,10 @@ async fn serve(o: Options) -> Result<()> {
     let s1 = s.clone();
     std::thread::spawn(move || {
         for i in 0u64.. {
-            if i % 3600 == 0 {
-                if let Err(e) = admin::record_volumes(&s1) {
-                    log!("Speicherverlauf: {e:#}");
-                }
+            if i % 3600 == 0
+                && let Err(e) = admin::record_volumes(&s1)
+            {
+                log!("Speicherverlauf: {e:#}");
             }
             if s1.stopping() {
                 return;

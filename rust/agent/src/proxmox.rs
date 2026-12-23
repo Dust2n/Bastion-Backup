@@ -267,10 +267,10 @@ impl Host for Proxmox {
                 continue;
             }
             // Sie kann inzwischen gelöscht sein
-            if let Ok(c) = self.config(id) {
-                if c.get("template").is_none_or(|t| t != "1") {
-                    vms.push(vm_of(id, status, &c));
-                }
+            if let Ok(c) = self.config(id)
+                && c.get("template").is_none_or(|t| t != "1")
+            {
+                vms.push(vm_of(id, status, &c));
             }
         }
         vms.sort_by_key(|v| v.name.to_lowercase());
