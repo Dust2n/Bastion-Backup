@@ -1,7 +1,7 @@
 // node --test internal/server/webext.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bytes, when, scheduleText, testKind, testHosts, networks, collectArchives, placeFor, parseTargets, route } from './webext/logic.js';
+import { bytes, when, scheduleText, testKind, testHosts, networks, collectArchives, placeFor, parseTargets, newer, route } from './webext/logic.js';
 
 test('sizes and times read like the rest of the web UI', () => {
   assert.equal(bytes(0), '0 B');
@@ -59,4 +59,9 @@ test('targets are trimmed and unique, the hash gives page and tab', () => {
   assert.deepEqual(parseTargets(new Set(['PC-01']), 'PC-01\n  10.0.0.5 \n\nPC-02, PC-03'), ['PC-01', '10.0.0.5', 'PC-02', 'PC-03']);
   assert.deepEqual(route('#Verwaltung/Updates%20und%20Wartung'), { page: 'Verwaltung', tab: 'Updates und Wartung' });
   assert.deepEqual(route('#%E0%A4%A'), { page: '', tab: '' });
+});
+
+test('rescue media are outdated only when their agent is older', () => {
+  const order = ['0.7.0', '0.7.0+dev202612200900.gabc', '0.7.1', '0.8.0+rc1', '0.8.0+rc2', '0.8.0+rc10', '0.8.0', '0.10.0'];
+  order.forEach((a, i) => order.forEach((b, j) => assert.equal(newer(a, b), i > j, `${a} > ${b}`)));
 });
