@@ -419,7 +419,7 @@ pub fn notices(s: &App, _: &Req, _: &User) -> Reply {
 pub fn merge(s: &App, r: &Req, u: &User) -> Reply {
     let id = r.param("id");
     let mut c = s.db.conn()?;
-    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = c.transaction()?;
     let old: Option<String> = tx.query_row("SELECT replaces FROM agents WHERE id=?", [id], |r| r.get(0)).optional()?;
     let Some(old) = old.filter(|o| !o.is_empty()) else { return fail(404, "kein Vorgänger zum Übernehmen") };
     let sql = "SELECT COUNT(*) FROM jobs WHERE agent_id IN (?,?) AND status IN ('running','waiting')";

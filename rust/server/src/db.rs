@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use rusqlite::types::FromSql;
-use rusqlite::{Connection, OptionalExtension, Params, Row};
+use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -127,8 +127,11 @@ impl Db {
         let c = match idle {
             Some(c) => c,
             None => {
-                let c = Connection::open(&self.path)?;
-                c.busy_timeout(Duration::from_secs(10))?;
+                let mut c = Connection::open(&self.path)?;
+                // Eine ausgelastete Platte braucht zum Schreiben auch einmal länger
+                c.busy_timeout(Duration::from_secs(60))?;
+                // Wer erst liest und dann schreibt, bekäme sonst sofort einen Fehler, wenn ihm jemand zuvorkommt
+                c.set_transaction_behavior(TransactionBehavior::Immediate);
                 c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
                 c.set_prepared_statement_cache_capacity(64);
                 c
