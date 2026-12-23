@@ -42,6 +42,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 x509-parser = { version = "0.18.1", features = ["verify"] }
+socket2 = "0.6"
 tar = { version = "0.4", default-features = false }
 zip = { version = "7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = "0.14.6"

@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use axum::Router;
 use axum::response::IntoResponse;
 use axum::routing::MethodFilter as M;
+use socket2::{Domain, Socket, Type};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
@@ -70,7 +71,7 @@ fn spawn(s: &App, what: &'static str, port: u16, f: impl FnOnce(&App, &UdpSocket
     let s = s.clone();
     thread::spawn(move || {
         let run = || {
-            let u = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+            let u = bind((Ipv4Addr::UNSPECIFIED, port).into())?;
             // damit er das Ende des Servers bemerkt
             u.set_read_timeout(Some(Duration::from_secs(1)))?;
             f(&s, &u)
@@ -79,6 +80,14 @@ fn spawn(s: &App, what: &'static str, port: u16, f: impl FnOnce(&App, &UdpSocket
             log!("{what} auf Port {port}: {e:#}");
         }
     });
+}
+
+/// Erlaubt mehrere Anschlüsse am selben Port: einer empfängt, einer sendet.
+fn bind(at: SocketAddr) -> Result<UdpSocket> {
+    let u = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+    u.set_reuse_address(true)?;
+    u.bind(&at.into())?;
+    Ok(u.into())
 }
 
 /// Das nächste Paket, `None` am Ende des Servers.
@@ -148,13 +157,23 @@ exit
 // ---------- Proxy-DHCP ----------
 
 fn proxy_dhcp(s: &App, u: &UdpSocket, ip: Ipv4Addr, port: u16) -> Result<()> {
-    u.set_broadcast(true)?;
+    // Ein Rundruf geht über die Karte, zu der die Absenderadresse gehört. Ohne
+    // sie nähme das System die Karte zum Internet. Auf Port 4011 würde ein
+    // solcher Anschluss aber auch die Anfragen abfangen.
+    let own;
+    let out = if port == 67 {
+        own = bind((ip, port).into())?;
+        own.set_broadcast(true)?;
+        &own
+    } else {
+        u
+    };
     let (mut buf, mut failed) = ([0; 1500], String::new());
     while let Some((req, from)) = receive(s, u, &mut buf)? {
         let Some(answer) = reply(req, ip, port) else { continue };
         // Auf Port 67 hat der Rechner noch keine Adresse
         let to = if port == 67 { (Ipv4Addr::BROADCAST, 68).into() } else { from };
-        let e = u.send_to(&answer, to).err().map(|e| e.to_string()).unwrap_or_default();
+        let e = out.send_to(&answer, to).err().map(|e| e.to_string()).unwrap_or_default();
         if !e.is_empty() && e != failed {
             log!("Proxy-DHCP auf Port {port}: Antwort nicht gesendet: {e}");
         }

@@ -1,9 +1,9 @@
 //! Meldungen des Servers: auf den Bildschirm und in `server.log`.
 
 use std::fmt::Arguments;
-use std::fs::{File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -14,7 +14,8 @@ macro_rules! log {
 }
 
 pub fn open(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    // Hier liegen Schlüssel und Datenbank
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let f = OpenOptions::new().create(true).append(true).mode(0o600).open(dir.join("server.log"))?;
     let _ = FILE.set(f);
     Ok(())
