@@ -9,7 +9,7 @@ ausgeschaltete VM mit einer Raw-Platte. In MEDIUM liegen die Dateien von rescue/
 Test legt den AGENT selbst hinein. NETZ ist eine Bridge mit DHCP, ADRESSE die
 des Hosts darin. Auf dem Host braucht es smbd, sein Port 445 muss frei sein. Alles, was der Test anlegt, entfernt er wieder.
 """
-import base64, json, re, shutil, socket, threading, time, traceback
+import base64, glob, json, re, shutil, socket, threading, time, traceback
 
 from hilfen import *
 
@@ -449,7 +449,7 @@ def main():
             assert src["hostname"] in m.screen(), m.screen()
             m.keys(target)
 
-        def new_file(without=None):
+        def new_file(without=None, secret=True):
             m.see("Zusammenfassung")
             assert "Hinweis" not in m.screen() and "/srv" in m.screen() and "/daten2" in m.screen(), m.screen()
             assert ("/daten2 (abgewählt)" in m.screen()) == bool(without), m.screen()
@@ -458,8 +458,12 @@ def main():
             m.keys("kurz\r")
             m.see("braucht mindestens")
             m.keys("\r")
-            for _ in range(2):
-                m.see("Neues Passwort" if _ == 0 else "wiederholen")
+            m.see("Neues Passwort")
+            m.keys("\r")
+            m.see("Zum Fortfahren JA")
+            m.keys("\x1b" if secret else "JA\r")
+            for text in ("Neues Passwort", "wiederholen") if secret else ():
+                m.see(text)
                 m.keys(PASS + "\r")
             m.see("Sicherung fertig", 240)
             m.keys("1")
@@ -469,12 +473,13 @@ def main():
 
         begin("1")
         m.see("Ziel wählen")
-        m.see("Andere Platte")
-        m.keys("\x1b[B" * sum("/dev/" in l for l in m.screen().splitlines()) + "\r")
-        m.see("Welche Platte formatieren")
-        assert " USB " in m.screen() and "SYSTEM" not in m.screen() and "DATEN" not in m.screen(), m.screen()
-        m.keys("\r")
+        m.see("Neu formatieren  ")
+        rows = m.screen().splitlines()
+        offered = sum("Neu formatieren  " in l for l in rows)
+        m.keys("\x1b[B" * sum("/dev/" in l for l in rows) + "\r")
         m.see("ALLE DATEN")
+        # Zum Formatieren steht nur die leere Platte da, nicht das System
+        assert offered == 1 and re.search(r"Serie: +USB\b", m.screen()), m.screen()
         m.keys("JA\r")
         new_file()
 
@@ -493,7 +498,10 @@ def main():
         m.see("Wohin soll die Sicherung")
         m.keys("2")
         sign_in(PASS)
-        new_file("/daten2")
+        new_file("/daten2", secret=False)
+        # Ohne Passwort gesichert: Auch der Server nimmt die Datei an
+        public = glob.glob(f"{share}/pc/*.bastion")[0]
+        assert s.call("POST", f"/api/import-file?check&path={public}", None, {"X-Bastion-Passphrase": ""})["hostname"] == src["hostname"]
 
         # Eine abgebrochene Wiederherstellung bleibt offen und darf nicht stören
         r = s.call("POST", f"/api/snapshots/{image}/restore-image", {"mode": "media"})
@@ -557,12 +565,12 @@ def main():
         def open_file(m):
             m.see("Exportdatei wählen")
             m.keys("\r")
-            m.see("Passwort der Datei")
-            m.keys(PASS + "\r")
 
         def from_disk(m):
             m.keys("1")
             open_file(m)
+            m.see("Passwort der Datei")
+            m.keys(PASS + "\r")
 
         def from_share(m):
             m.keys("4")
@@ -572,7 +580,7 @@ def main():
             m.keys("root\r")
             m.see("Passwort:")
             m.keys(PASS + "\r")
-            open_file(m)
+            open_file(m)  # ohne Passwort gesichert, also auch keine Frage danach
 
         def from_server(m):
             m.see("erreichbar")

@@ -8,9 +8,11 @@ use ring::aead::{Aad, LessSafeKey, NONCE_LEN, Nonce};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::sync::Mutex;
 
-/// Wer die Datei findet, kann in Ruhe Passwörter probieren.
+/// Wer die Datei findet, kann in Ruhe Passwörter probieren. Ein leeres
+/// Passwort heißt: Jeder darf sie lesen.
 pub const MIN_PASS: usize = 12;
 
 const MAGIC: &[u8; 16] = b"BASTION-EXPORT-1";
@@ -104,7 +106,7 @@ const START: usize = REC + NONCE_LEN;
 
 impl<W: Write> Writer<W> {
     pub fn new(f: W, pass: &str, info: &Info) -> Result<Self> {
-        ensure!(pass.chars().count() >= MIN_PASS, "das Passwort braucht mindestens {MIN_PASS} Zeichen");
+        ensure!(pass.is_empty() || pass.chars().count() >= MIN_PASS, "das Passwort braucht mindestens {MIN_PASS} Zeichen");
         let (salt, file_key, n) = (random::<16>()?, random::<32>()?, random::<NONCE_LEN>()?);
         let mut sealed = file_key.to_vec();
         pass_key(pass, &salt)?
@@ -230,6 +232,11 @@ fn part(r: &mut impl Read, k: &LessSafeKey, role: &str, limit: u64) -> Result<Ve
 pub fn is_bundle(mut r: impl Read) -> bool {
     let mut b = [0; MAGIC.len()];
     r.read_exact(&mut b).is_ok() && &b == MAGIC
+}
+
+/// Ist die Datei ohne Passwort lesbar?
+pub fn is_public(path: impl AsRef<Path>) -> bool {
+    File::open(path).is_ok_and(|mut f| begin(&mut f, "").is_ok())
 }
 
 /// Liest den Anfang einer Exportdatei.
@@ -369,5 +376,13 @@ mod tests {
         let at = bad.len() - 200;
         bad[at] ^= 1;
         assert!(read(&bad).is_err());
+    }
+
+    #[test]
+    fn without_password() {
+        let file = |pass| Writer::new(vec![], pass, &Info::default())?.finish(&Snapshot::default());
+        assert!(file("zu kurz").is_err());
+        assert!(Scanner::new(&file("").unwrap()[..], "").unwrap().chunks(|_, _| Ok(())).is_ok());
+        assert!(Scanner::new(&file("geheimes Passwort").unwrap()[..], "").is_err());
     }
 }

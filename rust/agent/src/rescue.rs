@@ -187,6 +187,21 @@ fn span(d: Duration) -> String {
     }
 }
 
+/// Stand, Tempo und Zeiten in festen Spalten: Beim Zählen verschiebt sich
+/// nichts. Passt in 68 Zeichen, mehr hat ein schmaler Bildschirm nicht.
+fn gauges(what: &str, done: i64, total: i64, files: i64, rate: f64, begun: Instant) -> [String; 2] {
+    let clock = |s: u64| format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+    let left = (total - done).max(0) as f64 / rate;
+    let left = if left < 360_000.0 { clock(left as u64) } else { "–".into() };
+    let speed = format!("{}/s", human(rate as i64));
+    // VM-Platten haben keine Dateien
+    let files = if files > 0 { files.to_string() } else { "–".into() };
+    [
+        format!("{what:<10}{:>12}  Gesamt   {:>10}  Dateien  {files:>10}", human(done), human(total)),
+        format!("Tempo     {speed:>12}  Restzeit {left:>10}  Laufzeit {:>10}", clock(begun.elapsed().as_secs())),
+    ]
+}
+
 /// Zeigt beim Schreiben Stand, Tempo und Restzeit.
 struct Meter<'a> {
     rep: &'a Report,
@@ -219,12 +234,10 @@ impl<'a> Meter<'a> {
         let now = (done - self.last.1) as f64 / passed;
         self.rate = if self.rate == 0.0 { now } else { 0.7 * self.rate + 0.3 * now };
         self.last = (Instant::now(), done);
-        let left = (self.rate > 0.0).then(|| span(Duration::from_secs_f64((self.total - done).max(0) as f64 / self.rate)));
         let line = format!("{what} · {} von {}", human(done), human(self.total));
         let speed = format!("{}/s", human(self.rate as i64));
-        let left = left.unwrap_or_else(|| "unbekannt".into());
-        self.view
-            .set(self.percent(done), &[&line, &format!("Tempo {speed} · Restzeit {left} · läuft seit {}", span(self.begun.elapsed()))]);
+        let [state, times] = gauges("Fertig", done, self.total, files, self.rate, self.begun);
+        self.view.set(self.percent(done), &[&state, &times, what]);
         self.rep.update(|p| {
             (p.percent, p.files, p.bytes, p.total) = (self.percent(done), files, done, self.total);
             p.message = format!("{line} · {speed}");
@@ -763,6 +776,17 @@ mod tests {
     fn times() {
         let t = [5, 65, 3725].map(|s| span(Duration::from_secs(s)));
         assert_eq!(t, ["5 s", "1 min 5 s", "1 h 2 min"]);
+    }
+
+    #[test]
+    fn gauges_stay_in_place() {
+        let all = [(0, 0, 0, 0.0), (5, 57 << 30, 1, 0.1), ((1023 << 20) + 943_718, 1 << 40, 9_999_999, 1_073_636_966.0)];
+        for (done, total, files, rate) in all {
+            let [a, b] = gauges("Gesichert", done, total, files, rate, Instant::now());
+            let at = |l: &str, word: &str| l.chars().count() - l[l.find(word).unwrap()..].chars().count();
+            assert_eq!([&a, &b].map(|l| l.chars().count()), [64, 64], "{a}\n{b}");
+            assert_eq!([at(&a, "Gesamt"), at(&b, "Restzeit"), at(&a, "Dateien"), at(&b, "Laufzeit")], [24, 24, 45, 45], "{a}\n{b}");
+        }
     }
 
     #[test]

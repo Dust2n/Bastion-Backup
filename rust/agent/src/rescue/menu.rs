@@ -8,7 +8,7 @@ use crate::report::Report;
 use crate::system::Nic;
 use crate::{clock, say};
 use anyhow::{Context, Result, bail, ensure};
-use bastion_core::bundle::Reader;
+use bastion_core::bundle::{Reader, is_public};
 use bastion_core::human;
 use bastion_core::model::{Snapshot, nullable};
 use serde::Deserialize;
@@ -319,7 +319,8 @@ fn from_file(ui: &Ui, files: &[super::Export], share: Option<save::Folder>) -> R
     let rows: Vec<_> = files.iter().map(row).collect();
     let cols = [("Datei", 44), ("Größe", 11), ("Ordner", 18)];
     let Some(f) = ui.choose("Exportdatei wählen", &[], &cols, &rows).map(|i| &files[i]) else { return Ok(None) };
-    let Some(pass) = ui.password("Exportdatei", "Passwort der Datei:") else { return Ok(None) };
+    let pass = if is_public(&f.path) { Some(String::new()) } else { ui.password("Exportdatei", "Passwort der Datei:") };
+    let Some(pass) = pass else { return Ok(None) };
     let mut file = Reader::open(&f.path.to_string_lossy(), &pass)?;
     let (snap, mut volume) = (std::mem::take(&mut file.snapshot), file.info.volume.clone());
     match &*snap.kind {

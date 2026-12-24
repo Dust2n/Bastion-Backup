@@ -565,11 +565,11 @@ impl Ui {
     }
 
     pub fn password(&self, title: &str, label: &str) -> Option<String> {
-        let v = match &self.console {
-            Some(c) => self.field(c, title, &[], label, "", Kind::Hidden)?,
-            None => self.ask(label, true),
-        };
-        Some(v).filter(|v| !v.is_empty())
+        match &self.console {
+            Some(c) => self.field(c, title, &[], label, "", Kind::Hidden),
+            // Ohne Konsole gibt es kein Esc, dort heißt leer zurück
+            None => Some(self.ask(label, true)).filter(|v| !v.is_empty()),
+        }
     }
 
     /// Warnung, die man mit JA bestätigen muss.

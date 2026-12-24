@@ -27,7 +27,7 @@ mod vmware;
 mod walk;
 
 use anyhow::{Context, Result, bail, ensure};
-use bastion_core::bundle::MIN_PASS;
+use bastion_core::bundle::{MIN_PASS, is_public};
 use config::Config;
 use report::Log;
 use std::io::{IsTerminal, Write, stdin, stdout};
@@ -108,12 +108,15 @@ fn ask(question: &str, hidden: bool) -> Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).into())
 }
 
-/// Passwort einer Exportdatei, für eine neue Datei zweimal.
-fn passphrase(new: bool) -> Result<String> {
+/// Passwort einer vorhandenen Exportdatei oder, zweimal gefragt, einer neuen.
+fn passphrase(file: Option<&str>) -> Result<String> {
+    if file.is_some_and(is_public) {
+        return Ok(String::new());
+    }
     if let Some(p) = std::env::var("BASTION_FILE_PASSPHRASE").ok().filter(|p| !p.is_empty()) {
         return Ok(p);
     }
-    if !new {
+    if file.is_some() {
         return ask("Passwort:", true);
     }
     println!("Das Passwort verschlüsselt die Datei. Ohne das Passwort lässt sie sich nicht wiederherstellen.");
@@ -177,17 +180,17 @@ fn run() -> Result<()> {
                 None => ask(&format!("Zielordner, zum Beispiel {}:", if cfg!(windows) { "E:\\" } else { "/mnt/usb" }), false)?,
             };
             let paths = a.named.iter().filter(|(n, _)| n == "path").map(|(_, v)| v.clone()).collect();
-            println!("\nFertig: {}", offline::backup(Path::new(&to), paths, &passphrase(true)?)?.display());
+            println!("\nFertig: {}", offline::backup(Path::new(&to), paths, &passphrase(None)?)?.display());
             Ok(())
         }
         "check-file" => {
             let a = Args::parse(args, &[], &[])?;
-            println!("In Ordnung: {}", offline::check(a.file()?, &passphrase(false)?)?);
+            println!("In Ordnung: {}", offline::check(a.file()?, &passphrase(Some(a.file()?))?)?);
             Ok(())
         }
         "restore-file" => {
             let a = Args::parse(args, &["full"], &["to"])?;
-            offline::restore(a.file()?, Path::new(a.get("to").context(HELP)?), a.get("full").is_some(), &passphrase(false)?)
+            offline::restore(a.file()?, Path::new(a.get("to").context(HELP)?), a.get("full").is_some(), &passphrase(Some(a.file()?))?)
         }
         "rescue" => rescue::run(Args::parse(args, &["auto"], &[])?.get("auto").is_some()),
         "version" => {

@@ -8,7 +8,7 @@ mod os;
 
 use super::menu::{SHORT, day, login, network, show_error};
 use super::ui::{OFF, ON, Ui};
-use super::{Disk, Export, cards, exports_in, span};
+use super::{Disk, Export, cards, exports_in, gauges, span};
 use crate::backup::{self, Params};
 use crate::client::{Client, status};
 use crate::report::{Outcome, Report};
@@ -89,6 +89,12 @@ struct Blank {
     usb: bool,
     /// Was jetzt darauf ist.
     content: String,
+}
+
+impl Blank {
+    fn kind(&self) -> &'static str {
+        if self.usb { "USB" } else { "intern" }
+    }
 }
 
 /// Erreichbarer Ordner. Mit `drop` ist er wieder getrennt.
@@ -280,12 +286,23 @@ fn agreed(ui: &Ui, src: &Offline, target: &str, free: Option<i64>) -> bool {
     ui.menu("Zusammenfassung", &lines, &items) == Some(0)
 }
 
+/// Leer: ohne Passwort, nach Rückfrage. `None`: zurück.
 fn new_password(ui: &Ui) -> Option<String> {
+    const TITLE: &str = "Passwort für die Datei";
     loop {
-        let p = ui.password("Passwort für die Datei", &format!("Neues Passwort (mindestens {MIN_PASS} Zeichen):"))?;
-        let bad = if p.chars().count() < MIN_PASS {
+        let p = ui.password(TITLE, &format!("Neues Passwort (mindestens {MIN_PASS} Zeichen, leer = ohne Passwort):"))?;
+        let bad = if p.is_empty() {
+            let lines = [
+                "Jeder, der die Datei bekommt, kann ALLE Daten dieses Rechners lesen,".into(),
+                "auch gespeicherte Anmeldungen und Schlüssel.".into(),
+            ];
+            if ui.confirm("Ohne Passwort sichern", &lines) {
+                return Some(p);
+            }
+            continue;
+        } else if p.chars().count() < MIN_PASS {
             format!("Das Passwort braucht mindestens {MIN_PASS} Zeichen.")
-        } else if ui.password("Passwort für die Datei", "Passwort wiederholen:")? != p {
+        } else if ui.password(TITLE, "Passwort wiederholen:")? != p {
             "Die beiden Eingaben sind verschieden.".into()
         } else {
             return Some(p);
@@ -305,21 +322,20 @@ fn to_disk(ui: &Ui, rep: &Report, src: &mut Offline) -> Result<bool> {
         let own = p.key.as_ref().filter(|k| **k != p.at).map_or_else(String::new, |k| format!(" (dort {k})"));
         vec![format!("{}{own}", p.at), p.label.clone(), if p.usb { "USB" } else { "intern" }.into(), p.fs.clone(), human(p.size), free]
     };
-    let mut rows: Vec<_> = places.iter().map(row).collect();
+    let blank =
+        |b: &Blank| vec![b.disk.model.clone(), "Neu formatieren".into(), b.kind().into(), "–".into(), human(b.disk.size), "–".into()];
+    let rows: Vec<_> = places.iter().map(row).chain(blanks.iter().map(blank)).collect();
+    let cols = [("Laufwerk/Platte", 24), ("Name", 20), ("Art", 6), ("Format", 6), ("Größe", 10), ("Frei", 10)];
+    let mut lines = vec!["Die Datei kommt ins Hauptverzeichnis. Vorhandenes bleibt.".into()];
     if !blanks.is_empty() {
-        let mut r = vec![String::new(); 6];
-        (r[0], r[1]) = ("Andere Platte".into(), "Formatieren".into());
-        rows.push(r);
+        lines.push("Nur „Neu formatieren“ löscht vorher die ganze Platte.".into());
     }
-    let cols = [("Laufwerk", 24), ("Name", 20), ("Art", 6), ("Format", 6), ("Größe", 10), ("Frei", 10)];
-    let Some(i) = ui.choose("Ziel wählen", &["Die Datei kommt ins Hauptverzeichnis. Vorhandenes bleibt.".into()], &cols, &rows) else {
-        return Ok(false);
-    };
+    let Some(i) = ui.choose("Ziel wählen", &lines, &cols, &rows) else { return Ok(false) };
     let made;
     let place = if let Some(p) = places.get(i) {
         p
     } else {
-        let Some(p) = format_disk(ui, rep, &blanks)? else { return Ok(false) };
+        let Some(p) = format_disk(ui, rep, &blanks[i - places.len()])? else { return Ok(false) };
         made = p;
         &made
     };
@@ -343,16 +359,9 @@ fn to_disk(ui: &Ui, rep: &Report, src: &mut Offline) -> Result<bool> {
 }
 
 /// Macht aus einer ganzen Platte ein leeres Ziel. `None`: zurück.
-fn format_disk(ui: &Ui, rep: &Report, blanks: &[Blank]) -> Result<Option<Place>> {
+fn format_disk(ui: &Ui, rep: &Report, b: &Blank) -> Result<Option<Place>> {
     const TITLE: &str = "Platte formatieren";
-    let kind = |b: &Blank| if b.usb { "USB" } else { "intern" }.to_owned();
-    let row = |b: &Blank| vec![b.disk.model.clone(), b.disk.serial.clone(), kind(b), human(b.disk.size), b.content.clone()];
-    let rows: Vec<_> = blanks.iter().map(row).collect();
-    let cols = [("Modell", 26), ("Seriennummer", 18), ("Art", 6), ("Größe", 10), ("Inhalt", 28)];
-    let lines = ["Interne Platten stehen hier nur, wenn sie leer sind.".into()];
-    let Some(i) = ui.choose("Welche Platte formatieren?", &lines, &cols, &rows) else { return Ok(None) };
-    let b = &blanks[i];
-    let name = format!("{} · {} · {}", b.disk.model, kind(b), human(b.disk.size));
+    let name = format!("{} · {} · {}", b.disk.model, b.kind(), human(b.disk.size));
     let lines = [
         format!("Platte:  {name}"),
         format!("Serie:   {}", b.disk.serial),
@@ -437,15 +446,8 @@ fn watched<T>(ui: &Ui, rep: &Report, name: &str, f: impl FnOnce() -> Result<T>) 
                 let p = rep.peek();
                 let secs = begun.elapsed().as_secs_f64();
                 let rate = p.bytes as f64 / secs.max(1.0);
-                let left = (rate > 0.0).then(|| span(Duration::from_secs_f64((p.total - p.bytes).max(0) as f64 / rate)));
-                let state = format!("{} von {} · {} Dateien", human(p.bytes), human(p.total), p.files);
-                let speed = format!(
-                    "{}/s · Restzeit {} · läuft seit {}",
-                    human(rate as i64),
-                    left.unwrap_or_else(|| "–".into()),
-                    span(begun.elapsed())
-                );
-                view.set(p.percent, &[&state, &speed, &p.message]);
+                let [state, times] = gauges("Gesichert", p.bytes, p.total, p.files, rate, begun);
+                view.set(p.percent, &[&state, &times, &p.message]);
             }
         });
         let r = f();

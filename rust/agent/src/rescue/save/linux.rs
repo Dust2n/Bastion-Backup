@@ -1,6 +1,6 @@
 //! Findet im Linux-Rettungssystem das installierte Linux und mögliche Ziele.
 
-use super::super::os::{Block, as_disk, blocks, format_target};
+use super::super::os::{Block, as_disk, blocks, format_target, tree};
 use super::super::ui::Ui;
 use super::{Blank, Folder, Offline, Place, Share};
 use crate::report::Report;
@@ -206,11 +206,11 @@ pub fn open(at: &str) -> Result<Offline> {
 pub fn places(src: &Offline) -> Result<Vec<Place>> {
     const FORMATS: [&str; 8] = ["ntfs", "exfat", "vfat", "ext4", "ext3", "ext2", "xfs", "btrfs"];
     let parts = || src.machine.disks.iter().flat_map(|d| &d.partitions).flat_map(bastion_core::layout::Partition::all);
-    let mut out = vec![];
-    for d in blocks()? {
+    let mut out: Vec<Place> = vec![];
+    for d in tree()? {
         for b in d.all().into_iter().filter(|b| FORMATS.contains(&&*b.fstype) && b.bytes() >= super::GIB) {
             let here = parts().find(|p| !p.uuid.is_empty() && p.uuid == b.uuid && !p.volume.is_empty());
-            if here.is_some_and(|p| p.role == "system") {
+            if here.is_some_and(|p| p.role == "system") || out.iter().any(|p| p.at == b.path) {
                 continue;
             }
             out.push(Place {
@@ -231,12 +231,20 @@ pub fn formattable() -> Result<Vec<Blank>> {
     let one = |(i, d): (usize, Block)| {
         let content: Vec<_> = d.all().iter().filter(|b| !b.fstype.is_empty()).map(|b| format!("{} {}", b.label, b.fstype)).collect();
         let medium = d.all().iter().any(|b| b.fstype == "iso9660" || ["Ventoy", "VTOYEFI"].contains(&&*b.label));
-        let (usb, empty) = (d.tran == "usb", content.is_empty() && d.all().len() == 1);
-        let content = if empty { "keine Partition".into() } else { content.join(", ") };
-        let ok = d.is_disk() && d.bytes() >= super::GIB && !medium && (usb || empty);
+        // Das zu sichernde System ist schon eingehängt
+        if !d.is_disk() || d.bytes() < super::GIB || medium || d.in_use() {
+            return None;
+        }
+        let (usb, empty) = (d.tran == "usb", d.is_blank());
+        let content = match content.len() {
+            _ if empty => "keine Partition".into(),
+            0 => format!("{} Partition(en)", d.all().len() - 1),
+            _ => content.join(", "),
+        };
+        let ok = usb || empty;
         ok.then(|| Blank { disk: as_disk(i, d), usb, content: content.trim().into() })
     };
-    Ok(blocks()?.into_iter().enumerate().filter_map(one).collect())
+    Ok(tree()?.into_iter().enumerate().filter_map(one).collect())
 }
 
 pub fn format(b: &Blank) -> Result<Place> {

@@ -164,6 +164,8 @@ pub struct Block {
     pub tran: String,
     rm: Value,
     #[serde(deserialize_with = "nullable")]
+    mountpoint: String,
+    #[serde(deserialize_with = "nullable")]
     children: Vec<Block>,
 }
 
@@ -175,6 +177,18 @@ impl Block {
     /// Echte Platte, nicht nur eine im Arbeitsspeicher.
     pub fn is_disk(&self) -> bool {
         self.kind == "disk" && !["/dev/loop", "/dev/zram", "/dev/ram"].iter().any(|p| self.path.starts_with(p))
+    }
+
+    /// Hängt hier etwas davon oder dient als Auslagerung?
+    pub fn in_use(&self) -> bool {
+        self.all().iter().any(|b| !b.mountpoint.is_empty())
+    }
+
+    /// Weder Partitionen noch Dateisystem. Fragt auch die Platte selbst: Ein
+    /// Irrtum kostete hier Daten.
+    pub fn is_blank(&self) -> bool {
+        let none = |b: &Self| b.fstype.is_empty() && b.children.is_empty();
+        none(self) && run("wipefs", &["--noheadings", "--output", "TYPE", &self.path]).is_ok_and(|s| s.trim().is_empty())
     }
 
     pub fn bytes(&self) -> i64 {
@@ -198,12 +212,23 @@ fn text(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), str::to_owned)
 }
 
+/// Alle Geräte, jedes einmal und ohne Zuordnung: `children` ist leer.
 pub fn blocks() -> Result<Vec<Block>> {
+    lsblk("PATH")
+}
+
+/// Platten mit allem, was darauf liegt. Ein Volume auf zwei Platten steht
+/// unter beiden.
+pub fn tree() -> Result<Vec<Block>> {
+    lsblk("NAME,PATH")
+}
+
+fn lsblk(name: &str) -> Result<Vec<Block>> {
     #[derive(Deserialize)]
     struct Out {
         blockdevices: Vec<Block>,
     }
-    let out = run("lsblk", &["-J", "-b", "-o", "PATH,TYPE,FSTYPE,UUID,LABEL,SIZE,SERIAL,MODEL,TRAN,RM"])?;
+    let out = run("lsblk", &["-J", "-b", "-o", &format!("{name},TYPE,FSTYPE,UUID,LABEL,SIZE,SERIAL,MODEL,TRAN,RM,MOUNTPOINT")])?;
     Ok(serde_json::from_str::<Out>(&out).context("lsblk")?.blockdevices)
 }
 
@@ -367,7 +392,8 @@ fn write_table(dev: &str, table: &str, parts: usize) -> Result<()> {
 /// Windows lesen kann.
 pub fn format_target(d: &Disk) -> Result<String> {
     // Eine alte Volume-Gruppe darauf hielte die Platte fest
-    let all = blocks()?;
+    let all = tree()?;
+    ensure!(!all.iter().any(|b| b.path == d.path && b.in_use()), "{} ist in Benutzung", d.path);
     for b in all.iter().filter(|b| b.path == d.path).flat_map(Block::all).filter(|b| b.kind == "lvm") {
         run("lvchange", &["-an", &b.path])?;
     }

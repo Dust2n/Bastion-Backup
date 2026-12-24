@@ -180,13 +180,15 @@ pub fn formattable() -> Result<Vec<Blank>> {
         // Eine unlesbare Aufteilung ist nicht dasselbe wie eine leere Platte
         let parts = layout_of(d.number).ok()?.partitions;
         let parts = parts.iter().filter(|p| !p.gpt_type.eq_ignore_ascii_case(MSR)).count();
-        let medium = on.iter().any(|l| root(*l).join("sources\\boot.wim").exists() || name(l).starts_with("Ventoy"));
+        // Auch ein Windows auf einer USB-Platte kann das zu sichernde sein
+        let keep =
+            on.iter().any(|l| has_windows(&l.to_string()) || root(*l).join("sources\\boot.wim").exists() || name(l).starts_with("Ventoy"));
         let content = match (parts, &on[..]) {
             (0, _) => "keine Partition".into(),
             (n, []) => format!("{n} Partition(en)"),
             _ => on.iter().map(|l| format!("{l}: {}", name(l))).collect::<Vec<_>>().join(", "),
         };
-        (d.size >= super::GIB && !medium && (usb || parts == 0)).then_some(Blank { disk: d, usb, content })
+        (d.size >= super::GIB && !keep && (usb || parts == 0)).then_some(Blank { disk: d, usb, content })
     };
     Ok(disks_all().into_iter().filter_map(one).collect())
 }

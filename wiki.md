@@ -359,7 +359,7 @@ Ziel ist ein Hyper-V- oder Proxmox-Host mit Agent. Auch ein gesichertes physisch
 
 ### Exportdatei: Sicherung ohne Verbindung zum Server
 
-Eine Exportdatei (`*.bastion`) enthält eine Sicherung vollständig und verschlüsselt. Sie hilft überall, wo Rechner und Bastion-Server nicht miteinander sprechen können, und eignet sich zum Weglegen, zum Beispiel auf Band.
+Eine Exportdatei (`*.bastion`) enthält eine Sicherung vollständig und mit Passwort verschlüsselt. Sie hilft überall, wo Rechner und Bastion-Server nicht miteinander sprechen können, und eignet sich zum Weglegen, zum Beispiel auf Band.
 
 | Aufgabe | So geht es |
 |---|---|
@@ -371,6 +371,7 @@ Eine Exportdatei (`*.bastion`) enthält eine Sicherung vollständig und verschl�
 | Datei prüfen | `bastion-agent check-file DATEI` liest alles und vergleicht die Prüfsummen |
 
 - **Das Passwort steht nirgends auf dem Server.** Ohne es ist die Datei wertlos. Mindestens 12 Zeichen.
+- Nur das Rettungssystem sichert auf Wunsch ohne Passwort: Feld leer lassen und mit JA bestätigen. Dann kann jeder, der die Datei bekommt, alles lesen. Außer Haus gehört sie nicht.
 - Die Datei enthält immer alles, was zur Sicherung gehört, auch bei einer Folgesicherung.
 - FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
 - Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.
@@ -435,7 +436,7 @@ Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nich
 
 | Ziel | Ergebnis | Voraussetzung |
 |---|---|---|
-| USB-Platte oder andere Platte | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) im Hauptverzeichnis | NTFS oder exFAT, kein Netzwerk nötig. Eine leere oder andere USB-Platte formatiert Bastion über „Andere Platte“, dabei geht ihr Inhalt verloren |
+| USB-Platte oder andere Platte | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) im Hauptverzeichnis | NTFS oder exFAT, kein Netzwerk nötig. Eine leere oder andere USB-Platte steht als „Neu formatieren“ in der Liste, dabei geht ihr Inhalt verloren |
 | Netzwerkfreigabe | Exportdatei im angegebenen Ordner | `\\server\freigabe\ordner` mit Benutzer und Passwort, unter Linux auch NFS als `server:/pfad` |
 | Bastion-Server | Sicherung im Standardspeicher, auch zu einem System, das es dort schon gibt. Übertragen wird nur, was der Server noch nicht hat | Benutzer mit der Rolle Administrator oder Backup-Operator |
 
