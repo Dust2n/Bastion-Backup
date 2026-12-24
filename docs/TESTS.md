@@ -48,6 +48,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
 | 24.12.2026 | 0.8.0+rc2 | Linux, `rettungstest.py` vollständig (12 Minuten). Darin: sichern auf eine dabei formatierte Platte, auf eine Freigabe ohne Passwort und auf den Server; alle drei Sicherungen zurückgespielt und gestartet; Inhalt gleich; gesicherte Platten unverändert | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | Linux, `rettungstest.py` erneut vollständig, mit dem Agent für ESXi | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | Linux: Platte zum Formatieren auswählen | ❌ Auch die Systemplatte stand zur Wahl. Vor der Veröffentlichung behoben, der Test prüft es seitdem |
 | 24.12.2026 | 0.8.0+rc2 | Windows Server 2025 auf NVMe ohne Laufwerksbuchstaben: USB-Platte formatiert, ohne Passwort gesichert (25,9 GiB in knapp 2 Minuten), Datei geprüft | ✅ |
 | 24.12.2026 | 0.8.0+rc2 (Vorstand) | Dasselbe mit Passwort, danach „Datei prüfen“ | ✅ |
