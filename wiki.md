@@ -749,7 +749,7 @@ Protokolle:
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
 - **Speicherziele:** Ordner und eingehängte Freigaben; kein S3 / unveränderlicher Speicher.
 - **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).
-- Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk, also etwa 1 GB je 10 TB Repository bei 1 MB mittlerer Chunk-Größe). Sehr große Umgebungen (> 200 Rechner) brauchen außerdem eine externe Datenbank.
+- Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk, also etwa 1 GB je 10 TB Repository bei 1 MB mittlerer Chunk-Größe). Die SQLite-Datenbank genügt auch für viele Rechner: Mit 200 Rechnern und einem halben Jahr Verlauf antwortet jede Abfrage der Oberfläche in unter 0,1 Sekunden, mit 1000 meist in unter 0,5 Sekunden (gemessen mit gespielten Rechnern).
 
 ---
 

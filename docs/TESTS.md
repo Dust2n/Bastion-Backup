@@ -58,6 +58,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 25.12.2026 | nach 0.8.0+rc3 | `lasttest.py` mit 200 gespielten Geräten und 180 Tagen Verlauf (36.000 Vorgänge, Datenbank 77 MiB), alle Backups (je 2 MiB) auf einmal: jede Abfrage der Oberfläche in höchstens 79 ms, Server 136 MiB Arbeitsspeicher | ✅ Vorher 753 MiB: Der Server gab Speicher nicht zurück. Behoben |
+| 25.12.2026 | nach 0.8.0+rc3 | Dasselbe mit 1000 Geräten (180.000 Vorgänge, Datenbank 386 MiB): jede Abfrage in höchstens 440 ms, 618 MiB Arbeitsspeicher | ✅ Vorher 3,7 GiB |
 | 25.12.2026 | nach 0.8.0+rc3 | `servertest.py`, dazu Laptops: 5 Tage ohne Verbindung keine Meldung, nach 20 Tagen Warnung in Monitoring und E-Mail, wartendes Backup verfällt nicht und läuft beim Verbinden, Abbruch mitten im Backup zählt nicht als Fehler | ✅ |
 | 25.12.2026 | nach 0.8.0+rc3 | `dateitest.py` und `vmtest.py`, auch gegen den Go-Server | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | `servertest.py`: Abstürze von Server und Agent mitten im Backup, beschädigter Block, Löschen mit Freigabe, Wechsel zum Go-Server und zurück | ✅ |
