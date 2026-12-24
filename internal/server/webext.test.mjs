@@ -17,7 +17,7 @@ test('schedules and kinds of tests', () => {
   assert.equal(scheduleText(null), 'Kein Zeitplan');
   assert.equal(scheduleText({ day: -1, clock: '05:30' }), 'Täglich, 05:30 Uhr');
   assert.equal(scheduleText({ day: 0, clock: '05:30' }), 'Sonntag, 05:30 Uhr');
-  assert.equal(testKind('@check-vm'), 'VM-Sicherungen des Hosts prüfen');
+  assert.equal(testKind('@check-vm'), 'VM-Backups des Hosts prüfen');
   assert.equal(testKind('661ce944'), 'VM starten');
 });
 

@@ -62,7 +62,7 @@ sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :84
 ### Your first backup
 
 1. Open `https://<server>:8443` and sign in as `admin`. Find the initial password in `initial-admin-password.txt` in the data directory, normally `/var/lib/bastion-server/` on Debian. Change it after signing in.
-2. Set the server address used by agents. Configure the [server backup](wiki.md#11-server-sicherung-und-notfall-wiederherstellung-des-servers) and store its password separately.
+2. Set the server address used by agents. Configure the [server backup](wiki.md#11-server-backup-und-notfall-wiederherstellung-des-servers) and store its password separately.
 3. Add storage on a second device. Deploy an agent and assign a backup plan.
 4. Run the backup, restore one file to a separate directory and compare it with the original.
 

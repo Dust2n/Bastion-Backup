@@ -78,7 +78,7 @@ export async function rolloutPage(el, ctx) {
 
   // ---------- Installieren ----------
   const imagePlans = (plans || []).map((p) => p.plan ?? p).filter((p) => p.kind !== 'vm');
-  const roleNote = note('', 'Der Backup-Auftrag sichert nur den Host. VMs danach unter „Backups“ auswählen.');
+  const roleNote = note('', 'Der Backup-Auftrag sichert nur den Host. VMs danach unter „Aufträge“ auswählen.');
   roleNote.hidden = true;
   const install = async (v, list) => {
     const r = await api('rollouts', 'POST', { targets: list, method: v.method, cred_id: Number(v.cred_id), plan_id: Number(v.plan_id), group: v.group.trim() });

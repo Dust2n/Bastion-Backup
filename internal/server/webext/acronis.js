@@ -1,5 +1,5 @@
 // Wiederherstellung › Acronis-Import: Speicherorte mit .tibx-Archiven
-// durchsuchen und einzelne Zeitpunkte als Sicherung oder neue VM übernehmen.
+// durchsuchen und einzelne Zeitpunkte als Backup oder neue VM übernehmen.
 import { h, api, state, note, field, check, block, fold, actions, grid, options, jobState, openJob, table, button, dialog, confirm, form, toast } from './ui.js';
 import { bytes, when, networks, volumesText, collectArchives, placeFor } from './logic.js';
 
