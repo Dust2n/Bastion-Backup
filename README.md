@@ -100,7 +100,7 @@ Noch offen:
 
 ## Dokumentation
 
-[Handbuch](wiki.md) · [Wiederherstellung](wiki.md#8-wiederherstellung) · [Rettungsmedien](wiki.md#9-rettungssystem-winpe--linux--pxe) · [Grenzen](wiki.md#19-grenzen) · [Fehlerbehebung](wiki.md#18-fehlerbehebung)
+[Handbuch](wiki.md) · [Wiederherstellung](wiki.md#8-wiederherstellung) · [Rettungsmedien](wiki.md#9-rettungssystem-winpe--linux--pxe) · [Grenzen](wiki.md#19-grenzen) · [Fehlerbehebung](wiki.md#18-fehlerbehebung) · [Testnachweis](docs/TESTS.md)
 
 <details>
 <summary><strong>Technische Referenz zu Installation, Agent-Verteilung, Wiederherstellung und Entwicklung</strong></summary>
