@@ -308,7 +308,7 @@ fn to_disk(ui: &Ui, rep: &Report, src: &mut Offline) -> Result<bool> {
     let mut rows: Vec<_> = places.iter().map(row).collect();
     if !blanks.is_empty() {
         let mut r = vec![String::new(); 6];
-        (r[0], r[1]) = ("Platte formatieren".into(), "Löscht ihren Inhalt".into());
+        (r[0], r[1]) = ("Andere Platte".into(), "Formatieren".into());
         rows.push(r);
     }
     let cols = [("Laufwerk", 24), ("Name", 20), ("Art", 6), ("Format", 6), ("Größe", 10), ("Frei", 10)];

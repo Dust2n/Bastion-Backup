@@ -435,7 +435,7 @@ Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nich
 
 | Ziel | Ergebnis | Voraussetzung |
 |---|---|---|
-| USB-Platte oder andere Platte | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) im Hauptverzeichnis | NTFS oder exFAT, kein Netzwerk nötig. Eine leere oder andere USB-Platte formatiert Bastion auf Wunsch, dabei geht ihr Inhalt verloren |
+| USB-Platte oder andere Platte | [Exportdatei](#exportdatei-sicherung-ohne-verbindung-zum-server) im Hauptverzeichnis | NTFS oder exFAT, kein Netzwerk nötig. Eine leere oder andere USB-Platte formatiert Bastion über „Andere Platte“, dabei geht ihr Inhalt verloren |
 | Netzwerkfreigabe | Exportdatei im angegebenen Ordner | `\\server\freigabe\ordner` mit Benutzer und Passwort, unter Linux auch NFS als `server:/pfad` |
 | Bastion-Server | Sicherung im Standardspeicher, auch zu einem System, das es dort schon gibt. Übertragen wird nur, was der Server noch nicht hat | Benutzer mit der Rolle Administrator oder Backup-Operator |
 

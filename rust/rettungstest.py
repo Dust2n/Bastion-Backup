@@ -469,7 +469,7 @@ def main():
 
         begin("1")
         m.see("Ziel wählen")
-        m.see("Platte formatieren")
+        m.see("Andere Platte")
         m.keys("\x1b[B" * sum("/dev/" in l for l in m.screen().splitlines()) + "\r")
         m.see("Welche Platte formatieren")
         assert " USB " in m.screen() and "SYSTEM" not in m.screen() and "DATEN" not in m.screen(), m.screen()
