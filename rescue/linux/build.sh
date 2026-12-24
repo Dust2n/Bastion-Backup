@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 
 echo "== Basissystem ($SUITE)"
 debootstrap --variant=minbase \
-  --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,kbd,console-setup,cifs-utils,nfs-common \
+  --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,kbd,console-setup,cifs-utils,nfs-common \
   "$SUITE" "$ROOT" "$MIRROR"
 
 echo "== Bastion einrichten"

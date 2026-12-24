@@ -172,6 +172,11 @@ impl Block {
         std::iter::once(self).chain(self.children.iter().flat_map(Self::all)).collect()
     }
 
+    /// Echte Platte, nicht nur eine im Arbeitsspeicher.
+    pub fn is_disk(&self) -> bool {
+        self.kind == "disk" && !["/dev/loop", "/dev/zram", "/dev/ram"].iter().any(|p| self.path.starts_with(p))
+    }
+
     pub fn bytes(&self) -> i64 {
         text(&self.size).parse().unwrap_or(0)
     }
@@ -208,19 +213,12 @@ fn unmount(dir: &Path) {
 
 /// Platten, auf die eine Wiederherstellung schreiben darf.
 pub fn disks() -> Result<Vec<Disk>> {
-    let usable = |b: &Block| {
-        let virt = ["/dev/loop", "/dev/zram", "/dev/ram"].iter().any(|p| b.path.starts_with(p));
-        b.kind == "disk" && b.tran != "usb" && !["1", "true"].contains(&&*text(&b.rm)) && !virt
-    };
-    let disk = |(i, b): (usize, Block)| Disk {
-        number: i,
-        size: b.bytes(),
-        serial: b.serial.trim().into(),
-        model: b.model.trim().into(),
-        name: b.path.clone(),
-        path: b.path,
-    };
-    Ok(blocks()?.into_iter().enumerate().filter(|(_, b)| usable(b)).map(disk).collect())
+    let usable = |b: &Block| b.is_disk() && b.tran != "usb" && !["1", "true"].contains(&&*text(&b.rm));
+    Ok(blocks()?.into_iter().enumerate().filter(|(_, b)| usable(b)).map(|(i, b)| as_disk(i, b)).collect())
+}
+
+pub fn as_disk(number: usize, b: Block) -> Disk {
+    Disk { number, size: b.bytes(), serial: b.serial.trim().into(), model: b.model.trim().into(), name: b.path.clone(), path: b.path }
 }
 
 /// Sucht auf allen Platten nach einem Auftrag. Der im neuen Gast heißt anders
@@ -317,24 +315,7 @@ fn format<'a>(job: &'a Job) -> Result<Vec<Volume<'a>>> {
         table += &format!("start={start}, size={}, type={}{boot}\n", p.size / 512, part_type(p.source, gpt));
         start += p.size / 512;
     }
-    let mut c = Command::new("sfdisk")
-        .args(["--no-reread", "-f", dev])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    c.stdin.take().context("sfdisk")?.write_all(table.as_bytes())?;
-    let out = c.wait_with_output()?;
-    ensure!(out.status.success(), "sfdisk: {}", String::from_utf8_lossy(&out.stderr).trim());
-    let _ = run("partprobe", &[dev]);
-    let last = part_path(dev, job.plan.len());
-    for _ in 0..50 {
-        let _ = run("udevadm", &["settle"]);
-        if Path::new(&last).exists() {
-            break;
-        }
-        thread::sleep(std::time::Duration::from_millis(200));
-    }
+    write_table(dev, &table, job.plan.len())?;
 
     let mut out = vec![];
     for (i, p) in job.plan.iter().enumerate() {
@@ -358,6 +339,48 @@ fn format<'a>(job: &'a Job) -> Result<Vec<Volume<'a>>> {
         mkfs(&v.dev, &v.part.fs, &v.part.uuid, v.label)?;
     }
     Ok(out)
+}
+
+fn write_table(dev: &str, table: &str, parts: usize) -> Result<()> {
+    let mut c = Command::new("sfdisk")
+        .args(["--no-reread", "-f", dev])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    c.stdin.take().context("sfdisk")?.write_all(table.as_bytes())?;
+    let out = c.wait_with_output()?;
+    ensure!(out.status.success(), "sfdisk: {}", String::from_utf8_lossy(&out.stderr).trim());
+    let _ = run("partprobe", &[dev]);
+    let last = part_path(dev, parts);
+    for _ in 0..50 {
+        let _ = run("udevadm", &["settle"]);
+        if Path::new(&last).exists() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+/// Leert eine Platte und macht daraus ein Laufwerk für Sicherungen, das auch
+/// Windows lesen kann.
+pub fn format_target(d: &Disk) -> Result<String> {
+    // Eine alte Volume-Gruppe darauf hielte die Platte fest
+    let all = blocks()?;
+    for b in all.iter().filter(|b| b.path == d.path).flat_map(Block::all).filter(|b| b.kind == "lvm") {
+        run("lvchange", &["-an", &b.path])?;
+    }
+    // Ohne `-f`: Was noch benutzt wird, bleibt
+    let parts = all.iter().filter(|b| b.path == d.path).flat_map(Block::all).filter(|b| b.kind == "part");
+    for p in parts.map(|b| &*b.path).chain([&*d.path]) {
+        run("wipefs", &["-a", p])?;
+    }
+    write_table(&d.path, "label: gpt\nstart=2048, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n", 1)?;
+    let dev = part_path(&d.path, 1);
+    run("mkfs.exfat", &["-L", "Backup", &dev])?;
+    let _ = run("udevadm", &["settle"]);
+    Ok(dev)
 }
 
 /// Eingehängte Laufwerke des neuen Systems.

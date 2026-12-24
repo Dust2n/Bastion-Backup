@@ -8,7 +8,7 @@ mod os;
 
 use super::menu::{SHORT, day, login, network, show_error};
 use super::ui::{OFF, ON, Ui};
-use super::{Export, cards, exports_in, span};
+use super::{Disk, Export, cards, exports_in, span};
 use crate::backup::{self, Params};
 use crate::client::{Client, status};
 use crate::report::{Outcome, Report};
@@ -81,6 +81,14 @@ struct Place {
     size: i64,
     free: Option<i64>,
     usb: bool,
+}
+
+/// Platte, die sich als Ziel formatieren lässt.
+struct Blank {
+    disk: Disk,
+    usb: bool,
+    /// Was jetzt darauf ist.
+    content: String,
 }
 
 /// Erreichbarer Ordner. Mit `drop` ist er wieder getrennt.
@@ -289,19 +297,32 @@ fn new_password(ui: &Ui) -> Option<String> {
 fn to_disk(ui: &Ui, rep: &Report, src: &mut Offline) -> Result<bool> {
     let mut places = os::places(src)?;
     places.sort_by_key(|p| !p.usb);
-    ensure!(!places.is_empty(), "keine weitere Platte gefunden. Bitte eine USB-Platte mit NTFS oder exFAT anschließen");
+    let blanks = os::formattable()?;
+    ensure!(!places.is_empty() || !blanks.is_empty(), "keine weitere Platte gefunden. Bitte eine USB-Platte anschließen");
     let row = |p: &Place| {
         let free = p.free.map_or("–".into(), human);
         // Buchstaben und Namen sind hier andere als im gesicherten System
         let own = p.key.as_ref().filter(|k| **k != p.at).map_or_else(String::new, |k| format!(" (dort {k})"));
         vec![format!("{}{own}", p.at), p.label.clone(), if p.usb { "USB" } else { "intern" }.into(), p.fs.clone(), human(p.size), free]
     };
-    let rows: Vec<_> = places.iter().map(row).collect();
+    let mut rows: Vec<_> = places.iter().map(row).collect();
+    if !blanks.is_empty() {
+        let mut r = vec![String::new(); 6];
+        (r[0], r[1]) = ("Platte formatieren".into(), "Löscht ihren Inhalt".into());
+        rows.push(r);
+    }
     let cols = [("Laufwerk", 24), ("Name", 20), ("Art", 6), ("Format", 6), ("Größe", 10), ("Frei", 10)];
     let Some(i) = ui.choose("Ziel wählen", &["Die Datei kommt ins Hauptverzeichnis. Vorhandenes bleibt.".into()], &cols, &rows) else {
         return Ok(false);
     };
-    let place = &places[i];
+    let made;
+    let place = if let Some(p) = places.get(i) {
+        p
+    } else {
+        let Some(p) = format_disk(ui, rep, &blanks)? else { return Ok(false) };
+        made = p;
+        &made
+    };
     let fat = ["fat32", "vfat", "fat"].contains(&&*place.fs.to_lowercase());
     ensure!(!fat || src.used() < 4 * GIB, "FAT32 nimmt nur Dateien bis 4 GB. Bitte eine Platte mit NTFS oder exFAT verwenden");
     if let Some(k) = &place.key {
@@ -319,6 +340,38 @@ fn to_disk(ui: &Ui, rep: &Report, src: &mut Offline) -> Result<bool> {
     let folder = os::attach(place)?;
     let free = os::free(&folder.path);
     to_file(ui, rep, src, folder, &format!("{} {}", place.at, place.label), free)
+}
+
+/// Macht aus einer ganzen Platte ein leeres Ziel. `None`: zurück.
+fn format_disk(ui: &Ui, rep: &Report, blanks: &[Blank]) -> Result<Option<Place>> {
+    const TITLE: &str = "Platte formatieren";
+    let kind = |b: &Blank| if b.usb { "USB" } else { "intern" }.to_owned();
+    let row = |b: &Blank| vec![b.disk.model.clone(), b.disk.serial.clone(), kind(b), human(b.disk.size), b.content.clone()];
+    let rows: Vec<_> = blanks.iter().map(row).collect();
+    let cols = [("Modell", 26), ("Seriennummer", 18), ("Art", 6), ("Größe", 10), ("Inhalt", 28)];
+    let lines = ["Interne Platten stehen hier nur, wenn sie leer sind.".into()];
+    let Some(i) = ui.choose("Welche Platte formatieren?", &lines, &cols, &rows) else { return Ok(None) };
+    let b = &blanks[i];
+    let name = format!("{} · {} · {}", b.disk.model, kind(b), human(b.disk.size));
+    let lines = [
+        format!("Platte:  {name}"),
+        format!("Serie:   {}", b.disk.serial),
+        format!("Inhalt:  {}", b.content),
+        String::new(),
+        "ALLE DATEN auf dieser Platte werden gelöscht!".into(),
+    ];
+    if !ui.confirm(TITLE, &lines) {
+        return Ok(None);
+    }
+    let p = ui.progress(TITLE);
+    p.set(30.0, &[&format!("Formatiere {name} …")]);
+    // Seit der Auswahl kann jemand umgesteckt haben
+    let same =
+        |n: &Blank| (&n.disk.path, &n.disk.serial, n.disk.size) == (&b.disk.path, &b.disk.serial, b.disk.size) && n.content == b.content;
+    ensure!(os::formattable()?.iter().any(same), "{name} hat sich geändert. Bitte noch einmal auswählen");
+    let place = os::format(b).with_context(|| format!("{name} lässt sich nicht formatieren"))?;
+    say!(rep, "Platte formatiert: {name}");
+    Ok(Some(place))
 }
 
 fn to_share(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {

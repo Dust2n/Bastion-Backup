@@ -98,8 +98,23 @@ pub fn configured() -> Server {
     Server::new(&s.url, &s.fingerprint)
 }
 
-/// Netz und Treiber richtet `wpeinit` vor dem Start ein.
-pub fn prepare() {}
+/// Netz und Treiber richtet `wpeinit` vor dem Start ein. Buchstaben bekommen
+/// aber nicht immer alle Laufwerke, zum Beispiel beim Start über Ventoy.
+/// Startpartition und Wiederherstellung bleiben ohne.
+pub fn prepare() {
+    if !in_rescue() {
+        return;
+    }
+    for v in win::hidden_volumes() {
+        let Ok((d, p)) = place(v.trim_end_matches('\\')) else { continue };
+        if !table(d).is_ok_and(|t| t.iter().any(|e| e.number == p && e.holds_data())) {
+            continue;
+        }
+        let used = win::letters();
+        let Some(l) = ('C'..='Z').find(|l| *l != 'X' && !used.contains(l)) else { return };
+        let _ = win::set_letter(l, &v);
+    }
+}
 
 pub fn reboot() {
     let _ = run("wpeutil.exe", &["reboot"]);
@@ -202,6 +217,14 @@ struct Entry {
     id: Vec<u8>,
 }
 
+impl Entry {
+    /// Gewöhnliches Laufwerk: weder versteckt noch für Start oder Wartung.
+    fn holds_data(&self) -> bool {
+        const BASIC: [u8; 16] = [0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7];
+        self.kind == BASIC || matches!(self.kind[..], [0x01 | 0x04 | 0x06 | 0x07 | 0x0b | 0x0c | 0x0e])
+    }
+}
+
 const MSR: [u8; 16] = [0x16, 0xe3, 0xc9, 0xe3, 0x5c, 0x0b, 0xb8, 0x4d, 0x81, 0x7d, 0xf9, 0x2d, 0xf0, 0x02, 0x15, 0xae];
 
 fn entries(b: &[u8]) -> Vec<Entry> {
@@ -254,7 +277,11 @@ fn table(disk: usize) -> Result<Vec<Entry>> {
 
 /// Platte und Partition hinter einem Laufwerksbuchstaben.
 pub fn location(letter: char) -> Result<(usize, u32)> {
-    let b = disk::ask(&disk::device(&format!("\\\\.\\{letter}:"))?, IOCTL_STORAGE_GET_DEVICE_NUMBER, &[], 12)?;
+    place(&format!("\\\\.\\{letter}:"))
+}
+
+fn place(device: &str) -> Result<(usize, u32)> {
+    let b = disk::ask(&disk::device(device)?, IOCTL_STORAGE_GET_DEVICE_NUMBER, &[], 12)?;
     ensure!(b.len() >= 12, "Gerätenummer nicht lesbar");
     Ok((u32_at(&b, 4) as usize, u32_at(&b, 8)))
 }
@@ -290,6 +317,16 @@ pub fn find_exports() -> Vec<super::Export> {
 }
 
 // ---------- Partitionieren ----------
+
+/// Leert eine Platte und macht daraus ein Laufwerk für Sicherungen.
+pub fn format_target(d: &Disk) -> Result<char> {
+    let used = win::letters();
+    let l = ('D'..='W').rev().find(|l| !used.contains(l)).context("keine freien Laufwerksbuchstaben in WinPE")?;
+    // Manche Sticks kennen nur MBR
+    let s = "clean\nconvert gpt noerr\ncreate partition primary\nformat fs=ntfs quick label=\"Backup\"";
+    diskpart(&format!("{}{s}\nassign letter={l}\nexit\n", select(d.number)))?;
+    Ok(l)
+}
 
 /// Eine Platte mit ihrer neuen Aufteilung.
 pub struct Job<'a> {
@@ -575,6 +612,8 @@ mod tests {
         b[0] = 0;
         assert_eq!(entries(&b)[0].id, [7, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0]);
         assert!(entries(&[]).is_empty());
+        let data = |kind: &[u8]| Entry { number: 1, offset: 0, kind: kind.into(), id: vec![] }.holds_data();
+        assert!(data(&[7]) && !data(&[0x27]) && !data(&[0xef]) && !data(&MSR));
     }
 
     #[test]

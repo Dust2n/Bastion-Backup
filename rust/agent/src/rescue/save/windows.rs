@@ -1,14 +1,14 @@
 //! Findet unter WinPE das installierte Windows und mögliche Ziele.
 
-use super::super::os::{detail, disks_all, drives, layout_of, location};
+use super::super::os::{detail, disks_all, drives, format_target, layout_of, location, prepare};
 use super::super::ui::Ui;
-use super::{Folder, Offline, Place, Share};
+use super::{Blank, Folder, Offline, Place, Share};
 use crate::import::{foreign, has_windows};
 use crate::report::Report;
 use crate::say;
 use crate::system::{PsDisk, run};
 use anyhow::{Context, Result, ensure};
-use bastion_core::model::Zone;
+use bastion_core::{human, model::Zone};
 use bastion_windows::file;
 use bastion_windows::{disk, net};
 use std::collections::HashMap;
@@ -16,12 +16,28 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+const MSR: &str = "e3c9e316-0b5c-4db8-817d-f92df00215ae";
+
 fn root(l: char) -> PathBuf {
     format!("{l}:\\").into()
 }
 
-pub fn nothing() -> &'static str {
-    "kein installiertes Windows gefunden. Fehlt ein Treiber für die Festplatte, gehört er ins Rettungssystem. Für Linux das Linux-Rettungssystem starten"
+/// Mit dem, was zu sehen war: Daran erkennt man, was fehlt.
+pub fn nothing() -> String {
+    let disks: Vec<_> = disks_all().into_iter().filter(|(_, usb)| !usb).map(|(d, _)| d).collect();
+    if disks.is_empty() {
+        return "keine Festplatte gefunden. Ihr Treiber fehlt im Rettungssystem, oder das BIOS verwaltet sie als RAID".into();
+    }
+    let on = |n| {
+        let one = |l: char| {
+            let (fs, label) = file::volume(&root(l)).unwrap_or(("nicht lesbar".into(), String::new()));
+            format!("{l}: {fs} {label}").trim().to_owned()
+        };
+        let all: Vec<_> = drives().filter(|l| location(*l).is_ok_and(|(d, _)| d == n)).map(one).collect();
+        if all.is_empty() { "keine Laufwerke".into() } else { all.join(", ") }
+    };
+    let list: Vec<_> = disks.iter().map(|d| format!("{} {} ({})", d.model, human(d.size), on(d.number))).collect();
+    format!("kein installiertes Windows gefunden. Für Linux das Linux-Rettungssystem starten. Gefunden: {}", list.join("; "))
 }
 
 // ---------- BitLocker ----------
@@ -39,6 +55,7 @@ fn key_ids(text: &str) -> Vec<String> {
 
 /// Entsperrt verschlüsselte Laufwerke mit ihrem Wiederherstellungsschlüssel.
 pub fn unlock(ui: &Ui, rep: &Report) -> Result<()> {
+    prepare(); // seit dem Start kann eine Platte dazugekommen sein
     for l in drives().filter(|l| locked(*l)).collect::<Vec<_>>() {
         let drive = format!("{l}:");
         let info = run("manage-bde.exe", &["-protectors", "-get", &drive, "-Type", "RecoveryPassword"]);
@@ -154,6 +171,31 @@ pub fn places(src: &Offline) -> Result<Vec<Place>> {
         ok.then(|| Place { at: format!("{l}:"), key, label, fs, size: size as i64, free: Some(free as i64), usb })
     };
     Ok(drives().filter_map(one).filter(|p| p.size >= super::GIB).collect())
+}
+
+pub fn formattable() -> Result<Vec<Blank>> {
+    let one = |(d, usb): (super::Disk, bool)| {
+        let on: Vec<_> = drives().filter(|l| location(*l).is_ok_and(|(n, _)| n == d.number)).collect();
+        let name = |l: &char| file::volume(&root(*l)).map_or_else(|_| "nicht lesbar".into(), |(fs, label)| format!("{label} {fs}"));
+        // Eine unlesbare Aufteilung ist nicht dasselbe wie eine leere Platte
+        let parts = layout_of(d.number).ok()?.partitions;
+        let parts = parts.iter().filter(|p| !p.gpt_type.eq_ignore_ascii_case(MSR)).count();
+        let medium = on.iter().any(|l| root(*l).join("sources\\boot.wim").exists() || name(l).starts_with("Ventoy"));
+        let content = match (parts, &on[..]) {
+            (0, _) => "keine Partition".into(),
+            (n, []) => format!("{n} Partition(en)"),
+            _ => on.iter().map(|l| format!("{l}: {}", name(l))).collect::<Vec<_>>().join(", "),
+        };
+        (d.size >= super::GIB && !medium && (usb || parts == 0)).then_some(Blank { disk: d, usb, content })
+    };
+    Ok(disks_all().into_iter().filter_map(one).collect())
+}
+
+pub fn format(b: &Blank) -> Result<Place> {
+    let l = format_target(&b.disk)?;
+    let (fs, label) = file::volume(&root(l))?;
+    let (size, free) = file::space(&root(l))?;
+    Ok(Place { at: format!("{l}:"), key: None, label, fs, size: size as i64, free: Some(free as i64), usb: b.usb })
 }
 
 pub fn release(_: &mut Offline, _: &str) -> Result<()> {

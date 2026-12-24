@@ -1,8 +1,8 @@
 //! Findet im Linux-Rettungssystem das installierte Linux und mögliche Ziele.
 
-use super::super::os::{Block, blocks};
+use super::super::os::{Block, as_disk, blocks, format_target};
 use super::super::ui::Ui;
-use super::{Folder, Offline, Place, Share};
+use super::{Blank, Folder, Offline, Place, Share};
 use crate::report::Report;
 use crate::system::{self, run};
 use anyhow::{Context, Result, bail, ensure};
@@ -225,6 +225,23 @@ pub fn places(src: &Offline) -> Result<Vec<Place>> {
         }
     }
     Ok(out)
+}
+
+pub fn formattable() -> Result<Vec<Blank>> {
+    let one = |(i, d): (usize, Block)| {
+        let content: Vec<_> = d.all().iter().filter(|b| !b.fstype.is_empty()).map(|b| format!("{} {}", b.label, b.fstype)).collect();
+        let medium = d.all().iter().any(|b| b.fstype == "iso9660" || ["Ventoy", "VTOYEFI"].contains(&&*b.label));
+        let (usb, empty) = (d.tran == "usb", content.is_empty() && d.all().len() == 1);
+        let content = if empty { "keine Partition".into() } else { content.join(", ") };
+        let ok = d.is_disk() && d.bytes() >= super::GIB && !medium && (usb || empty);
+        ok.then(|| Blank { disk: as_disk(i, d), usb, content: content.trim().into() })
+    };
+    Ok(blocks()?.into_iter().enumerate().filter_map(one).collect())
+}
+
+pub fn format(b: &Blank) -> Result<Place> {
+    let at = format_target(&b.disk)?;
+    Ok(Place { at, key: None, label: "Backup".into(), fs: "exfat".into(), size: b.disk.size, free: None, usb: b.usb })
 }
 
 /// Hängt ein Volume aus, damit es als Ziel beschreibbar wird.

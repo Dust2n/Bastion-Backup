@@ -429,7 +429,6 @@ def main():
         p.sh("smbpasswd", "-c", smb, "-a", "-s", "root", input=f"{PASS}\n{PASS}\n")
         smbd = start("smbd", "smbd", "-F", "-s", smb)
         usb = disk("sicher-usb", 3 * GIB)
-        p.sh("mkfs.ext4", "-qFL", "BACKUP", usb)
         m = Machine("sichern", (own[0], "SYSTEM"), (own[1], "DATEN"), (usb, "USB"))
         old = p.sh("sha256sum", *own)
         m.rescue()
@@ -470,9 +469,13 @@ def main():
 
         begin("1")
         m.see("Ziel wählen")
-        m.see("BACKUP")
-        rows = [l for l in m.screen().splitlines() if "/dev/" in l]
-        m.keys("\x1b[B" * next(i for i, l in enumerate(rows) if "BACKUP" in l) + "\r")
+        m.see("Platte formatieren")
+        m.keys("\x1b[B" * sum("/dev/" in l for l in m.screen().splitlines()) + "\r")
+        m.see("Welche Platte formatieren")
+        assert " USB " in m.screen() and "SYSTEM" not in m.screen() and "DATEN" not in m.screen(), m.screen()
+        m.keys("\r")
+        m.see("ALLE DATEN")
+        m.keys("JA\r")
         new_file()
 
         def sign_in(password):
@@ -517,7 +520,7 @@ def main():
         assert {"/", "/srv", "/daten2", "/boot/efi"} <= keys, keys
         assert offline["agent_id"] == src["id"] and offline["new_bytes"] < offline["bytes"] / 20, offline
         [os.remove(f) for f in own]
-        p.step(f"Rechner im Rettungssystem gesichert: auf Platte, Freigabe und Server ({offline['new_bytes'] >> 20} MiB neu), seine Platten sind unverändert")
+        p.step(f"Rechner im Rettungssystem gesichert: auf eine dabei formatierte Platte, Freigabe und Server ({offline['new_bytes'] >> 20} MiB neu), seine Platten sind unverändert")
 
         def restored(name, disks, choose, net=True, data=True, daten2=True):
             """`data`: auch die zweite Platte zurückspielen"""
