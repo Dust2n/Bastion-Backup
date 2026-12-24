@@ -4,11 +4,11 @@ use super::Disk;
 use super::ui::Server;
 use crate::report::Report;
 use crate::say;
-use crate::system::{hostname, run};
+use crate::system::{PsDisk, PsPart, hostname, run};
 use anyhow::{Context, Result, ensure};
 use bastion_core::layout::{self, Machine, Planned};
 use bastion_core::model::Snapshot;
-use bastion_core::store;
+use bastion_core::{guid, store};
 use bastion_windows::disk::{
     self, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
 };
@@ -98,8 +98,23 @@ pub fn configured() -> Server {
     Server::new(&s.url, &s.fingerprint)
 }
 
-/// Netz und Treiber richtet `wpeinit` vor dem Start ein.
-pub fn prepare() {}
+/// Netz und Treiber richtet `wpeinit` vor dem Start ein. Buchstaben bekommen
+/// aber nicht immer alle Laufwerke, zum Beispiel beim Start über Ventoy.
+/// Startpartition und Wiederherstellung bleiben ohne.
+pub fn prepare() {
+    if !in_rescue() {
+        return;
+    }
+    for v in win::hidden_volumes() {
+        let Ok((d, p)) = place(v.trim_end_matches('\\')) else { continue };
+        if !table(d).is_ok_and(|t| t.iter().any(|e| e.number == p && e.holds_data())) {
+            continue;
+        }
+        let used = win::letters();
+        let Some(l) = ('C'..='Z').find(|l| *l != 'X' && !used.contains(l)) else { return };
+        let _ = win::set_letter(l, &v);
+    }
+}
 
 pub fn reboot() {
     let _ = run("wpeutil.exe", &["reboot"]);
@@ -160,11 +175,13 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
 }
 
 /// Fragt die Geräte selbst: Ein schlankes WinPE hat kein PowerShell.
-fn disk_info(n: usize) -> Option<Disk> {
+/// Dazu, ob sie über USB angeschlossen ist.
+pub fn detail(n: usize) -> Option<(Disk, bool)> {
     const USB: u32 = 7;
     let f = disk::device(&physical(n)).ok()?;
     let geometry = disk::ask(&f, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], 256).ok()?;
     let mut d = Disk { number: n, name: physical(n), path: physical(n), size: u64_at(&geometry, 24) as i64, ..Disk::default() };
+    let mut usb = false;
     if let Ok(b) = disk::ask(&f, IOCTL_STORAGE_QUERY_PROPERTY, &[0; 12], 1024) {
         let text = |at| {
             let from = u32_at(&b, at) as usize;
@@ -173,16 +190,19 @@ fn disk_info(n: usize) -> Option<Disk> {
         };
         d.model = format!("{} {}", text(12), text(16)).trim().into();
         d.serial = text(24);
-        if u32_at(&b, 28) == USB {
-            return None; // das Rettungsmedium selbst oder eine externe Platte
-        }
+        usb = u32_at(&b, 28) == USB;
     }
-    (d.size > 0).then_some(d)
+    (d.size > 0).then_some((d, usb))
+}
+
+pub fn disks_all() -> Vec<(Disk, bool)> {
+    (0..64).filter_map(detail).collect()
 }
 
 /// Platten, auf die eine Wiederherstellung schreiben darf.
 pub fn disks() -> Result<Vec<Disk>> {
-    let all: Vec<_> = (0..64).filter_map(disk_info).collect();
+    // USB: das Rettungsmedium selbst oder eine externe Platte
+    let all: Vec<_> = disks_all().into_iter().filter(|(_, usb)| !usb).map(|(d, _)| d).collect();
     ensure!(!all.is_empty(), "keine Festplatte gefunden (fehlender Speicher-Treiber? Bei VMs SATA/AHCI statt virtio wählen)");
     Ok(all)
 }
@@ -195,6 +215,14 @@ struct Entry {
     kind: Vec<u8>,
     /// Woran Windows sie wiedererkennt (`MountedDevices`).
     id: Vec<u8>,
+}
+
+impl Entry {
+    /// Gewöhnliches Laufwerk: weder versteckt noch für Start oder Wartung.
+    fn holds_data(&self) -> bool {
+        const BASIC: [u8; 16] = [0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7];
+        self.kind == BASIC || matches!(self.kind[..], [0x01 | 0x04 | 0x06 | 0x07 | 0x0b | 0x0c | 0x0e])
+    }
 }
 
 const MSR: [u8; 16] = [0x16, 0xe3, 0xc9, 0xe3, 0x5c, 0x0b, 0xb8, 0x4d, 0x81, 0x7d, 0xf9, 0x2d, 0xf0, 0x02, 0x15, 0xae];
@@ -213,14 +241,47 @@ fn entries(b: &[u8]) -> Vec<Entry> {
     b.get(48..).unwrap_or_default().as_chunks::<144>().0.iter().take(u32_at(b, 4) as usize).filter_map(one).collect()
 }
 
+/// Aufteilung einer Platte, noch ohne Laufwerke und Dateisysteme.
+fn described(b: &[u8]) -> PsDisk {
+    let gpt = u32_at(b, 0) == 1;
+    let part = |e: Entry, raw: &[u8]| PsPart {
+        number: e.number.into(),
+        offset: e.offset as i64,
+        size: u64_at(raw, 16) as i64,
+        gpt_type: if gpt { guid(&e.kind, true) } else { String::new() },
+        mbr_type: if gpt { 0 } else { e.kind[0].into() },
+        active: !gpt && raw[33] != 0,
+        guid: if gpt { guid(&e.id[8..], true) } else { String::new() },
+        ..PsPart::default()
+    };
+    let raw = |e: &Entry| b[48..].as_chunks::<144>().0.iter().find(|r| u32_at(*r, 24) == e.number && u64_at(*r, 8) == e.offset);
+    // Nummer 0 hat bei MBR der Rahmen um die logischen Laufwerke
+    let all = entries(b).into_iter().filter(|e| e.number > 0);
+    PsDisk {
+        style: if gpt { "GPT" } else { "MBR" }.into(),
+        signature: if gpt { 0 } else { u32_at(b, 8) },
+        partitions: all.filter_map(|e| raw(&e).map(|r| r.to_vec()).map(|r| part(e, &r))).collect(),
+        ..PsDisk::default()
+    }
+}
+
+pub fn layout_of(disk: usize) -> Result<PsDisk> {
+    let f = disk::device(&physical(disk))?;
+    Ok(described(&disk::ask(&f, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, &[], 48 + 128 * 144)?))
+}
+
 fn table(disk: usize) -> Result<Vec<Entry>> {
     let f = disk::device(&physical(disk))?;
     Ok(entries(&disk::ask(&f, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, &[], 48 + 128 * 144)?))
 }
 
 /// Platte und Partition hinter einem Laufwerksbuchstaben.
-fn location(letter: char) -> Result<(usize, u32)> {
-    let b = disk::ask(&disk::device(&format!("\\\\.\\{letter}:"))?, IOCTL_STORAGE_GET_DEVICE_NUMBER, &[], 12)?;
+pub fn location(letter: char) -> Result<(usize, u32)> {
+    place(&format!("\\\\.\\{letter}:"))
+}
+
+fn place(device: &str) -> Result<(usize, u32)> {
+    let b = disk::ask(&disk::device(device)?, IOCTL_STORAGE_GET_DEVICE_NUMBER, &[], 12)?;
     ensure!(b.len() >= 12, "Gerätenummer nicht lesbar");
     Ok((u32_at(&b, 4) as usize, u32_at(&b, 8)))
 }
@@ -228,6 +289,11 @@ fn location(letter: char) -> Result<(usize, u32)> {
 /// Laufwerke außer dem Rettungssystem selbst.
 fn others() -> impl Iterator<Item = char> {
     win::letters().into_iter().filter(|l| ('C'..='Z').contains(l) && *l != 'X')
+}
+
+/// Platten und Sticks mit Laufwerksbuchstaben, ohne das Rettungssystem.
+pub fn drives() -> impl Iterator<Item = char> {
+    win::drives().into_iter().filter(|l| ('C'..='Z').contains(l) && *l != 'X')
 }
 
 /// Sucht auf allen Laufwerken nach einem Auftrag. Der im neuen Gast heißt
@@ -251,6 +317,16 @@ pub fn find_exports() -> Vec<super::Export> {
 }
 
 // ---------- Partitionieren ----------
+
+/// Leert eine Platte und macht daraus ein Laufwerk für Sicherungen.
+pub fn format_target(d: &Disk) -> Result<char> {
+    let used = win::letters();
+    let l = ('D'..='W').rev().find(|l| !used.contains(l)).context("keine freien Laufwerksbuchstaben in WinPE")?;
+    // Manche Sticks kennen nur MBR
+    let s = "clean\nconvert gpt noerr\ncreate partition primary\nformat fs=ntfs quick label=\"Backup\"";
+    diskpart(&format!("{}{s}\nassign letter={l}\nexit\n", select(d.number)))?;
+    Ok(l)
+}
 
 /// Eine Platte mit ihrer neuen Aufteilung.
 pub struct Job<'a> {
@@ -328,7 +404,9 @@ impl Mounts {
                 "esp" => {
                     let l = self.letter('S')?;
                     s += &format!("create partition efi{size}\nformat quick fs=fat32 label=\"System\"\nassign letter={l}\n");
-                    self.boot = self.boot.or(Some(l)).filter(|_| first);
+                    if first {
+                        self.boot = self.boot.or(Some(l));
+                    }
                 }
                 _ => {
                     let l = self.letter(match role {
@@ -386,6 +464,14 @@ pub fn make_bootable(job: &Job, m: &mut Mounts, rep: &Report, _: &Snapshot, _: &
     // Von einem laufenden Windows aus änderte bcdboot dessen Startmenü
     ensure!(in_rescue(), "{} ist kein Rettungssystem", hostname());
     run("bcdboot.exe", &[&format!("{system}:\\Windows"), "/s", &format!("{boot}:"), "/f", firmware])?;
+    // Zeigt auf die alte Wiederherstellungspartition, die es hier nicht gibt.
+    // Damit ließe sich BitLocker nicht einschalten. Windows legt sie neu an
+    match std::fs::remove_file(format!("{system}:\\Windows\\System32\\Recovery\\ReAgent.xml")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            say!(rep, "Warnung: ReAgent.xml nicht entfernt ({e}). BitLocker lässt sich damit nicht einschalten")
+        }
+        _ => {}
+    }
     if let Err(e) = keep_letters(m) {
         // Meist nennt Windows sein eigenes Laufwerk auch so wieder C:
         say!(
@@ -413,7 +499,10 @@ fn keep_letters(m: &Mounts) -> Result<()> {
         }
     }
     ensure!(!values.is_empty(), "keine Laufwerke");
-    let k = registry::load(&m.config()?)?.create("MountedDevices")?;
+    // Erst mit dem Aushängen steht alles auf der Platte, und das geht nur,
+    // wenn darin kein Schlüssel mehr offen ist: `k` muss vor `hive` wegfallen
+    let hive = registry::load(&m.config()?)?;
+    let k = hive.create("MountedDevices")?;
     for n in k.names().iter().filter(|n| n.starts_with("\\DosDevices\\")) {
         k.delete(n)?;
     }
@@ -514,9 +603,17 @@ mod tests {
         e[48..64].fill(9);
         let id = [&b"DMIO:ID:"[..], &[9; 16]].concat();
         assert_eq!(entries(&b), [Entry { number: 3, offset: 16, kind: MSR.into(), id }]); // die zweite ist leer
+        let d = described(&b);
+        let p = &d.partitions[0];
+        assert_eq!(
+            (&*d.style, d.partitions.len(), p.number, p.size, &*p.gpt_type),
+            ("GPT", 1, 3, 256, "e3c9e316-0b5c-4db8-817d-f92df00215ae")
+        );
         b[0] = 0;
         assert_eq!(entries(&b)[0].id, [7, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0]);
         assert!(entries(&[]).is_empty());
+        let data = |kind: &[u8]| Entry { number: 1, offset: 0, kind: kind.into(), id: vec![] }.holds_data();
+        assert!(data(&[7]) && !data(&[0x27]) && !data(&[0xef]) && !data(&MSR));
     }
 
     #[test]

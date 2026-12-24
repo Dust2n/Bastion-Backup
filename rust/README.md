@@ -39,6 +39,7 @@ Fertig im Agent für Linux:
 - Proxmox VE: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
 - VMware: Hosts betreuen und ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM
 - Rettungssystem: mit Code, aus einer Exportdatei ohne Netz oder als laufendes System, auch auf kleinere Platten
+- Rettungssystem sichert den Rechner ohne Agent: auf Platte, Freigabe oder Server
 
 Fertig im Agent für Windows:
 
@@ -46,7 +47,7 @@ Fertig im Agent für Windows:
 - Einrichten als Dienst, mit einer Aufgabe, die ihn nach einem gescheiterten Start nachstartet
 - Hyper-V: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
 - Import aus Acronis
-- Rettungssystem unter WinPE: mit Code oder als laufendes System, auch auf kleinere Platten
+- Rettungssystem unter WinPE: mit Code, aus einer Exportdatei oder als laufendes System, auch auf kleinere Platten, Sichern wie unter Linux
 
 Fehlt noch:
 
@@ -69,7 +70,7 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `dateitest.py` | blättern, herunterladen, Export und Import mit dem Go-Server als Gegenprobe, verschieben, Server neu aufsetzen |
 | `vmtest.py` | VMs, ganze Systeme, Starttests, Import, VMware, Rettungssystem und Netzwerkstart mit gespielten Hosts, dazu jede Antwort im Vergleich zum Go-Server |
 | `pvetest.py` | Agent auf einem echten Proxmox-Host: sichern, zurückspielen, Kopie starten, Starttest, Abbruch |
-| `rettungstest.py` | Rettungssystem mit echten Starts auf einem Proxmox-Host: ganze VM, mit Code, ohne Netz aus einer Exportdatei, laufendes System |
+| `rettungstest.py` | Rettungssystem mit echten Starts auf einem Proxmox-Host: ganze VM, mit Code, ohne Netz aus einer Exportdatei, laufendes System, Sichern ohne Agent auf drei Ziele |
 | `windowstest.ps1` | auf einem Windows-Rechner: Rechte, Ströme, Verweise, Löcher, lange Namen; Go und Rust lesen gegenseitig ihre Exportdateien |
 | `esxtest.py` | Agent sichert VMs eines echten ESXi-Hosts und spielt ihre Platten in einen Ordner zurück |
 | `../tools/praxistest.py` | fertige Pakete: Go installieren, sichern, auf Rust aktualisieren, zurückspielen, Server neu aufbauen |

@@ -124,9 +124,11 @@ impl Info {
         if self.volume.is_empty() { &self.hostname } else { &self.volume }
     }
 
-    /// Zeitpunkt der Sicherung in der Zeitzone dieses Rechners.
+    /// Zeitpunkt der Sicherung in der Zeitzone des gesicherten Rechners.
     pub fn local_time(&self) -> jiff::ZonedDateTime {
-        self.time.parse::<jiff::Timestamp>().unwrap_or_default().to_zoned_datetime(jiff::tz::TimeZone::system())
+        let t = self.time.parse::<jiff::Timestamp>().unwrap_or_default();
+        let zone = self.zones.iter().find(|z| t.as_second() >= z.from).and_then(|z| jiff::tz::Offset::from_seconds(z.offset).ok());
+        t.to_zoned_datetime(zone.map_or_else(jiff::tz::TimeZone::system, jiff::tz::TimeZone::fixed))
     }
 
     /// Vorschlag für den Dateinamen.
@@ -136,7 +138,8 @@ impl Info {
     }
 }
 
-fn zones(now: &jiff::ZonedDateTime) -> Vec<Zone> {
+/// Wechsel der Zeitzone vor `now`, der neueste zuerst.
+pub fn zones(now: &jiff::ZonedDateTime) -> Vec<Zone> {
     let tz = now.time_zone();
     let mut z: Vec<_> =
         tz.preceding(now.timestamp()).take(20).map(|t| Zone { from: t.timestamp().as_second(), offset: t.offset().seconds() }).collect();

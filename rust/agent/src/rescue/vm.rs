@@ -82,7 +82,7 @@ impl Session<'_> {
             lines.push("Esc: diese Platte überspringen.".into());
         }
         let title = if more { format!("Zieldatenträger für {file}") } else { "Zieldatenträger wählen".into() };
-        match self.pick(&title, &lines, free, d.size) {
+        match self.pick(&title, &lines, free, d.size, "") {
             None if boot && free.is_empty() => bail!("kein Datenträger für die Startplatte vorhanden"),
             None if boot => bail!("vom Benutzer abgebrochen"),
             t => Ok(t),

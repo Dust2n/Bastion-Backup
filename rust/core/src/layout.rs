@@ -162,7 +162,7 @@ impl Partition {
     }
 
     /// Ohne diese Partition startet das System nicht.
-    fn boot_critical(&self, os: &str) -> bool {
+    pub fn boot_critical(&self, os: &str) -> bool {
         const MOUNTS: [&str; 6] = ["/", "/boot", "/boot/efi", "/efi", "/usr", "/var"];
         ["system", "boot", "esp"].contains(&&*self.role) || os != "windows" && MOUNTS.contains(&&*norm_volume(os, &self.mount))
     }

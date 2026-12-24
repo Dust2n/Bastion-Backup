@@ -20,7 +20,7 @@ def port(n):
 
 def start(name, *cmd, **env):
     log = open(f"{root}/{name}.log", "a")
-    x = subprocess.Popen(cmd, stdout=log, stderr=log, env={**os.environ, **env})
+    x = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env={**os.environ, **env})
     running.append(x)
     return x
 

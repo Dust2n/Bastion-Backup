@@ -145,8 +145,11 @@ export function ImportDialog() {
             />
           </Field>
         )}
-        <Field label="Passwort der Datei">
-          <input name="password" type="password" required autoComplete="off" />
+        <Field
+          label="Passwort der Datei"
+          hint="Leer lassen, wenn sie ohne Passwort gesichert wurde"
+        >
+          <input name="password" type="password" autoComplete="off" />
         </Field>
         <Field label="System">
           <select name="target">

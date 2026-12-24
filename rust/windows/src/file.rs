@@ -280,6 +280,16 @@ pub fn replace_at_reboot(from: &Path, to: &Path) -> io::Result<()> {
     check(unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT) })
 }
 
+/// Dateisystem und Name eines Volumes.
+pub fn volume(root: &Path) -> io::Result<(String, String)> {
+    let (mut label, mut fs) = ([0_u16; 261], [0_u16; 261]);
+    // SAFETY: Beide Puffer haben die genannte Länge
+    check(unsafe {
+        GetVolumeInformationW(wide(root).as_ptr(), label.as_mut_ptr(), 261, null_mut(), null_mut(), null_mut(), fs.as_mut_ptr(), 261)
+    })?;
+    Ok((text(&fs), text(&label)))
+}
+
 /// Größe und freier Platz eines Volumes.
 pub fn space(root: &Path) -> io::Result<(u64, u64)> {
     let (mut total, mut free) = (0, 0);

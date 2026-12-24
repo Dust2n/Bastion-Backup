@@ -85,6 +85,15 @@ export function parseTargets(selected, text) {
   return [...new Set([...selected, ...text.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean)])];
 }
 
+// Ob Version a neuer ist als b. Vorabversionen (+rc) kommen vor der fertigen
+// Version, Zwischenstände (+dev) danach.
+export function newer(a, b) {
+  const parts = (v) => { const [n, x = ''] = v.split('+'); return [n, x.startsWith('rc') ? 0 : x ? 2 : 1, x]; };
+  const [x, y] = [parts(a), parts(b)];
+  const by = (i) => String(x[i]).localeCompare(String(y[i]), 'en', { numeric: true });
+  return (by(0) || by(1) || by(2)) > 0;
+}
+
 // Hash der Oberfläche: #Seite/Reiter
 export function route(hash) {
   let t = '';

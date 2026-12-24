@@ -717,6 +717,7 @@ const events: Record<string, [string, string]> = {
     "Anmeldung",
     "Anmeldung am Rettungssystem fehlgeschlagen",
   ],
+  rescue_backup: ["Sicherung", "Im Rettungssystem gesichert"],
   password_change: ["Benutzer", "Passwort geändert"],
   user_create: ["Benutzer", "Benutzer angelegt"],
   user_delete: ["Benutzer", "Benutzer entfernt"],

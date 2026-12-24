@@ -31,9 +31,23 @@ pub fn local(t: Timestamp) -> ZonedDateTime {
     t.to_zoned_datetime(zone.map_or_else(TimeZone::system, TimeZone::fixed))
 }
 
-pub fn now() -> ZonedDateTime {
+/// Ohne Server: Die Uhr des Rechners zeigt unter Windows seine Ortszeit. WinPE
+/// kennt die Zeitzone nicht und nimmt seine eigene.
+pub fn guess(zones: Vec<Zone>) {
+    let here = ZonedDateTime::now();
+    let real = zones.iter().find(|z| here.timestamp().as_second() >= z.from).map_or(0, |z| z.offset);
+    let now = cfg!(windows).then(|| here.timestamp().as_second() + i64::from(here.offset().seconds() - real));
+    set(now, zones);
+}
+
+/// Richtige Zeit, auch wenn die Uhr dieses Rechners falsch geht.
+pub fn utc() -> Timestamp {
     let ahead = lock(&CLOCK).ahead;
-    local(Timestamp::now().checked_add(ahead).unwrap_or_else(|_| Timestamp::now()))
+    Timestamp::now().checked_add(ahead).unwrap_or_else(|_| Timestamp::now())
+}
+
+pub fn now() -> ZonedDateTime {
+    local(utc())
 }
 
 /// Zeitpunkt einer Sicherung: `22.12.2026 14:05`

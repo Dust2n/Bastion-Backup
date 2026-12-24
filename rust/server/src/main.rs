@@ -31,6 +31,7 @@ mod ntlm;
 mod plans;
 mod pxe;
 mod rescue;
+mod rescuebackup;
 mod restores;
 mod rollout;
 mod schedule;
@@ -91,6 +92,7 @@ fn routes(s: App) -> Router {
         .route("/api/rescue/info", either(M::GET, vmrestore::info))
         .route("/api/rescue/code", public(M::POST, vmrestore::by_code))
         .route("/api/rescue/login", public(M::POST, vmrestore::login))
+        .route("/api/rescue/backup", a(M::POST, Operator, rescuebackup::begin))
         .route("/api/rescue/time", public(M::GET, agents::time))
         // Anmeldung und Übersicht
         .route("/api/login", public(M::POST, auth::login))

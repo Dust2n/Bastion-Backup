@@ -8,6 +8,7 @@ mod menu;
 #[cfg_attr(windows, path = "rescue/windows.rs")]
 #[cfg_attr(unix, path = "rescue/linux.rs")]
 mod os;
+mod save;
 mod ui;
 mod vm;
 
@@ -123,10 +124,21 @@ fn sync_clock(s: &Server) -> bool {
     }
 }
 
+/// Gibt der Server die Zeit vor?
+fn server_time(ui: &Ui) -> bool {
+    let s = ui.server();
+    !s.url.is_empty() && cards().iter().any(|c| !c.v4().is_empty()) && sync_clock(&s)
+}
+
 /// Woher die Blöcke kommen.
 enum Source {
     Server(Client),
-    File { file: Box<Reader>, disks: Vec<String> },
+    /// `share` hält die Freigabe offen, auf der die Datei liegt.
+    File {
+        file: Box<Reader>,
+        disks: Vec<String>,
+        _share: Option<save::Folder>,
+    },
 }
 
 impl Source {
@@ -175,6 +187,21 @@ fn span(d: Duration) -> String {
     }
 }
 
+/// Stand, Tempo und Zeiten in festen Spalten: Beim Zählen verschiebt sich
+/// nichts. Passt in 68 Zeichen, mehr hat ein schmaler Bildschirm nicht.
+fn gauges(what: &str, done: i64, total: i64, files: i64, rate: f64, begun: Instant) -> [String; 2] {
+    let clock = |s: u64| format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+    let left = (total - done).max(0) as f64 / rate;
+    let left = if left < 360_000.0 { clock(left as u64) } else { "–".into() };
+    let speed = format!("{}/s", human(rate as i64));
+    // VM-Platten haben keine Dateien
+    let files = if files > 0 { files.to_string() } else { "–".into() };
+    [
+        format!("{what:<10}{:>12}  Gesamt   {:>10}  Dateien  {files:>10}", human(done), human(total)),
+        format!("Tempo     {speed:>12}  Restzeit {left:>10}  Laufzeit {:>10}", clock(begun.elapsed().as_secs())),
+    ]
+}
+
 /// Zeigt beim Schreiben Stand, Tempo und Restzeit.
 struct Meter<'a> {
     rep: &'a Report,
@@ -207,12 +234,10 @@ impl<'a> Meter<'a> {
         let now = (done - self.last.1) as f64 / passed;
         self.rate = if self.rate == 0.0 { now } else { 0.7 * self.rate + 0.3 * now };
         self.last = (Instant::now(), done);
-        let left = (self.rate > 0.0).then(|| span(Duration::from_secs_f64((self.total - done).max(0) as f64 / self.rate)));
         let line = format!("{what} · {} von {}", human(done), human(self.total));
         let speed = format!("{}/s", human(self.rate as i64));
-        let left = left.unwrap_or_else(|| "unbekannt".into());
-        self.view
-            .set(self.percent(done), &[&line, &format!("Tempo {speed} · Restzeit {left} · läuft seit {}", span(self.begun.elapsed()))]);
+        let [state, times] = gauges("Fertig", done, self.total, files, self.rate, self.begun);
+        self.view.set(self.percent(done), &[&state, &times, what]);
         self.rep.update(|p| {
             (p.percent, p.files, p.bytes, p.total) = (self.percent(done), files, done, self.total);
             p.message = format!("{line} · {speed}");
@@ -226,10 +251,28 @@ fn step(rep: &Report, view: &Progress, percent: f64, text: &str) {
     rep.update(|p| (p.percent, p.message) = (percent, text.into()));
 }
 
-/// Die Platte mit dem System.
-fn system_disk(m: &Machine) -> Result<&layout::Disk> {
-    let system = |d: &&layout::Disk| d.partitions.iter().flat_map(|p| p.all()).any(|p| p.role == "system" && !p.volume.is_empty());
-    m.disks.iter().find(system).context("System-Volume nicht im Backup gefunden")
+/// Gesicherte Laufwerke auf einer Platte.
+fn saved(d: &layout::Disk) -> impl Iterator<Item = &Partition> {
+    d.partitions.iter().flat_map(Partition::all).filter(|p| !p.volume.is_empty())
+}
+
+/// Die Platte mit dem System und die übrigen mit gesicherten Laufwerken.
+fn system_and_more(m: &Machine) -> Result<(&layout::Disk, Vec<&layout::Disk>)> {
+    let at = m.disks.iter().position(|d| saved(d).any(|p| p.role == "system")).context("System-Volume nicht im Backup gefunden")?;
+    let more = m.disks.iter().enumerate().filter(|(i, d)| *i != at && saved(d).next().is_some());
+    Ok((&m.disks[at], more.map(|(_, d)| d).collect()))
+}
+
+fn names(d: &layout::Disk) -> String {
+    saved(d).map(|p| &*p.volume).collect::<Vec<_>>().join(", ")
+}
+
+/// Von Datenplatten startet nichts. Was nicht in eine MBR passt, bekommt GPT.
+fn fit_table(d: &mut layout::Disk, size: i64) -> Result<()> {
+    if d.style != "mbr" || size >= 2 << 40 || d.plan(size)?.len() > 4 {
+        d.style = "gpt".into();
+    }
+    Ok(())
 }
 
 /// Windows startet auch auf einem Rechner mit anderer Firmware, wenn die
@@ -291,20 +334,28 @@ impl Session<'_> {
         Ok(all)
     }
 
-    /// Lässt eine Platte auswählen, die groß genug ist. `None`: keine gewählt.
-    fn pick(&self, title: &str, lines: &[String], disks: &[Disk], need: i64) -> Option<Disk> {
-        let row = |d: &Disk| {
+    /// Lässt eine Platte auswählen, die groß genug ist. Die mit der
+    /// Seriennummer `old` steht oben. `None`: keine gewählt.
+    fn pick(&self, title: &str, lines: &[String], disks: &[Disk], need: i64, old: &str) -> Option<Disk> {
+        let same = |d: &Disk| !old.trim().is_empty() && d.serial.eq_ignore_ascii_case(old.trim());
+        let mut disks: Vec<_> = disks.iter().collect();
+        disks.sort_by_key(|d| !same(d));
+        let row = |d: &&Disk| {
             let serial = if d.serial.is_empty() { "–" } else { &d.serial };
-            let fits = if d.size < need { "zu klein" } else { "passt" };
+            let fits = match d.size < need {
+                true => "zu klein",
+                false if same(d) => "bisherige",
+                false => "passt",
+            };
             vec![d.number.to_string(), human(d.size), d.model.clone(), serial.into(), fits.into()]
         };
         let rows: Vec<_> = disks.iter().map(row).collect();
         if rows.is_empty() {
             return None;
         }
-        let cols = [("Nr.", 4), ("Größe", 10), ("Modell", 28), ("Seriennummer", 18), ("Status", 8)];
+        let cols = [("Nr.", 4), ("Größe", 10), ("Modell", 28), ("Seriennummer", 18), ("Status", 9)];
         loop {
-            let d = &disks[self.ui.choose(title, lines, &cols, &rows)?];
+            let d = disks[self.ui.choose(title, lines, &cols, &rows)?];
             if d.size >= need {
                 return Some(d.clone());
             }
@@ -313,7 +364,7 @@ impl Session<'_> {
         }
     }
 
-    fn choose_disk(&self, disks: &[Disk], need: i64) -> Result<Disk> {
+    fn choose_disk(&self, disks: &[Disk], need: i64, old: &str) -> Result<Disk> {
         let t = &self.order.ticket;
         let serial = |d: &&Disk| !t.disk_serial.trim().is_empty() && d.serial.eq_ignore_ascii_case(t.disk_serial.trim());
         if let Some(d) = disks.iter().find(serial) {
@@ -330,7 +381,32 @@ impl Session<'_> {
             };
         }
         let lines = ["Auf diesen Datenträger wird das Image geschrieben.".into(), format!("Benötigt mindestens {}.", human(need))];
-        self.pick("Zieldatenträger wählen", &lines, disks, need).context("vom Benutzer abgebrochen")
+        self.pick("Zieldatenträger wählen", &lines, disks, need, old).context("vom Benutzer abgebrochen")
+    }
+
+    /// Fragt zu jeder weiteren Platte der Sicherung, wohin sie soll. Ohne
+    /// Bedienung bleiben die Datenplatten dieses Rechners, wie sie sind.
+    fn choose_more(&self, more: Vec<layout::Disk>, mut free: Vec<Disk>) -> Result<Vec<(layout::Disk, Disk)>> {
+        let mut out = vec![];
+        for mut d in more {
+            let (names, need) = (names(&d), d.required());
+            let lines = [
+                format!("Auch {names} ist in der Sicherung. Bisher: {} {} ({}).", d.model, d.serial, human(d.size)),
+                format!("Auf den gewählten Datenträger wird {names} geschrieben. Benötigt mindestens {}.", human(need)),
+                format!("Esc: {names} nicht zurückspielen, die übrigen Datenträger bleiben unverändert."),
+            ];
+            let fits = !self.auto && free.iter().any(|f| f.size >= need);
+            let picked = fits.then(|| self.pick(&format!("Weitere Platte: {names}"), &lines, &free, need, &d.serial)).flatten();
+            let Some(t) = picked else {
+                let why = if self.auto || fits { "" } else { ": kein passender Datenträger frei" };
+                say!(self.rep, "{names} wird nicht zurückgespielt{why}");
+                continue;
+            };
+            free.retain(|f| f.number != t.number);
+            fit_table(&mut d, t.size)?;
+            out.push((d, t));
+        }
+        Ok(out)
     }
 
     /// Kommen die Daten an? Danach erst wird etwas gelöscht.
@@ -357,37 +433,54 @@ impl Session<'_> {
         }
         ensure!(snap.os == std::env::consts::OS, "{} ist ein {}-System, dafür das passende Rettungssystem starten", snap.hostname, snap.os);
         let machine = layout::machine(snap)?.context("das Backup enthält kein Datenträger-Layout (kein Image-Backup)")?;
-        let mut src = system_disk(&machine)?.with_sizes(&layout::volume_sizes(snap));
+        let sizes = layout::volume_sizes(snap);
+        let (src, more) = system_and_more(&machine)?;
+        let (mut src, more) = (src.with_sizes(&sizes), more.iter().map(|d| d.with_sizes(&sizes)).collect::<Vec<_>>());
         if cfg!(windows) {
             adapt(&mut src, uefi());
         }
-        let target = self.choose_disk(&self.disks()?, src.required())?;
-        let plan = src.plan(target.size)?;
-        let picture = drawing(&plan, target.size);
-        say!(rep, "Partitionsplan für Datenträger {} ({}):", target.number, human(target.size));
-        picture.iter().for_each(|l| rep.log(l));
+        let mut free = self.disks()?;
+        let target = self.choose_disk(&free, src.required(), &src.serial)?;
+        free.retain(|d| d.number != target.number);
+        let all: Vec<_> = more.iter().map(names).collect();
+        let mut pairs = vec![(src, target)];
+        pairs.extend(self.choose_more(more, free)?);
+        let mut jobs = vec![];
+        for (source, disk) in &pairs {
+            let plan = source.plan(disk.size)?;
+            say!(rep, "Partitionsplan für Datenträger {} ({}):", disk.number, human(disk.size));
+            drawing(&plan, disk.size).iter().for_each(|l| rep.log(l));
+            jobs.push(Job { disk, source, plan });
+        }
+        let target = jobs[0].disk;
         self.check_source()?;
         if !self.auto {
             let total = snap.volumes.iter().map(|v| v.bytes).sum();
             let mut lines = vec![
                 format!("Backup:  {} vom {when} ({})", snap.hostname, human(total)),
                 format!("Ziel:    Datenträger {} · {} · {}", target.number, target.model, human(target.size)),
-                String::new(),
-                "Neue Aufteilung:".into(),
             ];
-            lines.extend(picture);
-            lines.extend([String::new(), format!("ALLE DATEN auf Datenträger {} werden gelöscht!", target.number)]);
+            let here = |j: &Job| {
+                format!("Dazu:    {} → Datenträger {} · {} · {}", names(j.source), j.disk.number, j.disk.model, human(j.disk.size))
+            };
+            lines.extend(jobs[1..].iter().map(here));
+            let there: Vec<_> = jobs[1..].iter().map(|j| names(j.source)).collect();
+            lines.extend(all.iter().filter(|n| !there.contains(n)).map(|n| format!("Ohne:    {n}")));
+            lines.extend([String::new(), "Neue Aufteilung:".into()]);
+            lines.extend(drawing(&jobs[0].plan, target.size));
+            let numbers: Vec<_> = jobs.iter().map(|j| j.disk.number.to_string()).collect();
+            lines.extend([String::new(), format!("ALLE DATEN auf Datenträger {} werden gelöscht!", numbers.join(" und "))]);
             ensure!(self.ui.confirm("Wiederherstellung starten", &lines), "vom Benutzer abgebrochen");
         }
         let view = self.ui.progress(&format!("Wiederherstellung von {}", snap.hostname));
-        self.wrote(&target);
-        step(rep, &view, 2.0, &format!("Partitioniere Datenträger {}", target.number));
-        let jobs = [Job { disk: &target, source: &src, plan }];
+        jobs.iter().for_each(|j| self.wrote(j.disk));
+        let numbers: Vec<_> = jobs.iter().map(|j| j.disk.number.to_string()).collect();
+        step(rep, &view, 2.0, &format!("Partitioniere Datenträger {}", numbers.join(" und ")));
         let mut mounts = os::partition(&jobs).context("Partitionieren")?;
         self.volumes(&mounts, &view)?;
         step(rep, &view, 97.0, "Mache das System startfähig");
         os::make_bootable(&jobs[0], &mut mounts, rep, snap, &machine).context("Bootloader")?;
-        self.mark_restored(&mounts, &src);
+        self.mark_restored(&mounts, jobs[0].source);
         mounts.flush()
     }
 
@@ -426,13 +519,14 @@ impl Session<'_> {
         let (order, rep) = (self.order, self.rep);
         let mut vols: Vec<_> = order.snap.volumes.iter().collect();
         vols.sort_by_key(|v| v.key.len()); // `/` vor `/boot`
-        let mut meter = Meter::new(self, view, vols.iter().map(|v| v.bytes).sum());
+        let total = vols.iter().filter(|v| mounts.dirs.contains_key(&v.key)).map(|v| v.bytes).sum();
+        let mut meter = Meter::new(self, view, total);
         let get = |id: &Id| order.source.get(id);
         let (mut done, mut files) = (0, 0);
         for v in vols {
             let Some(dir) = mounts.dirs.get(&v.key) else {
                 ensure!(!order.ticket.image_vm, "Volume {} hat kein Ziel", v.key);
-                say!(rep, "Volume {} wird übersprungen (nicht auf dem Systemdatenträger)", v.key);
+                say!(rep, "Volume {} wird nicht zurückgespielt", v.key);
                 continue;
             };
             meter.step(done, &format!("Stelle {} wieder her ({})", v.key, human(v.bytes)));
@@ -584,7 +678,7 @@ enum End {
 
 fn session(ui: &Ui, log: &Log, auto: bool) -> Result<End> {
     let rep = Report::new(0, log.clone());
-    say!(rep, "Bastion Wiederherstellung {VERSION}");
+    say!(rep, "Bastion Rettungssystem {VERSION}");
     os::prepare();
     let found = os::find_ticket();
     let guest = found.as_ref().is_some_and(|t| t.image_vm);
@@ -682,5 +776,37 @@ mod tests {
     fn times() {
         let t = [5, 65, 3725].map(|s| span(Duration::from_secs(s)));
         assert_eq!(t, ["5 s", "1 min 5 s", "1 h 2 min"]);
+    }
+
+    #[test]
+    fn gauges_stay_in_place() {
+        let all = [(0, 0, 0, 0.0), (5, 57 << 30, 1, 0.1), ((1023 << 20) + 943_718, 1 << 40, 9_999_999, 1_073_636_966.0)];
+        for (done, total, files, rate) in all {
+            let [a, b] = gauges("Gesichert", done, total, files, rate, Instant::now());
+            let at = |l: &str, word: &str| l.chars().count() - l[l.find(word).unwrap()..].chars().count();
+            assert_eq!([&a, &b].map(|l| l.chars().count()), [64, 64], "{a}\n{b}");
+            assert_eq!([at(&a, "Gesamt"), at(&b, "Restzeit"), at(&a, "Dateien"), at(&b, "Laufzeit")], [24, 24, 45, 45], "{a}\n{b}");
+        }
+    }
+
+    #[test]
+    fn data_disks() {
+        const GIB: i64 = 1 << 30;
+        let data = |v: &str, size: i64| json!({"role": "data", "volume": v, "size": size, "used": GIB});
+        let m: Machine = serde_json::from_value(json!({"disks": [
+            {"number": 0, "style": "mbr", "partitions": [data("D:", 3 * GIB), data("E:", 3 * GIB)]},
+            {"number": 1, "partitions": [{"role": "system", "volume": "C:", "size": 9 * GIB}]},
+            {"number": 2, "partitions": [data("", GIB)]}]}))
+        .unwrap();
+        let (system, more) = system_and_more(&m).unwrap();
+        assert_eq!((system.number, more.len(), &*names(more[0])), (1, 1, "D:, E:"));
+        let mut d = more[0].clone();
+        fit_table(&mut d, 8 * GIB).unwrap();
+        assert_eq!(d.style, "mbr");
+        fit_table(&mut d, 2 << 40).unwrap();
+        assert_eq!(d.style, "gpt");
+        (d.style, d.partitions) = ("mbr".into(), vec![d.partitions[0].clone(); 5]);
+        fit_table(&mut d, 20 * GIB).unwrap();
+        assert_eq!(d.style, "gpt");
     }
 }

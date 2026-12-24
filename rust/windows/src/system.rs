@@ -1,13 +1,17 @@
 //! Angaben über den Rechner und das eigene Programm.
 
-use crate::{text, wide};
+use crate::{check, text, wide};
+use std::io;
 use std::mem::zeroed;
 use std::ptr::{null, null_mut};
 use std::sync::Once;
 use windows_sys::Wdk::Foundation::{NtClose, OBJECT_ATTRIBUTES};
-use windows_sys::Win32::Foundation::{CloseHandle, OBJ_CASE_INSENSITIVE, UNICODE_STRING};
+use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, UNICODE_STRING};
 use windows_sys::Win32::Security::*;
-use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+use windows_sys::Win32::Storage::FileSystem::{
+    FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDriveTypeW, GetLogicalDrives, GetVolumePathNamesForVolumeNameW,
+    SetVolumeMountPointW,
+};
 use windows_sys::Win32::System::SystemInformation::*;
 use windows_sys::Win32::System::Threading::*;
 
@@ -102,6 +106,36 @@ pub fn letters() -> Vec<char> {
     // SAFETY: ohne Angaben
     let mask = unsafe { GetLogicalDrives() };
     ('A'..='Z').enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, c)| c).collect()
+}
+
+/// Volumes (`\\\\?\\Volume{…}\\`), die weder Buchstaben noch Ordner haben.
+pub fn hidden_volumes() -> Vec<String> {
+    let (mut out, mut name) = (vec![], [0; 64]);
+    // SAFETY: Die Puffer haben die genannte Länge, der Griff wird geschlossen
+    unsafe {
+        let h = FindFirstVolumeW(name.as_mut_ptr(), name.len() as u32);
+        if h == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        loop {
+            let (mut paths, mut n) = ([0; 1024], 0);
+            // Zu viele Pfade für den Puffer: dann hat es welche
+            if GetVolumePathNamesForVolumeNameW(name.as_ptr(), paths.as_mut_ptr(), paths.len() as u32, &mut n) != 0 && paths[0] == 0 {
+                out.push(text(&name));
+            }
+            if FindNextVolumeW(h, name.as_mut_ptr(), name.len() as u32) == 0 {
+                break;
+            }
+        }
+        FindVolumeClose(h);
+    }
+    out
+}
+
+/// Gibt einem Volume einen Buchstaben.
+pub fn set_letter(l: char, volume: &str) -> io::Result<()> {
+    // SAFETY: Beide Namen enden mit null
+    check(unsafe { SetVolumeMountPointW(wide(format!("{l}:\\")).as_ptr(), wide(volume).as_ptr()) })
 }
 
 /// Feste und wechselbare Laufwerke, ohne CD und Netzwerk.

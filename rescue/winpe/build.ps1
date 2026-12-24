@@ -46,21 +46,21 @@ Write-Host "Binde boot.wim ein"
 dism /Mount-Image /ImageFile:"$wim" /Index:1 /MountDir:"$mount" /Quiet
 if ($LASTEXITCODE -ne 0) { throw "DISM Mount fehlgeschlagen" }
 try {
-    # Optional packages (PowerShell and WMI for diagnosis in the console).
-    # Bastion itself needs none of them, so failures only produce a warning.
+    # Optional packages: PowerShell and WMI for diagnosis in the console, SecureStartup
+    # to unlock BitLocker drives. Failures only produce a warning.
     $failed = @()
-    foreach ($p in 'WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI', 'WinPE-DismCmdlets', 'WinPE-EnhancedStorage') {
+    foreach ($p in 'WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI', 'WinPE-DismCmdlets', 'WinPE-EnhancedStorage', 'WinPE-SecureStartup') {
         Write-Host "  Paket $p"
         dism /Image:"$mount" /Add-Package /PackagePath:"$pe\WinPE_OCs\$p.cab" /Quiet | Out-Null
         if ($LASTEXITCODE -ne 0) { $failed += $p; continue }
-        foreach ($lang in 'de-de', 'en-us') {
-            $lp = "$pe\WinPE_OCs\$lang\${p}_$lang.cab"
-            if (Test-Path $lp) { dism /Image:"$mount" /Add-Package /PackagePath:"$lp" /Quiet | Out-Null; break }
-        }
+        # The texts must match the language of the image (copype: English). Without
+        # them manage-bde ends without a message.
+        dism /Image:"$mount" /Add-Package /PackagePath:"$pe\WinPE_OCs\en-us\${p}_en-us.cab" /Quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { $failed += "$p (en-us)" }
     }
     if ($failed) {
         Write-Warning ("Optionale WinPE-Pakete nicht hinzugefügt: " + ($failed -join ', ') +
-            ". Bastion funktioniert trotzdem. (Häufige Ursache: Ausführung in einer eingeschränkten Umgebung, die das Laden von Registry-Hives verhindert – Skript in einer normalen Administrator-PowerShell starten.)")
+            ". Bastion funktioniert trotzdem, kann ohne WinPE-SecureStartup aber keine BitLocker-Laufwerke sichern. (Häufige Ursache: Ausführung in einer eingeschränkten Umgebung, die das Laden von Registry-Hives verhindert – Skript in einer normalen Administrator-PowerShell starten.)")
     }
     if ($Drivers) {
         Write-Host "  Treiber aus $Drivers"
@@ -92,7 +92,7 @@ wpeinit
 wpeutil UpdateBootInfo
 wpeutil SetKeyboardLayout $Keyboard >nul 2>&1
 powercfg /s 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c >nul 2>&1
-title Bastion Wiederherstellung
+title Bastion Rettungssystem
 color 1F
 mode con cols=120 lines=40 >nul 2>&1
 X:\bastion\bastion-agent.exe rescue --auto

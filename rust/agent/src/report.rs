@@ -143,6 +143,17 @@ impl Report {
         f(&mut lock(&self.state).progress);
     }
 
+    /// Ein weiterer Auftrag mit demselben Protokoll.
+    pub fn next(&self, job: i64) -> Self {
+        Self::new(job, self.log.clone())
+    }
+
+    /// Stand, ohne dass Zeilen für den Server verloren gehen.
+    pub fn peek(&self) -> Progress {
+        let s = lock(&self.state);
+        Progress { log: vec![], ..s.progress.clone() }
+    }
+
     /// Stand mit den Zeilen, die der Server noch nicht kennt.
     pub fn take(&self) -> Progress {
         let mut s = lock(&self.state);

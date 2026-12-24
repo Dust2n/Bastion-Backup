@@ -151,8 +151,8 @@ fn to_file(s: &Server, t: &Task, file: &Path, snap: &Snapshot, info: &Info, pass
 /// genügt der Anfang der Datei: Ein falsches Passwort fällt so auf, bevor
 /// viele Gigabyte unterwegs sind.
 pub fn import(s: &App, r: &Req, u: &User, body: Upload) -> Reply {
-    let pass = STANDARD.decode(r.header("x-bastion-passphrase")).ok().and_then(|p| String::from_utf8(p).ok()).filter(|p| !p.is_empty());
-    let Some(pass) = pass else { return fail(400, "Passwort fehlt") };
+    let pass = STANDARD.decode(r.header("x-bastion-passphrase")).ok().and_then(|p| String::from_utf8(p).ok());
+    let Some(pass) = pass else { return fail(400, "Passwort nicht lesbar") };
     let target = r.query("target").to_owned();
     if !target.is_empty() && s.db.count("SELECT COUNT(*) FROM agents WHERE id=? AND removed=0", [&target])? == 0 {
         return fail(400, "Zielsystem nicht gefunden");

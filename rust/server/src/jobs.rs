@@ -55,6 +55,9 @@ pub struct BackupParams {
     #[serde(skip_serializing_if = "zero")]
     pub bandwidth_kbps: i64,
     pub use_snapshot: bool,
+    /// Das Rettungssystem sichert, nicht der Agent.
+    #[serde(skip_serializing_if = "zero")]
+    pub rescue: bool,
 }
 
 #[derive(Default)]
@@ -248,7 +251,7 @@ impl Server {
         Ok(None)
     }
 
-    fn backup_waits(&self, plan: i64) -> Result<Option<String>> {
+    pub fn backup_waits(&self, plan: i64) -> Result<Option<String>> {
         if lock(&self.moving).contains(&plan) {
             return Ok(Some("wartet, bis die Backups dieses Plans verschoben sind".into()));
         }
@@ -262,7 +265,7 @@ impl Server {
     }
 
     /// Stellt die Angaben für eine Sicherung zusammen, mit dem Plan von jetzt.
-    fn prepare_backup(&self, plan: i64, stored: &str, agent: &str, storage: i64) -> Result<String> {
+    pub fn prepare_backup(&self, plan: i64, stored: &str, agent: &str, storage: i64) -> Result<String> {
         let store = self.store(storage).context("Speicherort nicht verfügbar")?;
         let mut b: BackupParams = serde_json::from_str(stored).context("Ungültige Backup-Parameter")?;
         if plan != 0 {
@@ -282,6 +285,9 @@ impl Server {
         // wenn ihr nichts fehlt.
         let sql = "SELECT id FROM snapshots WHERE agent_id=? AND plan_id=? AND kind=? AND deleted=0 AND damaged=0 AND storage_id=? ORDER BY time DESC LIMIT 1";
         b.parent = self.db.get(sql, (agent, b.plan_id, &b.kind, storage))?.unwrap_or_default();
+        if b.rescue {
+            b.parent.clear(); // lesen darf das Rettungssystem nichts
+        }
         if let Some((free, reserve)) = space(store.dir()).filter(|(f, r)| f <= r) {
             bail!(storage_full(free, reserve));
         }
@@ -340,6 +346,7 @@ impl Server {
         let (agent, plan, params, attempts) = row.context("Nur fehlgeschlagene Backups ohne gespeicherten Snapshot und ohne Folgeauftrag können wiederholt werden. Prüfe auch die Maschine.")?;
         let mut b: BackupParams = serde_json::from_str(&params).context("Backup-Typ fehlt oder ist ungültig")?;
         ensure!(["image", "files", VM].contains(&&*b.kind), "Backup-Typ fehlt oder ist ungültig");
+        ensure!(!b.rescue, "Diese Sicherung lässt sich nur im Rettungssystem wiederholen");
         self.check_plan(plan, &agent, &b.kind, auto)?;
         let mut retry = Retry { parent: id, ..Retry::default() };
         if auto {
@@ -385,11 +392,13 @@ impl Server {
         self.check_plan(plan, agent, &b.kind, r.attempt > 0)
     }
 
-    /// Meldet sich ein Agent ohne seinen Auftrag, wurde er neu gestartet.
+    /// Meldet sich ein Agent ohne seinen Auftrag, wurde er neu gestartet. Eine
+    /// Sicherung aus dem Rettungssystem gehört nicht dem Agent.
     pub fn close_forgotten(&self, agent: &str, running: i64) -> Result<()> {
         let sql = "UPDATE jobs SET status=CASE WHEN cancel=1 THEN 'canceled' ELSE 'failed' END,
             message='Agent wurde während des Auftrags neu gestartet',finished=?
-            WHERE agent_id=? AND status='running' AND id<>? AND type<>'restore_image' AND COALESCE(created_by,'')<>? RETURNING id,type,status";
+            WHERE agent_id=? AND status='running' AND id<>? AND type<>'restore_image' AND COALESCE(created_by,'')<>?
+            AND NOT (type='backup' AND COALESCE(json_extract(params,'$.rescue'),0)) RETURNING id,type,status";
         let closed = self.db.rows(sql, (now(), agent, running, crate::machines::CLONE_UPDATER), |r| {
             Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
         })?;

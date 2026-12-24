@@ -1,6 +1,6 @@
 // Verwaltung › Rettungssysteme: Boot-Medien, Build-Paket, Upload und PXE.
 import { h, api, state, note, field, check, block, fold, actions, grid, button, confirm, copyBox, form, openJob, toast } from './ui.js';
-import { bytes, when } from './logic.js';
+import { bytes, newer, when } from './logic.js';
 
 function medium(kind, title, r) {
   const win = kind === 'winpe';
@@ -8,10 +8,11 @@ function medium(kind, title, r) {
   const iso = r[kind + '_iso'];
   const built = win ? r.built : r.linux_built;
   const agent = win ? r.agent_win : r.agent_linux;
-  const old = (image || iso) && built?.agent && agent && built.agent !== agent;
+  const other = (image || iso) && built?.agent && agent && built.agent !== agent;
+  const old = other && !newer(built.agent, agent);
   const rows = [['Boot-ISO', iso ? 'Vorhanden' : 'Fehlt'], [win ? 'WinPE-Image für PXE' : 'Kernel und Initramfs für PXE', image ? 'Vorhanden' : 'Fehlt']];
   if (built?.time) rows.push(['Erstellt', when(built.time) + (built.source === 'upload' ? ', hochgeladen' : '')]);
-  if (built?.agent) rows.push(['Agent', built.agent + (old ? ` (aktuell: ${agent})` : '')]);
+  if (built?.agent) rows.push(['Agent', built.agent + (old ? ` (aktuell: ${agent})` : other ? ` (neuer als der Server: ${agent})` : '')]);
   if (built?.drivers) rows.push(['Treiber', 'Zusatztreiber enthalten']);
   return h('section', { class: 'block' },
     h('h3', {}, title, old ? state('warn', 'Agent veraltet') : image && iso ? state('ok', 'Bereit') : image || iso ? state('warn', 'Unvollständig') : state('off', 'Nicht eingerichtet')),

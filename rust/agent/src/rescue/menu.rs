@@ -2,13 +2,13 @@
 //! oder mit einem Code aus der Weboberfläche. Dazu das Einrichten des Netzes.
 
 use super::ui::{Server, Ui, addresses};
-use super::{Net, Order, Source, Ticket, cards, os};
+use super::{Net, Order, Source, Ticket, cards, os, save};
 use crate::client::Client;
 use crate::report::Report;
 use crate::system::Nic;
 use crate::{clock, say};
 use anyhow::{Context, Result, bail, ensure};
-use bastion_core::bundle::Reader;
+use bastion_core::bundle::{Reader, is_public};
 use bastion_core::human;
 use bastion_core::model::{Snapshot, nullable};
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use std::net::Ipv4Addr;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const SHORT: Duration = Duration::from_secs(30);
+pub const SHORT: Duration = Duration::from_secs(30);
 
 pub enum Choice {
     Order(Box<Order>),
@@ -104,7 +104,7 @@ pub fn saved_network(ui: &Ui, rep: &Report, saved: &[Net]) {
     }
 }
 
-fn network(ui: &Ui, rep: &Report) -> Result<()> {
+pub fn network(ui: &Ui, rep: &Report) -> Result<()> {
     let cards = cards();
     let ips = |c: &Nic| if c.v4().is_empty() { "keine Adresse".into() } else { c.v4().join(", ") };
     let rows: Vec<_> = cards.iter().map(|c| vec![c.name.clone(), c.mac.clone(), ips(c)]).collect();
@@ -200,7 +200,7 @@ pub fn connect(ui: &Ui, rep: &Report, ticket: Ticket) -> Result<Option<Order>> {
     }
 }
 
-fn show_error(ui: &Ui, r: Result<()>) {
+pub fn show_error(ui: &Ui, r: Result<()>) {
     if let Err(e) = r {
         ui.message("Fehler", &[format!("{e:#}")], true, None);
     }
@@ -228,30 +228,34 @@ pub fn choose(ui: &Ui, rep: &Report) -> Choice {
             ("Von Datenträger wiederherstellen", format!("{found}, ohne Server")),
             ("Backup auswählen", "Mit einem Bastion-Administrator anmelden, Rechner und Backup wählen".into()),
             ("Wiederherstellungs-Code eingeben", "Code aus der Weboberfläche (Image wiederherstellen → USB/ISO/PXE)".into()),
+            ("Von Netzwerkfreigabe wiederherstellen", "Exportdatei von einem NAS oder Server, ohne Bastion-Server".into()),
+            ("Diesen Rechner sichern", "Auf eine Platte, eine Netzwerkfreigabe oder den Bastion-Server".into()),
             ("Netzwerk einstellen", "DHCP oder statische IP-Adresse".into()),
             ("Server-Adresse ändern", format!("Aktuell: {}", ui.server().url)),
             ("Tastatur umschalten", format!("Deutsch ↔ Englisch (US), aktuell {}", ui.keyboard())),
             ("Neustart", "Rechner neu starten".into()),
             ("Beenden", "Eingabeaufforderung für Diagnose".into()),
         ];
-        let lines = ["Wie soll das Backup ausgewählt werden?".into(), String::new(), format!("Zuletzt: {}", ui.last_line())];
-        let order = match ui.menu("Bastion Wiederherstellung", &lines, &items) {
+        let lines = ["Wiederherstellen oder sichern?".into(), String::new(), format!("Zuletzt: {}", ui.last_line())];
+        let order = match ui.menu("Bastion Rettungssystem", &lines, &items) {
             Some(0) => {
                 files = os::find_exports(); // Inzwischen kann eine Platte dazugekommen sein
-                from_file(ui, &files)
+                from_file(ui, &files, None)
             }
             Some(1) => from_login(ui, rep),
             Some(2) => from_code(ui, rep),
-            Some(3) => network(ui, rep).map(|()| None),
-            Some(4) => {
+            Some(3) => save::exports(ui, rep).and_then(|f| f.map_or(Ok(None), |(share, files)| from_file(ui, &files, Some(share)))),
+            Some(4) => save::start(ui, rep).map(|()| None),
+            Some(5) => network(ui, rep).map(|()| None),
+            Some(6) => {
                 change_server(ui);
                 Ok(None)
             }
-            Some(5) => {
+            Some(7) => {
                 ui.set_keyboard(ui.keyboard() == "DE");
                 Ok(None)
             }
-            Some(6) => return Choice::Reboot,
+            Some(8) => return Choice::Reboot,
             _ => {
                 if ui.confirm("Beenden", &["Das Wiederherstellungsprogramm wird beendet.".into()]) {
                     return Choice::Leave;
@@ -306,7 +310,7 @@ fn redeem(ui: &Ui, rep: &Report, server: Server, c: &Client, code: &str) -> Resu
 }
 
 /// Öffnet eine Exportdatei. Ein Netz braucht das nicht.
-fn from_file(ui: &Ui, files: &[super::Export]) -> Result<Option<Order>> {
+fn from_file(ui: &Ui, files: &[super::Export], share: Option<save::Folder>) -> Result<Option<Order>> {
     let hint = "keine Exportdatei (*.bastion) gefunden. Datenträger anschließen und die Datei ins Hauptverzeichnis oder in einen Ordner darin legen";
     ensure!(!files.is_empty(), hint);
     let text = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
@@ -315,7 +319,8 @@ fn from_file(ui: &Ui, files: &[super::Export]) -> Result<Option<Order>> {
     let rows: Vec<_> = files.iter().map(row).collect();
     let cols = [("Datei", 44), ("Größe", 11), ("Ordner", 18)];
     let Some(f) = ui.choose("Exportdatei wählen", &[], &cols, &rows).map(|i| &files[i]) else { return Ok(None) };
-    let Some(pass) = ui.password("Exportdatei", "Passwort der Datei:") else { return Ok(None) };
+    let pass = if is_public(&f.path) { Some(String::new()) } else { ui.password("Exportdatei", "Passwort der Datei:") };
+    let Some(pass) = pass else { return Ok(None) };
     let mut file = Reader::open(&f.path.to_string_lossy(), &pass)?;
     let (snap, mut volume) = (std::mem::take(&mut file.snapshot), file.info.volume.clone());
     match &*snap.kind {
@@ -332,9 +337,11 @@ fn from_file(ui: &Ui, files: &[super::Export]) -> Result<Option<Order>> {
         _ => bail!("die Datei enthält nur Dateien und Ordner, kein ganzes System. Bitte auf einem Bastion-Server importieren"),
     }
     let unsure = "es lässt sich nicht feststellen, auf welchem Datenträger die Datei liegt. Damit er nicht überschrieben wird, bitte eine USB-Platte verwenden";
-    ensure!(!f.disks.is_empty(), unsure);
-    clock::set(None, file.info.zones.clone());
-    let source = Source::File { file: Box::new(file), disks: f.disks.clone() };
+    ensure!(share.is_some() || !f.disks.is_empty(), unsure);
+    if !super::server_time(ui) {
+        clock::guess(file.info.zones.clone());
+    }
+    let source = Source::File { file: Box::new(file), disks: f.disks.clone(), _share: share };
     Ok(Some(Order { ticket: Ticket::default(), source, snap, volume }))
 }
 
@@ -365,26 +372,33 @@ struct Row {
     bytes: i64,
 }
 
-fn day(t: i64) -> String {
+pub fn day(t: i64) -> String {
     clock::local(jiff::Timestamp::from_second(t).unwrap_or_default()).strftime("%d.%m.%Y %H:%M").to_string()
 }
 
-/// Anmelden, Rechner und Sicherung auswählen. Der Server legt dafür einen
-/// Auftrag an.
-fn from_login(ui: &Ui, rep: &Report) -> Result<Option<Order>> {
+/// Meldet einen Benutzer an, zum Sichern mit `backup`.
+pub fn login(ui: &Ui, hint: &str, backup: bool) -> Result<Option<(Server, Client)>> {
     const TITLE: &str = "Anmeldung";
     let (server, c) = known_server(ui)?;
-    let lines = ["Anmelden mit einem Bastion-Benutzer (Rolle Administrator oder Restore-Operator).".into()];
-    let Some(name) = ui.input(TITLE, &lines, "Benutzer:", "admin") else { return Ok(None) };
+    let Some(name) = ui.input(TITLE, &[hint.into()], "Benutzer:", "admin") else { return Ok(None) };
     let Some(password) = ui.password(TITLE, "Passwort:") else { return Ok(None) };
     #[derive(Deserialize)]
     struct Login {
         #[serde(alias = "Token")]
         token: String,
     }
-    let login: Option<Login> =
-        c.post("/api/rescue/login", &json!({"name": name, "password": password}), SHORT).context("Anmeldung fehlgeschlagen")?;
+    let login: Option<Login> = c
+        .post("/api/rescue/login", &json!({"name": name, "password": password, "backup": backup}), SHORT)
+        .context("Anmeldung fehlgeschlagen")?;
     let c = Client::new(&server.url, &server.fingerprint, format!("session:{}", login.context("leere Antwort")?.token))?;
+    Ok(Some((server, c)))
+}
+
+/// Anmelden, Rechner und Sicherung auswählen. Der Server legt dafür einen
+/// Auftrag an.
+fn from_login(ui: &Ui, rep: &Report) -> Result<Option<Order>> {
+    let hint = "Anmelden mit einem Bastion-Benutzer (Rolle Administrator oder Restore-Operator).";
+    let Some((server, c)) = login(ui, hint, false)? else { return Ok(None) };
     let mut machines: Vec<Machine> = c.get_json::<Option<_>>("/api/agents", SHORT)?.unwrap_or_default();
     machines.retain(|m| m.last_backup > 0);
     ensure!(!machines.is_empty(), "keine Rechner mit Backups vorhanden");

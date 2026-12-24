@@ -31,6 +31,10 @@ const YELLOW: &str = "\x1b[38;5;221m";
 const WHITE: &str = "\x1b[38;5;255m";
 
 const PICK: &str = "↑↓ wählen · Enter OK · Esc zurück";
+const TICK: &str = "↑↓ wählen · Leertaste an/aus · Enter weiter · Esc zurück";
+/// Kästchen in der ersten Spalte von `check`.
+pub const ON: &str = "[x]";
+pub const OFF: &str = "[ ]";
 /// So oft erneuert sich der Bildschirm ohne Tastendruck.
 const REFRESH: Duration = Duration::from_secs(2);
 
@@ -66,6 +70,7 @@ impl Server {
 
 struct Work {
     title: String,
+    hint: &'static str,
     percent: f64,
     lines: Vec<String>,
 }
@@ -115,6 +120,34 @@ fn fit(t: &str, n: usize) -> String {
         }
     }
     out + &" ".repeat(n - seen)
+}
+
+/// Bricht zu lange Zeilen an Leerzeichen um. Was unter einer Angabe wie
+/// `Ziel:    ` weitergeht, steht auch unter ihr.
+fn wrap(lines: &[String], room: usize) -> Vec<String> {
+    let mut out = vec![];
+    for l in lines {
+        if width(l) <= room {
+            out.push(l.clone());
+            continue;
+        }
+        let indent = l.split_once(": ").filter(|(name, _)| width(name) < 10 && !name.contains(' '));
+        let indent = indent.map_or(0, |(name, rest)| width(name) + 2 + rest.len() - rest.trim_start().len());
+        let mut line = String::new();
+        for word in l.split_inclusive(' ') {
+            if width(&line) + width(word.trim_end()) > room && !line.trim().is_empty() {
+                out.push(std::mem::replace(&mut line, " ".repeat(indent)));
+            }
+            line += word;
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// So breit darf ein Text in einem Fenster sein.
+fn room() -> usize {
+    os::screen_size().0.saturating_sub(8).min(100)
 }
 
 /// Rahmen und Abstände um eine Tabelle.
@@ -172,7 +205,7 @@ impl View {
         let (w, h) = os::screen_size();
         let mut out = format!("{RESET}{BACK}\x1b[2J");
         (1..h - 1).for_each(|y| out += &(at(0, y) + &" ".repeat(w)));
-        let head = format!("  {BOLD}▓ BASTION{RESET}{BAR}  {DIM}│{WHITE} Wiederherstellung {VERSION}");
+        let head = format!("  {BOLD}▓ BASTION{RESET}{BAR}  {DIM}│{WHITE} Rettungssystem {VERSION}");
         let _ = write!(out, "{}{BAR}{}", at(0, 0), fit(&head, w));
         let state = match self.reached {
             _ if self.server.url.is_empty() => format!("{YELLOW}keine Adresse{WHITE}"),
@@ -212,7 +245,7 @@ impl View {
         let Some(k) = &self.work else { return };
         let (w, h) = os::screen_size();
         let rows = (h.saturating_sub(16)).max(3);
-        let mut p = self.page("", &k.title, BOX, w.saturating_sub(8).min(100), rows + 10);
+        let mut p = self.page(k.hint, &k.title, BOX, w.saturating_sub(8).min(100), rows + 10);
         p.lines("", &k.lines[..k.lines.len().min(3)]);
         let all = p.width - 8;
         let done = ((all as f64 * k.percent / 100.0) as usize).min(all);
@@ -235,6 +268,18 @@ pub fn addresses() -> String {
 pub struct Progress<'a>(&'a Ui);
 
 impl Progress<'_> {
+    /// Wartet höchstens so lange auf Esc.
+    pub fn escaped(&self, wait: Duration) -> bool {
+        let Some(c) = &self.0.console else {
+            sleep(wait);
+            return false;
+        };
+        if let Some(w) = &mut lock(&self.0.view).work {
+            w.hint = "Esc abbrechen";
+        }
+        self.0.key(c, wait) == Some(Key::Esc)
+    }
+
     pub fn set(&self, percent: f64, lines: &[&str]) {
         if let Some(w) = &mut lock(&self.0.view).work {
             (w.percent, w.lines) = (percent, lines.iter().map(|l| (*l).to_owned()).collect());
@@ -364,9 +409,9 @@ impl Ui {
         l.trim_start_matches('\u{feff}').trim().into()
     }
 
-    fn number(&self, max: usize) -> Option<usize> {
+    fn number(&self, max: usize, empty: &str) -> Option<usize> {
         loop {
-            let v = self.ask("Auswahl (Enter = zurück):", false);
+            let v = self.ask(&format!("Auswahl (Enter = {empty}):"), false);
             match v.parse::<usize>() {
                 _ if v.is_empty() => return None,
                 Ok(n) if (1..=max).contains(&n) => return Some(n - 1),
@@ -381,11 +426,13 @@ impl Ui {
         let Some(c) = &self.console else {
             header(title, lines);
             items.iter().enumerate().for_each(|(i, (l, _))| println!("  {}) {l}", i + 1));
-            return self.number(items.len());
+            return self.number(items.len(), "zurück");
         };
         let mut sel = 0;
         loop {
-            let widest = lines.iter().map(|l| width(l) + 6).max().unwrap_or(0);
+            let lines = &wrap(lines, room());
+            let about = items.iter().map(|(_, a)| width(a) + 8);
+            let widest = lines.iter().map(|l| width(l)).chain(about).max().unwrap_or(0) + 6;
             // Auf einem kleinen Bildschirm steht nur die Erklärung zur Auswahl
             let tall = lines.len() + items.len() * 2 + 5;
             let roomy = tall <= os::screen_size().1 - 4;
@@ -421,19 +468,37 @@ impl Ui {
 
     /// Tabelle zum Auswählen. Zu jeder Spalte gehören Name und Breite.
     pub fn choose(&self, title: &str, lines: &[String], cols: &[(&str, usize)], rows: &[Vec<String>]) -> Option<usize> {
+        self.table(title, lines, cols, &mut rows.to_vec(), PICK)
+    }
+
+    /// Tabelle zum Ankreuzen. Zeilen, die nicht mit `ON` oder `OFF` anfangen,
+    /// stehen fest. `false`: zurück.
+    pub fn check(&self, title: &str, lines: &[String], cols: &[(&str, usize)], rows: &mut [Vec<String>]) -> bool {
+        if self.console.is_some() {
+            return self.table(title, lines, cols, rows, TICK).is_some();
+        }
+        println!("Nummer eingeben, um eine Zeile an- oder abzuwählen.");
+        while let Some(i) = self.table(title, lines, cols, rows, TICK) {
+            tick(&mut rows[i]);
+        }
+        true
+    }
+
+    fn table(&self, title: &str, lines: &[String], cols: &[(&str, usize)], rows: &mut [Vec<String>], hint: &str) -> Option<usize> {
         let Some(c) = &self.console else {
             header(title, lines);
             rows.iter().enumerate().for_each(|(i, r)| println!("  [{}] {}", i + 1, r.join("  ")));
-            return self.number(rows.len());
+            return self.number(rows.len(), if hint == TICK { "weiter" } else { "zurück" });
         };
         let widths = narrow(cols.iter().map(|(_, w)| *w).collect(), rows, os::screen_size().0);
         let row = |cells: Vec<&str>| cells.iter().zip(&widths).fold(" ".to_owned(), |s, (t, w)| s + &fit(t, *w) + "  ");
+        let lines = &wrap(lines, (widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN).saturating_sub(4).min(room()));
         let (mut sel, mut top) = (0usize, 0usize);
         loop {
             let seen = rows.len().min((os::screen_size().1).saturating_sub(10 + lines.len())).max(1);
             top = top.clamp((sel + 1).saturating_sub(seen), sel);
             let wide = widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN;
-            let mut p = lock(&self.view).page(PICK, title, BOX, wide, seen + lines.len() + 6);
+            let mut p = lock(&self.view).page(hint, title, BOX, wide, seen + lines.len() + 6);
             p.lines(DIM, lines);
             let first = lines.len() + 1;
             p.text(first, &(BLUE.to_owned() + BOLD), &row(cols.iter().map(|(n, _)| *n).collect()));
@@ -451,6 +516,10 @@ impl Ui {
                 Some(Key::PageDown) => sel + seen,
                 Some(Key::Home) => 0,
                 Some(Key::End) => rows.len(),
+                Some(Key::Char(' ')) if hint == TICK => {
+                    tick(&mut rows[sel]);
+                    sel
+                }
                 Some(Key::Enter) => return Some(sel),
                 Some(Key::Esc) => return None,
                 _ => sel,
@@ -465,6 +534,7 @@ impl Ui {
             _ => (BOX, "Enter OK · Esc zurück"),
         };
         let mut v: Vec<char> = value.chars().collect();
+        let lines = &wrap(lines, room());
         loop {
             let widest = lines.iter().map(|l| width(l) + 6).max().unwrap_or(0);
             let mut p = lock(&self.view).page(hint, title, style, widest.max(70), lines.len() + 7);
@@ -495,11 +565,11 @@ impl Ui {
     }
 
     pub fn password(&self, title: &str, label: &str) -> Option<String> {
-        let v = match &self.console {
-            Some(c) => self.field(c, title, &[], label, "", Kind::Hidden)?,
-            None => self.ask(label, true),
-        };
-        Some(v).filter(|v| !v.is_empty())
+        match &self.console {
+            Some(c) => self.field(c, title, &[], label, "", Kind::Hidden),
+            // Ohne Konsole gibt es kein Esc, dort heißt leer zurück
+            None => Some(self.ask(label, true)).filter(|v| !v.is_empty()),
+        }
     }
 
     /// Warnung, die man mit JA bestätigen muss.
@@ -522,6 +592,7 @@ impl Ui {
             return sleep(limit.unwrap_or_default());
         };
         let end = limit.map(|l| Instant::now() + l);
+        let lines = &wrap(lines, room());
         loop {
             let widest = lines.iter().map(|l| width(l) + 6).max().unwrap_or(0);
             let mut p = lock(&self.view).page("beliebige Taste", title, if bad { RED } else { BOX }, widest.max(60), lines.len() + 4);
@@ -539,7 +610,7 @@ impl Ui {
         if self.console.is_none() {
             println!("\n== {title} ==");
         }
-        lock(&self.view).work = Some(Work { title: title.into(), percent: 0.0, lines: vec![] });
+        lock(&self.view).work = Some(Work { title: title.into(), hint: "", percent: 0.0, lines: vec![] });
         Progress(self)
     }
 }
@@ -549,6 +620,14 @@ enum Kind {
     Text,
     Hidden,
     Warning,
+}
+
+fn tick(row: &mut [String]) {
+    match &*row[0] {
+        ON => row[0] = OFF.into(),
+        OFF => row[0] = ON.into(),
+        _ => {}
+    }
 }
 
 fn header(title: &str, lines: &[String]) {
@@ -622,11 +701,23 @@ mod tests {
     }
 
     #[test]
+    fn ticks() {
+        let after = |t: &str| {
+            let mut r = [t.to_owned()];
+            tick(&mut r);
+            r[0].clone()
+        };
+        assert_eq!((&*after(ON), &*after(OFF), &*after("immer")), (OFF, ON, "immer"));
+    }
+
+    #[test]
     fn widths() {
         assert_eq!(fit("Größe", 7), "Größe  ");
         assert_eq!(fit("Seriennummer", 6), "Serie~");
         assert_eq!(fit(&format!("{GREEN}gut{WHITE}"), 2), format!("{GREEN}g~{WHITE}"));
         assert_eq!(width(&format!("{GREEN}gut{WHITE}")), 3);
+        let t = ["Hinweis: eins zwei drei".to_owned(), "kurz".into(), "ein sehr langes Wort".into()];
+        assert_eq!(wrap(&t, 14), ["Hinweis: eins ", "         zwei ", "         drei", "kurz", "ein sehr ", "langes Wort"]);
         let rows = [vec!["pc".to_owned(), "x".repeat(28), "23.12.2026 07:58".into()]];
         assert_eq!(narrow(vec![20, 40, 16], &rows, 200), [20, 40, 16]);
         let n = narrow(vec![20, 40, 16], &rows, 80);
