@@ -47,19 +47,19 @@ function Overall() {
       <section className="panel calm">
         <State tone={d.last ? "ok" : "off"}>
           {!d.last
-            ? "Noch keine Sicherung vorhanden"
+            ? "Noch kein Backup vorhanden"
             : covered(d)
               ? "Alle Systeme gesichert"
               : "Keine offenen Meldungen"}
         </State>
-        {d.last > 0 && <p>Letzte erfolgreiche Sicherung: {date(d.last)}</p>}
+        {d.last > 0 && <p>Letztes erfolgreiches Backup: {date(d.last)}</p>}
       </section>
     );
   return (
     <section className="panel">
       <h2>
         Zu erledigen
-        <small>Letzte erfolgreiche Sicherung: {date(d.last)}</small>
+        <small>Letztes erfolgreiches Backup: {date(d.last)}</small>
       </h2>
       <ul className="rows alerts">
         {shown.map((a) => (
@@ -152,11 +152,11 @@ function History() {
   return (
     <section className="panel">
       <h2>
-        Sicherungen
+        Backups
         <small>{day ? full(day.day) : "Letzte 30 Tage"}</small>
       </h2>
       {d.days && !sum((x) => x.ok + x.failed) ? (
-        <p>In den letzten 30 Tagen lief keine Sicherung.</p>
+        <p>In den letzten 30 Tagen lief kein Backup.</p>
       ) : (
         <figure className="columns" onMouseLeave={() => hover(undefined)}>
           <figcaption>
@@ -175,7 +175,7 @@ function History() {
           </div>
           <div className="hidden">
             <table>
-              <caption>Sicherungen je Tag</caption>
+              <caption>Backups je Tag</caption>
               <thead>
                 <tr>
                   <th>Tag</th>

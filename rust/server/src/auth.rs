@@ -349,11 +349,11 @@ impl Server {
         let sql = "SELECT t.job_id,t.agent_id,j.status='running' AND j.cancel=0 FROM restore_tokens t JOIN jobs j ON j.id=t.job_id
             WHERE t.hash=? AND t.expires>? AND j.type='backup'";
         let row = self.db.row(sql, (sha(tok), now()), |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, bool>(2)?)))?;
-        let Some((job, agent, active)) = row else { return fail(401, "Token der Sicherung ungültig oder abgelaufen") };
+        let Some((job, agent, active)) = row else { return fail(401, "Token des Backups ungültig oder abgelaufen") };
         let report = r.path.starts_with(&format!("/api/agent/jobs/{job}/"));
         let data = r.path.starts_with("/api/agent/chunks/") || r.path.starts_with("/api/agent/snapshots");
         if r.method == Method::GET || !report && !(data && active) {
-            return fail(if data { 401 } else { 403 }, "Die Sicherung wurde beendet oder darf das nicht");
+            return fail(if data { 401 } else { 403 }, "Das Backup wurde beendet oder darf das nicht");
         }
         Ok(Principal { agent, restore: None, rescue: true })
     }

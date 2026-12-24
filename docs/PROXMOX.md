@@ -5,7 +5,7 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
 
 - **Inventur:** `qm list` + `qm config`. Vorlagen werden ausgelassen. Die VM-ID im
   Backup ist die SMBIOS-UUID (bleibt bei Umbenennen und Migration gleich).
-- **Sichern** (im Auftrag oder „Sicherung starten“):
+- **Sichern** (im Auftrag oder „Backup starten“):
   - *Laufende VM:* Proxmox-Snapshot ohne RAM (`bastion<zeit>`). Ist der
     QEMU-Gast-Agent aktiviert und erreichbar, friert Proxmox die Dateisysteme im
     Gast ein (Windows: VSS) → **anwendungskonsistent**, sonst absturzkonsistent.
@@ -45,7 +45,7 @@ Das Systemabbild des Hosts enthält das Proxmox-System mit seiner
 Konfiguration, auch die der VMs. Voraussetzung ist ein Systemlaufwerk mit ext4,
 xfs oder btrfs (auch auf LVM); ein Host auf ZFS geht nicht. **Nicht enthalten**
 sind die Platten der VMs auf LVM-Thin oder ZFS: Dafür ein VM-Backup einrichten.
-Das Protokoll der Sicherung nennt jeden Speicher, der fehlt.
+Das Protokoll des Backups nennt jeden Speicher, der fehlt.
 
 Nach der Wiederherstellung gibt es den Thin-Pool (`local-lvm`) nicht mehr, das
 Wurzeldateisystem belegt den freien Platz. Die VMs deshalb auf `local` oder

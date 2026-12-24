@@ -72,7 +72,7 @@ function useJobActions() {
           open({
             name: "confirm",
             title: "Vorgang abbrechen",
-            text: `${title(j)} für ${machine(j)} abbrechen? Bereits übertragene Daten ergeben keinen Sicherungsstand.`,
+            text: `${title(j)} für ${machine(j)} abbrechen? Bereits übertragene Daten ergeben keinen Backup-Stand.`,
             label: "Vorgang abbrechen",
             danger: true,
             run: () => act.cancel(j),

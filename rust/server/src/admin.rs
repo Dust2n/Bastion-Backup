@@ -72,7 +72,7 @@ fn warnings(s: &Server) -> Result<Vec<String>> {
         out.push("Die Uhr des Servers steht auf UTC. Zeitpläne laufen in Serverzeit, ein Backup um 22:00 startet in Deutschland also erst um 23:00 bzw. 24:00 Uhr. Zeitzone einstellen: sudo timedatectl set-timezone Europe/Berlin, danach den Dienst neu starten.".into());
     }
     if s.db.setting("dr_passphrase", "").is_empty() {
-        out.push("Die Server-Sicherung ist nicht eingerichtet. Ohne sie lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.".into());
+        out.push("Das Server-Backup ist nicht eingerichtet. Ohne es lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.".into());
     }
     Ok(out)
 }

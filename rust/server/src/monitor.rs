@@ -71,13 +71,13 @@ fn status(s: &Server) -> Result<Value> {
     let last = parsed("dr_status");
     let mut saved = 0;
     if s.db.setting("dr_passphrase", "").is_empty() {
-        problems.push("Server-Sicherung nicht eingerichtet".into());
+        problems.push("Server-Backup nicht eingerichtet".into());
     } else if last["ok"] != true {
-        problems.push("letzte Server-Sicherung fehlgeschlagen oder nie gelaufen".into());
+        problems.push("letztes Server-Backup fehlgeschlagen oder nie gelaufen".into());
     } else {
         saved = last["time"].as_i64().unwrap_or(0);
         if t - saved > 3 * 86400 {
-            problems.push("Server-Sicherung älter als 3 Tage".into());
+            problems.push("Server-Backup älter als 3 Tage".into());
         }
     }
     Ok(

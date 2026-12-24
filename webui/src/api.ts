@@ -140,7 +140,7 @@ async function extras(page: string, role: string): Promise<Extra> {
     ]);
     return { history, snapshots };
   }
-  if (page === "Sicherungen") return { zone: (await stats()).zone };
+  if (page === "Backups") return { zone: (await stats()).zone };
   if (page === "Wiederherstellung") {
     const [snapshots, restores] = await Promise.all([
       request<Extra["snapshots"]>("snapshots"),

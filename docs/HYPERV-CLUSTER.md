@@ -14,7 +14,7 @@ Server, Windows-Agent auf jedem gewünschten Zielknoten und Rettungsmedien aus d
 
 ## Ablauf am Beispiel
 
-1. Unter **Wiederherstellung** eine Vollsicherung des Systems auswählen. Über **Wiederherstellen → Als neue virtuelle Maschine** den Zielknoten und das Cluster Shared Volume wählen. Bei einem reinen Datei-Backup steht diese Funktion nicht zur Verfügung.
+1. Unter **Wiederherstellung** ein Voll-Backup des Systems auswählen. Über **Wiederherstellen → Als neue virtuelle Maschine** den Zielknoten und das Cluster Shared Volume wählen. Bei einem reinen Datei-Backup steht diese Funktion nicht zur Verfügung.
 2. Datenträger, RAM und CPU prüfen. Für den ersten Versuch einen eigenen Namen verwenden, zum Beispiel mit der Endung **-restore**, das Rettungsnetz auswählen und den Start deaktiviert lassen.
 3. Der Host erstellt die VM unter dem CSV-Mountpunkt in `VMs\<Name>`. Die Platzprüfung rechnet mit den vollständigen virtuellen Platten, dem Start-RAM und 1 GiB Reserve. Gleich große Platten werden in Schritten von 1 MiB vergrößert, damit das Rettungssystem sie bei geänderter Reihenfolge eindeutig erkennt.
 4. Im Auftrag den Fortschritt verfolgen. Das Rettungssystem arbeitet mit einem auf das Image begrenzten Ticket. Der Host wartet zunächst bis zu 15 Minuten auf Fortschritt, danach maximal 30 Minuten ohne Änderung. Die gesamte Laufzeit ist auf 48 Stunden begrenzt.

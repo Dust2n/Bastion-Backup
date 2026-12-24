@@ -360,7 +360,7 @@ pub fn delete(s: &App, r: &Req, u: &User) -> Reply {
         let host: String = s.db.get("SELECT hostname FROM agents WHERE id=?", [id])?.unwrap_or_default();
         let n = s.db.count("SELECT COUNT(*) FROM snapshots WHERE agent_id=? AND deleted=0", [id])?;
         if n > 0 && s.approval_needed() {
-            crate::deletion::request(s, "agent", id, &format!("Alle {n} Sicherungen von {host} löschen"), u).code(409)?;
+            crate::deletion::request(s, "agent", id, &format!("Alle {n} Backups von {host} löschen"), u).code(409)?;
             reply["requested"] = json!(true);
         } else {
             let (_, locked) = crate::deletion::drop_snapshots(&*s.db.conn()?, "agent_id", id)?;

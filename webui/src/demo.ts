@@ -70,7 +70,7 @@ function inventory(t: number) {
     online: i % 31 !== 7,
     last_backup:
       i === UNSAVED ? 0 : t - 480 - i * 320 - (i === LATE ? 5 * 86400 : 0),
-    plans: ["Nachtsicherung"],
+    plans: ["Nacht-Backup"],
   }));
   // Hosts getrennt von Gästen führen, die nur eine Plattform nennen
   const clusters = [
@@ -152,7 +152,7 @@ export function demo(): Data {
   });
   const plans = [
     plan({
-      name: "Nachtsicherung",
+      name: "Nacht-Backup",
       schedule: "0 22 * * *",
       targets: agents.map(target),
     }),
@@ -201,7 +201,7 @@ export function demo(): Data {
     bytes: 120e9 + i * 1e8,
     kind: "image",
     plan_id: 1,
-    plan_name: "Nachtsicherung",
+    plan_name: "Nacht-Backup",
     verified: i % 3 ? 0 : t - i * 320,
     verify_ok: i !== 6,
     verify_msg: i === 6 ? "Prüfsumme stimmt nicht überein" : "",
@@ -226,7 +226,7 @@ export function demo(): Data {
       started: s.time - took,
       finished: s.time,
       plan_id: 1,
-      plan_name: "Nachtsicherung",
+      plan_name: "Nacht-Backup",
       snapshot_id: bad ? "" : s.id,
       message: bad ? failures[i % 3] : "",
       bytes: bad ? s.bytes * 0.41 : s.bytes,
@@ -250,7 +250,7 @@ export function demo(): Data {
       finished: 0,
       percent: 68,
       plan_id: 1,
-      plan_name: "Nachtsicherung",
+      plan_name: "Nacht-Backup",
       message: "Daten werden übertragen",
       total: 100e9,
       bytes: 68e9,
@@ -268,7 +268,7 @@ export function demo(): Data {
       finished: 0,
       percent: 91,
       plan_id: 1,
-      plan_name: "Nachtsicherung",
+      plan_name: "Nacht-Backup",
       message: "Integrität wird geprüft",
       total: 210e9,
       bytes: 191e9,
@@ -452,7 +452,7 @@ export function demo(): Data {
       {
         id: 1,
         kind: "snapshot",
-        title: `Sicherung von ${snapshots[900].hostname} vom ${date(snapshots[900].time)} löschen`,
+        title: `Backup von ${snapshots[900].hostname} vom ${date(snapshots[900].time)} löschen`,
         snapshot_id: snapshots[900].id,
         user: "beispiel",
         own: false,
@@ -462,7 +462,7 @@ export function demo(): Data {
       {
         id: 2,
         kind: "snapshot",
-        title: `Sicherung von ${snapshots[1100].hostname} vom ${date(t - 86400 * 60)} löschen`,
+        title: `Backup von ${snapshots[1100].hostname} vom ${date(t - 86400 * 60)} löschen`,
         user: "beispiel",
         own: false,
         time: t - 86400 * 3,

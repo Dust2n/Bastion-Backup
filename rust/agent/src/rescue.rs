@@ -391,7 +391,7 @@ impl Session<'_> {
         for mut d in more {
             let (names, need) = (names(&d), d.required());
             let lines = [
-                format!("Auch {names} ist in der Sicherung. Bisher: {} {} ({}).", d.model, d.serial, human(d.size)),
+                format!("Auch {names} ist im Backup. Bisher: {} {} ({}).", d.model, d.serial, human(d.size)),
                 format!("Auf den gewählten Datenträger wird {names} geschrieben. Benötigt mindestens {}.", human(need)),
                 format!("Esc: {names} nicht zurückspielen, die übrigen Datenträger bleiben unverändert."),
             ];

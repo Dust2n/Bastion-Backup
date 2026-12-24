@@ -45,7 +45,7 @@ export function freshness(d: Data, a: Agent): "ok" | "late" | "never" | "none" {
 }
 export const systemFilters: Record<string, (d: Data, a: Agent) => boolean> = {
   Offline: (_, a) => isOffline(a),
-  "Sicherung überfällig": (d, a) => ["late", "never"].includes(freshness(d, a)),
+  "Backup überfällig": (d, a) => ["late", "never"].includes(freshness(d, a)),
   "Update verfügbar": (_, a) => !!a.update_available,
 };
 

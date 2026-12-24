@@ -43,7 +43,7 @@ pub fn drop_snapshots(c: &Connection, column: &'static str, value: &str) -> rusq
 
 fn check_lock(until: i64) -> Result<(), Fail> {
     if until > now() {
-        return fail(409, format!("Die Sicherung ist bis {} Uhr gegen Löschen gesperrt", local(until, DATE)));
+        return fail(409, format!("Das Backup ist bis {} Uhr gegen Löschen gesperrt", local(until, DATE)));
     }
     Ok(())
 }
@@ -51,7 +51,7 @@ fn check_lock(until: i64) -> Result<(), Fail> {
 pub fn delete_snapshot(s: &App, r: &Req, u: &User) -> Reply {
     let id = r.param("id");
     let Some(until) = s.db.get("SELECT locked_until FROM snapshots WHERE id=? AND deleted=0", [id])? else {
-        return fail(404, "Sicherung nicht gefunden");
+        return fail(404, "Backup nicht gefunden");
     };
     check_lock(until)?;
     if s.approval_needed() {
@@ -105,9 +105,9 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     let sql = "SELECT COALESCE(a.hostname,'?'),s.time,s.locked_until FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id
         WHERE s.id=? AND s.deleted=0";
     let row = s.db.row(sql, [&q.snapshot_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
-    let Some((host, time, until)) = row else { return fail(404, "Sicherung nicht gefunden") };
+    let Some((host, time, until)) = row else { return fail(404, "Backup nicht gefunden") };
     check_lock(until)?;
-    let title = format!("Sicherung von {host} vom {} löschen", local(time, DATE));
+    let title = format!("Backup von {host} vom {} löschen", local(time, DATE));
     request(s, "snapshot", &q.snapshot_id, &title, u).code(409)?;
     ok()
 }
@@ -187,10 +187,10 @@ fn decide(s: &Server, id: i64, u: &User, approve: bool) -> Reply {
         } else {
             let (dropped, locked) = drop_snapshots(&tx, if kind == "agent" { "agent_id" } else { "id" }, &target)?;
             if dropped == 0 {
-                return fail(409, "Die Sicherung ist noch gegen Löschen gesperrt");
+                return fail(409, "Das Backup ist noch gegen Löschen gesperrt");
             }
             if locked > 0 {
-                note = format!("({locked} noch gesperrte Sicherungen bleiben)");
+                note = format!("({locked} noch gesperrte Backups bleiben)");
             }
         }
     } else if own {

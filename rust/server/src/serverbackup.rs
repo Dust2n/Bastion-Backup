@@ -56,7 +56,7 @@ fn encrypt(mut plain: Vec<u8>, pass: &str) -> Result<Vec<u8>> {
 }
 
 fn decrypt(b: &[u8], pass: &str) -> Result<Vec<u8>> {
-    let b = b.strip_prefix(MAGIC).context("keine Bastion-Serversicherung")?;
+    let b = b.strip_prefix(MAGIC).context("kein Bastion-Server-Backup")?;
     let (salt, b) = b.split_at_checked(SALT).context("Datei beschädigt")?;
     let (nonce, data) = b.split_first_chunk::<NONCE_LEN>().context("Datei beschädigt")?;
     let mut data = data.to_vec();
@@ -127,7 +127,7 @@ impl Server {
     }
 
     fn write_backups(&self, st: &mut Value) -> Result<()> {
-        let pass = self.backup_pass().context("kein Passwort für die Server-Sicherung festgelegt")?;
+        let pass = self.backup_pass().context("kein Passwort für das Server-Backup festgelegt")?;
         let data = self.build_backup(&pass)?;
         st["size"] = json!(data.len());
         let (name, own) = (file_name(), fs::canonicalize(&self.dir)?);
@@ -210,7 +210,7 @@ pub fn run(s: &App, _: &Req, u: &User) -> Reply {
 }
 
 pub fn fetch(s: &App, _: &Req, u: &User) -> Reply {
-    let Some(pass) = s.backup_pass() else { return fail(409, "Zuerst ein Passwort für die Server-Sicherung festlegen") };
+    let Some(pass) = s.backup_pass() else { return fail(409, "Zuerst ein Passwort für das Server-Backup festlegen") };
     let data = s.build_backup(&pass)?;
     s.db.audit(&u.name, "server_backup_download", "");
     crate::files::send(&file_name(), data)
@@ -224,7 +224,7 @@ fn newest(from: &Path) -> Result<PathBuf> {
     }
     let mut all = [backups(from), backups(&from.join(FOLDER))].concat();
     all.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-    all.pop().with_context(|| format!("keine Server-Sicherung (bastion-server-*.bsb) in {}", from.display()))
+    all.pop().with_context(|| format!("kein Server-Backup (bastion-server-*.bsb) in {}", from.display()))
 }
 
 /// `bastion-server restore`: richtet einen neuen Server ein.
@@ -240,11 +240,11 @@ pub fn restore(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
     let file = newest(&from.context("Verwendung: bastion-server restore -from DATEI|ORDNER [-data ORDNER] [-force]")?)?;
-    println!("Server-Sicherung: {}", file.display());
+    println!("Server-Backup: {}", file.display());
     let pass = match std::env::var("BASTION_RESTORE_PASSPHRASE") {
         Ok(p) if !p.is_empty() => p,
         _ => {
-            print!("Passwort der Server-Sicherung: ");
+            print!("Passwort des Server-Backups: ");
             std::io::stdout().flush()?;
             let mut line = String::new();
             std::io::stdin().read_line(&mut line)?;
@@ -276,7 +276,7 @@ fn unpack(file: &[u8], data: &Path, pass: &str, force: bool) -> Result<()> {
         data.display()
     );
     let time: jiff::Timestamp = m.time.parse().context("Inhalt beschädigt (manifest.json)")?;
-    println!("Sicherung vom {}, Server {} (Version {})", local(time.as_second(), "%d.%m.%Y %H:%M"), m.hostname, m.version);
+    println!("Backup vom {}, Server {} (Version {})", local(time.as_second(), "%d.%m.%Y %H:%M"), m.hostname, m.version);
     let stamp = local(now(), "%Y%m%d-%H%M%S");
     let aside = |f: &Path| if f.exists() { fs::rename(f, format!("{}.before-restore-{stamp}", f.display())) } else { Ok(()) };
     // Das Protokoll der alten Datenbank gehört zu ihr und nicht zur neuen

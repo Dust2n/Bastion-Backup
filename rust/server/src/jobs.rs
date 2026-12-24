@@ -346,7 +346,7 @@ impl Server {
         let (agent, plan, params, attempts) = row.context("Nur fehlgeschlagene Backups ohne gespeicherten Snapshot und ohne Folgeauftrag können wiederholt werden. Prüfe auch die Maschine.")?;
         let mut b: BackupParams = serde_json::from_str(&params).context("Backup-Typ fehlt oder ist ungültig")?;
         ensure!(["image", "files", VM].contains(&&*b.kind), "Backup-Typ fehlt oder ist ungültig");
-        ensure!(!b.rescue, "Diese Sicherung lässt sich nur im Rettungssystem wiederholen");
+        ensure!(!b.rescue, "Dieses Backup lässt sich nur im Rettungssystem wiederholen");
         self.check_plan(plan, &agent, &b.kind, auto)?;
         let mut retry = Retry { parent: id, ..Retry::default() };
         if auto {

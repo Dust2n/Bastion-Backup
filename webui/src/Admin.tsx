@@ -226,7 +226,7 @@ function General() {
               },
               {
                 key: "max_parallel_backups",
-                label: "Gleichzeitige Sicherungen",
+                label: "Gleichzeitige Backups",
                 type: "number",
                 min: 1,
                 fallback: "10",
@@ -405,7 +405,7 @@ export function UserDialog() {
   const rights: Record<string, string> = {
     viewer: "Sieht alles, ändert nichts.",
     restore: "Stellt Dateien, Systeme und VMs wieder her.",
-    operator: "Startet Sicherungen und stellt Dateien wieder her.",
+    operator: "Startet Backups und stellt Dateien wieder her.",
     admin: "Verwaltet Aufträge, Speicher und Systeme, gibt Löschungen frei.",
     super:
       "Verwaltet zusätzlich Administratoren, Active Directory und den Löschschutz.",
@@ -580,8 +580,8 @@ export function ProtectionDialog() {
         fields={[
           {
             key: "lock_days",
-            label: "Neue Sicherungen sperren für (Tage)",
-            hint: "0 = aus. So lange löscht sie niemand, auch keine Aufbewahrungsregel. Das braucht entsprechend mehr Speicherplatz. Vorhandene Sicherungen behalten ihre Frist.",
+            label: "Neue Backups sperren für (Tage)",
+            hint: "0 = aus. So lange löscht sie niemand, auch keine Aufbewahrungsregel. Das braucht entsprechend mehr Speicherplatz. Vorhandene Backups behalten ihre Frist.",
             type: "number",
             max: 3650,
             fallback: "0",
@@ -592,7 +592,7 @@ export function ProtectionDialog() {
       <p>
         {on
           ? "Eingeschaltet. Löschungen von Hand gibt ein anderer Administrator frei. Auch das Abschalten braucht dessen Zustimmung."
-          : "Ausgeschaltet. Administratoren löschen Sicherungen sofort."}
+          : "Ausgeschaltet. Administratoren löschen Backups sofort."}
       </p>
       <div className="actions left">
         <Work
@@ -717,29 +717,29 @@ const events: Record<string, [string, string]> = {
     "Anmeldung",
     "Anmeldung am Rettungssystem fehlgeschlagen",
   ],
-  rescue_backup: ["Sicherung", "Im Rettungssystem gesichert"],
+  rescue_backup: ["Backup", "Im Rettungssystem gesichert"],
   password_change: ["Benutzer", "Passwort geändert"],
   user_create: ["Benutzer", "Benutzer angelegt"],
   user_delete: ["Benutzer", "Benutzer entfernt"],
-  backup_now: ["Sicherung", "Sicherung gestartet"],
-  backup_retry: ["Sicherung", "Sicherung wiederholt"],
-  job_cancel: ["Sicherung", "Vorgang abgebrochen"],
+  backup_now: ["Backup", "Backup gestartet"],
+  backup_retry: ["Backup", "Backup wiederholt"],
+  job_cancel: ["Backup", "Vorgang abgebrochen"],
   plan_save: ["Auftrag", "Auftrag gespeichert"],
   plan_run: ["Auftrag", "Auftrag gestartet"],
-  plan_move: ["Auftrag", "Sicherungen verschoben"],
+  plan_move: ["Auftrag", "Backups verschoben"],
   plan_delete: ["Auftrag", "Auftrag gelöscht"],
   storage_create: ["Speicher", "Speicherziel angelegt"],
   storage_update: ["Speicher", "Speicherziel geändert"],
   storage_delete: ["Speicher", "Speicherziel entfernt"],
-  snapshot_delete: ["Sicherung", "Sicherung gelöscht"],
-  snapshot_delete_request: ["Sicherung", "Löschung beantragt"],
-  snapshot_delete_approved: ["Sicherung", "Löschung genehmigt"],
-  snapshot_delete_denied: ["Sicherung", "Löschung abgelehnt"],
-  snapshot_delete_withdrawn: ["Sicherung", "Löschantrag zurückgezogen"],
-  agent_delete_request: ["Sicherung", "Löschung beantragt"],
-  agent_delete_approved: ["Sicherung", "Löschung genehmigt"],
-  agent_delete_denied: ["Sicherung", "Löschung abgelehnt"],
-  agent_delete_withdrawn: ["Sicherung", "Löschantrag zurückgezogen"],
+  snapshot_delete: ["Backup", "Backup gelöscht"],
+  snapshot_delete_request: ["Backup", "Löschung beantragt"],
+  snapshot_delete_approved: ["Backup", "Löschung genehmigt"],
+  snapshot_delete_denied: ["Backup", "Löschung abgelehnt"],
+  snapshot_delete_withdrawn: ["Backup", "Löschantrag zurückgezogen"],
+  agent_delete_request: ["Backup", "Löschung beantragt"],
+  agent_delete_approved: ["Backup", "Löschung genehmigt"],
+  agent_delete_denied: ["Backup", "Löschung abgelehnt"],
+  agent_delete_withdrawn: ["Backup", "Löschantrag zurückgezogen"],
   approval_off_delete_request: [
     "Verwaltung",
     "Abschalten der Freigabe beantragt",
@@ -750,10 +750,10 @@ const events: Record<string, [string, string]> = {
     "Abschalten der Freigabe abgelehnt",
   ],
   approval_off_delete_withdrawn: ["Verwaltung", "Antrag zurückgezogen"],
-  snapshot_export: ["Sicherung", "Sicherung exportiert"],
-  snapshot_verify: ["Sicherung", "Prüfung gestartet"],
-  snapshot_damaged: ["Sicherung", "Beschädigte Sicherung gefunden"],
-  verify: ["Sicherung", "Sicherung geprüft"],
+  snapshot_export: ["Backup", "Backup exportiert"],
+  snapshot_verify: ["Backup", "Prüfung gestartet"],
+  snapshot_damaged: ["Backup", "Beschädigtes Backup gefunden"],
+  verify: ["Backup", "Backup geprüft"],
   download: ["Wiederherstellung", "Datei heruntergeladen"],
   restore_files: ["Wiederherstellung", "Dateien wiederhergestellt"],
   restore_image: ["Wiederherstellung", "System wiederhergestellt"],
@@ -780,7 +780,7 @@ const events: Record<string, [string, string]> = {
   settings: ["Verwaltung", "Einstellungen geändert"],
   web_certificate: ["Verwaltung", "Zertifikat geändert"],
   server_backup: ["Verwaltung", "Server gesichert"],
-  server_backup_download: ["Verwaltung", "Server-Sicherung heruntergeladen"],
+  server_backup_download: ["Verwaltung", "Server-Backup heruntergeladen"],
   server_backup_passphrase: ["Verwaltung", "Passphrase geändert"],
   gc: ["Verwaltung", "Speicher bereinigt"],
   scrub: ["Verwaltung", "Speicher geprüft"],
@@ -821,7 +821,7 @@ function Logs() {
         category: j.type.startsWith("restore")
           ? "Wiederherstellung"
           : j.type === "backup"
-            ? "Sicherung"
+            ? "Backup"
             : "System",
         event: title(j) + " fehlgeschlagen",
         detail: machine(j) + (j.message ? ": " + j.message : ""),
@@ -951,13 +951,13 @@ function Mail() {
             },
             {
               key: "notify_stale_days",
-              label: "Melden, wenn ein System ohne Sicherung ist seit (Tage)",
+              label: "Melden, wenn ein System ohne Backup ist seit (Tage)",
               type: "number",
               fallback: "3",
             },
             {
               key: "notify_failure",
-              label: "Fehlgeschlagene Sicherungen melden",
+              label: "Fehlgeschlagene Backups melden",
               type: "check",
               fallback: "1",
             },
@@ -1295,7 +1295,7 @@ function Maintenance() {
                   open({
                     name: "confirm",
                     title: "Server aktualisieren",
-                    text: `${file} installieren? Laufende Sicherungen werden unterbrochen.`,
+                    text: `${file} installieren? Laufende Backups werden unterbrochen.`,
                     label: "Installieren",
                     run: async () => "Demo · Keine Installation",
                   })
@@ -1318,13 +1318,13 @@ function Maintenance() {
             },
             {
               key: "verify_time",
-              label: "Sicherungen prüfen um",
+              label: "Backups prüfen um",
               type: "time",
               fallback: "04:30",
             },
             {
               key: "verify_days",
-              label: "Jede Sicherung prüfen alle (Tage)",
+              label: "Jedes Backup prüfen alle (Tage)",
               type: "number",
               fallback: "7",
             },
@@ -1349,7 +1349,7 @@ function Maintenance() {
           }
         />
       </Block>
-      <Block title="Sicherung des Backup-Servers">
+      <Block title="Server-Backup">
         {b?.last ? (
           <State tone={b.last.ok ? "ok" : "bad"}>
             {date(b.last.time)} · {b.last.message}

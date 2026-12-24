@@ -14,7 +14,7 @@ import { csv, date, kinds, now, size, title, type Snapshot } from "./model";
 import { Verified } from "./Restore";
 import { Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
 
-export const recoveryTabs = ["Sicherungsstände", "Durchgeführt"];
+export const recoveryTabs = ["Backup-Stände", "Durchgeführt"];
 export default function Recovery({ tab }: { tab: string }) {
   const { go, open, can } = useApp();
   return (
@@ -45,7 +45,7 @@ export default function Recovery({ tab }: { tab: string }) {
       {tab === "Durchgeführt" ? (
         <Done key={tab} />
       ) : (
-        <Snapshots key="Sicherungsstände" />
+        <Snapshots key="Backup-Stände" />
       )}
     </section>
   );
@@ -58,10 +58,10 @@ function useSnapshotActions() {
   const remove = (s: Snapshot) =>
     open({
       name: "confirm",
-      title: approval ? "Löschung beantragen" : "Sicherung löschen",
+      title: approval ? "Löschung beantragen" : "Backup löschen",
       text: approval
-        ? `Löschung der Sicherung von ${s.hostname} vom ${date(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
-        : `Sicherung von ${s.hostname} vom ${date(s.time)} endgültig löschen? Sie lässt sich danach nicht wiederherstellen.`,
+        ? `Löschung des Backups von ${s.hostname} vom ${date(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
+        : `Backup von ${s.hostname} vom ${date(s.time)} endgültig löschen? Es lässt sich danach nicht wiederherstellen.`,
       label: approval ? "Löschung beantragen" : "Endgültig löschen",
       danger: true,
       run: () => act.drop(s),
@@ -119,14 +119,14 @@ function Snapshots() {
           (s.hostname + " " + s.plan_name).toLowerCase().includes(q),
         )
       }
-      empty="Noch keine Sicherungen vorhanden."
+      empty="Noch keine Backups vorhanden."
       tools={
         <select
           aria-label="Prüfstatus"
           value={state}
           onChange={(e) => filter(e.target.value)}
         >
-          <option value="">Alle Sicherungen</option>
+          <option value="">Alle Backups</option>
           <option value="keep">Dauerhaft aufbewahrt</option>
           <option value="open">Nicht geprüft</option>
           <option value="bad">Beschädigt</option>
@@ -200,15 +200,7 @@ function Done() {
   const list = d.restores ?? [];
   const save = () =>
     csv("wiederherstellungen.csv", [
-      [
-        "Zeit",
-        "Art",
-        "Quelle",
-        "Ziel",
-        "Sicherungsstand",
-        "Benutzer",
-        "Ergebnis",
-      ],
+      ["Zeit", "Art", "Quelle", "Ziel", "Backup-Stand", "Benutzer", "Ergebnis"],
       ...list.map((r) => [
         new Date(r.time * 1000).toISOString(),
         title(r),

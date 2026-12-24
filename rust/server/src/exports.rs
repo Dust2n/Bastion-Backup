@@ -194,7 +194,7 @@ pub fn import(s: &App, r: &Req, u: &User, body: Upload) -> Reply {
 fn importable(s: &Server, i: &Info) -> Result<()> {
     ensure!(!i.snapshot_id.is_empty() && !i.snapshot_id.contains(['/', '\\', '.']), "Exportdatei beschädigt");
     let known = s.db.count("SELECT COUNT(*) FROM snapshots WHERE id=? AND deleted=0", [&i.snapshot_id])?;
-    ensure!(known == 0, "Diese Sicherung ist auf dem Server schon vorhanden");
+    ensure!(known == 0, "Dieses Backup ist auf dem Server schon vorhanden");
     Ok(())
 }
 
@@ -218,7 +218,7 @@ fn take(s: &App, t: &Task, scan: Scanner<Box<dyn Read + Send>>, size: u64, targe
     ensure!(snap.id == id, "Exportdatei beschädigt");
     st.flush()?;
     let missing = crate::agents::missing_chunks(&snap, &st).context("Verzeichnisbaum nicht lesbar")?;
-    ensure!(missing == 0, "Sicherung unvollständig: {missing} Datenblöcke fehlen");
+    ensure!(missing == 0, "Backup unvollständig: {missing} Datenblöcke fehlen");
 
     snap.agent_id = owner(s, &snap, target)?;
     (snap.plan_id, snap.parent) = (0, String::new());
@@ -235,7 +235,7 @@ fn take(s: &App, t: &Task, scan: Scanner<Box<dyn Read + Send>>, size: u64, targe
         Ok(())
     });
     let bytes = snap.volumes.iter().map(|v| v.bytes).sum();
-    Ok(format!("Sicherung von {name} vom {} importiert ({})", local(time, "%d.%m.%Y %H:%M"), human(bytes)))
+    Ok(format!("Backup von {name} vom {} importiert ({})", local(time, "%d.%m.%Y %H:%M"), human(bytes)))
 }
 
 impl Server {

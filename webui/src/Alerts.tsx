@@ -20,8 +20,8 @@ export function alerts(d: Data): Alert[] {
       text:
         number(s.failed24) +
         (s.failed24 === 1
-          ? " Sicherung fehlgeschlagen"
-          : " Sicherungen fehlgeschlagen"),
+          ? " Backup fehlgeschlagen"
+          : " Backups fehlgeschlagen"),
       detail: "In den letzten 24 Stunden",
       page: ["Aktivitäten", "Verlauf"],
     });
@@ -47,11 +47,11 @@ export function alerts(d: Data): Alert[] {
     list.push({
       id: "p" + p.id,
       tone: "warn",
-      text: p.hostname + " ohne aktuelle Sicherung",
+      text: p.hostname + " ohne aktuelles Backup",
       detail: p.last_backup
         ? "Zuletzt " + date(p.last_backup)
         : "Noch nie gesichert",
-      page: ["Systeme", "Sicherung überfällig"],
+      page: ["Systeme", "Backup überfällig"],
     });
   for (const text of s.warnings ?? [])
     list.push({ id: text, tone: "warn", text, page: ["Verwaltung"] });

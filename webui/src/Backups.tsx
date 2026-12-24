@@ -12,14 +12,14 @@ export default function Backups({ tab }: { tab: string }) {
   return (
     <section className="panel list">
       <h2>
-        Sicherungen
+        Backups
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "plan" })}>
             Auftrag erstellen
           </button>
         )}
       </h2>
-      <Tabs tabs={backupTabs} tab={tab} go={(t) => go("Sicherungen", t)} />
+      <Tabs tabs={backupTabs} tab={tab} go={(t) => go("Backups", t)} />
       {tab === "Zeitplan" ? <Calendar /> : <Plans />}
     </section>
   );
@@ -67,7 +67,7 @@ function usePlanActions() {
           open({
             name: "confirm",
             title: "Auftrag löschen",
-            text: `„${p.name}“ löschen? Vorhandene Sicherungen bleiben erhalten, bis du sie löschst.`,
+            text: `„${p.name}“ löschen? Vorhandene Backups bleiben erhalten, bis du sie löschst.`,
             label: "Löschen",
             danger: true,
             run: () => act.deletePlan(p),

@@ -64,7 +64,7 @@ impl Session<'_> {
         let mut sink = Disks { plan: &plan, rep, meter: Meter::new(self, &view, total), done: 0, count: 0 };
         let st = restore::volume(&get, vol, &mut sink, &["disks".into()], &rep.cancel, &mut |_| ())?;
         ensure!(st.errors == 0, "{}", st.named.join("; "));
-        ensure!(sink.count == plan.len(), "nicht alle Platten sind in der Sicherung");
+        ensure!(sink.count == plan.len(), "nicht alle Platten sind im Backup");
         self.record.items.push(format!("VM {}", vm.name));
         self.record.source = Some(source(&vm, &host, snap));
         self.record.bytes += total;

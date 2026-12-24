@@ -156,13 +156,9 @@ export function createActions(
     },
     async retry(j: Job) {
       if (server)
-        return send(
-          "Sicherung erneut eingereiht",
-          `jobs/${j.id}/retry`,
-          "POST",
-        );
+        return send("Backup erneut eingereiht", `jobs/${j.id}/retry`, "POST");
       queue({ ...j, id: undefined, status: "running", percent: 0, bytes: 0 });
-      return "Sicherung erneut gestartet";
+      return "Backup erneut gestartet";
     },
     async pause(j: Job) {
       patch(j.id, { status: j.status === "paused" ? "running" : "paused" });
@@ -181,8 +177,7 @@ export function createActions(
 
     // ---- Systeme ----
     async backup(list: Agent[], plan: number) {
-      const done = (n: number) =>
-        count(n, "Sicherung", "Sicherungen") + " eingereiht";
+      const done = (n: number) => count(n, "Backup", "Backups") + " eingereiht";
       if (server) {
         const hosts = new Map<string, Agent[]>();
         for (const a of list.filter((a) => a.parentId))
@@ -216,7 +211,7 @@ export function createActions(
           hostname: a.hostname,
           agent_id: a.id,
           plan_id: plan,
-          plan_name: p?.name ?? "Einmalige Sicherung",
+          plan_name: p?.name ?? "Einmaliges Backup",
         });
       return done(list.length);
     },
@@ -262,8 +257,8 @@ export function createActions(
               return (
                 a.hostname +
                 " entfernt" +
-                (r.requested ? " · Löschen der Sicherungen beantragt" : "") +
-                (r.locked ? ` · ${r.locked} gesperrte Sicherungen bleiben` : "")
+                (r.requested ? " · Löschen der Backups beantragt" : "") +
+                (r.locked ? ` · ${r.locked} gesperrte Backups bleiben` : "")
               );
             });
       change((d) => {
@@ -433,7 +428,7 @@ export function createActions(
           "POST",
         );
         await refresh();
-        return count(r.queued, "Sicherung", "Sicherungen") + " eingereiht";
+        return count(r.queued, "Backup", "Backups") + " eingereiht";
       }
       const d = get();
       const list = d.agents
@@ -621,11 +616,11 @@ export function createActions(
         progress,
       );
       await refresh();
-      return path ? "Import gestartet" : "Sicherung importiert";
+      return path ? "Import gestartet" : "Backup importiert";
     },
     async keep(s: Snapshot, keep: boolean) {
       const text = keep
-        ? "Sicherung wird dauerhaft aufbewahrt"
+        ? "Backup wird dauerhaft aufbewahrt"
         : "Aufbewahrungsregel gilt wieder";
       if (server) return send(text, `snapshots/${s.id}/keep`, "POST", { keep });
       change((d) => ({
@@ -642,18 +637,18 @@ export function createActions(
       if (server)
         return approval
           ? send(asked, "deletion-requests", "POST", { snapshot_id: s.id })
-          : send("Sicherung gelöscht", "snapshots/" + s.id, "DELETE");
+          : send("Backup gelöscht", "snapshots/" + s.id, "DELETE");
       if (!approval) {
         change((d) => ({
           snapshots: d.snapshots?.filter((x) => x.id !== s.id),
         }));
         note("snapshot_delete", s.hostname);
-        return "Sicherung gelöscht";
+        return "Backup gelöscht";
       }
       ask({
         kind: "snapshot",
         snapshot_id: s.id,
-        title: `Sicherung von ${s.hostname} vom ${date(s.time)} löschen`,
+        title: `Backup von ${s.hostname} vom ${date(s.time)} löschen`,
       });
       return asked;
     },
@@ -681,7 +676,7 @@ export function createActions(
       const text = yes
         ? r.kind === "approval_off"
           ? "Freigabe abgeschaltet"
-          : "Sicherung gelöscht"
+          : "Backup gelöscht"
         : r.own
           ? "Antrag zurückgezogen"
           : "Antrag abgelehnt";
@@ -833,7 +828,7 @@ export function createActions(
         type: "restore_vm",
         hostname: host,
         snapshot_host: s.hostname,
-        message: "VM " + name + " läuft aus der Sicherung",
+        message: "VM " + name + " läuft aus dem Backup",
       });
       return name + " gestartet";
     },
@@ -925,12 +920,12 @@ export function createActions(
     },
     async serverBackup(passphrase: string, time: string) {
       if (server)
-        return send("Server-Sicherung gespeichert", "server-backup", "PUT", {
+        return send("Server-Backup gespeichert", "server-backup", "PUT", {
           passphrase,
           time,
         });
       change((d) => ({ backup: { ...d.backup!, passphrase_set: true, time } }));
-      return "Server-Sicherung gespeichert";
+      return "Server-Backup gespeichert";
     },
     async runServerBackup() {
       if (server) {
@@ -942,7 +937,7 @@ export function createActions(
         );
         await refresh();
         if (!r.ok) throw Error(r.message);
-        return r.message || "Server-Sicherung erstellt";
+        return r.message || "Server-Backup erstellt";
       }
       change((d) => ({
         backup: {
@@ -950,7 +945,7 @@ export function createActions(
           last: { time: now(), ok: true, message: "Demo", size: 38e6 },
         },
       }));
-      return "Server-Sicherung simuliert";
+      return "Server-Backup simuliert";
     },
     async maintenance(kind: "gc" | "scrub") {
       const text =

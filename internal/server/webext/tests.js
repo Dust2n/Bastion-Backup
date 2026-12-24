@@ -4,10 +4,10 @@ import { h, api, state, note, field, options, jobState, openJob, table, button, 
 import { bytes, when, days, scheduleText, testKind, isCheck, testHosts, networks } from './logic.js';
 
 const explain = (vm) => isCheck(vm)
-  ? 'Der Server liest die neueste Sicherung vollständig und vergleicht die Prüfsummen. Es wird nichts zurückgeschrieben und kein System gestartet.'
+  ? 'Der Server liest das neueste Backup vollständig und vergleicht die Prüfsummen. Es wird nichts zurückgeschrieben und kein System gestartet.'
   : vm === '@image'
     ? 'Die Testkopie startet zuerst das Rettungssystem. Dafür braucht sie ein Netz mit DHCP und Zugang zum Backup-Server. Vor dem Start des Betriebssystems entfernt Bastion alle Netzwerkkarten, danach wird die Kopie gelöscht.'
-    : 'Die neueste Sicherung startet ohne Netzwerkkarten auf dem Testhost. Bastion wartet bis zu fünf Minuten auf eine Antwort des Gastsystems und löscht die Kopie danach.';
+    : 'Das neueste Backup startet ohne Netzwerkkarten auf dem Testhost. Bastion wartet bis zu fünf Minuten auf eine Antwort des Gastsystems und löscht die Kopie danach.';
 
 async function open(t, zone, targets, reload) {
   const path = 'boot-tests';
@@ -18,7 +18,7 @@ async function open(t, zone, targets, reload) {
   const hosts = testHosts(targets, t.vm);
   const body = [h('p', {}, explain(t.vm))];
 
-  if (!t.available) body.push(note('warn', 'Keine passende Sicherung vorhanden.'));
+  if (!t.available) body.push(note('warn', 'Kein passendes Backup vorhanden.'));
   else if (!check && !hosts.length) body.push(note('warn', 'Kein Hyper-V- oder Proxmox-Host mit aktuellem Agent online.'));
   else {
     const host = h('select', { name: 'target', required: true }, options([['', 'Bitte wählen'], ...hosts.map((x) => [x.agent_id, x.hostname + ' · ' + (x.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V')])], rule?.target ?? (hosts.length === 1 ? hosts[0] : hosts.find((x) => x.agent_id === t.source))?.agent_id));
@@ -90,7 +90,7 @@ export async function testsPage(el, ctx) {
       ['Zeitplan', (t) => scheduleText(t.rule)],
       ['Letzter Test', (t) => t.last ? h('div', { class: 'two' }, h('button', { type: 'button', onclick: () => openJob(t.last.id) }, jobState(t.last.status, '', t.last.message)), h('small', {}, when(t.last.finished || t.last.created))) : state('off', 'Noch nie')],
       ['', (t) => h('div', { class: 'inline' }, button('Testen', () => open(t, data.zone, targets, load)))],
-    ], shown, data.tests.length ? 'Kein Test passt zu dieser Auswahl.' : 'Sobald eine Sicherung vorhanden ist, lässt sie sich hier testen.'));
+    ], shown, data.tests.length ? 'Kein Test passt zu dieser Auswahl.' : 'Sobald ein Backup vorhanden ist, lässt es sich hier testen.'));
   };
   const load = async () => {
     [data, targets] = await Promise.all([api('boot-tests/list'), api('vm-targets')]);

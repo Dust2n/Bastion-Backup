@@ -61,7 +61,7 @@ import { Confirm, Facts, Modal, Note } from "./ui";
 const pages = [
   "Übersicht",
   "Systeme",
-  "Sicherungen",
+  "Backups",
   "Wiederherstellung",
   "Aktivitäten",
   "Speicher",
@@ -80,7 +80,7 @@ const icons = [
 ];
 const tabs: Record<string, string[]> = {
   Systeme: Object.keys(systemFilters),
-  Sicherungen: backupTabs,
+  Backups: backupTabs,
   Wiederherstellung: recoveryTabs,
   Aktivitäten: activityTabs,
   Verwaltung: adminTabs,
@@ -89,8 +89,13 @@ const tabs: Record<string, string[]> = {
 const moved: Record<string, string> = {
   "Sicherungen/Laufend": "Aktivitäten/Laufend",
   "Sicherungen/Verlauf": "Aktivitäten/Verlauf",
-  "Sicherungen/Wiederherstellung": "Wiederherstellung/Sicherungsstände",
+  "Sicherungen/Wiederherstellung": "Wiederherstellung/Backup-Stände",
   "Sicherungen/Berichte": "Wiederherstellung/Durchgeführt",
+  Sicherungen: "Backups",
+  "Sicherungen/Aufträge": "Backups/Aufträge",
+  "Sicherungen/Zeitplan": "Backups/Zeitplan",
+  "Wiederherstellung/Sicherungsstände": "Wiederherstellung/Backup-Stände",
+  "Systeme/Sicherung überfällig": "Systeme/Backup überfällig",
 };
 type Place = { page: string; tab: string; job?: number };
 // #Seite/Reiter. Die Links in den Fehler-Mails des Servers lauten #/jobs/42.
@@ -395,7 +400,7 @@ function App() {
             <Systems filter={tab} />
           ) : page === "Aktivitäten" ? (
             <Activities tab={tab || activityTabs[0]} />
-          ) : page === "Sicherungen" ? (
+          ) : page === "Backups" ? (
             <Backups tab={tab || backupTabs[0]} />
           ) : page === "Wiederherstellung" ? (
             <Recovery tab={tab || recoveryTabs[0]} />

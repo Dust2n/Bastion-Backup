@@ -52,7 +52,7 @@ impl Store for Bundle {
     }
 
     fn snapshot(&self, _: &str) -> Result<Snapshot> {
-        bail!("ohne Server gibt es keine vorige Sicherung")
+        bail!("ohne Server gibt es kein voriges Backup")
     }
 
     fn finish(&self, s: &Snapshot) -> Result<()> {
@@ -138,7 +138,7 @@ pub fn restore(file: &str, to: &Path, full: bool, pass: &str) -> Result<()> {
     let r = Reader::open(file, pass)?;
     let mut bad = 0;
     for (i, v) in r.snapshot.volumes.iter().enumerate() {
-        ensure!(v.fs == "hyperv" || v.win_stream == cfg!(windows), "Die Sicherung stammt von einem anderen Betriebssystem");
+        ensure!(v.fs == "hyperv" || v.win_stream == cfg!(windows), "Das Backup stammt von einem anderen Betriebssystem");
         let to = if r.snapshot.volumes.len() == 1 { to.to_owned() } else { to.join((i + 1).to_string()) };
         let rights = match (v.fs == "hyperv", full) {
             (true, _) => Rights::Plain,

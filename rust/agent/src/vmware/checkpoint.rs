@@ -126,7 +126,7 @@ impl Frozen {
         snapshots(p.get("snapshot").iter().flat_map(|n| n.all("rootSnapshotList")), &mut own);
         if !own.is_empty() {
             let names: Vec<_> = own.iter().rev().map(|(n, _)| *n).collect();
-            bail!("die VM hat eigene Snapshots ({}): vor der Sicherung löschen, damit Bastion die Platten lesen kann", names.join(", "));
+            bail!("die VM hat eigene Snapshots ({}): vor dem Backup löschen, damit Bastion die Platten lesen kann", names.join(", "));
         }
         // Damit nennt der Host die belegten Bereiche. Es wirkt ab dem nächsten Snapshot.
         if p.get("config").is_none_or(|c| c.text("changeTrackingEnabled") != "true") {

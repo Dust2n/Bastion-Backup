@@ -33,7 +33,7 @@ Neue Versionen der Bibliotheken schlägt Dependabot wöchentlich als Pull Reques
 | `internal/agent` | Agent-Dienst, Backup, Restore, Image-Staging, Netzwerkdaten |
 | `internal/rescue` | Rettungsprogramm (TUI, Netzwerk, Partitionierung) |
 | `internal/tui` | Vollbild-Textoberfläche |
-| `internal/server` | API, Weboberfläche (`web`: Build, `webext`: Zusatzseiten), Zeitplanung, Rollout, Restore-Prüfung, Server-Sicherung, PXE |
+| `internal/server` | API, Weboberfläche (`web`: Build, `webext`: Zusatzseiten), Zeitplanung, Rollout, Restore-Prüfung, Server-Backup, PXE |
 | `rescue/` | Build-Skripte für WinPE, Linux, PXE |
 | `webui/` | Quellcode der Weboberfläche, siehe `webui/README.md` |
 

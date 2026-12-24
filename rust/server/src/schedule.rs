@@ -94,7 +94,7 @@ fn tick(s: &Arc<Server>, last: &ZonedDateTime, cur: &ZonedDateTime) {
         report("Restore-Prüfung", scheduled_verify(s));
     }
     if !s.db.setting("dr_passphrase", "").is_empty() && due("dr_time", "02:15") {
-        background("Server-Sicherung", |s| s.back_up_server("Zeitplan").map(drop));
+        background("Server-Backup", |s| s.back_up_server("Zeitplan").map(drop));
     }
     if crossed(last, cur, "08:00") {
         background("E-Mail", crate::mail::stale);
