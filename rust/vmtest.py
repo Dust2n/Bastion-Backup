@@ -366,6 +366,28 @@ def vmware(s):
     assert proxy.job("vmware_detach")["params"]["agent_id"] == r["id"] and esx.poll() == 401
     p.step("VMware-Host: erst Zertifikat bestätigen, dann Zugangsdaten, Entfernen räumt beim Agent auf")
 
+    if go_server:
+        return  # der Go-Server braucht immer einen Agent
+    # Ohne Proxy verbindet sich der Server selbst. Diesen Host gibt es nicht
+    r = s.call("POST", "/api/vmware", {**host, "host": "127.0.0.1:9", "proxy": ""})
+    j = job(s, "failed", r["job_id"])
+    row = s.get("/api/vmware")[0]
+    assert "nicht erreichbar" in j["message"] and row["proxy_host"] == "Bastion-Server" and row["proxy_online"] and not row["online"], (j, row)
+    s.call("POST", f"/api/agents/{r['id']}/uninstall")
+    assert not s.get("/api/vmware")
+
+    # Als Ziel braucht er Speicher und Netz, das VLAN steckt in der Portgruppe
+    esx = Agent("esx2", os="vmware", vm_target=json.dumps({"kind": "vmware", "image_vm": True, "storages": [{"name": "ds1"}], "bridges": ["VM Network"]}))
+    order = {"agent_id": "esx2", "name": "neu", "storage": "ds1", "recovery_switch": "VM Network", "cpus": 2, "memory_mib": 4096}
+    for bad in ({"storage": "x"}, {"recovery_switch": "x"}, {"recovery_vlan": 5}):
+        refused(400, s, "POST", "/api/snapshots/img/restore-vm", {**order, **bad})
+    k = s.call("POST", "/api/snapshots/img/restore-vm", order)["job_id"]
+    x = esx.job("restore_vm")
+    assert x["params"]["storage"] == "ds1" and "vmid" not in x["params"], x
+    s.call("POST", f"/api/jobs/{k}/cancel")
+    esx.result(k, success=False)
+    p.step("VMware-Host ohne Agent: der Server verbindet sich selbst, neue VMs brauchen Speicher und Netz")
+
 
 def upload(s, body, want=200):
     req = urllib.request.Request(p.BASE + "/api/rescue/upload", method="POST", data=body, headers={"X-Bastion": "1"})

@@ -7,18 +7,17 @@
 //! Geht das nicht, kopiert der Host die Platten. Die Platten einer VM, die
 //! aus ist, kommen direkt vom Datastore.
 
+use super::lease::{self, Lease};
 use super::soap::{Node, Obj, Session, esc};
 use super::stream::{Body, Direct, Export};
-use super::{HELPER, Props, capacity, find, text, vm_of};
+use super::{HELPER, Props, capacity, encode, find, split, text, vm_of};
 use crate::report::Report;
 use crate::say;
 use crate::upload::Cancel;
 use crate::vm::{Checkpoint, DiskReader, Vm, VmDisk};
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use crossbeam_channel::{RecvTimeoutError, Sender, bounded};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,14 +37,6 @@ struct Disk {
     areas: Option<Vec<(u64, u64)>>,
 }
 
-struct Lease {
-    lease: Obj,
-    /// Platte → Adresse
-    urls: HashMap<String, String>,
-    received: Arc<AtomicU64>,
-    _alive: Sender<()>,
-}
-
 pub struct Frozen {
     s: Arc<Session>,
     vm: Obj,
@@ -59,12 +50,9 @@ pub struct Frozen {
     how: &'static str,
     helper: Option<(Obj, String)>,
     lease: Option<Lease>,
+    /// Platte → Adresse im Export
+    urls: HashMap<String, String>,
     released: bool,
-}
-
-/// Zerlegt `[Datastore] pfad`.
-fn split(path: &str) -> Option<(&str, &str)> {
-    path.strip_prefix('[')?.split_once(']').map(|(d, p)| (d, p.trim_start()))
 }
 
 /// Dateien, in die eine VM nach einem Snapshot schreibt: `vm-000001.vmdk`.
@@ -80,11 +68,6 @@ fn helper_dir(vmx: &str) -> String {
     if ours { dir.into() } else { String::new() }
 }
 
-fn encode(s: &str) -> String {
-    let keep = |b: u8| b.is_ascii_alphanumeric() || b"-._~/".contains(&b);
-    s.bytes().fold(String::new(), |o, b| if keep(b) { o + &char::from(b).to_string() } else { o + &format!("%{b:02X}") })
-}
-
 fn stamp() -> String {
     jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S").to_string()
 }
@@ -94,14 +77,6 @@ fn snapshots<'a>(list: impl Iterator<Item = &'a Node>, out: &mut Vec<(&'a str, O
         snapshots(t.all("childSnapshotList"), out);
         out.push((t.text("name"), t.get("snapshot").map(Node::obj).unwrap_or_default()));
     }
-}
-
-/// Angaben zu einer Platte des Exports: Anschluss am Ende des Schlüssels,
-/// `/vm-2/VirtualLsiLogicSASController0:1`.
-fn unit_of(key: &str) -> Option<(usize, usize)> {
-    let (a, b) = key.rsplit_once(':')?;
-    let digits = a.len() - a.bytes().rev().take_while(u8::is_ascii_digit).count();
-    Some((a[digits..].parse().ok()?, b.parse().ok()?))
 }
 
 /// Bus und Platz der `i`-ten Platte. Platz 7 gehört dem Controller.
@@ -125,6 +100,7 @@ impl Frozen {
             how: "offline",
             helper: None,
             lease: None,
+            urls: HashMap::new(),
             released: false,
         };
         if let Err(e) = f.freeze(vm, rep) {
@@ -453,45 +429,25 @@ impl Frozen {
 
         let lease = self.s.call(&helper, "ExportVm", "").context("Export starten")?;
         let lease = lease.get("returnval").context("Export ohne Antwort")?.obj();
-        let (stop, stopped) = bounded(0);
-        let received = Arc::new(AtomicU64::new(0));
-        self.lease = Some(Lease { lease: lease.clone(), urls: HashMap::new(), received: received.clone(), _alive: stop });
-        let info = loop {
-            let mut p = self.s.props(&lease, &["state", "info", "error"])?;
-            match text(&p, "state") {
-                "ready" => break p.remove("info").context("Export ohne Angaben")?,
-                "error" => bail!("Export: {}", p.get("error").map_or("", |e| e.text("localizedMessage"))),
-                _ => cancel.sleep(Duration::from_millis(500))?,
-            }
-        };
-        // Ohne Lebenszeichen beendet der Host den Export nach einigen Minuten
-        let (s, total) = (self.s.clone(), (info.num("totalDiskCapacityInKB") as u64 * 1024).max(1));
-        thread::spawn(move || {
-            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(Duration::from_secs(10)) {
-                let pct = (received.load(Relaxed) * 100 / total).min(99);
-                let _ = s.call(&lease, "HttpNfcLeaseProgress", &format!("<percent>{pct}</percent>"));
-            }
-        });
-        let is_disk = |d: &&Node| d.text("disk") == "true" || d.text("url").ends_with(".vmdk");
-        let items: Vec<_> = info.all("deviceUrl").filter(is_disk).collect();
+        self.lease = Some(Lease::new(self.s.clone(), lease));
+        let info = self.lease.as_ref().context("Export beendet")?.ready(cancel).context("Export")?;
+        let items = lease::disks(&info);
         ensure!(items.len() == self.disks.len(), "Export liefert {} von {} Platten", items.len(), self.disks.len());
-        let named = |i| items.iter().find(|d| unit_of(d.text("importKey")).or_else(|| unit_of(d.text("key"))) == Some(place(i)));
+        let named = |i| items.iter().find(|d| lease::unit_of(d).map(|(_, bus, unit)| (bus, unit)) == Some(place(i)));
         let sure = (0..items.len()).all(|i| named(i).is_some());
         let urls = self.disks.iter().enumerate().map(|(i, d)| {
             let item = if sure { named(i).unwrap_or(&items[i]) } else { &items[i] };
-            // Der Host nennt sich selbst „*“
-            (d.path.clone(), item.text("url").replacen("https://*", &self.s.url(""), 1))
+            (d.path.clone(), lease::url(&self.s, item))
         });
-        let urls = urls.collect();
-        self.lease.as_mut().context("Export beendet")?.urls = urls;
+        self.urls = urls.collect();
         Ok(())
     }
 
     fn end_export(&mut self) -> Result<()> {
         if let Some(l) = self.lease.take()
-            && self.s.call(&l.lease, "HttpNfcLeaseComplete", "").is_err()
+            && l.complete().is_err()
         {
-            let _ = self.s.call(&l.lease, "HttpNfcLeaseAbort", "");
+            l.abort();
         }
         self.helper.take().map_or(Ok(()), |(vm, dir)| self.remove_helper(&vm, &dir))
     }
@@ -538,9 +494,9 @@ impl Checkpoint for Frozen {
         let f = self.files.get(&d.path).context("Platte gehört nicht zum Snapshot")?;
         let s = self.s.clone();
         if let Some(l) = &self.lease {
-            let url = l.urls.get(&d.path).context("Platte fehlt im Export")?.clone();
+            let url = self.urls.get(&d.path).context("Platte fehlt im Export")?.clone();
             let open = move || Ok(Box::new(s.download(&url, 0)?) as Body);
-            return Ok(Box::new(Export::new(open, f.size, l.received.clone())));
+            return Ok(Box::new(Export::new(open, f.size, l.moved.clone())));
         }
         let (store, path) = split(f.copy.as_ref().unwrap_or(&f.src)).context("Pfad der Platte nicht lesbar")?;
         let flat = format!("{}-flat.vmdk", path.trim_end_matches(".vmdk"));
@@ -578,7 +534,6 @@ mod tests {
             assert_eq!(helper_dir(fremd), "", "{fremd}");
         }
         assert_eq!(encode("a b/ü.vmdk"), "a%20b/%C3%BC.vmdk");
-        assert_eq!(unit_of("/vm-2/VirtualLsiLogicSASController0:12"), Some((0, 12)));
-        assert_eq!((unit_of("disk-0"), place(6), place(7), place(15)), (None, (0, 6), (0, 8), (1, 0)));
+        assert_eq!((place(6), place(7), place(15)), ((0, 6), (0, 8), (1, 0)));
     }
 }

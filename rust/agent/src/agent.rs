@@ -33,15 +33,18 @@ use std::time::{Duration, Instant};
 const DETAILS_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// So oft meldet ein Hypervisor seine VMs.
 const VMS_EVERY: Duration = Duration::from_secs(5 * 60);
-/// Der Auftrag, der gerade läuft.
-static CURRENT: Mutex<Option<Cancel>> = Mutex::new(None);
+/// Laufende Aufträge, höchstens einer für diesen Rechner und je betreutem Host.
+static CURRENT: Mutex<Vec<(i64, Cancel)>> = Mutex::new(vec![]);
 
-/// Bricht den laufenden Auftrag ab und wartet kurz, bis er aufgeräumt hat.
-#[cfg_attr(unix, allow(dead_code))]
+/// Bricht laufende Aufträge ab und wartet kurz, bis sie aufgeräumt haben.
 pub fn stop() {
     let end = Instant::now() + Duration::from_secs(20);
-    while let Some(c) = lock(&CURRENT).clone().filter(|_| Instant::now() < end) {
-        c.set();
+    while Instant::now() < end {
+        let all = lock(&CURRENT).clone();
+        if all.is_empty() {
+            return;
+        }
+        all.iter().for_each(|(_, c)| c.set());
         sleep(Duration::from_millis(100));
     }
 }
@@ -63,6 +66,8 @@ struct Job {
 
 pub struct Agent {
     cfg: Config,
+    /// Unter dieser Adresse erreicht eine neue VM den Server.
+    guests: String,
     client: Client,
     log: Log,
     machine: String,
@@ -100,6 +105,7 @@ impl Agent {
         let client = cfg.client()?;
         let machine = hardware::machine_id(&hardware::collect());
         Ok(Self {
+            guests: cfg.server.clone(),
             cfg,
             client,
             log,
@@ -115,13 +121,14 @@ impl Agent {
         })
     }
 
-    /// Betreut einen Host in einem eigenen Thread und unter dessen Kennung.
-    fn start_remote(&self, r: Remote) -> Result<()> {
-        let cfg = Config { agent_id: r.agent_id.clone(), secret: r.secret.clone(), remotes: vec![], ..self.cfg.clone() };
-        let agent = Self {
+    /// Handelt für einen Host unter dessen Kennung.
+    pub fn for_host(cfg: &Config, guests: String, r: Remote, log: Log) -> Result<Self> {
+        let cfg = Config { agent_id: r.agent_id.clone(), secret: r.secret.clone(), remotes: vec![], ..cfg.clone() };
+        Ok(Self {
             client: cfg.client()?,
             cfg,
-            log: self.log.clone(),
+            guests,
+            log,
             machine: String::new(),
             layout: None,
             details: None,
@@ -129,9 +136,14 @@ impl Agent {
             vms: None,
             restored: None,
             about: String::new(),
-            remotes: self.remotes.clone(),
+            remotes: Remotes::default(),
             remote: Some((r.clone(), VMware::new(r.vmware))),
-        };
+        })
+    }
+
+    /// Betreut einen Host in einem eigenen Thread.
+    fn start_remote(&self, r: Remote) -> Result<()> {
+        let agent = Self { remotes: self.remotes.clone(), ..Self::for_host(&self.cfg, self.guests.clone(), r.clone(), self.log.clone())? };
         self.stop_remote(&r.agent_id);
         let stop = Arc::new(AtomicBool::new(false));
         lock(&self.remotes).insert(r.agent_id, stop.clone());
@@ -168,6 +180,23 @@ impl Agent {
         }
     }
 
+    fn target(&self) -> Option<&dyn target::Target> {
+        match (&self.remote, &self.local) {
+            (Some((_, h)), _) => Some(h),
+            (_, h) => h.as_ref().map(|h| h.target()),
+        }
+    }
+
+    /// Der Host, der eine VM anlegt, für den Nachweis.
+    fn record(&self, kind: &str) -> Value {
+        let kind = target::hypervisor(kind);
+        if let Some((r, _)) = &self.remote {
+            return json!({"name": r.name, "kind": kind, "software": format!("Bastion {VERSION}"), "environment": self.about});
+        }
+        let (software, environment, hardware) = this_machine();
+        json!({"name": system::hostname(), "kind": kind, "software": software, "environment": environment, "hardware": hardware})
+    }
+
     fn info(&mut self) -> Value {
         let mut v = self.remote_info().unwrap_or_else(|| self.own_info());
         if self.vms.is_none_or(|t| t.elapsed() > VMS_EVERY) {
@@ -177,7 +206,7 @@ impl Agent {
                 Some(Err(e)) => self.log.line(&format!("VMs des Hosts: {e:#}")),
                 None => {}
             }
-            match self.local.as_ref().map(|h| h.target().info()) {
+            match self.target().map(|t| t.info()) {
                 Some(Ok(i)) => v["vm_target"] = json!(i),
                 Some(Err(e)) => self.log.line(&format!("VM-Ziel: {e:#}")),
                 None => {}
@@ -223,7 +252,7 @@ impl Agent {
         self.poll(&AtomicBool::new(false));
     }
 
-    fn poll(mut self, stop: &AtomicBool) {
+    pub fn poll(mut self, stop: &AtomicBool) {
         let mut pause = Duration::from_secs(5);
         while !stop.load(Relaxed) {
             let info = self.info();
@@ -295,7 +324,7 @@ impl Agent {
     fn job(&mut self, job: Job) {
         self.log.line(&format!("Auftrag {} ({}) gestartet", job.id, job.kind));
         let rep = Report::new(job.id, self.log.clone());
-        *lock(&CURRENT) = Some(rep.cancel.clone());
+        lock(&CURRENT).push((job.id, rep.cancel.clone()));
         let mut out = thread::scope(|s| {
             let (stop, stopped) = bounded::<()>(0);
             let (this, rep) = (&*self, &rep);
@@ -319,8 +348,11 @@ impl Agent {
         self.report(&rep);
         out.log = rep.take().log;
         self.result(job.id, &out);
+        if job.kind == "restore_vm" {
+            self.vms = None; // die neue VM gleich melden
+        }
         self.log.line(&format!("Auftrag {} beendet: {} {}", job.id, if out.success { "Erfolg" } else { "Fehler" }, out.message));
-        *lock(&CURRENT) = None;
+        lock(&CURRENT).retain(|(id, _)| *id != job.id);
         self.after(&job, &out);
     }
 
@@ -395,6 +427,7 @@ impl Agent {
                     ensure!(p.kind == "vm", "von einem VMware-Host lassen sich nur VMs sichern (Backup-Art „VMs“)");
                     self.backup(rep, &p)
                 }
+                "restore_vm" | "test_vm" => self.build_vm(rep, job),
                 "uninstall" => {
                     Config::change(|c| c.remotes.retain(|x| x.agent_id != r.agent_id))?;
                     Ok(Outcome::ok("VMware-Host vom Proxy entfernt"))
@@ -406,12 +439,7 @@ impl Agent {
         match &*job.kind {
             "backup" => self.backup(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
             "restore_files" => self.restore_files(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
-            "restore_vm" | "test_vm" => {
-                let target = self.local.as_ref().context("Auf diesem Rechner läuft weder Hyper-V noch Proxmox VE")?.target();
-                let (server, fingerprint) = (&*self.cfg.server, &*self.cfg.fingerprint);
-                let r = target::Restore { client: &self.client, target, rep, server, fingerprint };
-                r.run(serde_json::from_value(p).context("Auftrag nicht lesbar")?, job.kind == "test_vm")
-            }
+            "restore_vm" | "test_vm" => self.build_vm(rep, job),
             "restore_image" => self.stage(rep, &serde_json::from_value(p).context("Auftrag nicht lesbar")?),
             "update" => install::update(&self.cfg, &self.client, rep, p),
             "uninstall" => Ok(Outcome::ok("Agent wird deinstalliert")),
@@ -435,6 +463,13 @@ impl Agent {
             "acronis_scan" => bail!("Acronis-Archive lassen sich nur mit einem Windows-Agent durchsuchen"),
             k => bail!("dieser Agent kann den Auftrag {k} noch nicht"),
         }
+    }
+
+    fn build_vm(&self, rep: &Report, job: &Job) -> Result<Outcome> {
+        let target = self.target().context("Auf diesem Rechner läuft weder Hyper-V noch Proxmox VE")?;
+        let host = self.record(target.info()?.kind);
+        let r = target::Restore { client: &self.client, target, rep, host, server: &self.guests, fingerprint: &self.cfg.fingerprint };
+        r.run(serde_json::from_value(job.params.clone()).context("Auftrag nicht lesbar")?, job.kind == "test_vm")
     }
 
     fn backup(&self, rep: &Report, p: &Params) -> Result<Outcome> {

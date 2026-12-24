@@ -79,7 +79,7 @@ pub struct Disk {
 impl Disk {
     fn is_virtual(&self) -> bool {
         let m = self.model.to_lowercase();
-        ["virtual disk", "virtual hd", "qemu harddisk"].iter().any(|e| m.ends_with(e))
+        ["virtual disk", "virtual hd", "virtual sata hard drive", "qemu harddisk"].iter().any(|e| m.ends_with(e))
     }
 }
 
@@ -500,8 +500,8 @@ impl Session<'_> {
             jobs.push(Job { disk, source, plan: source.plan(disk.size)? });
         }
         self.check_source()?;
-        let proxmox = order.ticket.hypervisor == "proxmox";
-        let name = if proxmox { "Proxmox" } else { "Hyper-V" };
+        let kind = &*order.ticket.hypervisor;
+        let name = crate::target::hypervisor(kind);
         let view = self.ui.progress(&format!("Image als {name}-VM"));
         jobs.iter().for_each(|j| self.wrote(j.disk));
         step(rep, &view, 2.0, "Erstelle Partitionen auf den neuen virtuellen Festplatten");
@@ -509,7 +509,7 @@ impl Session<'_> {
         self.volumes(&mounts, &view)?;
         step(rep, &view, 97.0, &format!("Bereite {name}-Treiber und Bootloader vor"));
         self.new_identity(&mounts, &src[0])?;
-        os::prepare_guest(proxmox, &mounts)?;
+        os::prepare_guest(kind, &mounts)?;
         os::make_bootable(&jobs[0], &mut mounts, rep, snap, &machine)?;
         self.mark_restored(&mounts, &src[0]);
         mounts.flush()

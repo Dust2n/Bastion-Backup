@@ -29,7 +29,7 @@ Fertig im Server:
 - Auslastung, Handbuch, Überwachung von außen, Protokoll als CSV, neu installierte Rechner zusammenführen
 - Sicherungen als neue VM (Hyper-V, Proxmox, VMware) oder als ganzes System zurückspielen, mit eigener oder übernommener Identität
 - Starttests nach Zeitplan
-- Import aus Acronis, VMware-Hosts über einen anderen Agent
+- Import aus Acronis, VMware-Hosts direkt oder über einen Agent
 - Rettungssystem als Paket zum Bauen, Hochladen und Verteilen, Netzwerkstart mit `-pxe`
 
 Fertig im Agent für Linux:
@@ -37,7 +37,7 @@ Fertig im Agent für Linux:
 - Dateien und ganze Systeme sichern (LVM- und btrfs-Snapshots), zurückspielen, prüfen, Export als Datei
 - Einrichten als Dienst, signierte Updates, Übernahme einer Identität, Start des Rettungssystems
 - Proxmox VE: VMs sichern, als neue VM zurückspielen, Systemabbild als VM, Starttest
-- VMware: Hosts betreuen und ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM
+- VMware: Hosts betreuen, ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM, und VMs wie Systemabbilder dort anlegen
 - Rettungssystem: mit Code, aus einer Exportdatei ohne Netz oder als laufendes System, auch auf kleinere Platten
 - Rettungssystem sichert den Rechner ohne Agent: auf Platte, Freigabe oder Server
 
@@ -72,7 +72,8 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `pvetest.py` | Agent auf einem echten Proxmox-Host: sichern, zurückspielen, Kopie starten, Starttest, Abbruch |
 | `rettungstest.py` | Rettungssystem mit echten Starts auf einem Proxmox-Host: ganze VM, mit Code, ohne Netz aus einer Exportdatei, laufendes System, Sichern ohne Agent auf drei Ziele |
 | `windowstest.ps1` | auf einem Windows-Rechner: Rechte, Ströme, Verweise, Löcher, lange Namen; Go und Rust lesen gegenseitig ihre Exportdateien |
-| `esxtest.py` | Agent sichert VMs eines echten ESXi-Hosts und spielt ihre Platten in einen Ordner zurück |
+| `esxtest.py` | VMs eines echten ESXi-Hosts sichern, Platten vergleichen, als neue VM zurückspielen und wieder löschen |
+| `quertest.py` | echte Hosts anbinden (ESXi, Proxmox, Hyper-V), VMs und Systemabbilder quer zwischen ihnen zurückspielen |
 | `../tools/praxistest.py` | fertige Pakete: Go installieren, sichern, auf Rust aktualisieren, zurückspielen, Server neu aufbauen |
 | `netztest.py` | Mail, eigenes Zertifikat, Update, auf Wunsch Verteilung an echte Rechner und Active Directory |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |

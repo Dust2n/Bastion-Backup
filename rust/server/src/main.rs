@@ -178,6 +178,7 @@ fn routes(s: App) -> Router {
         .route("/api/discover/scan", a(M::POST, Admin, rollout::scan))
         .route("/api/rollouts", a(M::GET, Viewer, rollout::list).merge(a(M::POST, Admin, rollout::create)))
         .route("/api/rollouts/check", a(M::POST, Admin, rollout::check))
+        .route("/api/rollouts/connect", a(M::POST, Admin, rollout::connect))
         .route("/api/rollouts/{id}", a(M::DELETE, Admin, rollout::delete))
         .route("/api/rollouts/{id}/retry", a(M::POST, Admin, rollout::retry))
         .route("/api/server-backup", a(M::GET, Admin, serverbackup::show).merge(a(M::PUT, Admin, serverbackup::save)))
@@ -258,7 +259,7 @@ async fn serve(o: Options) -> Result<()> {
         eprintln!("server.log: {e}");
     }
     let mut s = Server::open(&o.data, o.listen.port())?;
-    s.pxe = o.pxe;
+    (s.pxe, s.ip) = (o.pxe, o.listen.ip());
     let s = Arc::new(s);
     let app = routes(s.clone());
     let handle = Handle::new();
@@ -289,6 +290,7 @@ async fn serve(o: Options) -> Result<()> {
     let s1 = s.clone();
     let scheduler = std::thread::spawn(move || schedule::run(&s1));
     tasks::background(&s, "Neue Version", |s| service::after_update(s));
+    tasks::background(&s, "VMware-Hosts", vmware::start);
     tasks::background(&s, "Messwerte", |s| metrics::run(s));
     tasks::background(&s, "Übernahme nach Wiederherstellung", |s| {
         let taken = serverbackup::import_newer(s);
@@ -315,6 +317,8 @@ async fn serve(o: Options) -> Result<()> {
         r = stopped() => r,
         r = servers.join_next() => r.context("kein Server")?.map_err(Into::into).and_then(|r| r.map_err(Into::into)),
     };
+    // Solange der Server noch antwortet: Auf den Hosts bliebe sonst etwas liegen
+    let _ = tokio::task::spawn_blocking(bastion_agent::direct::stop).await;
     s.stop();
     handle.graceful_shutdown(Some(Duration::from_secs(10)));
     while let Some(r) = servers.join_next().await {

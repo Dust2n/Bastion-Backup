@@ -482,7 +482,7 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           <Facts
             rows={[
               ["Version", a.version],
-              !!a.proxy_host && ["Gelesen über", a.proxy_host],
+              !!a.proxy_host && ["Verbunden über", a.proxy_host],
               [
                 "Letzter Kontakt",
                 a.last_seen ? date(a.last_seen) : a.online ? "Verbunden" : "",

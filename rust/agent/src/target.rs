@@ -5,14 +5,13 @@
 //! das dafür in der neuen VM startet.
 
 use crate::VERSION;
-use crate::agent::this_machine;
 use crate::client::{Client, Store};
 use crate::hardware::{Hardware, HardwareDisk};
 use crate::report::{Outcome, Progress, Report};
 use crate::restore::{self, Content, Sink};
+use crate::say;
 use crate::upload::Cancel;
 use crate::vm::{Host, Meta, Vm, VmDisk};
-use crate::{say, system};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::model::{Kind, Node, Snapshot, Volume, zero};
 use bastion_core::{human, layout, random};
@@ -70,7 +69,7 @@ pub struct Storage {
 /// Was der Host anbietet.
 #[derive(Serialize, Default)]
 pub struct Info {
-    /// `hyperv` oder `proxmox`
+    /// `hyperv`, `proxmox` oder `vmware`. Leer: Hier entstehen keine VMs.
     pub kind: &'static str,
     pub boot_test: bool,
     pub image_boot_test: bool,
@@ -220,11 +219,6 @@ fn vm_hardware(vm: &Vm, kind: &str) -> Hardware {
     }
 }
 
-fn host_record(kind: &str) -> Value {
-    let (software, environment, hardware) = this_machine();
-    json!({"name": system::hostname(), "kind": hypervisor(kind), "software": software, "environment": environment, "hardware": hardware})
-}
-
 /// Die gesicherte VM und ihr Host.
 pub fn source(vm: &Vm, host: &str, snap: &Snapshot) -> Value {
     let kind = match &*vm.source {
@@ -245,6 +239,9 @@ pub struct Restore<'a> {
     pub client: &'a Client,
     pub target: &'a dyn Target,
     pub rep: &'a Report,
+    /// Der Host für den Nachweis.
+    pub host: Value,
+    /// Hier meldet sich das Rettungssystem.
     pub server: &'a str,
     pub fingerprint: &'a str,
 }
@@ -309,7 +306,7 @@ impl Restore<'_> {
             }
             let kind = self.target.info()?.kind;
             let report = json!({"software": format!("Bastion-Agent {VERSION}"), "target": desc, "items": [format!("VM {}", meta.vm.name)],
-                "bytes": written, "hardware": vm_hardware(&created, kind), "host": host_record(kind), "source": source(&meta.vm, &meta.host, snap)});
+                "bytes": written, "hardware": vm_hardware(&created, kind), "host": self.host, "source": source(&meta.vm, &meta.host, snap)});
             Ok(Outcome { report: Some(report), ..Outcome::ok(msg) })
         })();
         self.clean_up(&mut *build, &opt, r)
@@ -407,8 +404,8 @@ impl Restore<'_> {
     fn image_record(&self, guest: Value, kind: &str, name: &str, source: &str) -> Value {
         let mut r = if guest.is_object() { guest } else { json!({"software": "Bastion-Rettungssystem (ohne Bericht)"}) };
         let name = if name.is_empty() { format!("{source}-restore") } else { name.into() };
-        r["host"] = host_record(kind);
-        r["target"] = json!(format!("VM {name} auf {}", system::hostname()));
+        r["host"] = self.host.clone();
+        r["target"] = json!(format!("VM {name} auf {}", self.host["name"].as_str().unwrap_or_default()));
         if r["hardware"].is_object() && r["hardware"]["virtual"].as_str().unwrap_or_default().is_empty() {
             r["hardware"]["virtual"] = json!(hypervisor(kind));
         }

@@ -25,6 +25,24 @@ Was nachweislich funktioniert, womit es geprüft wurde und was noch offen ist.
 | 24.12.2026 | 0.8.0+rc2 | zweiter Büro-PC, gleiches Modell, anderes Gerät | Diese Sicherung vom Server zurückgespielt, 40,7 GiB in 8:18 Minuten | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | derselbe zweite PC | Zurückgespieltes Windows startet, Anmeldung klappt, Geräte-Manager ohne Warnungen | ✅ |
 
+## Quer zwischen den Hosts
+
+Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025), jeweils selbst als VM. „Gleich“ heißt: Die neue VM wurde wieder gesichert, die Prüfsummen aller Platten stimmen überein. Programme: `quertest.py`, `esxtest.py`.
+
+| Datum | Version | Geprüft | Ergebnis |
+|---|---|---|---|
+| 24.12.2026 | nach 0.8.0+rc2 | ESXi, Proxmox und Hyper-V nur mit Adresse, Benutzer und Passwort angebunden, in 2, 4 und 33 Sekunden | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | ESXi direkt vom Server: VM mit drei Platten an drei Controllern zweimal gesichert, als neue VM zurück, gleich | ✅ im zweiten Anlauf. Vorher scheiterte die zweite Platte an einer wiederverwendeten Verbindung |
+| 24.12.2026 | nach 0.8.0+rc2 | Linux-VM im Kreis: Proxmox → ESXi → Hyper-V → Proxmox → Hyper-V → ESXi → Proxmox, nach jedem Schritt gleich | ✅ Kopien auf ESXi, Hyper-V und Proxmox gestartet |
+| 24.12.2026 | nach 0.8.0+rc2 | Netzwerkkarte bleibt dabei erhalten | ❌ Bei einer nie gestarteten VM auf ESXi fehlte sie in der Sicherung. Behoben |
+| 24.12.2026 | nach 0.8.0+rc2 | VM mit drei Platten und Netzwerkkarte im Kreis: ESXi → Hyper-V → Proxmox → ESXi → Proxmox → Hyper-V → ESXi, nach jedem Schritt gleich | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | Systemabbild Debian 13 → ESXi, startet bis zur Anmeldung | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | Systemabbild Windows Server 2025 (17,5 GiB) → ESXi, startet bis zur Anmeldung | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | Systemabbild Debian 13 → Proxmox und → Hyper-V, startet jeweils bis zur Anmeldung | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | VM-Sicherungen von ESXi und Hyper-V mit dem Linux-Rettungssystem auf einen leeren Rechner (QEMU), starten, Prüfsumme im Gast stimmt | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | ESXi: laufende VM ohne VMware Tools gesichert und zurückgespielt; Verbindung über einen Agent statt direkt | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | ESXi: Abbruch beim Hochladen und mitten im Rettungssystem, es bleiben keine VM und keine Dateien zurück | ✅ |
+
 ## Rettungssystem in VMs
 
 | Datum | Version | Geprüft | Ergebnis |
@@ -58,6 +76,8 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Aus dem Rettungssystem auf eine NFS-Freigabe sichern
 - BitLocker auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
+- Sicherung einer VM auf echte Hardware zurückspielen
+- Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
 - Pakete für ARM64 im Betrieb
 - Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)

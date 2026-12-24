@@ -3,9 +3,12 @@
 //!
 //! Eine VM bekommt einen Snapshot ohne Arbeitsspeicher. Mit VMware Tools im
 //! Gast hält der Host dafür dessen Dateisysteme an. Wie die Platten danach
-//! gelesen werden, steht in `checkpoint`.
+//! gelesen werden, steht in `checkpoint`. Neue VMs legt `build` an.
 
+mod build;
 mod checkpoint;
+mod lease;
+mod medium;
 mod soap;
 mod stream;
 
@@ -49,6 +52,10 @@ impl VMware {
     /// Produkt und Version, etwa `VMware ESXi 7.0.3 build-21686933`.
     pub fn about(&self) -> Result<String> {
         self.with(|s| Ok(s.about.clone()))
+    }
+
+    fn login(&self) -> Result<Arc<Session>> {
+        Ok(Arc::new(Session::login(&self.conn, &self.seen)?))
     }
 }
 
@@ -117,6 +124,11 @@ fn disk(d: &Node, devices: &HashMap<&str, &Node>) -> Result<VmDisk, String> {
     })
 }
 
+/// Die MAC-Adresse fehlt, solange die VM noch nie lief.
+fn is_nic(d: &Node) -> bool {
+    d.get("addressType").or_else(|| d.get("macAddress")).is_some()
+}
+
 /// Übersetzt eine VM in die gemeinsame Beschreibung. Dazu die Platten, die
 /// ein Snapshot nicht erfasst.
 fn vm_of(name: &str, c: &Node, power: &str) -> (Vm, Vec<String>) {
@@ -159,7 +171,7 @@ fn vm_of(name: &str, c: &Node, power: &str) -> (Vm, Vec<String>) {
                 Ok(d) => vm.disks.push(d),
                 Err(why) => skipped.push(why),
             }
-        } else if d.get("macAddress").is_some() {
+        } else if is_nic(d) {
             let label = d.text("deviceInfo.label");
             let network = [d.text("backing.deviceName"), d.text("backing.port.portgroupKey")];
             vm.nics.push(VmNic {
@@ -184,6 +196,16 @@ fn vm_of(name: &str, c: &Node, power: &str) -> (Vm, Vec<String>) {
     (vm, skipped)
 }
 
+/// Zerlegt `[Datastore] pfad`.
+fn split(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix('[')?.split_once(']').map(|(d, p)| (d, p.trim_start()))
+}
+
+fn encode(s: &str) -> String {
+    let keep = |b: u8| b.is_ascii_alphanumeric() || b"-._~/".contains(&b);
+    s.bytes().fold(String::new(), |o, b| if keep(b) { o + &char::from(b).to_string() } else { o + &format!("%{b:02X}") })
+}
+
 impl Host for VMware {
     fn list(&self) -> Result<Vec<Vm>> {
         let all = self.with(|s| s.vms(&["name", "config", "runtime.powerState"]))?;
@@ -203,8 +225,7 @@ impl Host for VMware {
     }
 
     fn checkpoint<'a>(&'a self, vm: &Vm, rep: &Report) -> Result<Box<dyn Checkpoint + 'a>> {
-        let s = Session::login(&self.conn, &self.seen)?;
-        Ok(Box::new(checkpoint::Frozen::new(Arc::new(s), vm, rep)?))
+        Ok(Box::new(checkpoint::Frozen::new(self.login()?, vm, rep)?))
     }
 }
 
@@ -238,6 +259,7 @@ mod tests {
             disk(2002, 1000, 1, "[ds1] w/ind.vmdk", "independent_persistent"),
             r#"<device xsi:type="VirtualVmxnet3"><key>4000</key><backing xsi:type="VirtualEthernetCardNetworkBackingInfo">
             <deviceName>VM Network</deviceName></backing><addressType>assigned</addressType><macAddress>00:50:56:aa:bb:cc</macAddress></device>
+            <device xsi:type="VirtualE1000e"><key>4001</key><addressType>generated</addressType></device>
             <device xsi:type="VirtualTPM"><key>11000</key></device></hardware></config>"#
                 .to_owned(),
         ]
@@ -256,5 +278,6 @@ mod tests {
             ]
         );
         assert_eq!((&*vm.nics[0].mac, &*vm.nics[0].network, &*vm.nics[0].model), ("005056AABBCC", "VM Network", "vmxnet3"));
+        assert_eq!((vm.nics.len(), &*vm.nics[1].mac, &*vm.nics[1].model), (2, "", "e1000e"));
     }
 }

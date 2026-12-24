@@ -1,16 +1,19 @@
-//! Liest Platten vom Host, immer der Reihe nach.
+//! Liest Platten vom Host und schreibt sie dorthin, immer der Reihe nach.
 //!
-//! Ein Export kommt als „stream-optimized VMDK“: Kopf, dann die belegten
+//! Beides geschieht als „stream-optimized VMDK“: Kopf, dann die belegten
 //! Stücke, jedes für sich verdichtet und mit seiner Stelle versehen. Was
 //! fehlt, ist leer.
 
+use crate::target::DiskWriter;
 use crate::vm::DiskReader;
-use anyhow::{Context, Result, bail, ensure};
-use flate2::{Decompress, FlushDecompress};
-use std::io::{self, BufReader, Read};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use crossbeam_channel::{Receiver, Sender, bounded};
+use flate2::write::ZlibEncoder;
+use flate2::{Compression, Decompress, FlushDecompress};
+use std::io::{self, BufReader, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::thread::sleep;
+use std::thread::{JoinHandle, sleep, spawn};
 use std::time::Duration;
 
 const SECTOR: u64 = 512;
@@ -271,13 +274,202 @@ impl<F: FnMut(u64) -> Result<Body>> DiskReader for Direct<F> {
     }
 }
 
+/// So viele Stücke stehen in einer Tabelle.
+const TABLE: u64 = 512;
+/// Größe eines Stücks beim Schreiben.
+const GRAIN: u64 = 128 * SECTOR;
+
+/// Gibt weiter, was hier geschrieben wird, an eine Übertragung in einem
+/// eigenen Thread.
+pub struct Pipe {
+    out: Option<Sender<Vec<u8>>>,
+    sent: Option<JoinHandle<Result<()>>>,
+}
+
+impl Pipe {
+    pub fn new(send: impl FnOnce(Box<dyn Read + Send>) -> Result<()> + Send + 'static) -> Self {
+        let (out, r) = bounded(64);
+        let sent = spawn(move || send(Box::new(Parts { r, cur: io::Cursor::default(), end: false })));
+        Self { out: Some(out), sent: Some(sent) }
+    }
+
+    pub fn send(&mut self, b: Vec<u8>) -> Result<()> {
+        if self.out.as_ref().is_some_and(|o| o.send(b).is_ok()) {
+            return Ok(());
+        }
+        self.out = None;
+        // Niemand liest mehr, der Grund steht im Ergebnis
+        match self.sent.take().map(JoinHandle::join) {
+            Some(Ok(Err(e))) => Err(e.context("Der Host nimmt keine Daten mehr an")),
+            _ => bail!("Übertragung abgebrochen"),
+        }
+    }
+
+    /// Wartet, bis alles angekommen ist.
+    pub fn finish(&mut self) -> Result<()> {
+        self.send(vec![])?;
+        self.out = None;
+        let sent = self.sent.take().context("Übertragung schon beendet")?;
+        sent.join().map_err(|_| anyhow!("interner Fehler"))?.context("Übertragung")
+    }
+}
+
+/// Das andere Ende: was der Host liest. Fehlt das leere Stück am Schluss, ist
+/// die Datei unvollständig, und der Host erfährt es als Fehler.
+struct Parts {
+    r: Receiver<Vec<u8>>,
+    cur: io::Cursor<Vec<u8>>,
+    end: bool,
+}
+
+impl Read for Parts {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.cur.read(b)?;
+            if n > 0 || self.end {
+                return Ok(n);
+            }
+            let next = self.r.recv().map_err(|_| io::Error::other("abgebrochen"))?;
+            self.end = next.is_empty();
+            self.cur = io::Cursor::new(next);
+        }
+    }
+}
+
+/// Schreibt eine Platte, der Reihe nach und ohne leere Stücke.
+pub struct Import {
+    pipe: Pipe,
+    moved: Arc<AtomicU64>,
+    size: u64,
+    /// Nummer und Inhalt des angefangenen Stücks
+    grain: (u64, Vec<u8>),
+    /// Geschriebene Byte
+    pos: u64,
+    table: Vec<u32>,
+    tables: Vec<u32>,
+}
+
+fn head(size: u64, tables: u64) -> Vec<u8> {
+    let mut h = vec![0; SECTOR as usize];
+    h[..4].copy_from_slice(b"KDMV");
+    h[4..8].copy_from_slice(&3u32.to_le_bytes());
+    h[8..12].copy_from_slice(&0x30001u32.to_le_bytes()); // verdichtet, mit Marken
+    for (at, v) in [(12, size / SECTOR), (20, GRAIN / SECTOR), (28, 1), (36, 1), (56, tables), (64, 128)] {
+        h[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    h[44..48].copy_from_slice(&(TABLE as u32).to_le_bytes());
+    h[73..79].copy_from_slice(b"\n \r\n\x01\0");
+    h
+}
+
+fn mark(val: u64, kind: u32) -> Vec<u8> {
+    let mut m = [val.to_le_bytes().as_slice(), &[0; 4], &kind.to_le_bytes()].concat();
+    m.resize(SECTOR as usize, 0);
+    m
+}
+
+fn numbers(all: &[u32]) -> Vec<u8> {
+    let mut b: Vec<u8> = all.iter().flat_map(|n| n.to_le_bytes()).collect();
+    b.resize(b.len().next_multiple_of(SECTOR as usize), 0);
+    b
+}
+
+impl Import {
+    /// `send` überträgt, was es lesen kann, und läuft in einem eigenen Thread.
+    pub fn new(size: u64, moved: Arc<AtomicU64>, send: impl FnOnce(Box<dyn Read + Send>) -> Result<()> + Send + 'static) -> Result<Self> {
+        let size = size.next_multiple_of(1024);
+        let count = size.div_ceil(GRAIN * TABLE) as usize;
+        let pipe = Pipe::new(send);
+        let mut i = Self { pipe, moved, size, grain: (0, vec![]), pos: 0, table: vec![], tables: vec![0; count] };
+        let mut h = head(size, u64::MAX);
+        let text = format!(
+            "# Disk DescriptorFile\nversion=1\nCID=fffffffe\nparentCID=ffffffff\ncreateType=\"streamOptimized\"\n\
+             RDONLY {} SPARSE \"disk.vmdk\"\nddb.adapterType = \"lsilogic\"\nddb.virtualHWVersion = \"13\"\n",
+            size / SECTOR
+        );
+        h.extend(text.as_bytes());
+        h.resize((128 * SECTOR) as usize, 0);
+        i.send(h)?;
+        Ok(i)
+    }
+
+    fn send(&mut self, b: Vec<u8>) -> Result<()> {
+        self.pos += b.len() as u64;
+        self.moved.fetch_add(b.len() as u64, Relaxed);
+        self.pipe.send(b)
+    }
+
+    /// Schickt das angefangene Stück und, wo sie voll ist, die Tabelle.
+    fn flush(&mut self, next: u64) -> Result<()> {
+        let (n, mut data) = std::mem::replace(&mut self.grain, (next, vec![]));
+        if data.iter().any(|b| *b != 0) {
+            // Das letzte Stück endet mit der Platte
+            data.resize(GRAIN.min(self.size - n * GRAIN) as usize, 0);
+            let mut z = ZlibEncoder::new([0; 12].to_vec(), Compression::fast());
+            z.write_all(&data)?;
+            let mut z = z.finish()?;
+            let len = z.len() as u32 - 12;
+            z[..8].copy_from_slice(&(n * GRAIN / SECTOR).to_le_bytes());
+            z[8..12].copy_from_slice(&len.to_le_bytes());
+            z.resize(z.len().next_multiple_of(SECTOR as usize), 0);
+            self.table.resize(TABLE as usize, 0);
+            self.table[(n % TABLE) as usize] = self.sector()?;
+            self.send(z)?;
+        }
+        if next / TABLE != n / TABLE && !self.table.is_empty() {
+            let t = numbers(&std::mem::take(&mut self.table));
+            self.send(mark(t.len() as u64 / SECTOR, 1))?;
+            self.tables[(n / TABLE) as usize] = self.sector()?;
+            self.send(t)?;
+        }
+        Ok(())
+    }
+
+    fn sector(&self) -> Result<u32> {
+        u32::try_from(self.pos / SECTOR).context("Platte ist verdichtet größer als 2 TiB")
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        self.flush(self.tables.len() as u64 * TABLE)?;
+        let t = numbers(&self.tables);
+        self.send(mark(t.len() as u64 / SECTOR, 2))?;
+        let at = self.sector()?;
+        self.send(t)?;
+        self.send([mark(1, 3), head(self.size, at.into()), mark(0, 0)].concat())?;
+        self.pipe.finish()
+    }
+}
+
+impl DiskWriter for Import {
+    fn write_at(&mut self, mut b: &[u8], mut at: u64) -> Result<()> {
+        ensure!(at + b.len() as u64 <= self.size, "Schreiben hinter dem Ende der Platte");
+        while !b.is_empty() {
+            let (n, from) = (at / GRAIN, (at % GRAIN) as usize);
+            ensure!(n > self.grain.0 || n == self.grain.0 && from >= self.grain.1.len(), "Rücksprung auf {at} nicht möglich");
+            if n != self.grain.0 {
+                self.flush(n)?;
+            }
+            let len = b.len().min(GRAIN as usize - from);
+            self.grain.1.resize(from, 0);
+            self.grain.1.extend(&b[..len]);
+            (b, at) = (&b[len..], at + len as u64);
+        }
+        Ok(())
+    }
+
+    fn zeroed(&self) -> bool {
+        true
+    }
+
+    fn close(mut self: Box<Self>) -> Result<()> {
+        self.finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flate2::{Compression, write::ZlibEncoder};
-    use std::io::Write;
-
-    const GRAIN: usize = 128 * 512;
+    const GRAIN: usize = super::GRAIN as usize;
 
     /// 5 Stücke, belegt sind 1, 2 und das kürzere letzte.
     fn export() -> (Vec<u8>, Vec<u8>) {
@@ -363,5 +555,42 @@ mod tests {
         disk[9000..11 << 20].fill(0);
         assert!(got == disk);
         assert_eq!(*asked.borrow(), [1000, 1000, 11 << 20]);
+    }
+
+    /// Was `Import` schreibt, liest `Export` genauso zurück.
+    #[test]
+    fn writes_what_it_reads() {
+        // Mehr als eine Tabelle, dazwischen leer, am Ende ein halbes Stück
+        let size = 70 * (1 << 20) + 1024;
+        let mut disk = vec![0; size];
+        for (from, to) in [(0, 5000), (3 * GRAIN - 7, 3 * GRAIN + 9), (69 << 20, size)] {
+            disk[from..to].iter_mut().enumerate().for_each(|(i, b)| *b = (i % 250 + 1) as u8);
+        }
+        let (tx, rx) = bounded(1);
+        let keep = move |mut r: Box<dyn Read + Send>| {
+            let mut all = vec![];
+            r.read_to_end(&mut all)?;
+            Ok(tx.send(all)?)
+        };
+        let mut w = Import::new(size as u64, Arc::default(), keep).unwrap();
+        for (i, b) in disk.chunks(1 << 20).enumerate().filter(|(_, b)| b.iter().any(|x| *x != 0)) {
+            w.write_at(b, (i as u64) << 20).unwrap();
+        }
+        assert!(w.write_at(&[1], 0).is_err());
+        Box::new(w).close().unwrap();
+        let f = rx.recv().unwrap();
+        // Vom Fuß über das Verzeichnis und die Tabelle zum ersten Stück
+        let foot = &f[f.len() - 1024..];
+        let at = |sector: u64, i: usize| u32_at(&f, sector as usize * 512 + 4 * i);
+        let first = at(at(u64_at(foot, 56), 0), 0);
+        assert_eq!((foot.starts_with(b"KDMV"), u64_at(&f, first as usize * 512)), (true, 0));
+        assert_eq!(at(u64_at(foot, 56), 1), 0, "leere Tabelle");
+        let mut r = Export::new(move || Ok(Box::new(io::Cursor::new(f.clone())) as Body), size as u64, Arc::default());
+        assert!(all(&mut r, 1 << 20) == disk);
+
+        let broken = |mut r: Box<dyn Read + Send>| Ok(io::copy(&mut r, &mut io::sink()).map(drop)?);
+        let mut w = Import::new(1 << 20, Arc::default(), broken).unwrap();
+        drop(w.pipe.out.take());
+        assert!(w.finish().is_err());
     }
 }

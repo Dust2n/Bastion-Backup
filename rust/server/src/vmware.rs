@@ -1,15 +1,27 @@
-//! VMware-Hosts. Auf ihnen läuft kein Agent: Ein anderer Rechner im Netz
-//! liest sie und meldet sich dafür mit einer eigenen Kennung je Host.
+//! VMware-Hosts. Auf ihnen läuft kein Agent: Der Server verbindet sich selbst
+//! mit ihnen oder überlässt das einem Agent in ihrem Netz, dem Proxy. Beide
+//! melden sich dafür mit einer eigenen Kennung je Host.
 
 use crate::auth::{User, agent_id, sha, token};
 use crate::db::now;
 use crate::http::{App, Code, Fail, Reply, Req, fail, json};
 use crate::jobs::{ONLINE, VMWARE_ATTACH, VMWARE_DETACH};
-use crate::state::Server;
+use crate::state::{Server, lock};
 use anyhow::{Context, Result, ensure};
+use bastion_agent::direct;
 use bastion_core::model::zero;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::net::UdpSocket;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// Steht statt eines Proxys in `agents.proxy`: Der Server verbindet sich selbst.
+pub const DIRECT: &str = "@server";
+
+/// Hosts, die der Server gerade betreut: Geheimnis und das Zeichen zum Ende.
+pub type Direct = HashMap<String, (String, Arc<AtomicBool>)>;
 
 /// Steht als JSON in `agents.remote`.
 #[derive(Serialize, Deserialize, Default)]
@@ -28,12 +40,16 @@ struct Remote {
     attach_job: i64,
 }
 
+fn via(proxy: &str) -> String {
+    if proxy == DIRECT { String::new() } else { format!(", Proxy {proxy}") }
+}
+
 fn thumbprint(s: &str) -> String {
     s.trim().to_lowercase().replace([':', ' ', '-'], "")
 }
 
 pub fn all(s: &App, _: &Req, _: &User) -> Reply {
-    let sql = "SELECT a.id,a.hostname,a.remote,a.last_seen,a.proxy,COALESCE(p.hostname,''),COALESCE(p.last_seen,0),
+    let sql = "SELECT a.id,a.hostname,a.remote,a.last_seen,a.proxy,COALESCE(p.hostname,'Bastion-Server'),COALESCE(p.last_seen,0),
         (SELECT COUNT(*) FROM vms WHERE agent_id=a.id),(SELECT COUNT(*) FROM snapshots WHERE agent_id=a.id AND deleted=0),
         COALESCE(j.status,''),COALESCE(j.message,'')
         FROM agents a LEFT JOIN agents p ON p.id=a.proxy LEFT JOIN jobs j ON j.id=json_extract(NULLIF(a.remote,''),'$.attach_job')
@@ -42,7 +58,7 @@ pub fn all(s: &App, _: &Req, _: &User) -> Reply {
         let (text, int) = (|i| r.get::<_, String>(i), |i| r.get::<_, i64>(i));
         let x: Remote = serde_json::from_str(&text(2)?).unwrap_or_default();
         Ok(json!({"id": text(0)?, "name": text(1)?, "host": x.host, "user": x.user, "about": x.about, "thumbprint": x.thumbprint,
-            "online": now() - int(3)? < ONLINE, "proxy": text(4)?, "proxy_host": text(5)?, "proxy_online": now() - int(6)? < ONLINE,
+            "online": now() - int(3)? < ONLINE, "proxy": text(4)?, "proxy_host": text(5)?, "proxy_online": text(4)? == DIRECT || now() - int(6)? < ONLINE,
             "vms": int(7)?, "snapshots": int(8)?, "attach_job": x.attach_job, "attach_status": text(9)?, "attach_message": text(10)?}))
     })?)
 }
@@ -54,7 +70,7 @@ struct Host {
     host: String,
     user: String,
     password: String,
-    /// Agent, der den Host liest.
+    /// Agent, der den Host liest. Leer: der Server selbst.
     proxy: String,
     /// Das Zertifikat wurde erneuert: noch einmal bestätigen lassen.
     reset_thumbprint: bool,
@@ -69,6 +85,9 @@ impl Host {
         if q.name.is_empty() {
             q.name.clone_from(&q.host);
         }
+        if q.proxy.is_empty() {
+            q.proxy = DIRECT.into();
+        }
         q.check(s, id).code(400)?;
         Ok(q)
     }
@@ -77,7 +96,7 @@ impl Host {
         ensure!(!self.host.is_empty() && !self.host.contains([' ', '\t', '\\']), "Adresse des Hosts fehlt oder ist ungültig");
         ensure!(!self.user.is_empty(), "Benutzer fehlt");
         let sql = "SELECT proxy='' AND os IN ('windows','linux') FROM agents WHERE id=? AND removed=0 AND imported=0";
-        let fits: bool = s.db.get(sql, [&self.proxy])?.context("Agent zum Lesen (Proxy) nicht gefunden")?;
+        let fits = self.proxy == DIRECT || s.db.get(sql, [&self.proxy])?.context("Agent zum Lesen (Proxy) nicht gefunden")?;
         ensure!(fits, "als Proxy eignet sich nur ein Agent auf Windows oder Linux");
         let sql = "SELECT COUNT(*) FROM agents WHERE removed=0 AND proxy<>'' AND id<>?
             AND (lower(hostname)=lower(?) OR lower(json_extract(NULLIF(remote,''),'$.host'))=lower(?))";
@@ -97,7 +116,7 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     let sql = "INSERT INTO agents(id,hostname,os,arch,secret_hash,enrolled,proxy,remote,remote_secret) VALUES(?,?,'vmware','','',?,?,?,?)";
     s.db.exec(sql, (&id, &q.name, now(), &q.proxy, remote, s.seal(&q.password)?))?;
     let job = attach(s, &id, &q.proxy, &u.name)?;
-    s.db.audit(&u.name, "vmware", &format!("VMware-Host {} ({}) hinzugefügt, Proxy {}", q.name, q.host, q.proxy));
+    s.db.audit(&u.name, "vmware", &format!("VMware-Host {} ({}) hinzugefügt{}", q.name, q.host, via(&q.proxy)));
     s.publish("enrolled", &Value::Null);
     json(&json!({"id": id, "job_id": job}))
 }
@@ -124,7 +143,7 @@ pub fn update(s: &App, r: &Req, u: &User) -> Reply {
         forget(s, &old_proxy, id, &u.name);
     }
     let job = attach(s, id, &q.proxy, &u.name)?;
-    s.db.audit(&u.name, "vmware", &format!("VMware-Host {} ({}) geändert, Proxy {}", q.name, x.host, q.proxy));
+    s.db.audit(&u.name, "vmware", &format!("VMware-Host {} ({}) geändert{}", q.name, x.host, via(&q.proxy)));
     json(&json!({"ok": true, "job_id": job}))
 }
 
@@ -147,8 +166,28 @@ pub fn confirm(s: &App, r: &Req, u: &User) -> Reply {
     json(&json!({"ok": true, "job_id": job}))
 }
 
-/// Übergibt den Host an den Agent, der ihn liest.
-fn attach(s: &Server, id: &str, proxy: &str, by: &str) -> Result<i64> {
+/// Verbindet den Host oder übergibt ihn an den Agent, der ihn liest.
+fn attach(s: &App, id: &str, proxy: &str, by: &str) -> Result<i64> {
+    if proxy == DIRECT {
+        let sql = "INSERT INTO jobs(agent_id,plan_id,type,params,status,created,started,updated,created_by) VALUES(?1,0,?2,?3,'running',?4,?4,?4,?5)";
+        let job = s.db.insert(sql, (id, VMWARE_ATTACH, json!({"agent_id": id}).to_string(), now(), by))?;
+        s.db.exec("UPDATE agents SET remote=json_set(remote,'$.attach_job',?) WHERE id=?", (job, id))?;
+        s.publish_job(job);
+        let (s, id) = (s.clone(), id.to_owned());
+        std::thread::spawn(move || {
+            let (status, text) = match connect(&s, &id, job) {
+                Ok(m) => ("success", m),
+                Err(e) => ("failed", format!("{e:#}")),
+            };
+            let sql =
+                "UPDATE jobs SET status=?1,message=?2,finished=?3,percent=CASE WHEN ?1='success' THEN 100 ELSE percent END WHERE id=?4";
+            if let Err(e) = s.db.exec(sql, (status, text, now(), job)) {
+                log!("VMware-Host {id}: {e:#}");
+            }
+            s.publish_job(job);
+        });
+        return Ok(job);
+    }
     let sql = "UPDATE jobs SET status='canceled',message='durch neueren Auftrag ersetzt',finished=? WHERE type='vmware_attach'
         AND status='queued' AND json_extract(params,'$.agent_id')=?";
     s.db.exec(sql, (now(), id))?;
@@ -157,7 +196,65 @@ fn attach(s: &Server, id: &str, proxy: &str, by: &str) -> Result<i64> {
     Ok(job)
 }
 
+/// Prüft die Verbindung und betreut den Host danach.
+fn connect(s: &App, id: &str, job: i64) -> Result<String> {
+    let (name, conn) = access(s, id, DIRECT)?;
+    let (seen, about) = direct::probe(&conn);
+    let found = |about: &str| json!({"about": about, "thumbprint": seen});
+    match about {
+        Ok(about) => {
+            attached(s, job, true, &found(&about))?;
+            serve(s, id)?;
+            Ok(format!("{name} ist verbunden ({about})"))
+        }
+        Err(e) if e.is::<direct::Unconfirmed>() => {
+            attached(s, job, true, &found(""))?;
+            Ok("Zertifikat gelesen, bitte unter Systeme bestätigen".into())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Betreut den Host ab jetzt mit den gespeicherten Angaben.
+fn serve(s: &App, id: &str) -> Result<()> {
+    let (name, conn) = access(s, id, DIRECT)?;
+    // Eine VM auf dem Host erreicht den Server dort, wo er selbst den Host erreicht
+    let host = conn.address().rsplit_once(':').map_or(conn.address(), |(h, _)| h).to_owned();
+    let own = UdpSocket::bind("0.0.0.0:0").and_then(|u| u.connect((&*host, 443)).and(u.local_addr()));
+    let guests = own.map_or_else(|_| s.public_url(), |a| format!("https://{}:{}", a.ip(), s.port));
+    let server = direct::Server { url: s.local_url(), guests, fingerprint: s.fingerprint() };
+    let mut all = lock(&s.direct);
+    // Ein laufender Auftrag soll sein Ergebnis noch melden können
+    let secret = match all.get(id) {
+        Some((secret, stop)) => {
+            stop.store(true, Relaxed);
+            secret.clone()
+        }
+        None => token()?,
+    };
+    s.db.exec("UPDATE agents SET secret_hash=? WHERE id=?", (sha(&secret), id))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    direct::serve(server, id, &secret, &name, conn, stop.clone(), move |t| log!("{t}"))?;
+    all.insert(id.into(), (secret, stop));
+    Ok(())
+}
+
+/// Betreut nach dem Start alle Hosts, deren Zertifikat bestätigt ist.
+pub fn start(s: &App) -> Result<()> {
+    let sql = "SELECT id FROM agents WHERE proxy=? AND removed=0 AND COALESCE(json_extract(NULLIF(remote,''),'$.thumbprint'),'')<>''";
+    for id in s.db.column::<String>(sql, [DIRECT])? {
+        serve(s, &id).unwrap_or_else(|e| log!("VMware-Host {id}: {e:#}"));
+    }
+    Ok(())
+}
+
 fn forget(s: &Server, proxy: &str, id: &str, by: &str) {
+    if proxy == DIRECT {
+        if let Some((_, stop)) = lock(&s.direct).remove(id) {
+            stop.store(true, Relaxed);
+        }
+        return;
+    }
     // Gibt es den Agent nicht mehr, muss er auch nichts vergessen
     if let Err(e) = s.enqueue(proxy, 0, VMWARE_DETACH, &json!({"agent_id": id}), by) {
         log!("VMware-Host {id}: {e:#}");
@@ -174,25 +271,34 @@ pub fn detach(s: &Server, id: &str, by: &str) -> Result<bool> {
     Ok(proxy.is_some())
 }
 
+/// Name und Zugang eines Hosts. Ohne bestätigtes Zertifikat fehlt das
+/// Passwort: Erst sieht jemand nach, mit wem der Server spricht.
+fn access(s: &Server, id: &str, proxy: &str) -> Result<(String, direct::Conn)> {
+    let sql = "SELECT hostname,remote,remote_secret FROM agents WHERE id=? AND proxy=? AND removed=0";
+    let row = s.db.row(sql, [id, proxy], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<Vec<u8>>>(2)?)))?;
+    let (name, remote, sealed) = row.context("VMware-Host gibt es nicht mehr oder er gehört zu einem anderen Proxy")?;
+    let password = s.unseal(&sealed.unwrap_or_default()).ok().context("gespeichertes Passwort nicht lesbar: bitte neu eingeben")?;
+    let x: Remote = serde_json::from_str(&remote)?;
+    let mut c = direct::Conn { host: x.host, ..direct::Conn::default() };
+    if !x.thumbprint.is_empty() {
+        (c.user, c.password, c.thumbprint) = (x.user, password, x.thumbprint);
+    }
+    Ok((name, c))
+}
+
 /// Was der Agent für den Host braucht. Gespeichert wird davon nur der
 /// Prüfwert des neuen Geheimnisses.
 pub fn with_secrets(s: &Server, proxy: &str, p: &mut Value) -> Result<()> {
     let id = p["agent_id"].as_str().unwrap_or("").to_owned();
-    let sql = "SELECT hostname,remote,remote_secret FROM agents WHERE id=? AND proxy=? AND removed=0";
-    let row = s.db.row(sql, [&id, proxy], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<Vec<u8>>>(2)?)))?;
-    let (name, remote, sealed) = row.context("VMware-Host gibt es nicht mehr oder er gehört zu einem anderen Proxy")?;
-    let password = s.unseal(&sealed.unwrap_or_default()).ok().context("gespeichertes Passwort nicht lesbar: bitte neu eingeben")?;
-    let x: Remote = serde_json::from_str(&remote)?;
-    (p["name"], p["host"]) = (json!(name), json!(x.host));
-    if x.thumbprint.is_empty() {
-        // Erster Kontakt: nur das Zertifikat ansehen. Die Anmeldung folgt,
-        // wenn es jemand bestätigt hat
+    let (name, c) = access(s, &id, proxy)?;
+    (p["name"], p["host"]) = (json!(name), json!(c.host));
+    if c.thumbprint.is_empty() {
         p["secret"] = json!("-");
         return Ok(());
     }
     let secret = token()?;
     s.db.exec("UPDATE agents SET secret_hash=? WHERE id=?", (sha(&secret), &id))?;
-    (p["secret"], p["user"], p["password"], p["thumbprint"]) = (json!(secret), json!(x.user), json!(password), json!(x.thumbprint));
+    (p["secret"], p["user"], p["password"], p["thumbprint"]) = (json!(secret), json!(c.user), json!(c.password), json!(c.thumbprint));
     Ok(())
 }
 

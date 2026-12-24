@@ -1135,6 +1135,9 @@ article > .note {
   margin-top: 1px;
   color: var(--muted);
 }
+.note .lines {
+  white-space: pre-line;
+}
 .note.warn {
   border-color: transparent;
   background: var(--warn-tint);

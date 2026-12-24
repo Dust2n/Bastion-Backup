@@ -498,7 +498,7 @@ export function demoDetail(d: Data, a: Agent): Detail {
 const hex = (n: number) => (n % 256).toString(16).padStart(2, "0");
 export function demoTargets(d: Data): Target[] {
   return d.agents
-    .filter((a) => a.hypervisor && a.platform !== "VMware ESXi")
+    .filter((a) => a.hypervisor)
     .map((a) => ({
       agent_id: a.id,
       hostname: a.hostname,
@@ -514,11 +514,18 @@ export function demoTargets(d: Data): Target[] {
                 { name: "local-lvm", type: "lvmthin", free: 1.1e12 },
               ],
             }
-          : {
-              kind: "hyperv",
-              image_vm: true,
-              switches: ["LAN", "Restore-Test"],
-            },
+          : a.platform === "VMware ESXi"
+            ? {
+                kind: "vmware",
+                image_vm: true,
+                bridges: ["VM Network", "Restore-Test"],
+                storages: [{ name: "vsan-01", type: "VMFS", free: 6.4e12 }],
+              }
+            : {
+                kind: "hyperv",
+                image_vm: true,
+                switches: ["LAN", "Restore-Test"],
+              },
     }));
 }
 const tree: Record<string, [string, number][]> = {

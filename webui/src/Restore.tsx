@@ -173,6 +173,7 @@ export default function RestoreWizard({
       storage: t.target.storages?.[0]?.name ?? "",
       csv: t.target.csvs?.[0]?.id ?? "",
       recovery: nets[0] ?? "",
+      vlan: 0,
     }));
   }
   if (code)
@@ -263,7 +264,7 @@ export default function RestoreWizard({
         name: vmName.trim(),
         network: vm.mode === "test" ? "" : vm.network,
         start: vm.start,
-        ...(host!.target.kind === "proxmox" ? { storage: vm.storage } : {}),
+        ...(host!.target.kind !== "hyperv" ? { storage: vm.storage } : {}),
         ...(vm.csv ? { cluster: host!.target.cluster, csv: vm.csv } : {}),
         ...(image
           ? {
@@ -374,7 +375,7 @@ export default function RestoreWizard({
                       "Durchsuchen, zurückspielen oder herunterladen",
                     ],
                     ["system", Server, "Direkt oder über ein Rettungsmedium"],
-                    ["vm", Monitor, "Auf Hyper-V oder Proxmox"],
+                    ["vm", Monitor, "Auf Hyper-V, Proxmox oder ESXi"],
                     ["instant", Zap, "VM sofort aus dem Speicher starten"],
                   ] as const
                 ).map(([key, Icon, hint]) => (
@@ -677,18 +678,20 @@ export default function RestoreWizard({
                                 ))}
                               </select>
                             </Field>
-                            <Field label="VLAN dieses Netzwerks">
-                              <input
-                                type="number"
-                                min={1}
-                                max={4094}
-                                placeholder="keins"
-                                value={vm.vlan || ""}
-                                onChange={(e) =>
-                                  setVm({ ...vm, vlan: +e.target.value })
-                                }
-                              />
-                            </Field>
+                            {host?.target.kind !== "vmware" && (
+                              <Field label="VLAN dieses Netzwerks">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={4094}
+                                  placeholder="keins"
+                                  value={vm.vlan || ""}
+                                  onChange={(e) =>
+                                    setVm({ ...vm, vlan: +e.target.value })
+                                  }
+                                />
+                              </Field>
+                            )}
                             <Field label="Prozessorkerne">
                               <input
                                 type="number"

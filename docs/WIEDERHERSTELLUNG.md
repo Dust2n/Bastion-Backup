@@ -1,17 +1,22 @@
-# VMs und Systemabbilder auf Hyper-V, Hyper-V-Cluster (S2D) und Proxmox wiederherstellen
+# VMs und Systemabbilder auf Hyper-V, Hyper-V-Cluster (S2D), Proxmox und ESXi wiederherstellen
 
 „Wiederherstellen → Als neue virtuelle Maschine“ funktioniert für jede Kombination aus Quelle und
-Ziel. Das Ziel ist ein Hyper-V- oder Proxmox-Host mit Bastion-Agent.
+Ziel. Das Ziel ist ein Hyper-V- oder Proxmox-Host mit Bastion-Agent oder ein
+[ESXi-Host](VMWARE.md).
 
-| Quelle ↓ / Ziel → | Hyper-V-Host | Hyper-V-Cluster (CSV, z. B. S2D) | Proxmox VE |
-|---|---|---|---|
-| VM aus Hyper-V-Backup | Platten 1:1 | Platten 1:1 + Clusterrolle | Platten 1:1, Hardware angepasst |
-| VM aus Proxmox-Backup | Platten 1:1, Hardware angepasst | Platten 1:1 + Clusterrolle | Platten 1:1, Original-Hardware |
-| Systemabbild (Windows/Linux) | Rettungssystem in der VM | Rettungssystem in der VM + Clusterrolle | Rettungssystem in der VM |
+| Quelle ↓ / Ziel → | Hyper-V-Host | Hyper-V-Cluster (CSV, z. B. S2D) | Proxmox VE | VMware ESXi |
+|---|---|---|---|---|
+| VM aus Hyper-V-Backup | Platten 1:1 | Platten 1:1 + Clusterrolle | Platten 1:1, Hardware angepasst | Platten 1:1, Hardware angepasst |
+| VM aus Proxmox-Backup | Platten 1:1, Hardware angepasst | Platten 1:1 + Clusterrolle | Platten 1:1, Original-Hardware | Platten 1:1, Hardware angepasst |
+| VM aus ESXi-Backup | Platten 1:1, Hardware angepasst | Platten 1:1 + Clusterrolle | Platten 1:1, Hardware angepasst | Platten 1:1, eigene Controller und Netzwerkkarten |
+| Systemabbild (Windows/Linux) | Rettungssystem in der VM | Rettungssystem in der VM + Clusterrolle | Rettungssystem in der VM | Rettungssystem in der VM |
 
-## VM-Backups (Hyper-V oder Proxmox)
+Auf einen **echten Rechner** geht jede dieser Sicherungen mit dem
+[Rettungssystem](../wiki.md#9-rettungssystem-winpe--linux--pxe), auch die einer VM.
 
-Der Agent des Zielhosts schreibt die Platten direkt aus dem Backup (VHDX auf
+## VM-Backups
+
+Der Agent des Zielhosts (bei ESXi der Server) schreibt die Platten direkt aus dem Backup (VHDX auf
 Hyper-V, Raw-Volume auf Proxmox) und legt die VM an:
 
 - **Hyper-V-Ziel:** Generation aus der Firmware (UEFI → 2, BIOS → 1). Eine
@@ -25,6 +30,9 @@ Hyper-V, Raw-Volume auf Proxmox) und legt die VM an:
   (Linux). Das Gastsystem wird geraten; im Dialog lässt es sich festlegen. Eine
   Linux-VM der Generation 2 ohne Secure Boot sieht für Bastion aus wie Windows,
   bootet aber auch mit SATA/e1000; für VirtIO „Linux“ wählen.
+- **ESXi-Ziel:** Eine fremde VM bekommt SATA und e1000e, dafür haben Windows und
+  Linux die Treiber dabei. Einen virtuellen TPM kann ein einzelner Host nicht
+  anlegen; die VM entsteht dann ohne, im Protokoll steht ein Hinweis.
 - Der Gast selbst wird nicht verändert. Linux-Gäste brauchen die Treiber des
   Ziels im initramfs (Debian/Ubuntu-Standardkernel: ja). Windows bringt die
   Hyper-V- und AHCI-Treiber mit (getestet: Server 2025 aus Hyper-V Gen2 startet
@@ -40,14 +48,14 @@ macht das System startfähig:
 
 1. Der Agent legt die VM mit leeren Platten an (Image-Platten, auf 4 MiB
    aufgerundet) und lädt das Rettungsmedium (WinPE für Windows, Linux sonst).
-2. Eine kleine FAT32-Ticketplatte enthält `bastion-vm.json` – nur für diesen
+2. Eine kleine FAT32-Ticketplatte (auf ESXi eine zweite CD) enthält `bastion-vm.json` – nur für diesen
    Auftrag und dieses Image gültig.
 3. Die VM startet von der Rettungs-CD in einem **temporären
-   Wiederherstellungsnetz** (Hyper-V-Switch bzw. Proxmox-Bridge mit DHCP und
+   Wiederherstellungsnetz** (Hyper-V-Switch, Proxmox-Bridge oder ESXi-Portgruppe mit DHCP und
    Zugriff auf den Bastion-Server).
 4. Das Rettungssystem bereitet die Treiber des Ziels vor: Hyper-V (vmbus,
-   storvsc, netvsc) bzw. Proxmox (Windows: storahci als Starttreiber; Linux:
-   virtio, ahci). Es meldet Fortschritt und Ergebnis über den Server und schaltet
+   storvsc, netvsc) bzw. Proxmox und ESXi (Windows: storahci als Starttreiber;
+   Linux: virtio, ahci). Es meldet Fortschritt und Ergebnis über den Server und schaltet
    die VM aus.
 5. Der Agent entfernt CD, Ticketplatte und Netzwerkkarte, setzt die Bootreihenfolge
    und hängt die VM an das gewählte Netzwerk (sonst getrennt). Auf einem CSV
@@ -62,6 +70,9 @@ Ziel-spezifisch:
   ISO-Speicher bietet der Host keinen Image-Restore an. Windows bekommt SATA und
   e1000, Linux VirtIO-SCSI und VirtIO-Netz. Windows-Images mit UEFI starten mit
   Secure Boot (Microsoft-Schlüssel), Linux ohne. CPU-Modell `x86-64-v2-AES`.
+- **ESXi:** Rettungs-ISO und Ticket liegen im Ordner der VM und werden danach
+  gelöscht. Das VLAN steckt in der Portgruppe. Das Rettungsmedium muss
+  mindestens so neu sein wie der Server.
 - Schaltet sich die VM aus, ohne dass das Rettungssystem ein Ergebnis gemeldet
   hat (z. B. vom Host wegen Speichermangels beendet), bricht der Auftrag nach
   etwa 40 Sekunden mit einem Hinweis ab und räumt die VM wieder ab.

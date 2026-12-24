@@ -55,7 +55,7 @@ Bastion ist eine selbst gehostete, zentral verwaltete Backup-Lösung für Window
 | Image-Backups | bootfähig, Wiederherstellung auch auf **kleinere** oder größere Festplatten |
 | Image-Restore per Klick | Rechner startet selbst in WinPE/Linux im RAM, spielt das Image ein, startet neu |
 | Datei-Restore | an den Originalort, anderswohin, oder Download im Browser |
-| Agent-Verteilung | PowerShell, AD-Suche, IP-Scan, Push per WinRM/SSH, Vorab-Prüfung, automatische Wiederholung |
+| Systeme anbinden | mit Adresse, Benutzer und Passwort über WinRM oder SSH, mit Vorab-Prüfung; per Befehl oder Gruppenrichtlinie; ESXi ohne Agent |
 | Speicher | Deduplizierung, zstd, AES-256-GCM, mehrere Speicherziele, auch eingehängte Freigaben |
 | Restore-Prüfung | liest Backups vollständig und prüft Startfähigkeit, auch automatisch |
 | Server-Sicherung | Datenbank + Schlüssel verschlüsselt in jedes Speicherziel, Wiederherstellung per Befehl |
@@ -162,54 +162,39 @@ Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP un
 
 ## 4. Agents verteilen
 
-Einzelne Systeme unter **Systeme → System hinzufügen** anbinden, mehrere auf einmal unter **Verwaltung → Agent-Verteilung**. Beides dürfen nur Administratoren.
+Systeme bindet ein Administrator unter **Systeme → System hinzufügen** an.
 
 ### Ein System hinzufügen
 
-1. **Systeme → System hinzufügen** öffnen und Windows, Linux, Windows GPO, Proxmox, Hyper-V oder VMware ESXi wählen. Für VMware siehe [VMware ESXi](docs/VMWARE.md).
-2. Gültigkeit und Zahl der Installationen festlegen, **Befehl erzeugen** und **Befehl kopieren**. Blockiert der Browser die Zwischenablage, den Befehl markieren und mit Strg+C kopieren.
-3. Den Befehl auf dem Zielsystem ausführen: unter Windows in PowerShell **als Administrator**, unter Linux im Terminal. Bei einem Cluster auf jedem Host.
-4. Das System erscheint kurz darauf unter **Systeme**.
+1. **Systeme → System hinzufügen** öffnen und Windows, Linux, Proxmox, Hyper-V oder VMware ESXi wählen.
+2. Adresse, Benutzer und Passwort eingeben und **Verbinden**. Mehrere Rechner mit denselben Zugangsdaten, etwa alle Hosts eines Clusters, mit Komma trennen.
+3. Den Rest macht der Server: Er prüft Anmeldung, Rechte und den Rückweg zum Server, installiert den Agent und wartet, bis er sich meldet. Passt etwas nicht, ändert er auf keinem der Rechner etwas und nennt den Grund. Das Passwort wird nicht gespeichert.
 
-Das Zielsystem muss die Adresse im Befehl erreichen. Unter Windows verwendet der Befehl `curl.exe` mit `--pinnedpubkey`, prüft zusätzlich die SHA-256-Prüfsumme und installiert den Agent als Dienst.
-
-Der Befehl enthält einen vertraulichen Installationscode und lässt sich nach dem Schließen nicht erneut anzeigen. Ungenutzte Codes stehen unter **Verwaltung → Agent-Verteilung → Installationscodes** und lassen sich dort widerrufen.
-
-### Zentral installieren
-1. **Zugangsdaten hinzufügen:** Windows (Domänen-Admin oder lokaler Admin) bzw. Linux (SSH mit Passwort oder Schlüssel).
-2. **Systeme auswählen:** Namen oder IP-Adressen eintragen oder suchen lassen, **im Netzwerk** (IP-Bereich bis /20) oder **im Active Directory** (Domänencontroller, optional OU als Suchbereich).
-   - Die AD-Suche meldet sich mit einem Domänenkonto an. Das Passwort geht nur über eine verschlüsselte Verbindung (StartTLS) an einen Domänencontroller, dessen Zertifikat geprüft ist: entweder kennt Windows bzw. das Betriebssystem des Servers die ausstellende CA, oder der SHA-256-Fingerabdruck des Zertifikats steht unter **Verwaltung → Benutzer → Active Directory → Vertraute Zertifikate**. Das kann nur ein Superadministrator eintragen.
-   - Ist das Zertifikat unbekannt, bricht die Suche ab, **ohne das Passwort zu senden**, und nennt den Fingerabdruck des vorgelegten Zertifikats. Diesen am Domänencontroller gegenprüfen (`certutil -store My` bzw. Zertifikat-Snap-In) und eintragen.
-   - `ldap_insecure = 1` schaltet die Prüfung ab (verschlüsselt, aber ohne Echtheitsprüfung wie bis 0.3.2). Nicht empfohlen.
-3. Zugangsdaten wählen, bei Bedarf unter **Methode, Auftrag und Gruppe** mehr festlegen. Für Hyper-V-Hosts die Rolle **Hyper-V-Host** wählen.
-4. **Prüfen und installieren** zeigt je System, ob es bereit ist:
-   - Namensauflösung, offene Ports (WinRM 5986/5985, SSH 22)
-   - WinRM: Anmeldung, Adminrechte, **Verbindung vom Rechner zum Server**
-   - SSH: Anmeldung, Agent-Programm für die Architektur, sudo, Verbindung zum Server
-5. **Auf … Systemen installieren** startet nur auf den bereiten Systemen. **Ohne Prüfung installieren** überspringt die Prüfung.
+Auf [VMware ESXi](docs/VMWARE.md) wird nichts installiert, der Server verbindet sich selbst.
 
 | Methode | Voraussetzung |
 |---|---|
-| WinRM | HTTPS (5986) mit einem Zertifikat, dem der Server vertraut. Über HTTP (`winrm quickconfig`, 5985) nur, wenn die Methode WinRM ausdrücklich gewählt ist: der Rechner lässt sich dann nicht prüfen und könnte die Anmeldung weiterreichen, deshalb kein Domänen-Admin-Konto verwenden |
-| SSH | root oder sudo; bei Schlüsseln `NOPASSWD` |
+| WinRM (Windows, Hyper-V) | HTTPS (5986) mit einem Zertifikat, dem der Server vertraut. Sonst fragt Bastion nach, ob es auch über HTTP gehen soll (`winrm quickconfig`, 5985): Der Rechner lässt sich dann nicht prüfen und könnte die Anmeldung weiterreichen, deshalb kein Domänen-Admin-Konto verwenden |
+| SSH (Linux, Proxmox) | Anmeldung mit Passwort, root oder ein Konto mit sudo |
 
 **Remote-UAC:** Lokale Administratorkonten (außer dem eingebauten „Administrator“) haben über das Netz keine Adminrechte. Abhilfe: Domänenkonto verwenden oder auf dem Client einmalig:
 ```
 reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v LocalAccountTokenFilterPolicy /t REG_DWORD /d 1 /f
 ```
 
-### Status im Verlauf
+### Mit Befehl installieren
 
-| Status | Bedeutung |
-|---|---|
-| geplant / läuft | in Arbeit |
-| **wartet** | Rechner war nicht erreichbar (aus, nicht im Netz). Neuer Versuch alle 15 Min. für 24 Std. (einstellbar). „Erneut versuchen“ startet sofort. |
-| fertig | Agent installiert und am Server angemeldet |
-| fehlgeschlagen | Fehler, der einen Eingriff braucht (Passwort, Rechte, Firewall zum Server). Die Meldung nennt die Ursache. |
+Für Rechner, auf die der Server nicht zugreifen kann oder soll:
+
+1. Im selben Fenster **Mit Befehl installieren** wählen, Gültigkeit und Zahl der Installationen festlegen, **Befehl erzeugen** und **Befehl kopieren**. Blockiert der Browser die Zwischenablage, den Befehl markieren und mit Strg+C kopieren.
+2. Den Befehl auf dem Zielsystem ausführen: unter Windows in PowerShell **als Administrator**, unter Linux im Terminal. Bei einem Cluster auf jedem Host.
+3. Das System erscheint kurz darauf unter **Systeme**.
+
+Das Zielsystem muss die Adresse im Befehl erreichen. Unter Windows verwendet der Befehl `curl.exe` mit `--pinnedpubkey`, prüft zusätzlich die SHA-256-Prüfsumme und installiert den Agent als Dienst. Der Befehl enthält einen vertraulichen Installationscode und lässt sich nach dem Schließen nicht erneut anzeigen.
 
 Schlägt die Anmeldung des Agents fehl, diagnostiziert der Installer selbst: DNS, TCP-Verbindung zum Server, TLS/Proxy, Zertifikats-Fingerabdruck.
 
-### Manuell, GPO, Intune
+### GPO, Intune
 **System hinzufügen → Windows GPO** erzeugt einen Befehl mit längerer Gültigkeit für ein Startskript. Er passt auch für Intune oder eine Installation von Hand:
 ```
 bastion-agent.exe install --server https://backup01:8443 --token XXXX-XXXX-XXXX --fingerprint <sha256>
@@ -532,7 +517,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 | Wiederherstellung | Sicherungsstände, durchgeführte Wiederherstellungen, Tests, Acronis-Import |
 | Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen |
 | Speicher | Speicherziele, Belegung |
-| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Agent-Verteilung, Rettungssysteme |
+| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Rettungssysteme |
 | Handbuch | Dieses Handbuch mit Suche, zum Drucken oder Speichern als PDF |
 
 - Die Seiten aktualisieren sich von selbst.

@@ -511,8 +511,8 @@ fn keep_letters(m: &Mounts) -> Result<()> {
 
 /// Treiber für die virtuelle Hardware der neuen VM: Sie müssen schon beim
 /// Start von Windows laufen.
-pub fn prepare_guest(proxmox: bool, m: &Mounts) -> Result<()> {
-    let names: &[&str] = if proxmox { &["storahci"] } else { &["vmbus", "storvsc"] };
+pub fn prepare_guest(kind: &str, m: &Mounts) -> Result<()> {
+    let names: &[&str] = if ["proxmox", "vmware"].contains(&kind) { &["storahci"] } else { &["vmbus", "storvsc"] };
     let config = m.config()?;
     let hive = registry::load(&config)?;
     let set = hive.open("Select")?.number("Default").context("Registrierung ohne Startkonfiguration")?;

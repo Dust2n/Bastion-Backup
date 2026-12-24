@@ -293,7 +293,11 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
         {
             (res["success"], res["message"]) = (json!(false), json!(format!("{e:#}")));
         }
-        s.db.exec("UPDATE vm_guest SET result=? WHERE job_id=? AND result='null'", (res.to_string(), j.id))?;
+        // Was seit der letzten Meldung dazukam, sonst fehlte das Ende
+        let log: Vec<String> = serde_json::from_value(res["log"].take()).unwrap_or_default();
+        if s.db.exec("UPDATE vm_guest SET result=? WHERE job_id=? AND result='null'", (res.to_string(), j.id))? > 0 {
+            s.append_log(j.id, &log)?;
+        }
         s.db.exec("DELETE FROM restore_tokens WHERE job_id=?", [j.id])?;
         return ok();
     }

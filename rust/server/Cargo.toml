@@ -17,6 +17,7 @@ axum-server.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
 base64.workspace = true
+bastion-agent = { path = "../agent" }
 bastion-core = { path = "../core" }
 flate2.workspace = true
 hmac.workspace = true

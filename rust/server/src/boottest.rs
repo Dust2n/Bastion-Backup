@@ -90,7 +90,7 @@ fn prepare(s: &Server, r: &Rule) -> Result<Value> {
         check_vlan(r.recovery_vlan)?;
         (p["recovery_switch"], p["recovery_vlan"]) = (json!(r.recovery_switch), json!(r.recovery_vlan));
     }
-    if t.proxmox() {
+    if t.has_storages() {
         ensure!(t.has("storages", &r.storage), "Test-Speicherort ist nicht verfügbar");
         p["storage"] = json!(r.storage);
     } else {

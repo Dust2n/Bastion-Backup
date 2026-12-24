@@ -16,6 +16,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{ErrorKind, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -26,6 +27,8 @@ use tokio::sync::{Notify, broadcast};
 pub struct Server {
     pub dir: PathBuf,
     pub port: u16,
+    /// Adresse, an der er lauscht.
+    pub ip: IpAddr,
     /// Netzwerkstart mit `-pxe` eingeschaltet.
     pub pxe: bool,
     pub db: Db,
@@ -57,6 +60,8 @@ pub struct Server {
     pub moving: Mutex<HashSet<i64>>,
     pub metrics: Mutex<VecDeque<serde_json::Value>>,
     stores: Mutex<HashMap<i64, Arc<Store>>>,
+    /// VMware-Hosts ohne Agent dazwischen.
+    pub direct: Mutex<crate::vmware::Direct>,
     agent_store: Mutex<HashMap<String, i64>>,
     wake: Mutex<HashMap<String, Arc<Notify>>>,
 }
@@ -155,6 +160,7 @@ impl Server {
             certificates: Arc::new(Certificates::new(certified(vec![cert.clone()], &key).context("TLS")?)),
             dir: dir.to_owned(),
             port,
+            ip: Ipv4Addr::UNSPECIFIED.into(),
             pxe: false,
             db,
             vault: load_key(&keys.join("vault.key"))?,
@@ -180,6 +186,7 @@ impl Server {
             moving: Mutex::default(),
             metrics: Mutex::default(),
             stores: Mutex::default(),
+            direct: Mutex::default(),
             agent_store: Mutex::default(),
             wake: Mutex::default(),
         };
@@ -220,6 +227,12 @@ impl Server {
     pub fn public_url(&self) -> String {
         let u = self.db.setting("public_url", "");
         if u.is_empty() { format!("https://{}:{}", hostname(), self.port) } else { u.trim_end_matches('/').to_owned() }
+    }
+
+    /// Adresse für diesen Rechner selbst.
+    pub fn local_url(&self) -> String {
+        let ip = if self.ip.is_unspecified() { Ipv4Addr::LOCALHOST.into() } else { self.ip };
+        format!("https://{}", SocketAddr::new(ip, self.port))
     }
 
     /// Schlüssel, mit dem Agents Updates prüfen.

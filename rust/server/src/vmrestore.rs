@@ -34,8 +34,13 @@ impl Target {
         self.target[what] == true
     }
 
-    pub fn proxmox(&self) -> bool {
-        self.target["kind"] == "proxmox"
+    pub fn is(&self, kind: &str) -> bool {
+        self.target["kind"] == kind
+    }
+
+    /// Hyper-V legt VMs in Ordner, die anderen auf benannte Speicher.
+    pub fn has_storages(&self) -> bool {
+        !self.is("hyperv")
     }
 
     /// Kennt der Host diesen Eintrag? Netze stehen als Name da, Speicher und
@@ -47,7 +52,7 @@ impl Target {
 
     /// Wo das Rettungssystem in der neuen VM Netz bekommt.
     pub fn has_network(&self, name: &str) -> bool {
-        self.has(if self.proxmox() { "bridges" } else { "switches" }, name)
+        self.has(if self.is("hyperv") { "switches" } else { "bridges" }, name)
     }
 }
 
@@ -120,11 +125,11 @@ pub fn check_vlan(id: i64) -> Result<()> {
 /// Prüft Ziel und Angaben und verwirft, was dieser Host nicht braucht.
 pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
     let t = all_targets(s)?.into_iter().find(|t| t.agent == o.agent_id);
-    let t = t.context("Zielrechner ist kein Hyper-V- oder Proxmox-Host mit Bastion-Agent")?;
+    let t = t.context("Zielrechner ist kein Hyper-V-, Proxmox- oder ESXi-Host, auf dem Bastion VMs anlegen kann")?;
     let x = &mut o.options;
     x.network = x.network.trim().to_owned();
     if !x.cluster.is_empty() || !x.csv.is_empty() {
-        let fits = !t.proxmox() && t.online && !x.cluster.is_empty() && t.target["cluster"] == *x.cluster && x.path.is_empty();
+        let fits = t.is("hyperv") && t.online && !x.cluster.is_empty() && t.target["cluster"] == *x.cluster && x.path.is_empty();
         ensure!(fits, "Aktiven Hyper-V-Clusterknoten und CSV wählen");
         ensure!(t.has("csvs", &x.csv), "CSV nicht verfügbar");
     }
@@ -135,13 +140,14 @@ pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
             "Image-VM benötigt ein Wiederherstellungsnetz des Zielhosts, 1–64 CPUs und 2048–1048576 MiB RAM"
         );
         check_vlan(x.recovery_vlan)?;
+        ensure!(x.recovery_vlan == 0 || !t.is("vmware"), "Bei ESXi legt die Portgruppe das VLAN fest");
     } else {
         ensure!(x.recovery_switch.is_empty() && x.recovery_vlan == 0, "Wiederherstellungsnetz nur für Images");
     }
     let network = x.network.is_empty() || t.has_network(&x.network);
-    if t.proxmox() {
+    if t.has_storages() {
         ensure!(t.has("storages", &x.storage), "Bitte einen Speicher von {} für die Platten wählen", t.host);
-        ensure!(network, "Netzwerk-Bridge {} ist auf {} nicht bekannt", x.network, t.host);
+        ensure!(network, "Netzwerk {} ist auf {} nicht bekannt", x.network, t.host);
         ensure!(x.vmid == 0 || (100..=999_999_999).contains(&x.vmid), "VM-ID muss zwischen 100 und 999999999 liegen");
         if !["windows", "linux"].contains(&&*x.os_type) {
             x.os_type.clear();

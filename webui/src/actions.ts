@@ -349,6 +349,35 @@ export function createActions(
         { label, days, uses },
       );
     },
+    // Prüft die Rechner, installiert dort den Agent und wartet auf ihn
+    async connect(v: object, status: (text: string) => void) {
+      const { ids } = await request<{ ids: number[] }>(
+        "rollouts/connect",
+        "POST",
+        v,
+      );
+      for (;;) {
+        const all =
+          await request<
+            { id: number; target: string; status: string; message: string }[]
+          >("rollouts");
+        const rows = all.filter((x) => ids.includes(x.id));
+        const open = rows.find((x) => !["done", "failed"].includes(x.status));
+        if (open) {
+          status(open.target + ": " + (open.message || "wird vorbereitet"));
+          await new Promise((done) => setTimeout(done, 1000));
+          continue;
+        }
+        const bad = rows.filter((x) => x.status === "failed");
+        if (bad.length)
+          throw new Error(
+            bad.map((x) => x.target + ": " + x.message).join("\n"),
+          );
+        return rows.length === 1
+          ? rows[0].target + " ist verbunden"
+          : rows.length + " Systeme sind verbunden";
+      }
+    },
     async vmware(v: {
       name: string;
       host: string;

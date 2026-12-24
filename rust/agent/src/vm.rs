@@ -104,7 +104,6 @@ pub struct VmDisk {
 
 impl Vm {
     /// Schließt aus den Einstellungen auf das Betriebssystem.
-    #[cfg(any(unix, test))]
     pub fn guess_os(&self) -> &'static str {
         let (t, boot) = (&*self.os_type, self.secure_boot_template.to_lowercase());
         let windows = if t.is_empty() {

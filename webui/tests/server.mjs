@@ -47,6 +47,7 @@ const snapshot = {
   plan_name: "Nachts",
 };
 const answers = {
+  rollouts: [{ id: 7, target: "hv01", status: "done", message: "fertig" }],
   manual: {
     html:
       '<h2 id="im-notfall">Im Notfall</h2><p><a href="#Handbuch/löschschutz">Löschschutz im Text</a></p>' +
@@ -197,9 +198,16 @@ const flow = (name, role, run, change = {}) =>
             contentType: "text/plain",
             body: "benutzer existiert bereits",
           });
+        if (path === "rollouts/connect" && !writes.at(-1)[1].unverified)
+          return route.fulfill({
+            status: 409,
+            contentType: "text/plain",
+            body: "zert.fehlt weist sich nicht aus",
+          });
         return route.fulfill({
           json: {
             ok: "1",
+            ids: [7],
             queued: 4,
             name: "jdoe@firma.example",
             role: "admin",
@@ -482,6 +490,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     sent("DELETE agents/2?snapshots=1");
     await click("System hinzufügen");
     await p.locator(".choices").getByText("Linux").click();
+    await click("Mit Befehl installieren");
     await click("Befehl erzeugen");
     await p.getByText("curl geheim-token").waitFor();
     sent("POST tokens", { label: "Linux", days: 1, uses: 1 });
@@ -495,6 +504,25 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     );
     await click("Fertig");
     assert.equal(await p.getByText("geheim-token").count(), 0);
+    // Adresse, Benutzer, Passwort: den Rest macht der Server. Ohne Zertifikat
+    // fragt er nach
+    await click("System hinzufügen");
+    await p.locator(".choices").getByText("Hyper-V").click();
+    await p.locator("dialog [name=host]").fill("hv01, zert.fehlt");
+    await p.locator("dialog [name=password]").fill(" geheim ");
+    await click("Verbinden");
+    await p.getByText("zert.fehlt weist sich nicht aus").waitFor();
+    const ask = {
+      role: "hyperv",
+      targets: ["hv01", "zert.fehlt"],
+      user: "Administrator",
+      password: " geheim ",
+    };
+    sent("POST rollouts/connect", { ...ask, unverified: false });
+    await p.locator("dialog [name=unverified]").check();
+    await click("Verbinden");
+    await said("hv01 ist verbunden");
+    sent("POST rollouts/connect", { ...ask, unverified: true });
     await click("System hinzufügen");
     await p.locator(".choices").getByText("VMware ESXi").click();
     for (const [k, v] of Object.entries({
@@ -511,7 +539,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       host: "vc.local",
       user: "root",
       password: " geheim ",
-      proxy: "1",
+      proxy: "@server",
     });
   });
   flow(
@@ -938,6 +966,68 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           { key: "sql-01", label: "", bytes: 9e9 },
         ],
       },
+    },
+  );
+  flow(
+    "Systemabbild als neue VM auf ESXi",
+    "admin",
+    async ({ p, click, said, page, sent }) => {
+      await page("Wiederherstellung");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog"),
+        next = dialog.getByText("Weiter", { exact: true });
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      await p
+        .getByLabel("Speicher auf dem Host")
+        .selectOption({ label: "nas · 2 TB frei" });
+      // Bei ESXi steckt das VLAN in der Portgruppe
+      assert.equal(await p.getByLabel("VLAN dieses Netzwerks").count(), 0);
+      await p.getByText("Neue Maschine").click();
+      await dialog
+        .locator("label", { hasText: /^Netzwerk(?! während)/ })
+        .locator("select")
+        .selectOption("VM Network");
+      await next.click();
+      await click("Wiederherstellung starten");
+      await said("Wiederherstellung eingereiht");
+      sent("POST snapshots/s1/restore-vm", {
+        agent_id: "9",
+        restore_mode: "new",
+        name: "linux1-restore",
+        network: "VM Network",
+        storage: "nas",
+        start: true,
+        recovery_switch: "VM Network",
+        recovery_vlan: 0,
+        cpus: 4,
+        memory_mib: 8192,
+        volume: "",
+      });
+    },
+    {
+      "vm-targets": [
+        {
+          agent_id: "9",
+          hostname: "esx",
+          online: true,
+          target: {
+            kind: "vmware",
+            image_vm: true,
+            bridges: ["VM Network"],
+            storages: [
+              { name: "datastore1", type: "VMFS", free: 5e11 },
+              { name: "nas", type: "NFS", free: 2e12 },
+            ],
+          },
+        },
+      ],
     },
   );
   flow(

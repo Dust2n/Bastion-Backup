@@ -36,7 +36,7 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 |---|---|
 | Windows und Linux | Dateien und Systemabbilder, geplante Datenprüfung und Starttests für Abbilder |
 | Hyper-V und Proxmox VE | Agent im Gast oder VM-Backups über den Host, Wiederherstellung als neue VM |
-| VMware ESXi 7 | VM-Backups ohne Agent auf dem Host (über einen Proxy-Agent), Umzug nach Hyper-V oder Proxmox VE: [Anleitung](docs/VMWARE.md) |
+| VMware ESXi 7 | VM-Backups ohne Agent, VMs und ganze Systeme zurück auf ESXi, Umzug nach Hyper-V oder Proxmox VE: [Anleitung](docs/VMWARE.md) |
 | Hyper-V-Cluster mit S2D | Wiederherstellung als hochverfügbare VM auf CSV |
 | Weboberfläche | HTTPS mit Zertifikatsdateien oder Import eines Domänenzertifikats als PFX oder P12 |
 
@@ -64,7 +64,7 @@ sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :84
 
 1. Öffne `https://<server>:8443` und melde dich als `admin` an. Das Startpasswort findest du in `initial-admin-password.txt` im Datenverzeichnis, unter Debian standardmäßig in `/var/lib/bastion-server/`. Ändere das Passwort nach der Anmeldung.
 2. Trage unter **Verwaltung → Allgemein** die Adresse für Agenten ein. Richte die [Server-Sicherung](wiki.md#11-server-sicherung-und-notfall-wiederherstellung-des-servers) ein und bewahre deren Passwort getrennt vom Server auf.
-3. Lege ein [Speicherziel](wiki.md#5-speicherziele) auf einem zweiten Gerät an. Installiere über **Agent-Verteilung** den ersten Agent und weise ihm einen [Sicherungsauftrag](wiki.md#6-sicherungsaufträge) zu.
+3. Lege ein [Speicherziel](wiki.md#5-speicherziele) auf einem zweiten Gerät an. Binde unter **Systeme → System hinzufügen** das erste System an und weise ihm einen [Sicherungsauftrag](wiki.md#6-sicherungsaufträge) zu.
 4. Starte die Sicherung. Stelle danach eine Datei in einem separaten Ordner wieder her und vergleiche sie mit dem Original.
 
 ## Wie Bastion arbeitet
@@ -147,20 +147,7 @@ Das Paket installiert den Server nach `/opt/bastion-server`, legt `/var/lib/bast
 - Hinter einem Reverse-Proxy (z. B. für ein öffentliches Zertifikat der Weboberfläche): zusätzlich `-http 127.0.0.1:8080` starten und den Proxy darauf zeigen lassen.
 
 ### 3. Agents verteilen
-Öffne als Bastion-Administrator **Maschinen → Maschine hinzufügen** oder **Agent-Verteilung**.
-
-**Eine Windows-Maschine per PowerShell hinzufügen**
-
-1. Unter **PowerShell** bei Bedarf Gruppe und Backup-Plan wählen.
-2. **Befehl erstellen** und dann **Befehl kopieren** anklicken.
-3. Auf der neuen Maschine (Windows x64) PowerShell **als Administrator** öffnen, den Befehl einfügen und mit Enter ausführen.
-4. Unter **Maschinen** prüfen, ob der Agent online ist.
-
-Der Befehl lädt den Agent herunter, prüft den Serverschlüssel und die SHA-256-Prüfsumme und startet die Installation. Er enthält einen vertraulichen Code für eine einzige Registrierung innerhalb von 24 Stunden. Kopiere ihn vor dem Verlassen der Seite. Das Ziel braucht eine Verbindung zur eingestellten HTTPS-Adresse und `curl.exe` mit Unterstützung für `--pinnedpubkey`.
-
-**Zentral installieren** unterstützt mehrere Maschinen. Gib Namen oder IP-Adressen ein oder suche in Active Directory bzw. im Netzwerk. Hinterlege die Zugangsdaten, wähle **Vorab prüfen** und installiere den Agent auf den bereiten Maschinen.
-
-Unter **Weitere Methoden** erstellst du Installationscodes und Befehle für Linux, GPO, Intune und die manuelle Installation. Dort lassen sich Gültigkeit und Anzahl der Verwendungen einstellen.
+**Systeme → System hinzufügen**, dann Adresse, Benutzer und Passwort eingeben: siehe [Agents verteilen](wiki.md#4-agents-verteilen). Dort steht auch der Weg mit Befehl oder Gruppenrichtlinie.
 
 **Updates** kommen mit dem Server-Paket und lassen sich [von dort verteilen](wiki.md#17-wartung-und-updates). Die Updates sind mit dem Server-Schlüssel signiert.
 
@@ -195,7 +182,7 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 - Live-Aktualisierung ohne Neuladen (Server-Sent Events): Fortschritt mit Tempo und Restzeit, Rechner online/offline, Verteilung
 - Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Sicherungen der letzten 30 Tage
 - Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Sicherung und verfügbare Updates
-- Agent-Verteilung, Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche). Es steht auch in der Oberfläche selbst, mit Suche und zum Drucken
+- Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche). Es steht auch in der Oberfläche selbst, mit Suche und zum Drucken
 - Gestaltet nach Apples Human Interface Guidelines, hell oder dunkel wie das Betriebssystem, im Benutzerprofil auch fest wählbar
 - Der Backup-Browser nutzt einen Index, der nach jedem Backup erzeugt wird:
   - Ordner öffnen sich in Millisekunden, auch bei Hunderttausenden Dateien.
