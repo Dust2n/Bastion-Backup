@@ -251,7 +251,7 @@ Inhalt eines Speicherziels:
 
 ## 6. Backup-Aufträge
 
-Unter **Backups → Auftrag erstellen** führt ein Assistent durch die Schritte:
+Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritte:
 
 1. **Systeme:** Name vergeben, ganze Systeme oder einzelne Ordner wählen und Systeme oder einzelne VMs auswählen. Bei einem Host nimmt **Alle VMs, auch künftige** jede neue VM von selbst auf. Den Host selbst nur auswählen, wenn auch sein eigenes System gesichert werden soll. Das enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
 2. **Speicherziel:** Wohin gesichert wird.
@@ -269,7 +269,7 @@ Unter **Backups → Auftrag erstellen** führt ein Assistent durch die Schritte:
 - Ist ein Rechner zur geplanten Zeit aus, versucht der Server **Wake-on-LAN**. Sonst läuft das Backup, sobald er online ist.
 - **Gleichzeitige Backups** (Verwaltung → Allgemein) begrenzt die Last auf dem Server.
 - Sofort sichern: **Jetzt starten** im Menü eines Auftrags oder **Backup starten** im Menü eines Systems.
-- Unter **Wiederherstellung** nimmt **Dauerhaft aufbewahren** ein Backup von der Aufbewahrung aus.
+- Unter **Backups** nimmt **Dauerhaft aufbewahren** ein Backup von der Aufbewahrung aus.
 
 ### Fehlgeschlagene Backups
 
@@ -297,7 +297,7 @@ Nach einem Verbindungsabbruch, einem Neustart des Agents oder einer Zeitübersch
 
 ## 8. Wiederherstellung
 
-Unter **Wiederherstellung** im Menü eines Backups **Wiederherstellen** wählen, dann die Art. Die Rechte dafür stehen unter [Rollen](#rollen).
+Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die Art. Die Rechte dafür stehen unter [Rollen](#rollen).
 
 ### Dateien und Ordner
 **Einzelne Dateien und Ordner** wählen, Dateien suchen oder im Verzeichnis anklicken.
@@ -348,11 +348,11 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 
 | Aufgabe | So geht es |
 |---|---|
-| Backup in eine Datei schreiben | **Wiederherstellung** → Menü des Backups → „Exportieren“. Ziel ist der Browser-Download oder ein Ordner des Servers, etwa eine USB-Platte (nur Administratoren). Beim Backup eines Hosts lässt sich eine einzelne VM wählen |
+| Backup in eine Datei schreiben | **Backups** → Menü des Backups → „Exportieren“. Ziel ist der Browser-Download oder ein Ordner des Servers, etwa eine USB-Platte (nur Administratoren). Beim Backup eines Hosts lässt sich eine einzelne VM wählen |
 | System daraus wiederherstellen | Datei ins Hauptverzeichnis einer Platte oder in einen Ordner darin legen, Rechner vom [Rettungssystem](#bedienung) starten, „Von Datenträger wiederherstellen“. Netzwerk und Server sind nicht nötig |
 | Rechner ohne Verbindung und ohne Agent sichern | Vom Rettungssystem starten, [„Diesen Rechner sichern“](#rechner-ohne-agent-sichern) |
 | Laufenden Rechner ohne Verbindung sichern | Agent-Programm auf eine USB-Platte kopieren und auf dem Rechner als Administrator bzw. root `bastion-agent backup-file --to E:\` ausführen. Eine Installation ist nicht nötig. Mit `--path` werden nur einzelne Ordner gesichert |
-| Datei auf einen Server übernehmen | **Wiederherstellung** → „Datei importieren“, vom eigenen Computer oder von einem Pfad auf dem Server. Danach verhält sie sich wie jedes andere Backup |
+| Datei auf einen Server übernehmen | **Backups** → „Datei importieren“, vom eigenen Computer oder von einem Pfad auf dem Server. Danach verhält sie sich wie jedes andere Backup |
 | Datei prüfen | `bastion-agent check-file DATEI` liest alles und vergleicht die Prüfsummen |
 
 - **Das Passwort steht nirgends auf dem Server.** Ohne es ist die Datei wertlos. Mindestens 12 Zeichen.
@@ -448,11 +448,11 @@ Ablauf (auf dem Server, als eigener Vorgang):
    - Linux: `/etc/fstab`, Kernel `/boot/vmlinuz*`
 
 Ergebnis:
-- **Geprüft**, **Nicht geprüft** oder **Beschädigt** unter **Wiederherstellung → Backup-Stände**, Einzelheiten nach einem Klick auf das Backup
+- **Geprüft**, **Nicht geprüft** oder **Beschädigt** unter **Backups → Backup-Stände**, Einzelheiten nach einem Klick auf das Backup
 - bei Fehlern E-Mail-Benachrichtigung (wie bei fehlgeschlagenen Backups)
 
 Starten:
-- von Hand: **Wiederherstellung** → Menü des Backups → **Integrität prüfen**
+- von Hand: **Backups** → Menü des Backups → **Integrität prüfen**
 - automatisch: täglich um `verify_time` (Standard 04:30) wird das **neueste Backup jedes Rechners** geprüft, wenn dessen letzte Prüfung älter als `verify_days` (Standard 7) ist. `verify_days = 0` schaltet das ab. Beides steht unter **Verwaltung → Updates und Wartung**.
 
 Dauer: etwa 1,5 Minuten für ein 13-GB-Image (abhängig von Speicherziel und CPU). Es läuft immer nur eine Prüfung gleichzeitig.
@@ -513,8 +513,8 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 |---|---|
 | Übersicht | Was zu erledigen ist, Cluster und Nodes mit Zustand, Speicherbelegung, Backups der letzten 30 Tage |
 | Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
-| Backups | Aufträge anlegen, ändern und starten, Zeitplan |
-| Wiederherstellung | Backup-Stände, durchgeführte Wiederherstellungen, Tests, Acronis-Import |
+| Aufträge | Aufträge anlegen, ändern und starten, Zeitplan |
+| Backups | Backup-Stände, durchgeführte Wiederherstellungen, Tests, Acronis-Import |
 | Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen |
 | Speicher | Speicherziele, Belegung |
 | Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Rettungssysteme |
@@ -699,7 +699,7 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 **Regelmäßig:**
 - **Übersicht** ansehen: offene Punkte und Belegung der Speicherziele
 - Status des Server-Backups unter **Verwaltung → Updates und Wartung** ansehen
-- Beschädigte Backups suchen: **Wiederherstellung → Backup-Stände**, Filter **Beschädigt**
+- Beschädigte Backups suchen: **Backups → Backup-Stände**, Filter **Beschädigt**
 - Notfall-Wiederherstellung des Servers einmal im Jahr testen
 
 ---

@@ -39,13 +39,13 @@ import {
   type App as Context,
   type Dialog,
 } from "./app";
-import Backups, { backupTabs, PlanDetails } from "./Backups";
+import Backups, { backupTabs, SnapshotDetails } from "./Backups";
 import Dashboard from "./Dashboard";
 import { systemFilters } from "./inventory";
 import JobWizard from "./JobWizard";
 import { roles, type Data } from "./model";
 import Manual from "./Manual";
-import Recovery, { recoveryTabs, SnapshotDetails } from "./Recovery";
+import Plans, { PlanDetails, planTabs } from "./Plans";
 import RestoreWizard from "./Restore";
 import Storage, { MoveDialog, StoreDetails, StoreDialog } from "./Storage";
 import Systems, {
@@ -61,8 +61,8 @@ import { Confirm, Facts, Modal, Note } from "./ui";
 const pages = [
   "Übersicht",
   "Systeme",
+  "Aufträge",
   "Backups",
-  "Wiederherstellung",
   "Aktivitäten",
   "Speicher",
   "Verwaltung",
@@ -80,8 +80,8 @@ const icons = [
 ];
 const tabs: Record<string, string[]> = {
   Systeme: Object.keys(systemFilters),
+  Aufträge: planTabs,
   Backups: backupTabs,
-  Wiederherstellung: recoveryTabs,
   Aktivitäten: activityTabs,
   Verwaltung: adminTabs,
 };
@@ -89,12 +89,14 @@ const tabs: Record<string, string[]> = {
 const moved: Record<string, string> = {
   "Sicherungen/Laufend": "Aktivitäten/Laufend",
   "Sicherungen/Verlauf": "Aktivitäten/Verlauf",
-  "Sicherungen/Wiederherstellung": "Wiederherstellung/Backup-Stände",
-  "Sicherungen/Berichte": "Wiederherstellung/Durchgeführt",
-  Sicherungen: "Backups",
-  "Sicherungen/Aufträge": "Backups/Aufträge",
-  "Sicherungen/Zeitplan": "Backups/Zeitplan",
-  "Wiederherstellung/Sicherungsstände": "Wiederherstellung/Backup-Stände",
+  "Sicherungen/Wiederherstellung": "Backups/Backup-Stände",
+  "Sicherungen/Berichte": "Backups/Wiederherstellungen",
+  Sicherungen: "Aufträge",
+  "Sicherungen/Aufträge": "Aufträge/Liste",
+  "Sicherungen/Zeitplan": "Aufträge/Zeitplan",
+  Wiederherstellung: "Backups",
+  "Wiederherstellung/Sicherungsstände": "Backups/Backup-Stände",
+  "Wiederherstellung/Durchgeführt": "Backups/Wiederherstellungen",
   "Systeme/Sicherung überfällig": "Systeme/Backup überfällig",
 };
 type Place = { page: string; tab: string; job?: number };
@@ -408,10 +410,10 @@ function App() {
             <Systems filter={tab} />
           ) : page === "Aktivitäten" ? (
             <Activities tab={tab || activityTabs[0]} />
+          ) : page === "Aufträge" ? (
+            <Plans tab={tab || planTabs[0]} />
           ) : page === "Backups" ? (
             <Backups tab={tab || backupTabs[0]} />
-          ) : page === "Wiederherstellung" ? (
-            <Recovery tab={tab || recoveryTabs[0]} />
           ) : page === "Speicher" ? (
             <Storage />
           ) : page === "Verwaltung" ? (

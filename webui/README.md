@@ -28,12 +28,12 @@ Achtung: Alle Aktionen wirken dort sofort, auch das Löschen von Sicherungen.
 
 | Seite | Inhalt |
 |---|---|
-| Übersicht | Offene Punkte oder „Alle Systeme gesichert“, Cluster und Nodes mit Zustand, Speicherbelegung, Sicherungen der letzten 30 Tage |
-| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter für Offline, überfällige Sicherung und Updates, Dreipunktmenü, Details, Mehrfachauswahl, System hinzufügen |
-| Sicherungen | Aufträge mit Assistent, Zeitplan |
-| Wiederherstellung | Sicherungsstände mit Assistent, durchgeführte Wiederherstellungen |
+| Übersicht | Offene Punkte oder „Alle Systeme gesichert“, Cluster und Nodes mit Zustand, Speicherbelegung, Backups der letzten 30 Tage |
+| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter für Offline, überfälliges Backup und Updates, Dreipunktmenü, Details, Mehrfachauswahl, System hinzufügen |
+| Aufträge | Aufträge mit Assistent, Zeitplan |
+| Backups | Backup-Stände mit Assistent, durchgeführte Wiederherstellungen |
 | Aktivitäten | Laufend mit Fortschritt und Restzeit, Verlauf, abbrechen und wiederholen |
-| Speicher | Ziele anlegen, bearbeiten, prüfen, entfernen, Sicherungen verschieben |
+| Speicher | Ziele anlegen, bearbeiten, prüfen, entfernen, Backups verschieben |
 | Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
 | Handbuch | Inhalt aus `wiki.md` und `docs`, Suche, Drucken |
 
@@ -67,4 +67,4 @@ Der Go-Server bettet `internal/server/web` ein. Nach jeder Änderung den Inhalt 
 - `tests/ui.mjs` bedient die Demo: alle Seiten in drei Fenstergrößen, Assistenten, Menüs und Export.
 - `tests/server.mjs` bildet die API nach und prüft je Aktion Route, Inhalt und CSRF-Kopfzeile, dazu Rollen und ältere Server.
 
-Sicherungen und Wiederherstellungen ganzer Systeme und VMs lassen sich so nicht prüfen. Dafür ist ein Test mit echten Rechnern nötig.
+Backups und Wiederherstellungen ganzer Systeme und VMs lassen sich so nicht prüfen. Dafür ist ein Test mit echten Rechnern nötig.

@@ -16,9 +16,9 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 
 [![Übersicht mit offenen Punkten, Infrastruktur, Speicherbelegung und Backups der letzten 30 Tage](docs/images/dashboard.png)](docs/images/dashboard.png)
 
-| [Systeme und VMs](docs/images/machines.png) | [Aktivitäten](docs/images/jobs.png) | [Wiederherstellung](docs/images/restore.png) |
+| [Systeme und VMs](docs/images/machines.png) | [Aktivitäten](docs/images/jobs.png) | [Backups](docs/images/restore.png) |
 |---|---|---|
-| [![Systeme](docs/images/machines.png)](docs/images/machines.png) | [![Aktivitäten](docs/images/jobs.png)](docs/images/jobs.png) | [![Wiederherstellung](docs/images/restore.png)](docs/images/restore.png) |
+| [![Systeme](docs/images/machines.png)](docs/images/machines.png) | [![Aktivitäten](docs/images/jobs.png)](docs/images/jobs.png) | [![Backups](docs/images/restore.png)](docs/images/restore.png) |
 
 ## Downloads
 

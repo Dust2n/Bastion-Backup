@@ -38,7 +38,7 @@ function useStoreActions() {
     {
       name: "Backups anzeigen",
       icon: FolderSearch,
-      run: () => go("Wiederherstellung"),
+      run: () => go("Backups"),
     },
     admin && {
       name: "Bearbeiten",

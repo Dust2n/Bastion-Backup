@@ -1,223 +1,250 @@
 import { useState } from "react";
-import { CirclePlay, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import {
+  Download,
+  FileDown,
+  History,
+  Lock,
+  LockOpen,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import { server } from "./api";
 import { useApp, useQuick } from "./app";
-import { keeps, starts } from "./JobWizard";
-import { date, kinds, number, storeOf, type PlanRow } from "./model";
-import { startsOn, weekdays } from "./schedule";
-import { Actions, Facts, List, Menu, Modal, State, Tabs } from "./ui";
+import { csv, date, kinds, now, size, title, type Snapshot } from "./model";
+import { Verified } from "./Restore";
+import { Actions, Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
 
-export const backupTabs = ["Aufträge", "Zeitplan"];
+export const backupTabs = ["Backup-Stände", "Wiederherstellungen"];
 export default function Backups({ tab }: { tab: string }) {
   const { go, open, can } = useApp();
   return (
     <section className="panel list">
       <Actions>
-        {can("admin") && (
-          <button className="primary" onClick={() => open({ name: "plan" })}>
-            Auftrag erstellen
-          </button>
-        )}
+        <>
+          {can("admin") && (
+            <button onClick={() => open({ name: "import" })}>
+              Datei importieren
+            </button>
+          )}
+          {can("files") && (
+            <button
+              className="primary"
+              onClick={() => open({ name: "restore" })}
+            >
+              Wiederherstellen
+            </button>
+          )}
+        </>
       </Actions>
       <Tabs tabs={backupTabs} tab={tab} go={(t) => go("Backups", t)} />
-      {tab === "Zeitplan" ? <Calendar /> : <Plans />}
+      {tab === "Wiederherstellungen" ? (
+        <Done key={tab} />
+      ) : (
+        <Snapshots key="Backup-Stände" />
+      )}
     </section>
   );
 }
-// `next` liefert der Server je nach Stand als Text oder als Zeitstempel
-const upcoming = (n: PlanRow["next"]) =>
-  typeof n === "number" ? date(n) : n || "–";
-function usePlanActions() {
-  const { act, can, open } = useApp();
+const locked = (s: Snapshot) => (s.locked_until ?? 0) > now();
+function useSnapshotActions() {
+  const { d, act, open, can } = useApp();
+  const approval = d.user.delete_approval;
   const run = useQuick();
-  return (r: PlanRow) => {
-    const p = r.plan;
-    return [
-      can("operator") && {
-        name: "Jetzt starten",
-        icon: CirclePlay,
-        run: () =>
-          open({
-            name: "confirm",
-            title: "Auftrag starten",
-            text: `„${p.name}“ jetzt für ${number(r.agents)} ${r.agents === 1 ? "System" : "Systeme"} starten?`,
-            label: "Jetzt starten",
-            run: () => act.runPlan(p),
-          }),
-      },
-      can("admin") && {
-        name: "Bearbeiten",
-        icon: Pencil,
-        run: () => open({ name: "plan", row: r }),
-      },
-      can("admin") && {
-        name: p.enabled ? "Zeitplan anhalten" : "Zeitplan aktivieren",
-        icon: p.enabled ? Pause : Play,
-        run: () =>
-          void run(async () => {
-            await act.savePlan({ ...p, enabled: !p.enabled });
-            return p.enabled ? "Zeitplan angehalten" : "Zeitplan aktiviert";
-          }),
-      },
-      can("admin") && {
-        name: "Löschen",
-        icon: Trash2,
-        danger: true,
-        run: () =>
-          open({
-            name: "confirm",
-            title: "Auftrag löschen",
-            text: `„${p.name}“ löschen? Vorhandene Backups bleiben erhalten, bis du sie löschst.`,
-            label: "Löschen",
-            danger: true,
-            run: () => act.deletePlan(p),
-          }),
-      },
-    ];
-  };
+  const remove = (s: Snapshot) =>
+    open({
+      name: "confirm",
+      title: approval ? "Löschung beantragen" : "Backup löschen",
+      text: approval
+        ? `Löschung des Backups von ${s.hostname} vom ${date(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
+        : `Backup von ${s.hostname} vom ${date(s.time)} endgültig löschen? Es lässt sich danach nicht wiederherstellen.`,
+      label: approval ? "Löschung beantragen" : "Endgültig löschen",
+      danger: true,
+      run: () => act.drop(s),
+    });
+  return (s: Snapshot) => [
+    can("files") && {
+      name: "Wiederherstellen",
+      icon: History,
+      run: () => open({ name: "restore", snapshot: s }),
+    },
+    can("files") && {
+      name: "Integrität prüfen",
+      icon: ShieldCheck,
+      run: () => void run(() => act.verify(s)),
+    },
+    can("restore") && {
+      name: "Exportieren",
+      icon: FileDown,
+      run: () => open({ name: "export", snapshot: s }),
+    },
+    can("operator") && {
+      name: s.keep ? "Aufbewahrung aufheben" : "Dauerhaft aufbewahren",
+      icon: s.keep ? LockOpen : Lock,
+      run: () => void run(() => act.keep(s, !s.keep)),
+    },
+    can("admin") && {
+      name: approval ? "Löschung beantragen" : "Löschen",
+      icon: Trash2,
+      danger: true,
+      off: s.keep
+        ? "Wird dauerhaft aufbewahrt"
+        : locked(s) && "Gesperrt bis " + date(s.locked_until!),
+      run: () => remove(s),
+    },
+  ];
 }
-const Active = ({ on }: { on: boolean }) => (
-  <State tone={on ? "ok" : "off"}>{on ? "Aktiv" : "Angehalten"}</State>
-);
-function Plans() {
+function Snapshots() {
   const { d, open } = useApp();
-  const items = usePlanActions();
+  const items = useSnapshotActions();
+  const [state, filter] = useState("");
+  const list = (d.snapshots ?? []).filter(
+    (s) =>
+      !state ||
+      (state === "keep"
+        ? s.keep
+        : state === "bad"
+          ? !!s.verified && !s.verify_ok
+          : !s.verified),
+  );
   return (
     <List
-      heads={["Name", "Systeme", "Zeitplan", "Status", "Aktionen"]}
-      find={(q) => d.plans.filter((p) => p.plan.name.toLowerCase().includes(q))}
-      empty="Noch kein Auftrag angelegt."
-      row={(r) => (
-        <tr key={r.plan.id}>
+      heads={["System", "Zeitpunkt", "Größe", "Prüfung", "Aktionen"]}
+      find={(q) =>
+        list.filter((s) =>
+          (s.hostname + " " + s.plan_name).toLowerCase().includes(q),
+        )
+      }
+      empty="Noch keine Backups vorhanden."
+      tools={
+        <select
+          aria-label="Prüfstatus"
+          value={state}
+          onChange={(e) => filter(e.target.value)}
+        >
+          <option value="">Alle Backups</option>
+          <option value="keep">Dauerhaft aufbewahrt</option>
+          <option value="open">Nicht geprüft</option>
+          <option value="bad">Beschädigt</option>
+        </select>
+      }
+      row={(s) => (
+        <tr key={s.id}>
           <td>
-            <button onClick={() => open({ name: "planinfo", id: r.plan.id })}>
-              {r.plan.name}
+            <button onClick={() => open({ name: "snapshot", snapshot: s })}>
+              {s.hostname}
             </button>
           </td>
-          <td>{number(r.agents)}</td>
-          <td>{starts(r.plan, d.plans)}</td>
+          <td>{date(s.time)}</td>
+          <td>{size(s.bytes)}</td>
           <td>
-            <Active on={r.plan.enabled} />
+            <Verified s={s} />
           </td>
           <td>
-            <Menu label={"Aktionen " + r.plan.name} items={items(r)} />
+            <Menu
+              label={"Aktionen " + s.hostname + " " + date(s.time)}
+              items={items(s)}
+            />
           </td>
         </tr>
       )}
     />
   );
 }
-export function PlanDetails({ id }: { id: number }) {
-  const { d } = useApp();
-  const items = usePlanActions();
-  const r = d.plans.find((x) => x.plan.id === id);
-  if (!r)
-    return (
-      <Modal side title="Auftrag">
-        <p>Dieser Auftrag ist nicht mehr vorhanden.</p>
-      </Modal>
-    );
-  const p = r.plan;
+export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
+  const { d, open, can } = useApp();
+  const items = useSnapshotActions();
+  const s = d.snapshots?.find((x) => x.id === snapshot.id) ?? snapshot;
   return (
-    <Modal side title={p.name}>
+    <Modal side title={s.hostname}>
       <div className="summary">
-        <Active on={p.enabled} />
-        <Menu label={"Weitere Aktionen " + p.name} items={items(r)} />
+        <Verified s={s} />
+        <Menu
+          label={"Weitere Aktionen " + s.hostname}
+          items={items(s).slice(1)}
+        />
       </div>
+      {can("files") && (
+        <div className="actions left">
+          <button
+            className="primary"
+            onClick={() => open({ name: "restore", snapshot: s })}
+          >
+            Wiederherstellen
+          </button>
+        </div>
+      )}
+      {!!s.verified && !s.verify_ok && s.verify_msg && (
+        <Note tone="bad">{s.verify_msg}</Note>
+      )}
       <Facts
         rows={[
-          ["Art", kinds[p.kind] ?? p.kind],
-          ["Systeme", number(r.agents)],
-          ["Zeitplan", starts(p, d.plans)],
-          p.enabled && ["Nächster Start", upcoming(r.next)],
-          ["Aufbewahrung", keeps(p)],
-          ["Speicherziel", storeOf(d, p.storage_id)?.name],
+          ["Zeitpunkt", date(s.time)],
+          ["Art", kinds[s.kind] ?? s.kind],
+          ["Größe", size(s.bytes)],
+          ["Auftrag", s.plan_name],
+          !!s.verified && ["Zuletzt geprüft", date(s.verified)],
+          !!s.keep && ["Aufbewahrung", "Dauerhaft"],
+          locked(s) && ["Löschen gesperrt bis", date(s.locked_until!)],
         ]}
       />
     </Modal>
   );
 }
-function Calendar() {
-  const { d, open } = useApp();
-  const [shift, move] = useState(0);
-  const monday = new Date();
-  monday.setHours(0, 0, 0, 0);
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + shift * 7);
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const day = new Date(monday);
-    day.setDate(monday.getDate() + i);
-    return day;
-  });
-  const last = days[6];
-  const short: Intl.DateTimeFormatOptions = {
-    day: "2-digit",
-    month: "2-digit",
-  };
-  const active = d.plans.filter((r) => r.plan.enabled);
-  const today = new Date().toDateString();
-  // Einmalige und nicht vorausberechenbare Pläne haben keinen festen Platz
-  const loose = active.filter(
-    (r) => r.plan.schedule && startsOn(r.plan.schedule, monday) === null,
-  );
+function Done() {
+  const { d } = useApp();
+  const list = d.restores ?? [];
+  const save = () =>
+    csv("wiederherstellungen.csv", [
+      ["Zeit", "Art", "Quelle", "Ziel", "Backup-Stand", "Benutzer", "Ergebnis"],
+      ...list.map((r) => [
+        new Date(r.time * 1000).toISOString(),
+        title(r),
+        r.source,
+        r.target_host,
+        r.snapshot_time ? new Date(r.snapshot_time * 1000).toISOString() : "",
+        r.user,
+        r.message,
+      ]),
+    ]);
   return (
-    <>
-      <div className="tools">
-        <button onClick={() => move(shift - 1)}>Vorherige Woche</button>
-        <button disabled={!shift} onClick={() => move(0)}>
-          Heute
-        </button>
-        <button onClick={() => move(shift + 1)}>Nächste Woche</button>
-        <b>
-          {days[0].toLocaleDateString("de-DE", short)} –{" "}
-          {last.toLocaleDateString("de-DE", { ...short, year: "numeric" })}
-        </b>
-        {d.zone && <small>Serverzeit ({d.zone})</small>}
-      </div>
-      <div className="scroll">
-        <div className="calendar">
-          {days.map((day) => {
-            const items = active
-              .flatMap((r) => {
-                const once = r.plan.extra?.once;
-                const times = once
-                  ? new Date(once).toDateString() === day.toDateString()
-                    ? [once.slice(11, 16)]
-                    : []
-                  : (startsOn(r.plan.schedule, day) ?? []);
-                return times.length > 4
-                  ? [{ r, time: times.sort()[0], many: times.length }]
-                  : times.map((time) => ({ r, time, many: 0 }));
-              })
-              .sort((a, b) => a.time.localeCompare(b.time));
-            return (
-              <section
-                key={+day}
-                aria-current={day.toDateString() === today ? "date" : undefined}
-              >
-                <h4>
-                  {weekdays[day.getDay()]} {day.getDate()}.
-                </h4>
-                {items.map(({ r, time, many }) => (
-                  <button
-                    key={r.plan.id + time}
-                    onClick={() => open({ name: "planinfo", id: r.plan.id })}
-                  >
-                    <b>{many ? "Ab " + time : time}</b>
-                    {r.plan.name}
-                    {many > 0 && <small>{many} Starts</small>}
-                  </button>
-                ))}
-                {!items.length && <p>–</p>}
-              </section>
-            );
-          })}
-        </div>
-        {loose.length > 0 && (
-          <p>
-            Eigener Zeitplan:{" "}
-            {loose.map((r) => `${r.plan.name} (${r.plan.schedule})`).join(", ")}
-          </p>
-        )}
-      </div>
-    </>
+    <List
+      heads={["Zeitpunkt", "Art", "Quelle", "Ziel", "Ergebnis"]}
+      find={(q) =>
+        list.filter((r) =>
+          [r.source, r.target_host, r.user, r.message, title(r)]
+            .join(" ")
+            .toLowerCase()
+            .includes(q),
+        )
+      }
+      empty="Noch keine Wiederherstellung durchgeführt."
+      tools={
+        server ? (
+          <a className="button end" href="/api/restores.csv" download>
+            <Download /> CSV exportieren
+          </a>
+        ) : (
+          <button className="end" disabled={!list.length} onClick={save}>
+            <Download /> CSV exportieren
+          </button>
+        )
+      }
+      row={(r) => (
+        <tr key={r.id}>
+          <td>
+            <Two a={date(r.time)} b={r.user} />
+          </td>
+          <td>{title(r)}</td>
+          <td>
+            <Two
+              a={<b>{r.source}</b>}
+              b={r.snapshot_time ? "Stand " + date(r.snapshot_time) : ""}
+            />
+          </td>
+          <td>{r.target_host}</td>
+          <td>{r.message || "–"}</td>
+        </tr>
+      )}
+    />
   );
 }

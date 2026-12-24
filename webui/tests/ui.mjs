@@ -61,8 +61,8 @@ const pages = [
   "Übersicht",
   "Systeme",
   "Speicher",
-  ...["Aufträge", "Zeitplan"].map((t) => "Backups/" + t),
-  ...["Backup-Stände", "Durchgeführt"].map((t) => "Wiederherstellung/" + t),
+  ...["Liste", "Zeitplan"].map((t) => "Aufträge/" + t),
+  ...["Backup-Stände", "Wiederherstellungen"].map((t) => "Backups/" + t),
   ...["Laufend", "Verlauf"].map((t) => "Aktivitäten/" + t),
   ...[
     "Allgemein",
@@ -181,14 +181,12 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     for (const [old, page, tab] of [
       ["Sicherungen/Laufend", "Aktivitäten", "Laufend"],
       ["Sicherungen/Verlauf", "Aktivitäten", "Verlauf"],
-      ["Sicherungen/Wiederherstellung", "Wiederherstellung", "Backup-Stände"],
-      ["Sicherungen/Berichte", "Wiederherstellung", "Durchgeführt"],
-      ["Sicherungen/Zeitplan", "Backups", "Zeitplan"],
-      [
-        "Wiederherstellung/Sicherungsstände",
-        "Wiederherstellung",
-        "Backup-Stände",
-      ],
+      ["Sicherungen/Wiederherstellung", "Backups", "Backup-Stände"],
+      ["Sicherungen/Berichte", "Backups", "Wiederherstellungen"],
+      ["Sicherungen/Zeitplan", "Aufträge", "Zeitplan"],
+      ["Wiederherstellung", "Backups", "Backup-Stände"],
+      ["Wiederherstellung/Durchgeführt", "Backups", "Wiederherstellungen"],
+      ["Wiederherstellung/Sicherungsstände", "Backups", "Backup-Stände"],
     ]) {
       await p.evaluate((h) => (location.hash = h), old);
       await p.locator("nav [aria-current]", { hasText: page }).waitFor();
@@ -201,7 +199,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     );
     assert.equal(await p.locator(".chart").count(), 3);
   });
-  flow("Detailfenster", "Backups", async ({ p, click }) => {
+  flow("Detailfenster", "Aufträge", async ({ p, click }) => {
     const dialog = p.locator("dialog");
     const close = async () => {
       await p.keyboard.press("Escape");
@@ -211,7 +209,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await dialog.getByText("Nächster Start").waitFor();
     await dialog.getByText("7 tägliche, 4 wöchentliche").waitFor();
     await close();
-    await p.evaluate(() => (location.hash = "Wiederherstellung"));
+    await p.evaluate(() => (location.hash = "Backups"));
     await p.getByLabel("Prüfstatus").selectOption("bad");
     await p.locator("tbody tr td button").first().click();
     await dialog.getByText("Prüfsumme stimmt nicht überein").waitFor();
@@ -409,7 +407,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       await p.getByRole("menuitem", { name: "Entfernen" }).isDisabled(),
     );
   });
-  flow("Auftrag", "Backups", async ({ p, click, menu, said }) => {
+  flow("Auftrag", "Aufträge", async ({ p, click, menu, said }) => {
     await click("Auftrag erstellen");
     const next = p.locator("dialog").getByText("Weiter", { exact: true });
     assert.ok(await next.isDisabled());
@@ -472,14 +470,14 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     const file = await readFile(await (await wait).path(), "utf8");
     assert.match(file, /^\ufeff"System";"Auftrag";"Status"/);
     assert.ok(!file.includes('"success"') && file.includes('"failed"'));
-    await click("Wiederherstellung");
-    await p.getByRole("tab", { name: "Durchgeführt" }).click();
+    await click("Backups");
+    await p.getByRole("tab", { name: "Wiederherstellungen" }).click();
     await p.getByText("14 Dateien wiederhergestellt").waitFor();
     const report = p.waitForEvent("download");
     await click("CSV exportieren");
     assert.equal((await report).suggestedFilename(), "wiederherstellungen.csv");
   });
-  flow("Dateien", "Wiederherstellung", async ({ p, click, said }) => {
+  flow("Dateien", "Backups", async ({ p, click, said }) => {
     await click("Wiederherstellen");
     const next = p.locator("dialog").getByText("Weiter", { exact: true });
     await p.locator("dialog select").first().selectOption({
@@ -509,7 +507,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await start.click();
     await said("Wiederherstellung gestartet");
   });
-  flow("System und VM", "Wiederherstellung", async ({ p, click, said }) => {
+  flow("System und VM", "Backups", async ({ p, click, said }) => {
     const next = p.locator("dialog").getByText("Weiter", { exact: true });
     await click("Wiederherstellen");
     await next.click();
@@ -539,7 +537,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   });
   flow(
     "Löschen mit zweiter Freigabe",
-    "Wiederherstellung",
+    "Backups",
     async ({ p, click, said }) => {
       await p
         .getByRole("button", { name: /^Aktionen/ })
@@ -562,7 +560,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
         state: "detached",
       });
       // Der freigegebene Stand vom ersten Antrag ist fort
-      await click("Wiederherstellung");
+      await click("Backups");
       const pages = await p.getByText(/^Seite 1 von/).innerText();
       assert.equal(pages, "Seite 1 von 50");
       await p.getByLabel("Seitengröße").selectOption("100");

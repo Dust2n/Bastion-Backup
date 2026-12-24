@@ -292,8 +292,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       for (const [hash, text] of [
         ["Systeme", "linux1"],
         ["Aktivitäten", "TEST-SSE"],
-        ["Backups", "Dateien Büro"],
-        ["Wiederherstellung", "linux1"],
+        ["Aufträge", "Dateien Büro"],
+        ["Backups", "linux1"],
         ["Speicher", "Ziel 1"],
         ["Verwaltung", "9.9.9"],
       ]) {
@@ -427,7 +427,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       assert.equal(await p.getByText("geklappt").count(), 0);
       // Der Titel vom Server geht vor dem Namen der Vorgangsart
       await p.getByText("3 Dateien nach kaputt zurückspielen").waitFor();
-      await page("Wiederherstellung/Durchgeführt");
+      await page("Backups/Wiederherstellungen");
       await p.getByText("geklappt").first().waitFor();
     },
     {
@@ -551,7 +551,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Aufträge und Speicher",
     "admin",
     async ({ p, click, menu, said, page, sent }) => {
-      await page("Backups");
+      await page("Aufträge");
       await click("Nachts");
       await p.locator("dialog").getByText("morgen um zehn").waitFor();
       await p.keyboard.press("Escape");
@@ -614,7 +614,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Auftrag für einzelne Ordner",
     "admin",
     async ({ p, click, said, page, sent }) => {
-      await page("Backups");
+      await page("Aufträge");
       await click("Auftrag erstellen");
       const next = p.locator("dialog").getByText("Weiter", { exact: true });
       await p.getByLabel("Name des Auftrags").fill("Ordner");
@@ -758,7 +758,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         await p.locator("[name=password]").fill(secret);
         await p.locator("[name=password2]").fill(second);
       };
-      await page("Wiederherstellung");
+      await page("Backups");
       await p.getByRole("button", { name: /^Aktionen linux1/ }).click();
       await p.getByRole("menuitem", { name: "Exportieren" }).click();
       await p.getByLabel("Umfang").selectOption("VM-A");
@@ -819,7 +819,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await click("Wiederholen");
       await said("Backup erneut eingereiht");
       sent("POST jobs/7/retry");
-      await page("Wiederherstellung");
+      await page("Backups");
       const row = p
         .locator("tbody tr")
         .first()
@@ -897,7 +897,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Fertiges Backup erscheint sofort",
     "operator",
     async ({ p, page }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       await p.getByRole("cell", { name: "NEU-FERTIG", exact: true }).waitFor();
       await page("Aktivitäten/Verlauf");
       const row = p.locator("tbody tr", { hasText: "NEU-FERTIG" }).first();
@@ -928,7 +928,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "VM aus einem Host-Backup",
     "admin",
     async ({ p, click, said, page, sent }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       await p
         .getByRole("button", { name: /^Aktionen/ })
         .first()
@@ -977,7 +977,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Systemabbild als neue VM auf ESXi",
     "admin",
     async ({ p, click, said, page, sent }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       await p
         .getByRole("button", { name: /^Aktionen/ })
         .first()
@@ -1040,7 +1040,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "super",
     async ({ p, click, menu, said, page, sent, writes }) => {
       await p.getByText("2 Löschanträge warten auf Freigabe").waitFor();
-      await page("Wiederherstellung");
+      await page("Backups");
       const item = async (name) => {
         await p
           .locator("tbody tr")
@@ -1138,7 +1138,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Gesperrtes Backup und Restore-Operator",
     "restore",
     async ({ p, click, page }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       const open = () =>
         p
           .getByRole("button", { name: /^Aktionen/ })
@@ -1243,8 +1243,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     for (const hash of [
       "Übersicht",
       "Systeme",
+      "Aufträge",
       "Backups",
-      "Wiederherstellung",
       "Aktivitäten/Verlauf",
       "Speicher",
       "Verwaltung/Protokolle",
