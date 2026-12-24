@@ -22,7 +22,7 @@ Was nachweislich funktioniert, womit es geprüft wurde und was noch offen ist.
 | 24.12.2026 | 0.8.0+rc2 (Vorstand) | derselbe | Installiertes Windows finden | ❌ Die Windows-Partition hatte keinen Laufwerksbuchstaben. Behoben, danach ✅ |
 | 24.12.2026 | 0.8.0+rc2 (Vorstand) | derselbe | USB-NVMe (954 GiB) im Rettungssystem formatiert und den PC darauf gesichert, anfangs rund 250 MiB/s | ✅ |
 | 24.12.2026 | 0.8.0+rc1 (Server) | derselbe | Die Datei im Browser am Server importiert, 40,7 GiB | ✅ im zweiten Anlauf. Beim ersten brach die Übertragung nach 5 % ab, Ursache nicht geklärt |
-| 24.12.2026 | 0.8.0+rc2 | echter PC | Diese Sicherung vom Server zurückspielen und Windows starten | ⏳ |
+| 24.12.2026 | 0.8.0+rc2 | zweiter Büro-PC, gleiches Modell, anderes Gerät | Diese Sicherung vom Server zurückspielen und Windows starten | ⏳ |
 
 ## Rettungssystem in VMs
 
