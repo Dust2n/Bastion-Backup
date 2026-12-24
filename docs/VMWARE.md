@@ -1,31 +1,30 @@
-# VMware ESXi: VMs sichern und nach Hyper-V umziehen
+# VMware ESXi: VMs sichern und zurückspielen
 
-Auf einem ESXi-Host läuft kein Bastion-Agent. Ein vorhandener Agent im Netz (Windows
-oder Linux) liest den Host über die vSphere-API und arbeitet als **Proxy**. Der Host
-erscheint in Bastion als eigene Maschine mit seinen VMs, Plänen und Backups, wie ein
-Hyper-V- oder Proxmox-Host.
+Auf einem ESXi-Host wird nichts installiert. Der Bastion-Server verbindet sich über
+die vSphere-API selbst mit ihm. Der Host erscheint in Bastion als eigene Maschine mit
+seinen VMs, Plänen und Backups, wie ein Hyper-V- oder Proxmox-Host.
 
 ## Einrichten
 
-**Systeme → System hinzufügen → VMware ESXi**: Name, Adresse (ESXi oder vCenter), Benutzer, Passwort
-und der lesende Agent.
+**Systeme → System hinzufügen → VMware ESXi**: Adresse (ESXi oder vCenter), Benutzer
+und Passwort. Der Server braucht HTTPS (Port 443) zum Host.
 
-- Das Passwort wird verschlüsselt gespeichert und nur dem Proxy mit dem Auftrag
-  übergeben. In der Auftragstabelle steht nur die Kennung des Hosts.
-- Beim ersten Verbinden liest der Proxy nur das Zertifikat des Hosts. Unter
-  „Systeme“ steht dann dessen SHA-256-Fingerabdruck zur Bestätigung. Vorher bekommt
-  der Proxy das Passwort nicht. Zum Vergleich auf dem Host:
+- Beim ersten Verbinden liest der Server nur das Zertifikat des Hosts. Unter
+  „Systeme“ steht dann dessen SHA-256-Fingerabdruck zur Bestätigung. Vorher geht
+  das Passwort nicht hinaus. Zum Vergleich auf dem Host:
   `openssl x509 -in /etc/vmware/ssl/rui.crt -noout -fingerprint -sha256`
 - Wechselt das Zertifikat, bricht die Verbindung ab, bis es zurückgesetzt und neu
   bestätigt wird: im Menü des Hosts **Verbindung ändern**, dort „Zertifikat des
-  Hosts wurde erneuert“. Auch Passwort, Adresse und lesender Agent stehen dort.
-- Der Host hat eine eigene Kennung beim Server. Der Proxy fragt unter dieser
-  Kennung nach Aufträgen. Fällt der Proxy aus, ist der Host offline.
+  Hosts wurde erneuert“. Auch Passwort und Adresse stehen dort.
+- Das Passwort wird verschlüsselt gespeichert.
 - Der Host braucht eine Lizenz mit freigeschalteter API. Mit der kostenlosen
-  ESXi-Lizenz ist die API nur lesbar, dann gehen keine Snapshots. Die 60-Tage-Testlizenz
-  nach der Installation genügt für Tests.
-- Am besten wird ein Rechner nah am Host als Proxy gewählt, z. B. der künftige
-  Hyper-V-Host. Er braucht HTTPS (Port 443) zum Host.
+  ESXi-Lizenz ist die API nur lesbar, dann gehen weder Snapshots noch neue VMs. Die
+  60-Tage-Testlizenz nach der Installation genügt für Tests.
+
+**Erreicht der Server den Host nicht**, übernimmt ein Agent im selben Netz: unter
+„Verbindung über“ statt des Backup-Servers diesen Agent wählen. Er bekommt das Passwort
+nur mit dem Auftrag. Ist er offline, ist es der Host auch. Bisher eingerichtete Hosts
+laufen so weiter und lassen sich unter **Verbindung ändern** umstellen.
 
 ## Sichern
 
@@ -56,6 +55,13 @@ Die VMs in einem [Sicherungsauftrag](../wiki.md#6-sicherungsaufträge) auswähle
   und physische RDMs (werden ausgelassen und im Backup vermerkt), vSAN und vVols.
 - Reste eines abgebrochenen Backups (Hilfs-VMs, `bastion-*`-Snapshots und Kopien
   in `bastion-tmp`) werden vor dem nächsten Backup der VM entfernt.
+
+## Zurückspielen auf ESXi
+
+Der Host ist ein Ziel wie Hyper-V und Proxmox, für VMs und für Systemabbilder. Was
+woher wohin geht und wie die neue VM aussieht, steht unter
+[VMs und Systemabbilder wiederherstellen](WIEDERHERSTELLUNG.md). Ein vCenter lässt
+sich sichern, ist aber kein Ziel: dafür den einzelnen Host hinzufügen.
 
 ## Umziehen nach Hyper-V
 

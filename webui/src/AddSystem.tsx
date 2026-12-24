@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Copy, Network } from "lucide-react";
-import { server } from "./api";
+import { ApiError, server } from "./api";
 import { useApp, useRun } from "./app";
 import type { Agent, VmwareHost } from "./model";
 import { Check, Field, Form, Modal, Note } from "./ui";
@@ -29,9 +29,11 @@ const choices = [
   },
 ];
 export default function AddSystem() {
-  const [index, pick] = useState(-1);
+  const [index, pick] = useState(-1),
+    [manual, setManual] = useState(false);
   const choice = choices[index];
   const back = () => pick(-1);
+  const role = ["windows", "linux", "", "proxmox", "hyperv"][index];
   return (
     <Modal className="add-system" title={choice?.name ?? "System hinzufügen"}>
       {!choice ? (
@@ -60,8 +62,10 @@ export default function AddSystem() {
         <Demo index={index} back={back} />
       ) : index === 5 ? (
         <Vmware back={back} />
+      ) : role && !manual ? (
+        <Remote role={role} back={back} manual={() => setManual(true)} />
       ) : (
-        <Install index={index} back={back} />
+        <Install index={index} back={role ? () => setManual(false) : back} />
       )}
     </Modal>
   );
@@ -71,6 +75,104 @@ const Back = ({ run }: { run: () => void }) => (
     <ArrowLeft /> Zurück
   </button>
 );
+// Der Server meldet sich auf dem Rechner an und installiert dort den Agent
+function Remote({
+  role,
+  back,
+  manual,
+}: {
+  role: string;
+  back: () => void;
+  manual: () => void;
+}) {
+  const { act, go } = useApp();
+  const { busy, error, run } = useRun();
+  const [status, show] = useState(""),
+    [unverified, ask] = useState(false);
+  const windows = role === "windows" || role === "hyperv",
+    host = role === "proxmox" || role === "hyperv";
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        show("Zugang wird geprüft");
+        void run(
+          () =>
+            act
+              .connect(
+                {
+                  role,
+                  targets: String(f.get("host")).split(/[\s,;]+/),
+                  user: String(f.get("user")).trim(),
+                  password: String(f.get("password")),
+                  unverified: f.get("unverified") === "on",
+                },
+                show,
+              )
+              .catch((e: unknown) => {
+                if (e instanceof ApiError && e.status === 409) ask(true);
+                throw e;
+              }),
+          () => go("Systeme"),
+        );
+      }}
+    >
+      <p>
+        Der Backup-Server meldet sich einmal an und richtet alles ein. Das
+        Passwort wird nicht gespeichert.
+      </p>
+      <Field
+        label="Hostname oder IP-Adresse"
+        hint={
+          host
+            ? "Bei einem Cluster alle Hosts, mit Komma getrennt"
+            : "Mehrere mit Komma trennen"
+        }
+      >
+        <input name="host" required maxLength={3000} autoComplete="off" />
+      </Field>
+      <div className="grid">
+        <Field label="Benutzer">
+          <input
+            name="user"
+            required
+            autoComplete="off"
+            defaultValue={windows ? "Administrator" : "root"}
+          />
+        </Field>
+        <Field label="Passwort">
+          <input
+            name="password"
+            type="password"
+            required
+            autoComplete="new-password"
+          />
+        </Field>
+      </div>
+      {busy && <Note>{status}</Note>}
+      {error && (
+        <Note tone={unverified ? "warn" : "bad"}>
+          <span className="lines">{error}</span>
+        </Note>
+      )}
+      {unverified && (
+        <Check name="unverified">
+          Ich vertraue diesem Netz. Trotzdem verbinden
+        </Check>
+      )}
+      <div className="tools">
+        <Back run={back} />
+        <button type="button" onClick={manual}>
+          Mit Befehl installieren
+        </button>
+        <button className="primary" disabled={busy}>
+          Verbinden
+        </button>
+      </div>
+    </form>
+  );
+}
 // Befehl und Installationscode stehen nur in diesem Fenster und werden
 // nirgends im Browser gespeichert
 function Install({ index, back }: { index: number; back: () => void }) {
@@ -200,8 +302,8 @@ function Vmware({ back }: { back: () => void }) {
       }}
     >
       <p>
-        VMware wird ohne Agent angebunden. Ein vorhandenes System liest die VMs
-        über das Netzwerk.
+        Der Backup-Server verbindet sich direkt mit dem Host. Dort muss nichts
+        installiert werden.
       </p>
       <VmwareFields />
       {error && <Note tone="bad">{error}</Note>}
@@ -214,8 +316,10 @@ function Vmware({ back }: { back: () => void }) {
     </form>
   );
 }
+// So nennt der Server sich selbst als Verbindung zu einem VMware-Host
+const direct = "@server";
 const connection = (read: (key: string) => string) => ({
-  name: read("name").trim(),
+  name: read("name").trim() || read("host").trim(),
   host: read("host").trim(),
   user: read("user").trim(),
   password: read("password"),
@@ -228,36 +332,25 @@ function VmwareFields({ row }: { row?: VmwareHost }) {
   );
   return (
     <>
-      {!proxies.length && (
-        <Note tone="warn">
-          Zuerst ein Windows- oder Linux-System mit Agent hinzufügen.
-        </Note>
-      )}
       <div className="grid">
-        <Field label="Name">
-          <input
-            name="name"
-            required
-            maxLength={80}
-            placeholder="Produktion"
-            defaultValue={row?.name}
-          />
-        </Field>
         <Field label="ESXi-Host oder vCenter">
           <input
             name="host"
             required
             maxLength={200}
-            placeholder="vcenter.example.com"
+            autoComplete="off"
             defaultValue={row?.host}
           />
+        </Field>
+        <Field label="Name" hint="Leer lassen, um die Adresse zu verwenden">
+          <input name="name" maxLength={80} defaultValue={row?.name} />
         </Field>
         <Field label="Benutzer">
           <input
             name="user"
             required
             autoComplete="off"
-            defaultValue={row?.user}
+            defaultValue={row?.user ?? "root"}
           />
         </Field>
         <Field label="Passwort" hint={row && "Leer lassen, um es zu behalten."}>
@@ -269,8 +362,12 @@ function VmwareFields({ row }: { row?: VmwareHost }) {
           />
         </Field>
       </div>
-      <Field label="Lesen über">
-        <select name="proxy" required defaultValue={row?.proxy}>
+      <Field
+        label="Verbindung über"
+        hint="Einen Agent nur wählen, wenn der Server den Host nicht erreicht"
+      >
+        <select name="proxy" defaultValue={row?.proxy ?? direct}>
+          <option value={direct}>Backup-Server (direkt)</option>
           {proxies.map((a) => (
             <option
               key={a.id}

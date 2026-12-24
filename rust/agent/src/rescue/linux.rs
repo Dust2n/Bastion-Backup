@@ -523,15 +523,15 @@ pub fn make_bootable(job: &Job, m: &mut Mounts, _: &Report, snap: &Snapshot, mac
 }
 
 /// Treiber für die virtuelle Hardware der neuen VM.
-pub fn prepare_guest(proxmox: bool, _: &Mounts) -> Result<()> {
+pub fn prepare_guest(kind: &str, _: &Mounts) -> Result<()> {
     ensure!(
         have(&["grub-install", "grub2-install"]).is_some() || uefi() && shim("/boot/efi").is_some(),
         "kein unterstützter Bootloader im Image"
     );
-    let (name, mods) = if proxmox {
-        ("proxmox", ["virtio_pci", "virtio_scsi", "virtio_blk", "virtio_net", "ahci", "sd_mod"].as_slice())
-    } else {
-        ("hyperv", ["hv_vmbus", "hv_storvsc", "hv_netvsc"].as_slice())
+    let (name, mods) = match kind {
+        "proxmox" => ("proxmox", ["virtio_pci", "virtio_scsi", "virtio_blk", "virtio_net", "ahci", "sd_mod"].as_slice()),
+        "vmware" => ("vmware", ["ahci", "sd_mod"].as_slice()),
+        _ => ("hyperv", ["hv_vmbus", "hv_storvsc", "hv_netvsc"].as_slice()),
     };
     let etc = Path::new(ROOT).join("etc");
     match have(&["update-initramfs", "dracut"]) {

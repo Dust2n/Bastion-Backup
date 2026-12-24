@@ -3,9 +3,11 @@
 use crate::client::{pinned, readable};
 use crate::upload::{Cancel, lock};
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use reqwest::blocking::{Client, Response};
+use reqwest::Method;
+use reqwest::blocking::{Body, Client, Response};
 use std::collections::HashMap;
 use std::fmt;
+use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -137,6 +139,8 @@ pub struct Session {
     /// Version der Schnittstelle. Ohne sie antwortet der Host wie vor 20 Jahren.
     version: String,
     pub about: String,
+    /// Ein vCenter statt eines einzelnen Hosts.
+    pub center: bool,
     pub root: Obj,
     pub collector: Obj,
     pub views: Obj,
@@ -161,6 +165,7 @@ impl Session {
             cookie: Mutex::default(),
             version: String::new(),
             about: String::new(),
+            center: false,
             root: Obj::default(),
             collector: Obj::default(),
             views: Obj::default(),
@@ -180,6 +185,7 @@ impl Session {
         let c = c.get("returnval").context("Antwort des VMware-Hosts unvollständig")?;
         let obj = |tag| c.get(tag).map(Node::obj).unwrap_or_default();
         s.about = c.text("about.fullName").into();
+        s.center = c.text("about.apiType") == "VirtualCenter";
         s.version = c.text("about.apiVersion").into();
         s.root = obj("rootFolder");
         s.collector = obj("propertyCollector");
@@ -272,13 +278,19 @@ impl Session {
 
     /// Alle VMs des Hosts.
     pub fn vms(&self, props: &[&str]) -> Result<Vec<(Obj, HashMap<String, Node>)>> {
-        let args = format!("{}<type>VirtualMachine</type><recursive>true</recursive>", self.root.xml("container"));
-        let view = self.call(&self.views, "CreateContainerView", &args)?.get("returnval").context("keine Liste der VMs")?.obj();
+        self.list("VirtualMachine", props)
+    }
+
+    /// Alle Objekte einer Art.
+    pub fn list(&self, kind: &str, props: &[&str]) -> Result<Vec<(Obj, HashMap<String, Node>)>> {
+        let args = format!("{}<type>{kind}</type><recursive>true</recursive>", self.root.xml("container"));
+        let view =
+            self.call(&self.views, "CreateContainerView", &args)?.get("returnval").with_context(|| format!("keine Liste: {kind}"))?.obj();
         let from = format!(
             "{}<skip>true</skip><selectSet xsi:type=\"TraversalSpec\"><type>ContainerView</type><path>view</path><skip>false</skip></selectSet>",
             view.xml("obj")
         );
-        let r = self.retrieve("VirtualMachine", props, &from);
+        let r = self.retrieve(kind, props, &from);
         let _ = self.call(&view, "DestroyView", "");
         r
     }
@@ -316,6 +328,16 @@ impl Session {
         // Ohne Teilabruf käme die Datei von vorn
         ensure!(from == 0 || r.status().as_u16() == 206, "Host liefert keine Teile einer Datei");
         Ok(r)
+    }
+
+    /// Schickt eine Datei an den Host, ihre Länge muss nicht bekannt sein.
+    pub fn upload(&self, method: Method, url: &str, kind: &str, body: impl Read + Send + 'static) -> Result<()> {
+        let r = self.http.request(method, url).header("Cookie", lock(&self.cookie).clone()).header("Content-Type", kind);
+        // Der Host liest nur bis zum Ende der Platte, der Rest störte die
+        // nächste Anfrage über dieselbe Verbindung
+        let r = r.header("Connection", "close").body(Body::new(body)).send().map_err(readable)?;
+        ensure!(r.status().is_success(), "Host antwortet {}", r.status());
+        Ok(())
     }
 
     pub fn url(&self, path: &str) -> String {

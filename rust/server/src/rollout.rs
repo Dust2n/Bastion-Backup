@@ -186,7 +186,7 @@ struct Request {
     cred_id: i64,
     plan_id: i64,
     group: String,
-    /// "hyperv": auch die Rolle prüfen
+    /// "hyperv" oder "proxmox": auch prüfen, ob es so ein Host ist
     role: String,
 }
 
@@ -212,15 +212,72 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     let ids = q.targets.iter().map(add).collect::<rusqlite::Result<Vec<_>>>()?;
     s.db.audit(&u.name, "rollout", &format!("{} Rechner ({})", ids.len(), q.method));
     let n = ids.len();
-    start(s, ids);
+    start(s, ids, None);
     json(&json!({"queued": n}))
+}
+
+/// Bindet Rechner in einem Schritt an: Erst wenn überall alles passt, richtet
+/// der Server den Agent ein. Die Zugangsdaten speichert er dabei nicht.
+pub fn connect(s: &App, r: &Req, u: &User) -> Reply {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct New {
+        targets: Vec<String>,
+        role: String,
+        user: String,
+        password: String,
+        /// WinRM auch ohne Zertifikat, dem dieser Server vertraut
+        unverified: bool,
+    }
+    let q: New = r.json()?;
+    let mut targets: Vec<_> = q.targets.iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
+    targets.dedup();
+    if targets.is_empty() || targets.len() > 64 || q.user.trim().is_empty() || q.password.is_empty() {
+        return fail(400, "Adresse, Benutzer und Passwort angeben");
+    }
+    let windows = match &*q.role {
+        "windows" | "hyperv" => true,
+        "linux" | "proxmox" => false,
+        _ => return fail(400, "unbekannte Art von System"),
+    };
+    let mut hosts: Vec<_> = targets.iter().map(|t| Host { name: t.clone(), ip: t.clone(), ..Host::default() }).collect();
+    s.mark_known(&mut hosts)?;
+    if let Some(h) = hosts.iter().find(|h| !h.agent_id.is_empty()) {
+        return fail(400, format!("{} ist schon angebunden", h.name));
+    }
+    if windows && !q.unverified {
+        let open = parallel(16, targets.clone(), |t| (!winrm::trusted(&t) && probe(&t, 5985)).then_some(t));
+        if let Some(t) = open.into_iter().flatten().next() {
+            return fail(
+                409,
+                format!("{t} weist sich nicht mit einem Zertifikat aus, dem dieser Server vertraut (WinRM über HTTPS, Port 5986)"),
+            );
+        }
+    }
+    let c = Credential { windows, user: q.user.trim().to_owned(), secret: q.password };
+    let how = if windows { "winrm" } else { "ssh" };
+    let ask = Request { method: how.into(), role: q.role, ..Request::default() };
+    let wrong = parallel(16, targets.clone(), |t| {
+        let k = Check::run(s, t, &ask, &c);
+        let bad = k.steps.iter().filter(|x| x["ok"] == false).map(|x| x["detail"].as_str().unwrap_or(""));
+        (!k.ok).then(|| format!("{}: {}", k.target, bad.collect::<Vec<_>>().join(" · ")))
+    });
+    let wrong: Vec<_> = wrong.into_iter().flatten().collect();
+    if !wrong.is_empty() {
+        return fail(400, wrong.join("\n"));
+    }
+    let sql = "INSERT INTO rollouts(target,method,cred_id,plan_id,grp,status,created,updated) VALUES(?,?,0,0,'','queued',?,?)";
+    let ids = targets.iter().map(|t| s.db.insert(sql, (t, how, now(), now()))).collect::<rusqlite::Result<Vec<_>>>()?;
+    s.db.audit(&u.name, "rollout", &format!("{} ({how})", targets.join(", ")));
+    start(s, ids.clone(), Some(c));
+    json(&json!({"ids": ids}))
 }
 
 pub fn retry(s: &App, r: &Req, _: &User) -> Reply {
     // Von Hand beginnt die Zeit für neue Versuche von vorn
     let sql = "UPDATE rollouts SET status='queued',message='',attempts=0,next_try=0,created=?1,updated=?1 WHERE id=?2 AND status IN ('waiting','failed')";
     if s.db.exec(sql, (now(), r.id()))? > 0 {
-        start(s, vec![r.id()]);
+        start(s, vec![r.id()], None);
     }
     ok()
 }
@@ -230,10 +287,11 @@ pub fn delete(s: &App, r: &Req, _: &User) -> Reply {
     ok()
 }
 
-fn start(s: &App, ids: Vec<i64>) {
+/// Ohne `given` gelten die gespeicherten Zugangsdaten der Verteilung.
+fn start(s: &App, ids: Vec<i64>, given: Option<Credential>) {
     background(s, "Verteilung", move |s| {
         parallel(8, ids, |id| {
-            if let Err(e) = push(s, id) {
+            if let Err(e) = push(s, id, given.as_ref()) {
                 log!("Verteilung {id}: {e:#}");
             }
         });
@@ -246,7 +304,7 @@ pub fn due(s: &App) -> Result<()> {
     let sql = "UPDATE rollouts SET status='queued',updated=?1 WHERE status='waiting' AND next_try<=?1 RETURNING id";
     let ids: Vec<i64> = s.db.column(sql, [now()])?;
     if !ids.is_empty() {
-        start(s, ids);
+        start(s, ids, None);
     }
     Ok(())
 }
@@ -313,16 +371,23 @@ fn method(target: &str, c: &Credential) -> Option<&'static str> {
     winrm::trusted(target).then_some("winrm")
 }
 
-fn push(s: &App, id: i64) -> Result<()> {
+fn push(s: &App, id: i64, given: Option<&Credential>) -> Result<()> {
     let sql = "SELECT target,method,cred_id,plan_id,grp FROM rollouts WHERE id=?";
     let row =
         |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?));
     let Some((target, mut how, cred, plan, group)) = s.db.row(sql, [id], row)? else { return Ok(()) };
     let mut work = || -> Result<()> {
-        let c = s.credential(cred)?;
+        let stored;
+        let c = match given {
+            Some(c) => c,
+            None => {
+                stored = s.credential(cred)?;
+                &stored
+            }
+        };
         if how == "auto" {
             s.rollout_status(id, "running", "prüfe erreichbare Dienste")?;
-            how = match method(&target, &c) {
+            how = match method(&target, c) {
                 Some(m) => m.into(),
                 None if c.windows && probe(&target, 5985) => bail!(UNTRUSTED),
                 None => return Err(Unreachable.into()),
@@ -335,14 +400,17 @@ fn push(s: &App, id: i64) -> Result<()> {
         s.rollout_status(id, "running", &format!("verbinde ({how})"))?;
         let step = |m: &str| s.rollout_status(id, "running", m);
         match &*how {
-            "winrm" => push_winrm(s, &target, &c, &token, &step)?,
-            "ssh" => push_ssh(s, &target, &c, &token, &step)?,
+            "winrm" => push_winrm(s, &target, c, &token, &step)?,
+            "ssh" => push_ssh(s, &target, c, &token, &step)?,
             "smb" => bail!("SMB-Verteilung ist nur möglich, wenn der Server unter Windows läuft; bitte WinRM verwenden"),
             _ => bail!("unbekannte Methode {how}"),
         }
         step("installiert, warte auf Anmeldung")
     };
     if let Err(e) = work() {
+        if given.is_some() {
+            return s.rollout_status(id, "failed", &format!("{e:#}"));
+        }
         return s.rollout_failed(id, &e);
     }
     for _ in 0..60 {
@@ -442,6 +510,14 @@ struct Check {
 }
 
 impl Check {
+    fn run(s: &App, target: String, q: &Request, c: &Credential) -> Self {
+        let mut k = Self { target, method: String::new(), ok: true, agent_id: String::new(), steps: vec![] };
+        if let Err((name, e)) = examine(s, &mut k, q, c) {
+            k.bad(name, e);
+        }
+        k
+    }
+
     fn good(&mut self, name: &str, detail: impl Into<String>) {
         self.steps.push(json!({"name": name, "ok": true, "detail": detail.into()}));
     }
@@ -460,13 +536,7 @@ pub fn check(s: &App, r: &Req, _: &User) -> Reply {
     }
     let mut hosts: Vec<_> = q.targets.iter().map(|t| Host { name: t.clone(), ip: t.clone(), ..Host::default() }).collect();
     s.mark_known(&mut hosts)?;
-    let mut out = parallel(16, q.targets.clone(), |t| {
-        let mut k = Check { target: t, method: String::new(), ok: true, agent_id: String::new(), steps: vec![] };
-        if let Err((name, e)) = examine(s, &mut k, &q, &c) {
-            k.bad(name, e);
-        }
-        k
-    });
+    let mut out = parallel(16, q.targets.clone(), |t| Check::run(s, t, &q, &c));
     for (k, h) in out.iter_mut().zip(hosts) {
         k.agent_id = h.agent_id;
     }
@@ -487,7 +557,7 @@ fn examine(s: &App, k: &mut Check, q: &Request, c: &Credential) -> Result<(), (&
     let [smb, rm, ssh] = [445, 5985, 22].map(|p| probe(&target, p));
     let open: Vec<_> = [(smb, "SMB 445"), (rm, "WinRM 5985"), (ssh, "SSH 22")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
     if open.is_empty() {
-        let e = "weder SMB (445), WinRM (5985) noch SSH (22) erreichbar – Rechner aus oder Firewall. Bei der Verteilung wird es automatisch später erneut versucht";
+        let e = "weder SMB (445), WinRM (5985) noch SSH (22) erreichbar – Rechner aus oder Firewall";
         return Err(("Erreichbarkeit", anyhow!(e)));
     }
     k.good("Erreichbarkeit", format!("offen: {}", open.join(", ")));
@@ -508,7 +578,7 @@ fn examine(s: &App, k: &mut Check, q: &Request, c: &Credential) -> Result<(), (&
         "ssh" if q.role == "hyperv" => {
             return Err(("Hyper-V", anyhow!("Hyper-V-Hosts sind Windows-Rechner: Windows-Zugangsdaten und WinRM verwenden")));
         }
-        "ssh" => examine_ssh(s, k, c).map_err(|e| ("Anmeldung (SSH)", e))?,
+        "ssh" => examine_ssh(s, k, c, q.role == "proxmox").map_err(|e| ("Anmeldung (SSH)", e))?,
         "" if c.windows && rm => return wrong(UNTRUSTED),
         "" if c.windows => return wrong("Windows-Zugangsdaten, aber WinRM ist nicht erreichbar"),
         "" => return wrong("SSH-Zugangsdaten, aber Port 22 ist zu"),
@@ -587,13 +657,16 @@ if ($dns) {{
     Ok(())
 }
 
-fn examine_ssh(s: &App, k: &mut Check, c: &Credential) -> Result<()> {
+fn examine_ssh(s: &App, k: &mut Check, c: &Credential, proxmox: bool) -> Result<()> {
     let ssh = Ssh::connect(s, &k.target, c)?;
     k.good("Anmeldung (SSH)", format!("angemeldet als {}", c.user));
     let platform = platform(&ssh)?;
     match s.agent_program(&platform) {
         Ok(_) => k.good("Agent-Programm", platform),
         Err(e) => k.bad("Agent-Programm", e),
+    }
+    if proxmox && ssh.run("test -d /etc/pve", b"")?.1 != 0 {
+        k.bad("Proxmox VE", "auf diesem Rechner läuft kein Proxmox VE");
     }
     let (out, rc) = ssh.root("id -u")?;
     if rc == 0 && last_line(&out) == "0" {

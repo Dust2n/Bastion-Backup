@@ -157,7 +157,12 @@ def main():
     found = s.call("POST", "/api/discover/scan", {"cidr": "127.0.0.1/32"})
     assert found and found[0]["ssh"], found
     s.call("DELETE", f"/api/credentials/{x[0]['id']}")
-    p.step("Zugangsdaten und Netzsuche")
+    ask = {"role": "linux", "targets": ["127.0.0.1"], "user": "gibt-es-nicht", "password": "geheim"}
+    assert "127.0.0.1: " in refused(400, s, "POST", "/api/rollouts/connect", ask)
+    for bad in ({"role": "x"}, {"targets": [" "]}, {"user": ""}, {"password": ""}):
+        refused(400, s, "POST", "/api/rollouts/connect", {**ask, **bad})
+    assert s.get("/api/rollouts") == s.get("/api/credentials") == [], "Fehlversuch hinterließ Daten"
+    p.step("Zugangsdaten, Netzsuche und Verbinden")
 
     if sender:
         targets(s)
