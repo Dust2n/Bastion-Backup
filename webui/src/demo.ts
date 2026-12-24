@@ -51,6 +51,13 @@ export function planRow(plan: Plan): PlanRow {
 // Beispiele für Warnungen: eine alte Sicherung und eine VM ganz ohne
 const LATE = 43,
   UNSAVED = 62;
+// Laptops: verbunden, seit zwei Tagen unterwegs, länger fort als erlaubt
+const LAPTOPS: Record<number, number> = {
+  11: 0,
+  15: 2 * 86400,
+  131: 20 * 86400,
+};
+const behind = (i: number) => (i === LATE ? 5 * 86400 : (LAPTOPS[i] ?? 0));
 function inventory(t: number) {
   const agents: Agent[] = Array.from({ length: 182 }, (_, i) => ({
     id: String(i + 1),
@@ -67,9 +74,16 @@ function inventory(t: number) {
     ips: ["192.0.2." + (10 + i)],
     version: i % 23 === 5 ? "1.0.1" : "1.0.2",
     update_available: i % 23 === 5,
-    online: i % 31 !== 7,
-    last_backup:
-      i === UNSAVED ? 0 : t - 480 - i * 320 - (i === LATE ? 5 * 86400 : 0),
+    online: i in LAPTOPS ? !LAPTOPS[i] : i % 31 !== 7 || i === 7,
+    ...(i in LAPTOPS && {
+      hostname: "NB-" + String(i + 1).padStart(3, "0"),
+      os: "Windows 11 Pro",
+      platform: "",
+      laptop: true,
+      last_seen: t - LAPTOPS[i],
+      away: LAPTOPS[i] > 0 && LAPTOPS[i] < 14 * 86400,
+    }),
+    last_backup: i === UNSAVED ? 0 : t - 480 - i * 320 - behind(i),
     plans: ["Nacht-Backup"],
   }));
   // Hosts getrennt von Gästen führen, die nur eine Plattform nennen
@@ -197,7 +211,7 @@ export function demo(): Data {
     id: String(1248 - i),
     agent_id: saved(i).id,
     hostname: saved(i).hostname,
-    time: t - 480 - i * 320 - (i % 182 === LATE ? 5 * 86400 : 0),
+    time: t - 480 - i * 320 - behind(i % 182),
     bytes: 120e9 + i * 1e8,
     kind: "image",
     plan_id: 1,
@@ -339,6 +353,7 @@ export function demo(): Data {
       ok24: 176,
       failed24: 6,
       stale_days: 3,
+      laptop_days: 14,
       problems: [
         {
           id: agents[LATE].id,

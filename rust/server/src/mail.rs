@@ -1,9 +1,9 @@
 //! Nachrichten per E-Mail.
 
 use crate::auth::User;
-use crate::db::now;
 use crate::http::{App, Code, Reply, Req, ok};
 use crate::jobs::local;
+use crate::machines::LAPTOPS;
 use crate::state::Server;
 use crate::tasks::background;
 use anyhow::{Context, Result};
@@ -89,25 +89,34 @@ pub fn failed(s: &App, jobs: Vec<i64>) {
     background(s, "E-Mail", move |s| jobs.iter().try_for_each(|j| s.failure(*j)));
 }
 
-/// Rechner, die zu lange nicht gesichert wurden.
+/// Rechner, die zu lange nicht gesichert wurden, und Laptops, die zu lange
+/// nicht verbunden waren.
 pub fn stale(s: &App) -> Result<()> {
-    let days = s.db.setting_int("notify_stale_days", 3);
-    if days <= 0 {
-        return Ok(());
-    }
-    let sql = "SELECT a.hostname,a.last_seen,COALESCE(MAX(sn.time),0) AS last FROM agents a LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0
-        WHERE a.enrolled<?1 AND a.removed=0 AND a.imported=0 GROUP BY a.id HAVING last<?1 ORDER BY a.hostname";
-    let time = |t: i64| local(t, "%d.%m.%Y %H:%M");
-    let lines = s.db.rows(sql, [now() - days * 86400], |r| {
+    let (limits, time) = (s.limits(), |t: i64| local(t, "%d.%m.%Y %H:%M"));
+    let (mut subject, mut body) = (vec![], String::new());
+    let sql = format!(
+        "SELECT a.hostname,a.last_seen,COALESCE(MAX(sn.time),0) AS last FROM agents a LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0
+        WHERE a.enrolled<?1 AND a.removed=0 AND a.imported=0 AND NOT (a.last_seen<?3 AND a.id IN {LAPTOPS})
+        GROUP BY a.id HAVING last<CASE WHEN a.id IN {LAPTOPS} THEN ?2 ELSE ?1 END ORDER BY a.hostname"
+    );
+    let lines = s.db.rows(&sql, [limits.backup, limits.laptop_backup, limits.laptop_seen], |r| {
         let last: i64 = r.get(2)?;
         let when = if last > 0 { format!("zuletzt {}", time(last)) } else { "noch nie".into() };
         Ok(format!("- {}: {when} gesichert, zuletzt online {}", r.get::<_, String>(0)?, time(r.get(1)?)))
     })?;
-    if lines.is_empty() {
+    if limits.stale_days > 0 && !lines.is_empty() {
+        subject.push(format!("{} Rechner ohne aktuelles Backup", lines.len()));
+        body += &format!("Folgende Rechner haben kein aktuelles Backup:\n\n{}\n\n", lines.join("\n"));
+    }
+    let lost: Vec<_> = s.lost_laptops()?.iter().map(|(host, seen)| format!("- {host}: zuletzt online {}", time(*seen))).collect();
+    if !lost.is_empty() {
+        subject.push(format!("{} {} nicht verbunden", lost.len(), if lost.len() == 1 { "Laptop" } else { "Laptops" }));
+        body += &format!("Folgende Laptops waren seit mehr als {} Tagen nicht verbunden:\n\n{}\n\n", limits.laptop_days, lost.join("\n"));
+    }
+    if subject.is_empty() {
         return Ok(());
     }
-    let body = format!("Folgende Rechner haben seit mehr als {days} Tagen kein Backup:\n\n{}\n\n{}\n", lines.join("\n"), s.public_url());
-    s.mail(&format!("[Bastion] {} Rechner ohne aktuelles Backup", lines.len()), &body)
+    s.mail(&format!("[Bastion] {}", subject.join(", ")), &format!("{body}{}\n", s.public_url()))
 }
 
 pub fn test(s: &App, _: &Req, _: &User) -> Reply {

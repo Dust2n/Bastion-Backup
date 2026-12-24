@@ -3,6 +3,7 @@
 use crate::cron::Cron;
 use crate::db::now;
 use crate::jobs::BACKUP;
+use crate::machines::LAPTOPS;
 use crate::plans::Plan;
 use crate::snapshots::scheduled_verify;
 use crate::state::{Server, human, lock};
@@ -142,8 +143,12 @@ fn expire(s: &Arc<Server>) -> Result<()> {
     let hours = s.db.setting_int("queue_expire_hours", 24);
     if hours > 0 {
         let msg = format!("Rechner hat den Auftrag {hours} Stunden lang nicht abgeholt (ausgeschaltet oder nicht erreichbar)");
-        let sql = "UPDATE jobs SET status='failed',message=?,finished=? WHERE type='backup' AND status='queued' AND created<? RETURNING id";
-        announce(s.db.column(sql, (msg, t, t - hours * 3600))?);
+        // Ein Laptop holt sein Backup nach, sobald er wieder verbunden ist
+        let sql = format!(
+            "UPDATE jobs SET status='failed',message=?,finished=? WHERE type='backup' AND status='queued' AND created<?
+            AND agent_id NOT IN {LAPTOPS} RETURNING id"
+        );
+        announce(s.db.column(&sql, (msg, t, t - hours * 3600))?);
     }
     let msg = format!(
         "Zielmaschine hat die Wiederherstellung {RESTORE_QUEUE_HOURS} Stunden lang nicht abgeholt (ausgeschaltet oder nicht erreichbar). Sie wurde nicht gestartet."

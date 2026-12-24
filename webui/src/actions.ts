@@ -236,7 +236,14 @@ export function createActions(
         });
       change((d) => ({
         agents: d.agents.map((x) =>
-          x.id === a.id ? { ...x, group, machine_type } : x,
+          x.id === a.id
+            ? {
+                ...x,
+                group,
+                machine_type,
+                laptop: machine_type ? machine_type === "laptop" : x.laptop,
+              }
+            : x,
         ),
       }));
       return "System gespeichert";

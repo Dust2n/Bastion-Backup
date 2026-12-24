@@ -31,6 +31,9 @@ export type Agent = {
   proxy?: string;
   proxy_host?: string;
   last_seen?: number;
+  laptop?: boolean;
+  // Laptop, der noch nicht länger als erlaubt ohne Verbindung ist
+  away?: boolean;
   last_backup?: number;
   update_available?: boolean;
   imported?: boolean;
@@ -229,6 +232,7 @@ export type Data = Extra & {
     failed24?: number;
     problems?: { id: string; hostname: string; last_backup: number }[] | null;
     stale_days?: number;
+    laptop_days?: number;
     warnings?: string[] | null;
     recent?: Job[] | null;
   };

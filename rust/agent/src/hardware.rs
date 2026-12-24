@@ -22,6 +22,8 @@ pub struct Hardware {
     #[serde(rename = "virtual", skip_serializing_if = "zero")]
     pub hypervisor: String,
     #[serde(skip_serializing_if = "zero")]
+    pub laptop: bool,
+    #[serde(skip_serializing_if = "zero")]
     pub cpu: String,
     #[serde(skip_serializing_if = "zero")]
     pub threads: usize,
@@ -81,6 +83,11 @@ fn hypervisor(manufacturer: &str, model: &str) -> &'static str {
     }
 }
 
+/// Bauformen, die man mitnimmt, nach der Tabelle „Chassis Types“ von SMBIOS.
+fn portable(chassis: u8) -> bool {
+    matches!(chassis & 0x7f, 8..=11 | 14 | 30..=32)
+}
+
 /// Angaben aus dem BIOS.
 #[derive(Default, Debug, PartialEq)]
 struct Bios {
@@ -89,6 +96,7 @@ struct Bios {
     serial: String,
     uuid: String,
     version: String,
+    chassis: u8,
 }
 
 /// Liest die Tabelle des BIOS. `version` ist ihr Format.
@@ -115,6 +123,7 @@ fn smbios(mut t: &[u8], version: (u8, u8)) -> Bios {
                     out.uuid = bastion_core::guid(u, version >= (2, 6)).to_uppercase();
                 }
             }
+            3 if out.chassis == 0 => out.chassis = t[..n].get(5).copied().unwrap_or(0),
             127 => break,
             _ => {}
         }
@@ -130,6 +139,7 @@ pub fn collect() -> Hardware {
     h.bios = words(&b.version);
     h.firmware = if uefi() { "uefi" } else { "bios" }.into();
     h.hypervisor = hypervisor(&h.manufacturer, &h.model).into();
+    h.laptop = portable(b.chassis) && h.hypervisor.is_empty();
     os::finish(&mut h);
     h
 }
@@ -157,6 +167,7 @@ mod os {
             serial: dmi("product_serial"),
             uuid: dmi("product_uuid").to_uppercase(),
             version: [dmi("bios_vendor"), dmi("bios_version"), dmi("bios_date")].join(" "),
+            chassis: dmi("chassis_type").parse().unwrap_or(0),
         };
         let mut h = Hardware::default();
         for (k, v) in read("/proc/cpuinfo").lines().filter_map(|l| l.split_once(':')) {
@@ -254,10 +265,17 @@ mod tests {
     fn bios_table() {
         let id: Vec<u8> = (0..16).map(|i| i * 0x11).collect();
         let system = structure(1, &[&[1, 2, 0, 3], &id[..]].concat(), &["Firma", "Modell 1", "ABC123"]);
-        let all = [structure(0, &[1, 2, 0, 0, 3], &["Firma", "1.18.0", "03/12/2025"]), system, structure(127, &[], &[])].concat();
+        let all = [
+            structure(0, &[1, 2, 0, 0, 3], &["Firma", "1.18.0", "03/12/2025"]),
+            system,
+            structure(3, &[1, 0x8a], &["Firma"]),
+            structure(127, &[], &[]),
+        ]
+        .concat();
         let b = smbios(&all, (3, 4));
         assert_eq!((&*b.manufacturer, &*b.model, &*b.serial), ("Firma", "Modell 1", "ABC123"));
         assert_eq!((&*b.version, &*b.uuid), ("Firma 1.18.0 03/12/2025", "33221100-5544-7766-8899-AABBCCDDEEFF"));
+        assert!(portable(b.chassis) && !portable(3) && !portable(35));
         assert_eq!(smbios(&all, (2, 4)).uuid, "00112233-4455-6677-8899-AABBCCDDEEFF");
         for broken in [&[][..], &[1], &[1, 2, 0, 0], &[1, 200, 0, 0, 5], &structure(1, &[9; 4], &[])] {
             smbios(broken, (3, 0));

@@ -232,6 +232,48 @@ fn with_backups(mut v: Value, b: &[VmBackup]) -> Value {
 
 // ---------- Rechner ----------
 
+/// Laptops sind oft lange nicht verbunden, ohne dass etwas fehlt. Ohne
+/// eingestellte Geräteart zählt, was der Agent erkannt hat.
+pub const LAPTOPS: &str = "(SELECT id FROM agents WHERE machine_type='laptop'
+    OR (machine_type='' AND json_extract(NULLIF(hardware,''),'$.laptop')=1))";
+
+/// Fristen, nach denen ein fehlendes Backup oder ein Laptop ohne Verbindung
+/// gemeldet wird, als Zeitpunkte. Ein Laptop hat für beides dieselbe Frist.
+pub struct Limits {
+    pub stale_days: i64,
+    pub laptop_days: i64,
+    /// Ältere Backups sind überfällig. 1: nur ganz ohne Backup.
+    pub backup: i64,
+    pub laptop_backup: i64,
+    pub laptop_seen: i64,
+}
+
+impl Server {
+    pub fn limits(&self) -> Limits {
+        let (stale, laptop) = (self.db.setting_int("notify_stale_days", 3), self.db.setting_int("laptop_days", 14).max(1));
+        let before = |days: i64| if stale > 0 { now() - days * 86400 } else { 1 };
+        Limits {
+            stale_days: stale,
+            laptop_days: laptop,
+            backup: before(stale),
+            laptop_backup: before(stale.max(laptop)),
+            laptop_seen: now() - laptop * 86400,
+        }
+    }
+
+    pub fn is_laptop(&self, agent: &str) -> Result<bool> {
+        Ok(self.db.count(&format!("SELECT COUNT(*) FROM agents WHERE id=? AND id IN {LAPTOPS}"), [agent])? > 0)
+    }
+
+    /// Laptops, die sich länger als erlaubt nicht gemeldet haben.
+    pub fn lost_laptops(&self) -> Result<Vec<(String, i64)>> {
+        let sql = format!(
+            "SELECT hostname,last_seen FROM agents WHERE removed=0 AND imported=0 AND last_seen<? AND id IN {LAPTOPS} ORDER BY hostname"
+        );
+        Ok(self.db.rows(&sql, [self.limits().laptop_seen], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+}
+
 const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALESCE(a.arch,''),COALESCE(a.version,''),COALESCE(a.ips,'[]'),COALESCE(a.grp,''),
     a.last_seen,COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0),0),
     (SELECT COUNT(*) FROM snapshots WHERE agent_id=a.id AND deleted=0),
@@ -242,13 +284,16 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
+    let laptops: HashSet<String> = s.db.column(&format!("SELECT id FROM {LAPTOPS}"), [])?.into_iter().collect();
+    let limit = s.limits().laptop_seen;
     let sql = format!("{AGENT} WHERE ?1='' OR a.id=?1 ORDER BY a.removed>0, lower(a.hostname)");
     Ok(s.db.rows(&sql, [id], |r| {
         let text = |i| r.get::<_, String>(i);
         let (id, os, arch, version) = (text(0)?, text(2)?, text(4)?, text(5)?);
         let (seen, removed, imported) = (r.get::<_, i64>(8)?, r.get::<_, i64>(13)?, r.get::<_, bool>(17)?);
+        let (online, laptop) = (now() - seen < ONLINE && removed == 0, laptops.contains(&id));
         Ok(json!({"id": id, "hostname": text(1)?, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
-            "group": text(7)?, "last_seen": seen, "online": now() - seen < ONLINE && removed == 0, "last_backup": r.get::<_, i64>(9)?,
+            "group": text(7)?, "last_seen": seen, "online": online, "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
             "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
             "proxy": text(18)?, "proxy_host": text(19)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
@@ -336,7 +381,7 @@ pub fn patch(s: &App, r: &Req, u: &User) -> Reply {
         machine_type: Option<String>,
     }
     let mut c: Change = r.json()?;
-    if c.machine_type.as_ref().is_some_and(|t| !["", "server", "pc", "vm"].contains(&&**t)) {
+    if c.machine_type.as_ref().is_some_and(|t| !["", "server", "pc", "laptop", "vm"].contains(&&**t)) {
         return fail(400, "Unbekannter Maschinentyp");
     }
     c.group = c.group.map(|g| g.trim().to_owned());

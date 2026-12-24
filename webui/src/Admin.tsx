@@ -955,6 +955,15 @@ function Mail() {
               fallback: "3",
             },
             {
+              key: "laptop_days",
+              label: "Melden, wenn ein Laptop nicht verbunden war seit (Tage)",
+              hint: "Diese Frist gilt bei Laptops auch für fehlende Backups",
+              type: "number",
+              min: 1,
+              max: 3650,
+              fallback: "14",
+            },
+            {
               key: "notify_failure",
               label: "Fehlgeschlagene Backups melden",
               type: "check",

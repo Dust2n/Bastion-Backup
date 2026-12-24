@@ -271,6 +271,15 @@ Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritt
 - Sofort sichern: **Jetzt starten** im Menü eines Auftrags oder **Backup starten** im Menü eines Systems.
 - Unter **Backups** nimmt **Dauerhaft aufbewahren** ein Backup von der Aufbewahrung aus.
 
+### Laptops
+
+Laptops sind oft lange nicht mit dem Server verbunden. Das ist kein Fehler:
+
+- Bis zur Frist unter **Verwaltung → Benachrichtigungen** (Standard 14 Tage) gelten sie weder als offline noch ihr Backup als überfällig. Erst danach meldet Bastion sie in der Übersicht, per E-Mail und in der [Überwachung von außen](#20-überwachung-von-außen).
+- Ein geplantes Backup wartet ohne Zeitgrenze und startet beim nächsten Verbinden. Bricht die Verbindung mitten im Backup ab, holt Bastion es ebenso nach. Schon übertragene Daten werden nicht noch einmal gesendet.
+
+Der Agent erkennt Laptops selbst, ältere Agents erst nach ihrem Update. Von Hand geht es unter **Systeme → System bearbeiten → Geräteart**.
+
 ### Fehlgeschlagene Backups
 
 Unter **Aktivitäten → Verlauf** startet **Wiederholen** ein fehlgeschlagenes Backup erneut, mit den aktuellen Einstellungen des Auftrags. Der neue Vorgang hat eine eigene Nummer.
@@ -591,7 +600,7 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `keep_audit_days` | 730 | Audit-Protokoll löschen; 0 = nie | Allgemein |
 | `monitor_token` | leer | Token für `GET /api/monitor` (mindestens 16 Zeichen); leer = Endpunkt aus | Benachrichtigungen |
 | `skip_offline_days` | 30 | Zeitplan überspringt Rechner, die so lange offline sind (nur bei Ziel „alle“ oder Gruppe); 0 = nie | Allgemein |
-| `queue_expire_hours` | 24 | nicht abgeholtes geplantes Backup gilt danach als fehlgeschlagen; 0 = nie | Allgemein |
+| `queue_expire_hours` | 24 | nicht abgeholtes geplantes Backup gilt danach als fehlgeschlagen, außer bei [Laptops](#laptops); 0 = nie | Allgemein |
 | `session_idle_minutes` | 30 | Abmeldung ohne Eingabe; 0 = erst nach zwölf Stunden | Allgemein |
 | `delete_approval` | 1 | Löschen von Hand braucht eine [zweite Person](#löschschutz) | Freigaben |
 | `lock_days` | 0 | Sperrfrist neuer Backups in Tagen; 0 = aus | Freigaben |
@@ -607,6 +616,7 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `rollout_retry_hours` | 24 | Zeitraum der Wiederholungen, 0 = keine | Allgemein |
 | `notify_*`, `smtp_*` | – | E-Mail-Benachrichtigung | Benachrichtigungen |
 | `notify_stale_days` | 3 | Warnung bei Rechnern ohne Backup | Benachrichtigungen |
+| `laptop_days` | 14 | Frist für [Laptops](#laptops) | Benachrichtigungen |
 | `pxe_*` | aus | PXE-Dienste | Rettungssysteme |
 | Server-Backup | 02:15 | [Passphrase und Uhrzeit](#einrichten-1) | Updates und Wartung |
 

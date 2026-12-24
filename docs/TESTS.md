@@ -58,6 +58,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 25.12.2026 | nach 0.8.0+rc3 | `servertest.py`, dazu Laptops: 5 Tage ohne Verbindung keine Meldung, nach 20 Tagen Warnung in Monitoring und E-Mail, wartendes Backup verfällt nicht und läuft beim Verbinden, Abbruch mitten im Backup zählt nicht als Fehler | ✅ |
+| 25.12.2026 | nach 0.8.0+rc3 | `dateitest.py` und `vmtest.py`, auch gegen den Go-Server | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | `servertest.py`: Abstürze von Server und Agent mitten im Backup, beschädigter Block, Löschen mit Freigabe, Wechsel zum Go-Server und zurück | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | `dateitest.py`: blättern, herunterladen, Export und Import, verschieben, Server neu aufsetzen | ✅ |
 
@@ -76,6 +78,7 @@ Hier stehen die Ergebnisse im Einzelnen:
 
 - Aus dem Rettungssystem auf eine NFS-Freigabe sichern
 - BitLocker auf echter Hardware
+- Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
 - Starttest auf ESXi (braucht VMware Tools im Gast)

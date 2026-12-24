@@ -478,6 +478,11 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     await click("Speichern");
     await said("System gespeichert");
     sent("PATCH agents/2", { group: "Büro", machine_type: "" });
+    await menu("linux1", "System bearbeiten");
+    await p.getByLabel("Geräteart").selectOption("Laptop");
+    await click("Speichern");
+    await said("System gespeichert");
+    sent("PATCH agents/2", { group: "", machine_type: "laptop" });
     // Zuweisen darf die übrigen Felder des Auftrags nicht verändern
     await menu("Guest 1", "Backup-Auftrag zuweisen");
     await click("Zuweisen");

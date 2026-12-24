@@ -13,7 +13,7 @@ import {
   type Data,
   type Day,
 } from "./model";
-import { imageable } from "./inventory";
+import { dueSince, imageable } from "./inventory";
 import { Bar, State } from "./ui";
 
 export default function Dashboard() {
@@ -29,11 +29,12 @@ export default function Dashboard() {
 // Der Server meldet nur Systeme mit Agent ohne aktuelle Sicherung. Für die
 // Aussage über alle Systeme zählen hier auch die VMs
 function covered(d: Data) {
-  const days = d.summary.stale_days || 3;
   const list = d.agents.filter(imageable);
   return (
     list.length > 0 &&
-    list.every((a) => (a.last_backup ?? 0) > now() - days * 86400)
+    list.every(
+      (a) => (a.last_backup ?? 0) > (dueSince(d, a) || now() - 3 * 86400),
+    )
   );
 }
 function Overall() {

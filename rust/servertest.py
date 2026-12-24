@@ -7,7 +7,7 @@ ORDNER darf es noch nicht geben. Der Test legt darin alles an und beendet
 nur Programme, die er selbst gestartet hat. Mit GO-SERVER öffnet danach auch
 der Go-Server denselben Datenordner und umgekehrt.
 """
-import os, signal, subprocess, time
+import email.policy, os, signal, socketserver, sqlite3, subprocess, threading, time
 
 from hilfen import *
 
@@ -16,6 +16,33 @@ port(18443)
 
 def newest(s):
     return max(s.get("/api/snapshots"), key=lambda x: x["time"])["id"]
+
+
+def sql(query, *args):
+    db = sqlite3.connect(p.DATA + "/bastion.db", timeout=20)
+    with db:
+        rows = db.execute(query, args).fetchall()
+    db.close()
+    return rows
+
+
+class Mail(socketserver.StreamRequestHandler):
+    """Nimmt E-Mails an und merkt sie sich."""
+    got = []
+
+    def handle(self):
+        say = lambda text: self.wfile.write(text.encode() + b"\r\n")
+        say("220 test")
+        while line := self.rfile.readline():
+            word = line.split()[0].upper() if line.split() else b""
+            if word == b"DATA":
+                say("354 weiter")
+                lines = list(iter(self.rfile.readline, b".\r\n"))
+                m = email.message_from_bytes(b"".join(lines), policy=email.policy.default)
+                self.got.append((m["Subject"], m.get_content()))
+            say("221 Ende" if word == b"QUIT" else "250 ok")
+            if word == b"QUIT":
+                return
 
 
 def main():
@@ -177,6 +204,81 @@ def main():
     assert s.get(f"/api/jobs/{b['job_id']}")["status"] == "running", "Der Agent hat den fremden Auftrag beendet"
     nobody.call("POST", f"/api/agent/jobs/{b['job_id']}/result", {"success": False, "message": "Ende"}, {"Authorization": f"Bearer backup:{b['token']}"})
     p.step("Sicherung aus dem Rettungssystem: eigener Eintrag, Zugang gilt nur für diesen Auftrag, Abbruch kommt an")
+
+    # Laptop: lange ohne Verbindung ist kein Fehler, erst nach der Frist
+    day, token = 86400, "geheim-geheim-geheim"
+    refused(400, s, "PUT", "/api/settings", {"laptop_days": "0"})
+    refused(400, s, "PATCH", f"/api/agents/{a['id']}", {"machine_type": "toaster"})
+    s.call("PUT", "/api/settings", {"monitor_token": token})
+    s.call("PATCH", f"/api/agents/{a['id']}", {"machine_type": "laptop"})
+    row = lambda: next(x for x in s.get("/api/agents") if x["id"] == a["id"])
+    stale = lambda: [x["id"] for x in s.get("/api/dashboard")["problems"]]
+    alarm = lambda: nobody.call("GET", "/api/monitor", None, {"Authorization": "Bearer monitor:" + token})["problems"]
+    failed = lambda: s.get("/api/dashboard")["failed24"]
+
+    def away(days, backup):
+        """So lange her sind letzte Meldung und letztes Backup."""
+        sql("UPDATE agents SET last_seen=? WHERE id=?", int(time.time() - days * day), a["id"])
+        sql("UPDATE snapshots SET time=? WHERE agent_id=? AND deleted=0", int(time.time() - backup * day), a["id"])
+
+    times = sql("SELECT id,time FROM snapshots")
+    s.call("PUT", f"/api/plans/{plan_id}", {**plan, "bandwidth_kbps": 2048})
+    before, n = failed(), begin()
+    stop(agent, signal.SIGKILL)
+    agent = start_agent()
+    j = job(s, "canceled", n)
+    assert "nachgeholt" in j["message"] and failed() == before, j["message"]
+    again = next(j for j in s.get("/api/jobs?status=queued") if j["retry_of"] == n)
+    s.call("POST", f"/api/jobs/{again['id']}/cancel")
+    os.remove(big)
+    stop(agent)
+
+    away(5, 5)
+    r = row()
+    assert (r["laptop"], r["online"], r["away"]) == (True, False, True), r
+    assert a["id"] not in stale() and not [x for x in alarm() if x.startswith(a["hostname"] + ":")], alarm()
+    s.call("PUT", f"/api/plans/{plan_id}", plan)
+    assert s.call("POST", f"/api/plans/{plan_id}/run")["queued"] == 1
+    n = next(j["id"] for j in s.get("/api/jobs?status=queued") if j["agent_id"] == a["id"])
+    sql("UPDATE jobs SET created=created-? WHERE id=?", 5 * day, n)
+
+    away(20, 20)
+    assert row()["away"] is False and a["id"] not in stale()
+    assert f"{a['hostname']}: seit 20 Tagen nicht verbunden" in alarm(), alarm()
+
+    # Der Zeitplan holt die Meldung von 08:00 Uhr nach und räumt Wartendes ab
+    post = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Mail)
+    threading.Thread(target=post.serve_forever, daemon=True).start()
+    s.call("PUT", "/api/settings", {"smtp_host": "127.0.0.1", "smtp_port": str(post.server_address[1]),
+                                    "smtp_from": "a@firma.example", "notify_to": "b@firma.example"})
+    stop(srv)
+    sql("INSERT INTO settings(key,value) VALUES('sched_last',?1) ON CONFLICT(key) DO UPDATE SET value=?1", str(int(time.time()) - day))
+    srv = start_server()
+    s = p.Server()
+    s.login(password)
+    subject, text = p.until("E-Mail", lambda: next((m for m in Mail.got if "Laptop" in m[0]), None), 45)
+    assert "1 Laptop nicht verbunden" in subject and "ohne aktuelles" not in subject, subject
+    assert f"- {a['hostname']}: zuletzt online" in text, text
+    p.until("Zeitplan fertig", lambda: int(sql("SELECT value FROM settings WHERE key='sched_last'")[0][0]) > time.time() - 60)
+    assert s.get(f"/api/jobs/{n}")["status"] == "queued", "Das Backup des Laptops ist verfallen"
+    s.call("PUT", "/api/settings", {"smtp_host": ""})
+    post.shutdown()
+
+    s.call("PUT", "/api/settings", {"laptop_days": "30"})
+    assert row()["away"] is True and not [x for x in alarm() if x.startswith(a["hostname"] + ":")], alarm()
+    s.call("PUT", "/api/settings", {"laptop_days": ""})
+
+    # Ein anderer Rechner wird wie bisher gleich gemeldet
+    s.call("PATCH", f"/api/agents/{a['id']}", {"machine_type": "pc"})
+    assert row()["laptop"] is False and a["id"] in stale()
+    s.call("PATCH", f"/api/agents/{a['id']}", {"machine_type": "laptop"})
+    agent = start_agent()
+    job(s, "success", n)
+    for id, at in times:
+        sql("UPDATE snapshots SET time=? WHERE id=?", at, id)
+    assert row()["online"] and not row()["away"]
+    s.call("PATCH", f"/api/agents/{a['id']}", {"machine_type": ""})
+    p.step("Laptop: unterwegs keine Meldung, nach der Frist schon, das Backup holt er beim Verbinden nach")
 
     for page in ("dashboard", "stats?days=30", "agents?health=1", f"agents/{a['id']}", "plan-machines", "plans", "storages", "tokens",
                  "install-info", "settings", "settings/web-certificate", "server-backup", "identity-notices", "server/metrics", "manual", "rescue-status", "users", "audit",

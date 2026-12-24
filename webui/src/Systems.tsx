@@ -311,7 +311,9 @@ const presence = (a: Agent) =>
       ? "Online"
       : a.parentId
         ? "Aus"
-        : "Offline";
+        : a.away
+          ? "Zuletzt verbunden " + ago(a.last_seen!)
+          : "Offline";
 // Der Normalfall braucht keinen Text, nur Abweichungen werden ausgeschrieben
 const Presence = ({ a }: { a: Agent }) => (
   <span
@@ -417,7 +419,13 @@ export function SystemDetails({ agent }: { agent: Agent }) {
     <Modal side title={a.hostname}>
       <div className="summary">
         <Platform agent={a} />
-        {a.vmState ? <VmState a={a} /> : <Online on={a.online} />}
+        {a.vmState ? (
+          <VmState a={a} />
+        ) : a.away ? (
+          <State tone="off">Nicht verbunden</State>
+        ) : (
+          <Online on={a.online} />
+        )}
         <Menu
           label={"Weitere Aktionen " + a.hostname}
           items={systemActions(app, a).slice(2)}
@@ -669,11 +677,15 @@ export function EditDialog({ agent: a }: { agent: Agent }) {
         label="Speichern"
         submit={(f) => act.edit(a, f.group, f.machine_type)}
       >
-        <Field label="Geräteart">
+        <Field
+          label="Geräteart"
+          hint="Laptops werden erst gemeldet, wenn die Frist unter Verwaltung, Benachrichtigungen abgelaufen ist."
+        >
           <select name="machine_type" defaultValue={a.machine_type ?? ""}>
             <option value="">Automatisch erkennen</option>
             <option value="server">Server</option>
             <option value="pc">PC</option>
+            <option value="laptop">Laptop</option>
             <option value="vm">VM</option>
           </select>
         </Field>

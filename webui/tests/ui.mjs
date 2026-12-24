@@ -120,7 +120,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.locator(".columns .plot > span").nth(3).hover();
     await p.locator("figcaption", { hasText: "176 erfolgreich" }).waitFor();
     // Auf der Übersicht stehen die Meldungen selbst, die Glocke entfällt
-    const bell = p.getByRole("button", { name: "4 Meldungen ansehen" });
+    const bell = p.getByRole("button", { name: "5 Meldungen ansehen" });
     assert.equal(await bell.count(), 0);
     await click("Speicher");
     await bell.click();
@@ -300,16 +300,24 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   flow("Systeme: Gruppen und Filter", "", async ({ p, click }) => {
     const rows = p.locator("tr.system"),
       dialog = p.locator("dialog");
-    // Die Meldung führt genau zu den betroffenen Systemen
-    await click("2 Systeme sind offline");
-    await rows.first().waitFor();
-    assert.equal(await rows.count(), 2);
-    assert.equal(await rows.getByText("Offline", { exact: true }).count(), 2);
-    await click("Backup überfällig 2");
+    // Laptops melden sich erst nach ihrer Frist, die Meldung führt genau dorthin
+    assert.equal(await p.getByText(/offline$/).count(), 0);
+    await p.getByText("NB-132 war lange nicht verbunden").click();
+    await rows.filter({ hasText: "NB-132" }).getByText("Offline").waitFor();
+    assert.equal(await rows.count(), 1);
+    await click("Alle");
+    await p.getByPlaceholder("Filtern …").fill("NB-016");
+    await rows.getByText("Zuletzt verbunden vor 2 Tagen").waitFor();
+    assert.equal(await rows.count(), 1);
+    await rows.getByRole("button", { name: "NB-016", exact: true }).click();
+    await dialog.getByText("Nicht verbunden").waitFor();
+    await p.keyboard.press("Escape");
+    await p.getByPlaceholder("Filtern …").fill("");
+    await click("Backup überfällig 3");
     await rows.filter({ hasText: "vor 5 Tagen" }).waitFor();
     // Die nie gesicherte VM steht sichtbar unter ihrem Host
     await p.locator("tr.guest", { hasText: "Noch nie" }).waitFor();
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), 4);
     await click("Alle");
     assert.deepEqual(await p.locator(".section").allInnerTexts(), [
       "HV-CL01",

@@ -270,7 +270,13 @@ export function useBastion(page: string) {
                     ? {
                         ...old,
                         agents: old.agents.map((a) =>
-                          a.id === j.id ? { ...a, online: !!j.online } : a,
+                          a.id === j.id
+                            ? {
+                                ...a,
+                                online: !!j.online,
+                                away: a.laptop && !j.online,
+                              }
+                            : a,
                         ),
                       }
                     : null,
