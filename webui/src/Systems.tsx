@@ -29,6 +29,7 @@ import {
 import { OperatingSystem } from "./OperatingSystem";
 import { Platform, PlatformLabel, platformName } from "./Platform";
 import {
+  Actions,
   Check,
   Choice,
   Facts,
@@ -54,7 +55,7 @@ export function systemActions(
     operator = can("operator");
   return [
     operator && {
-      name: "Sicherung starten",
+      name: "Backup starten",
       icon: CirclePlay,
       off: !imageable(a) && "Von VMware-Hosts werden nur die VMs gesichert",
       run: () => open({ name: "backup", agents: [a] }),
@@ -65,7 +66,7 @@ export function systemActions(
       run: () => open({ name: "restore", agent: a }),
     },
     admin && {
-      name: "Sicherungsauftrag zuweisen",
+      name: "Backup-Auftrag zuweisen",
       icon: CalendarPlus,
       off: !imageable(a) && "Von VMware-Hosts werden nur die VMs gesichert",
       run: () => open({ name: "assign", agents: [a] }),
@@ -125,14 +126,13 @@ export default function Systems({ filter }: { filter: string }) {
   const only = test && ((a: Agent) => test(d, a));
   return (
     <section className="panel list">
-      <h2>
-        Systeme
+      <Actions>
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "add" })}>
             System hinzufügen
           </button>
         )}
-      </h2>
+      </Actions>
       {chosen.length > 0 && <Bulk list={chosen} clear={() => select([])} />}
       <List<Group>
         onReset={() => toggle({})}
@@ -197,7 +197,7 @@ export default function Systems({ filter }: { filter: string }) {
             ),
             "Name",
             "Betriebssystem",
-            "Letzte Sicherung",
+            "Letztes Backup",
             "Aktionen",
           ];
         }}
@@ -311,7 +311,9 @@ const presence = (a: Agent) =>
       ? "Online"
       : a.parentId
         ? "Aus"
-        : "Offline";
+        : a.away
+          ? "Zuletzt verbunden " + ago(a.last_seen!)
+          : "Offline";
 // Der Normalfall braucht keinen Text, nur Abweichungen werden ausgeschrieben
 const Presence = ({ a }: { a: Agent }) => (
   <span
@@ -360,7 +362,7 @@ function Bulk({ list, clear }: { list: Agent[]; clear: () => void }) {
           disabled={!backups.length}
           onClick={() => open({ name: "backup", agents: backups })}
         >
-          Sicherung starten
+          Backup starten
         </button>
       )}
       {can("admin") && (
@@ -417,7 +419,13 @@ export function SystemDetails({ agent }: { agent: Agent }) {
     <Modal side title={a.hostname}>
       <div className="summary">
         <Platform agent={a} />
-        {a.vmState ? <VmState a={a} /> : <Online on={a.online} />}
+        {a.vmState ? (
+          <VmState a={a} />
+        ) : a.away ? (
+          <State tone="off">Nicht verbunden</State>
+        ) : (
+          <Online on={a.online} />
+        )}
         <Menu
           label={"Weitere Aktionen " + a.hostname}
           items={systemActions(app, a).slice(2)}
@@ -431,7 +439,7 @@ export function SystemDetails({ agent }: { agent: Agent }) {
               disabled={!imageable(a)}
               onClick={() => open({ name: "backup", agents: [a] })}
             >
-              Sicherung starten
+              Backup starten
             </button>
           )}
           <button onClick={() => open({ name: "restore", agent: a })}>
@@ -493,13 +501,13 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           />
         </>
       )}
-      <h4>Sicherungsaufträge</h4>
+      <h4>Backup-Aufträge</h4>
       <p>
         {plansOf(d, a)
           .map((p) => p.name)
           .join(", ") || "Kein Auftrag zugewiesen"}
       </p>
-      <h4>Letzte Sicherungen</h4>
+      <h4>Letzte Backups</h4>
       <ul className="rows">
         {detail?.snapshots.slice(0, 5).map((s) => (
           <li key={s.id}>
@@ -515,7 +523,7 @@ export function SystemDetails({ agent }: { agent: Agent }) {
             )}
           </li>
         ))}
-        {detail && !detail.snapshots.length && <li>Noch keine Sicherung</li>}
+        {detail && !detail.snapshots.length && <li>Noch kein Backup</li>}
         {!detail && <li>{wait}</li>}
       </ul>
       <h4>Ereignisse</h4>
@@ -547,9 +555,9 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
   const current = plans.find((p) => p.id === plan);
   const offline = chosen.filter((a) => !a.online);
   return (
-    <Modal title="Sicherung starten">
+    <Modal title="Backup starten">
       <Form
-        label="Sicherung starten"
+        label="Backup starten"
         off={!chosen.length}
         submit={() => act.backup(chosen, current?.id ?? 0)}
       >
@@ -582,11 +590,11 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
             current
               ? chosen.some((a) => a.parentId) &&
                 "Sichert alle VMs dieses Auftrags auf demselben Host."
-              : "Eine einmalige Sicherung bleibt erhalten, bis du sie löschst."
+              : "Ein einmaliges Backup bleibt erhalten, bis du es löschst."
           }
         >
           <select value={plan} onChange={(e) => choose(+e.target.value)}>
-            <option value={0}>Einmalige Vollsicherung</option>
+            <option value={0}>Einmaliges Voll-Backup</option>
             {plans.map((p) => (
               <option key={p.id} value={p.id}>
                 Wie im Auftrag „{p.name}“
@@ -602,7 +610,7 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
             {offline.length === 1
               ? offline[0].hostname + " ist offline."
               : offline.length + " Systeme sind offline."}{" "}
-            Die Sicherung startet, sobald der Agent wieder erreichbar ist.
+            Das Backup startet, sobald der Agent wieder erreichbar ist.
           </Note>
         )}
       </Form>
@@ -614,7 +622,7 @@ export function AssignDialog({ agents }: { agents: Agent[] }) {
   // VMs lassen sich nur Vollbackup-Aufträgen zuordnen
   const plans = d.plans.filter(({ plan }) => plan.kind === "image");
   return (
-    <Modal title="Sicherungsauftrag zuweisen">
+    <Modal title="Backup-Auftrag zuweisen">
       <Form
         label="Zuweisen"
         off={!plans.length}
@@ -669,11 +677,15 @@ export function EditDialog({ agent: a }: { agent: Agent }) {
         label="Speichern"
         submit={(f) => act.edit(a, f.group, f.machine_type)}
       >
-        <Field label="Geräteart">
+        <Field
+          label="Geräteart"
+          hint="Laptops werden erst gemeldet, wenn die Frist unter Verwaltung, Benachrichtigungen abgelaufen ist."
+        >
           <select name="machine_type" defaultValue={a.machine_type ?? ""}>
             <option value="">Automatisch erkennen</option>
             <option value="server">Server</option>
             <option value="pc">PC</option>
+            <option value="laptop">Laptop</option>
             <option value="vm">VM</option>
           </select>
         </Field>
@@ -716,7 +728,7 @@ export function RemoveDialog({ agent: a }: { agent: Agent }) {
             <Choice
               on={uninstall}
               title={a.proxy ? "Verbindung trennen" : "Agent deinstallieren"}
-              hint="Sicherungen bleiben erhalten"
+              hint="Backups bleiben erhalten"
               off={!a.online && !a.proxy && "System ist offline"}
               pick={() => pick(true)}
             />
@@ -731,8 +743,8 @@ export function RemoveDialog({ agent: a }: { agent: Agent }) {
         {!uninstall && (
           <Check checked={drop} onChange={(e) => choose(e.target.checked)}>
             {approval
-              ? "Auch das Löschen aller Sicherungen dieses Systems beantragen"
-              : "Auch alle Sicherungen dieses Systems löschen"}
+              ? "Auch das Löschen aller Backups dieses Systems beantragen"
+              : "Auch alle Backups dieses Systems löschen"}
           </Check>
         )}
         {guests > 0 && (
@@ -743,8 +755,8 @@ export function RemoveDialog({ agent: a }: { agent: Agent }) {
         {drop && !uninstall && (
           <Note tone="warn">
             {approval
-              ? "Das System verschwindet sofort, die Sicherungen erst nach der Freigabe durch einen zweiten Administrator."
-              : `Die Sicherungen von ${a.hostname} lassen sich danach nicht wiederherstellen.`}
+              ? "Das System verschwindet sofort, die Backups erst nach der Freigabe durch einen zweiten Administrator."
+              : `Die Backups von ${a.hostname} lassen sich danach nicht wiederherstellen.`}
           </Note>
         )}
       </Form>

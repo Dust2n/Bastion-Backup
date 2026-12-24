@@ -61,8 +61,8 @@ const pages = [
   "Übersicht",
   "Systeme",
   "Speicher",
-  ...["Aufträge", "Zeitplan"].map((t) => "Sicherungen/" + t),
-  ...["Sicherungsstände", "Durchgeführt"].map((t) => "Wiederherstellung/" + t),
+  ...["Liste", "Zeitplan"].map((t) => "Aufträge/" + t),
+  ...["Backup-Stände", "Wiederherstellungen"].map((t) => "Backups/" + t),
   ...["Laufend", "Verlauf"].map((t) => "Aktivitäten/" + t),
   ...[
     "Allgemein",
@@ -120,7 +120,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.locator(".columns .plot > span").nth(3).hover();
     await p.locator("figcaption", { hasText: "176 erfolgreich" }).waitFor();
     // Auf der Übersicht stehen die Meldungen selbst, die Glocke entfällt
-    const bell = p.getByRole("button", { name: "4 Meldungen ansehen" });
+    const bell = p.getByRole("button", { name: "5 Meldungen ansehen" });
     assert.equal(await bell.count(), 0);
     await click("Speicher");
     await bell.click();
@@ -134,15 +134,29 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     const icon = await p.locator('link[rel="icon"]').getAttribute("href");
     const file = await p.request.get(new URL(icon, origin).href);
     assert.match(file.headers()["content-type"], /svg/);
-    // Feste Schriftgröße auf jedem Bildschirm
+    // Größere Fenster und die eigene Wahl vergrößern die ganze Oberfläche
     const base = () =>
       p.evaluate(() =>
         parseFloat(getComputedStyle(document.documentElement).fontSize),
       );
-    assert.equal(await base(), 16);
+    const wide = await base();
+    assert.ok(wide > 19.5 && wide < 20.5, `${wide} px bei 1920 px Breite`);
     await p.setViewportSize({ width: 1100, height: 720 });
-    assert.equal(await base(), 16);
+    assert.ok((await base()) < 16);
     await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.locator(".user").click();
+    await click("Größer");
+    assert.ok((await base()) > wide * 1.1);
+    await p.reload();
+    await p.locator(".dashboard").waitFor();
+    assert.ok((await base()) > wide * 1.1);
+    await p.locator(".user").click();
+    await p
+      .getByRole("group", { name: "Anzeigegröße" })
+      .getByText("Automatisch")
+      .click();
+    assert.equal(await base(), wide);
+    await p.keyboard.press("Escape");
     await click("Ein Löschantrag wartet auf Freigabe");
     await p.getByRole("tab", { name: "Freigaben", selected: true }).waitFor();
     await p.goBack();
@@ -165,12 +179,16 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   });
   flow("Frühere Adressen", "", async ({ p }) => {
     for (const [old, page, tab] of [
-      ["Laufend", "Aktivitäten", "Laufend"],
-      ["Verlauf", "Aktivitäten", "Verlauf"],
-      ["Wiederherstellung", "Wiederherstellung", "Sicherungsstände"],
-      ["Berichte", "Wiederherstellung", "Durchgeführt"],
+      ["Sicherungen/Laufend", "Aktivitäten", "Laufend"],
+      ["Sicherungen/Verlauf", "Aktivitäten", "Verlauf"],
+      ["Sicherungen/Wiederherstellung", "Backups", "Backup-Stände"],
+      ["Sicherungen/Berichte", "Backups", "Wiederherstellungen"],
+      ["Sicherungen/Zeitplan", "Aufträge", "Zeitplan"],
+      ["Wiederherstellung", "Backups", "Backup-Stände"],
+      ["Wiederherstellung/Durchgeführt", "Backups", "Wiederherstellungen"],
+      ["Wiederherstellung/Sicherungsstände", "Backups", "Backup-Stände"],
     ]) {
-      await p.evaluate((h) => (location.hash = h), "Sicherungen/" + old);
+      await p.evaluate((h) => (location.hash = h), old);
       await p.locator("nav [aria-current]", { hasText: page }).waitFor();
       await p.getByRole("tab", { name: tab, selected: true }).waitFor();
     }
@@ -181,21 +199,21 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     );
     assert.equal(await p.locator(".chart").count(), 3);
   });
-  flow("Detailfenster", "Sicherungen", async ({ p, click }) => {
+  flow("Detailfenster", "Aufträge", async ({ p, click }) => {
     const dialog = p.locator("dialog");
     const close = async () => {
       await p.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
     };
-    await click("Nachtsicherung");
+    await click("Nacht-Backup");
     await dialog.getByText("Nächster Start").waitFor();
     await dialog.getByText("7 tägliche, 4 wöchentliche").waitFor();
     await close();
-    await p.evaluate(() => (location.hash = "Wiederherstellung"));
+    await p.evaluate(() => (location.hash = "Backups"));
     await p.getByLabel("Prüfstatus").selectOption("bad");
     await p.locator("tbody tr td button").first().click();
     await dialog.getByText("Prüfsumme stimmt nicht überein").waitFor();
-    await dialog.getByText("Nachtsicherung").waitFor();
+    await dialog.getByText("Nacht-Backup").waitFor();
     await close();
     await p.evaluate(() => (location.hash = "Speicher"));
     await click("NAS 01");
@@ -261,10 +279,10 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     // Mehrfachauswahl
     await p.getByLabel("HV-CL01-01", { exact: true }).check();
     await p.getByLabel("PVE-CL01-01", { exact: true }).check();
-    await p.locator(".bulk").getByText("Sicherung starten").click();
+    await p.locator(".bulk").getByText("Backup starten").click();
     await dialog.getByText("2 Systeme ausgewählt").waitFor();
-    await click("Sicherung starten");
-    await said("2 Sicherungen eingereiht");
+    await click("Backup starten");
+    await said("2 Backups eingereiht");
     await p.locator(".bulk").getByText("Auftrag zuweisen").click();
     await p.locator("dialog select").selectOption({
       label: "Vor Wartung",
@@ -282,16 +300,24 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   flow("Systeme: Gruppen und Filter", "", async ({ p, click }) => {
     const rows = p.locator("tr.system"),
       dialog = p.locator("dialog");
-    // Die Meldung führt genau zu den betroffenen Systemen
-    await click("2 Systeme sind offline");
-    await rows.first().waitFor();
-    assert.equal(await rows.count(), 2);
-    assert.equal(await rows.getByText("Offline", { exact: true }).count(), 2);
-    await click("Sicherung überfällig 2");
+    // Laptops melden sich erst nach ihrer Frist, die Meldung führt genau dorthin
+    assert.equal(await p.getByText(/offline$/).count(), 0);
+    await p.getByText("NB-132 war lange nicht verbunden").click();
+    await rows.filter({ hasText: "NB-132" }).getByText("Offline").waitFor();
+    assert.equal(await rows.count(), 1);
+    await click("Alle");
+    await p.getByPlaceholder("Filtern …").fill("NB-016");
+    await rows.getByText("Zuletzt verbunden vor 2 Tagen").waitFor();
+    assert.equal(await rows.count(), 1);
+    await rows.getByRole("button", { name: "NB-016", exact: true }).click();
+    await dialog.getByText("Nicht verbunden").waitFor();
+    await p.keyboard.press("Escape");
+    await p.getByPlaceholder("Filtern …").fill("");
+    await click("Backup überfällig 3");
     await rows.filter({ hasText: "vor 5 Tagen" }).waitFor();
     // Die nie gesicherte VM steht sichtbar unter ihrem Host
     await p.locator("tr.guest", { hasText: "Noch nie" }).waitFor();
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), 4);
     await click("Alle");
     assert.deepEqual(await p.locator(".section").allInnerTexts(), [
       "HV-CL01",
@@ -351,7 +377,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.getByLabel("Höchstens (Mbit/s)").fill("250");
     await click("Übernehmen");
     await p
-      .locator("tbody button", { hasText: "Nachtsicherung" })
+      .locator("tbody button", { hasText: "Nacht-Backup" })
       .first()
       .click();
     await p.locator("dialog").getByText("max. 250 Mbit/s").waitFor();
@@ -379,7 +405,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await said("Standard geändert");
     await menu("NAS 01", "Verbindung testen");
     await said("Verbindung erfolgreich");
-    await menu("NAS 01", "Sicherungen verschieben");
+    await menu("NAS 01", "Backups verschieben");
     await p.getByLabel("Neues Speicherziel").selectOption({ index: 2 });
     await click("Verschieben");
     await said("Verschieben gestartet");
@@ -389,7 +415,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       await p.getByRole("menuitem", { name: "Entfernen" }).isDisabled(),
     );
   });
-  flow("Auftrag", "Sicherungen", async ({ p, click, menu, said }) => {
+  flow("Auftrag", "Aufträge", async ({ p, click, menu, said }) => {
     await click("Auftrag erstellen");
     const next = p.locator("dialog").getByText("Weiter", { exact: true });
     assert.ok(await next.isDisabled());
@@ -406,7 +432,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.locator("dialog").getByText("GFS-Prinzip").click();
     await p.getByLabel("Jährliche").fill("5");
     await next.click();
-    await p.getByLabel("Skript vor der Sicherung").fill("/opt/vorher.sh");
+    await p.getByLabel("Skript vor dem Backup").fill("/opt/vorher.sh");
     await next.click();
     for (const text of [
       "PVE-CL01-01, PVE-CL01-02, PVE-CL01-03",
@@ -426,7 +452,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     );
     for (let i = 0; i < 3; i++) await next.click();
     await click("Änderungen speichern");
-    await p.getByText("Nach Nachtsicherung").waitFor();
+    await p.getByText("Nach Nacht-Backup").waitFor();
     await menu("Testauftrag", "Jetzt starten");
     await click("Jetzt starten");
     await said("Testauftrag gestartet");
@@ -438,9 +464,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.getByRole("tab", { name: "Zeitplan" }).click();
     assert.equal(await p.locator(".calendar section").count(), 7);
     assert.equal(
-      await p
-        .locator(".calendar button", { hasText: "Nachtsicherung" })
-        .count(),
+      await p.locator(".calendar button", { hasText: "Nacht-Backup" }).count(),
       7,
     );
     await click("Nächste Woche");
@@ -454,14 +478,14 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     const file = await readFile(await (await wait).path(), "utf8");
     assert.match(file, /^\ufeff"System";"Auftrag";"Status"/);
     assert.ok(!file.includes('"success"') && file.includes('"failed"'));
-    await click("Wiederherstellung");
-    await p.getByRole("tab", { name: "Durchgeführt" }).click();
+    await click("Backups");
+    await p.getByRole("tab", { name: "Wiederherstellungen" }).click();
     await p.getByText("14 Dateien wiederhergestellt").waitFor();
     const report = p.waitForEvent("download");
     await click("CSV exportieren");
     assert.equal((await report).suggestedFilename(), "wiederherstellungen.csv");
   });
-  flow("Dateien", "Wiederherstellung", async ({ p, click, said }) => {
+  flow("Dateien", "Backups", async ({ p, click, said }) => {
     await click("Wiederherstellen");
     const next = p.locator("dialog").getByText("Weiter", { exact: true });
     await p.locator("dialog select").first().selectOption({
@@ -491,7 +515,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await start.click();
     await said("Wiederherstellung gestartet");
   });
-  flow("System und VM", "Wiederherstellung", async ({ p, click, said }) => {
+  flow("System und VM", "Backups", async ({ p, click, said }) => {
     const next = p.locator("dialog").getByText("Weiter", { exact: true });
     await click("Wiederherstellen");
     await next.click();
@@ -521,7 +545,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   });
   flow(
     "Löschen mit zweiter Freigabe",
-    "Wiederherstellung",
+    "Backups",
     async ({ p, click, said }) => {
       await p
         .getByRole("button", { name: /^Aktionen/ })
@@ -539,12 +563,12 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       );
       await click("Genehmigen");
       await click("Genehmigen und löschen");
-      await said("Sicherung gelöscht");
+      await said("Backup gelöscht");
       await p.getByRole("button", { name: "Genehmigen" }).waitFor({
         state: "detached",
       });
       // Der freigegebene Stand vom ersten Antrag ist fort
-      await click("Wiederherstellung");
+      await click("Backups");
       const pages = await p.getByText(/^Seite 1 von/).innerText();
       assert.equal(pages, "Seite 1 von 50");
       await p.getByLabel("Seitengröße").selectOption("100");
@@ -554,7 +578,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   );
   flow("Verwaltung", "Verwaltung", async ({ p, click, menu, said }) => {
     const tab = (name) => p.getByRole("tab", { name: titled(name) }).click();
-    await p.getByLabel("Gleichzeitige Sicherungen").fill("4");
+    await p.getByLabel("Gleichzeitige Backups").fill("4");
     await click("Speichern");
     await said("Einstellungen gespeichert");
     await tab("Benutzer");

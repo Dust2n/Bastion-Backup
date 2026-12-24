@@ -280,7 +280,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Anzeige und Rechte eines Auditors",
     "viewer",
     async ({ p, click, page, sent }) => {
-      await p.locator(".alerts", { hasText: "1 Sicherung fehl" }).waitFor();
+      await p.locator(".alerts", { hasText: "1 Backup fehl" }).waitFor();
       await p.getByText("8 erfolgreich").waitFor();
       // Belegung mit Einheit, bei zwei Zielen je eine Zeile
       assert.equal(await p.locator(".disk").count(), 2);
@@ -292,8 +292,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       for (const [hash, text] of [
         ["Systeme", "linux1"],
         ["Aktivitäten", "TEST-SSE"],
-        ["Sicherungen", "Dateien Büro"],
-        ["Wiederherstellung", "linux1"],
+        ["Aufträge", "Dateien Büro"],
+        ["Backups", "linux1"],
         ["Speicher", "Ziel 1"],
         ["Verwaltung", "9.9.9"],
       ]) {
@@ -321,7 +321,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       // Ohne Meldungen, aber nicht jedes System hat eine Sicherung
       await p.getByText("Keine offenen Meldungen").waitFor();
       // Letzte erfolgreiche Sicherung kommt dann aus den Vorgängen
-      await p.getByText(/Letzte erfolgreiche Sicherung: .*Uhr/).waitFor();
+      await p.getByText(/Letztes erfolgreiches Backup: .*Uhr/).waitFor();
       await page("Verwaltung/Auslastung");
       await p.getByText("Keine Messwerte verfügbar").first().waitFor();
       assert.equal(await p.getByText("Keine Messwerte verfügbar").count(), 3);
@@ -384,10 +384,10 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
-    "Neuer Server ohne Sicherung",
+    "Neuer Server ohne Backup",
     "viewer",
     async ({ p }) => {
-      await p.getByText("Noch keine Sicherung vorhanden").waitFor();
+      await p.getByText("Noch kein Backup vorhanden").waitFor();
       assert.equal(await p.getByText("Alle Systeme gesichert").count(), 0);
     },
     { dashboard: { ...calm, snapshots: 0, last_backup_finished: null } },
@@ -396,7 +396,11 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Viele Meldungen",
     "viewer",
     async ({ p, click }) => {
-      await p.locator(".alerts li").nth(4).waitFor();
+      // Gleiche Meldungen stehen in einer Zeile
+      await p
+        .locator(".alerts li", { hasText: "8 Systeme ohne aktuelles Backup" })
+        .getByText("3 davon noch nie gesichert")
+        .waitFor();
       assert.equal(await p.locator(".alerts li").count(), 5);
       await click("Weitere anzeigen (3)");
       assert.equal(await p.locator(".alerts li").count(), 8);
@@ -407,8 +411,9 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         problems: Array.from({ length: 8 }, (_, i) => ({
           id: "p" + i,
           hostname: "alt" + i,
-          last_backup: 0,
+          last_backup: i < 3 ? 0 : old,
         })),
+        warnings: Array.from({ length: 7 }, (_, i) => "Hinweis " + i),
       },
     },
   );
@@ -422,7 +427,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       assert.equal(await p.getByText("geklappt").count(), 0);
       // Der Titel vom Server geht vor dem Namen der Vorgangsart
       await p.getByText("3 Dateien nach kaputt zurückspielen").waitFor();
-      await page("Wiederherstellung/Durchgeführt");
+      await page("Backups/Wiederherstellungen");
       await p.getByText("geklappt").first().waitFor();
     },
     {
@@ -455,14 +460,14 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   );
   flow("Systeme", "admin", async ({ p, click, menu, said, page, sent }) => {
     await page("Systeme");
-    await menu("linux1", "Sicherung starten");
-    await click("Sicherung starten");
-    await said("1 Sicherung eingereiht");
+    await menu("linux1", "Backup starten");
+    await click("Backup starten");
+    await said("1 Backup eingereiht");
     sent("POST agents/2/backup", { plan_id: 0 });
     await click("VMs von host");
-    await menu("Guest 1", "Sicherung starten");
-    await click("Sicherung starten");
-    await said("1 Sicherung eingereiht");
+    await menu("Guest 1", "Backup starten");
+    await click("Backup starten");
+    await said("1 Backup eingereiht");
     sent("POST agents/1/backup", { vms: ["Guest 1"] });
     await menu("host", "Agent aktualisieren");
     await click("Aktualisieren");
@@ -473,8 +478,13 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     await click("Speichern");
     await said("System gespeichert");
     sent("PATCH agents/2", { group: "Büro", machine_type: "" });
+    await menu("linux1", "System bearbeiten");
+    await p.getByLabel("Geräteart").selectOption("Laptop");
+    await click("Speichern");
+    await said("System gespeichert");
+    sent("PATCH agents/2", { group: "", machine_type: "laptop" });
     // Zuweisen darf die übrigen Felder des Auftrags nicht verändern
-    await menu("Guest 1", "Sicherungsauftrag zuweisen");
+    await menu("Guest 1", "Backup-Auftrag zuweisen");
     await click("Zuweisen");
     await said("Guest 1 zugewiesen");
     sent("PUT plans/4", { ...image, targets: ["agent:1", "vm:1:a"] });
@@ -484,7 +494,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     sent("POST agents/2/uninstall");
     await menu("linux1", "System entfernen");
     await p.getByText("Nur den Eintrag löschen").click();
-    await p.getByLabel("Auch alle Sicherungen").check();
+    await p.getByLabel("Auch alle Backups").check();
     await click("Entfernen");
     await said("linux1 entfernt");
     sent("DELETE agents/2?snapshots=1");
@@ -546,7 +556,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Aufträge und Speicher",
     "admin",
     async ({ p, click, menu, said, page, sent }) => {
-      await page("Sicherungen");
+      await page("Aufträge");
       await click("Nachts");
       await p.locator("dialog").getByText("morgen um zehn").waitFor();
       await p.keyboard.press("Escape");
@@ -578,7 +588,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       assert.equal(created.extra, undefined);
       await menu("Nachts", "Jetzt starten");
       await click("Jetzt starten");
-      await said("4 Sicherungen eingereiht");
+      await said("4 Backups eingereiht");
       sent("POST plans/4/run");
       await menu("Nachts", "Zeitplan anhalten");
       await said("Zeitplan angehalten");
@@ -609,7 +619,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Auftrag für einzelne Ordner",
     "admin",
     async ({ p, click, said, page, sent }) => {
-      await page("Sicherungen");
+      await page("Aufträge");
       await click("Auftrag erstellen");
       const next = p.locator("dialog").getByText("Weiter", { exact: true });
       await p.getByLabel("Name des Auftrags").fill("Ordner");
@@ -745,7 +755,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "snapshots/s1": { volumes: [{ key: "VM-A", bytes: 5e9 }] },
   };
   flow(
-    "Sicherung als Datei exportieren und importieren",
+    "Backup als Datei exportieren und importieren",
     "admin",
     async ({ p, click, page, said, sent }) => {
       const secret = "Müller geheim";
@@ -753,7 +763,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         await p.locator("[name=password]").fill(secret);
         await p.locator("[name=password2]").fill(second);
       };
-      await page("Wiederherstellung");
+      await page("Backups");
       await p.getByRole("button", { name: /^Aktionen linux1/ }).click();
       await p.getByRole("menuitem", { name: "Exportieren" }).click();
       await p.getByLabel("Umfang").selectOption("VM-A");
@@ -781,7 +791,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await click("Importieren");
       const head = (await asked).headers()["x-bastion-passphrase"];
       assert.equal(Buffer.from(head, "base64").toString(), secret);
-      await said("Sicherung importiert");
+      await said("Backup importiert");
       sent("POST import-file?target=");
       // Vorher prüft der Server Passwort und Anfang der Datei
       sent("POST import-file?check=1");
@@ -812,9 +822,9 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await page("/jobs/7");
       await p.getByText("Zeile eins").waitFor();
       await click("Wiederholen");
-      await said("Sicherung erneut eingereiht");
+      await said("Backup erneut eingereiht");
       sent("POST jobs/7/retry");
-      await page("Wiederherstellung");
+      await page("Backups");
       const row = p
         .locator("tbody tr")
         .first()
@@ -882,17 +892,17 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await item("Löschen");
       await p.locator("dialog").getByText("endgültig löschen?").waitFor();
       await click("Endgültig löschen");
-      await said("Sicherung gelöscht");
+      await said("Backup gelöscht");
       sent("DELETE snapshots/s1");
     },
   );
   // Ohne Neuladen und nicht erst beim nächsten vollen Abruf nach einer Minute
   let calls = 0;
   flow(
-    "Fertige Sicherung erscheint sofort",
+    "Fertiges Backup erscheint sofort",
     "operator",
     async ({ p, page }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       await p.getByRole("cell", { name: "NEU-FERTIG", exact: true }).waitFor();
       await page("Aktivitäten/Verlauf");
       const row = p.locator("tbody tr", { hasText: "NEU-FERTIG" }).first();
@@ -920,10 +930,10 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   );
   // Eine Host-Sicherung enthält mehrere VMs: ohne Auswahl geht es nicht weiter
   flow(
-    "VM aus einer Host-Sicherung",
+    "VM aus einem Host-Backup",
     "admin",
     async ({ p, click, said, page, sent }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       await p
         .getByRole("button", { name: /^Aktionen/ })
         .first()
@@ -972,7 +982,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Systemabbild als neue VM auf ESXi",
     "admin",
     async ({ p, click, said, page, sent }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       await p
         .getByRole("button", { name: /^Aktionen/ })
         .first()
@@ -1035,7 +1045,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "super",
     async ({ p, click, menu, said, page, sent, writes }) => {
       await p.getByText("2 Löschanträge warten auf Freigabe").waitFor();
-      await page("Wiederherstellung");
+      await page("Backups");
       const item = async (name) => {
         await p
           .locator("tbody tr")
@@ -1067,11 +1077,11 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       sent("POST deletion-requests/6/reject");
       await row("Fremder").getByRole("button", { name: "Genehmigen" }).click();
       await click("Genehmigen und löschen");
-      await said("Sicherung gelöscht");
+      await said("Backup gelöscht");
       sent("POST deletion-requests/5/approve");
 
       await click("Löschschutz");
-      await p.getByLabel("Neue Sicherungen sperren für").fill("14");
+      await p.getByLabel("Neue Backups sperren für").fill("14");
       await click("Speichern");
       await p.getByText("Einstellungen gespeichert").waitFor();
       sent("PUT settings", { lock_days: "14" });
@@ -1130,10 +1140,10 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
-    "Gesperrte Sicherung und Restore-Operator",
+    "Gesperrtes Backup und Restore-Operator",
     "restore",
     async ({ p, click, page }) => {
-      await page("Wiederherstellung");
+      await page("Backups");
       const open = () =>
         p
           .getByRole("button", { name: /^Aktionen/ })
@@ -1195,7 +1205,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   });
   flow("Verwaltung", "admin", async ({ p, click, said, page, sent }) => {
     await page("Verwaltung");
-    await p.getByLabel("Gleichzeitige Sicherungen").fill("4");
+    await p.getByLabel("Gleichzeitige Backups").fill("4");
     await click("Speichern");
     await said("Einstellungen gespeichert");
     // Nur der geänderte Wert geht an den Server
@@ -1223,7 +1233,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       .locator("form", { hasText: "Passphrase" })
       .getByText("Speichern")
       .click();
-    await said("Server-Sicherung gespeichert");
+    await said("Server-Backup gespeichert");
     sent("PUT server-backup", {
       passphrase: "nur-ein-Test-1234",
       time: "02:00",
@@ -1238,8 +1248,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     for (const hash of [
       "Übersicht",
       "Systeme",
-      "Sicherungen",
-      "Wiederherstellung",
+      "Aufträge",
+      "Backups",
       "Aktivitäten/Verlauf",
       "Speicher",
       "Verwaltung/Protokolle",

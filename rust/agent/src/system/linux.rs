@@ -385,7 +385,7 @@ impl Snap {
         }
         let Some((vg, lv)) = lvm_names().remove(&real(src)) else {
             return without(format!(
-                "{mount} ({fs_type}) liegt weder auf LVM noch btrfs: Sicherung ohne Snapshot, geöffnete Dateien können inkonsistent sein"
+                "{mount} ({fs_type}) liegt weder auf LVM noch btrfs: Backup ohne Snapshot, geöffnete Dateien können inkonsistent sein"
             ));
         };
         let snap = format!("bastion_snap_{lv}");

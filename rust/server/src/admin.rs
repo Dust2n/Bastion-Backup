@@ -6,6 +6,7 @@ use crate::cron::Cron;
 use crate::db::now;
 use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::ONLINE;
+use crate::machines::LAPTOPS;
 use crate::schedule::{clock, scrub};
 use crate::state::{Server, disk_free, hostname, lock};
 use crate::tasks::background;
@@ -40,17 +41,20 @@ pub fn dashboard(s: &App, _: &Req, _: &User) -> Reply {
     let guests =
         s.db.count("SELECT COUNT(*) FROM vms WHERE gone=0 AND agent_id IN (SELECT id FROM agents WHERE removed=0 AND imported=0)", [])?;
     let finished: Option<i64> = s.db.get("SELECT MAX(finished) FROM jobs WHERE type='backup' AND status='success'", [])?.flatten();
-    let stale = s.db.setting_int("notify_stale_days", 3);
-    let cutoff = if stale > 0 { t - stale * 86400 } else { 1 };
-    let sql = "SELECT a.id,a.hostname,a.last_seen,COALESCE(MAX(sn.time),0) FROM agents a LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0
-        WHERE a.removed=0 AND a.imported=0 GROUP BY a.id HAVING COALESCE(MAX(sn.time),0)<? ORDER BY a.hostname";
-    let problems = s.db.rows(sql, [cutoff], |r| {
+    // Ein Laptop ohne Verbindung hat seine eigene Meldung
+    let limits = s.limits();
+    let sql = format!(
+        "SELECT a.id,a.hostname,a.last_seen,COALESCE(MAX(sn.time),0) FROM agents a LEFT JOIN snapshots sn ON sn.agent_id=a.id AND sn.deleted=0
+        WHERE a.removed=0 AND a.imported=0 AND NOT (a.last_seen<?3 AND a.id IN {LAPTOPS})
+        GROUP BY a.id HAVING COALESCE(MAX(sn.time),0)<CASE WHEN a.id IN {LAPTOPS} THEN ?2 ELSE ?1 END ORDER BY a.hostname"
+    );
+    let problems = s.db.rows(&sql, [limits.backup, limits.laptop_backup, limits.laptop_seen], |r| {
         Ok(json!({"id": r.get::<_, String>(0)?, "hostname": r.get::<_, String>(1)?, "last_seen": r.get::<_, i64>(2)?, "last_backup": r.get::<_, i64>(3)?}))
     })?;
     json(&json!({"systems_total": agents + guests, "last_backup_finished": finished, "server_name": hostname(),
         "agents": agents, "online": online, "ok24": good, "failed24": failed, "running": running, "queued": queued,
         "snapshots": snapshots, "logical_bytes": logical, "repo": parsed(&s.db.setting("repo_stats", "{}")),
-        "scrub": parsed(&s.db.setting("scrub_result", "null")), "problems": problems, "stale_days": stale, "warnings": warnings(s)?,
+        "scrub": parsed(&s.db.setting("scrub_result", "null")), "problems": problems, "stale_days": limits.stale_days, "laptop_days": limits.laptop_days, "warnings": warnings(s)?,
         "recent": crate::jobs::query(s, "", &[], 12)?}))
 }
 
@@ -72,7 +76,7 @@ fn warnings(s: &Server) -> Result<Vec<String>> {
         out.push("Die Uhr des Servers steht auf UTC. Zeitpläne laufen in Serverzeit, ein Backup um 22:00 startet in Deutschland also erst um 23:00 bzw. 24:00 Uhr. Zeitzone einstellen: sudo timedatectl set-timezone Europe/Berlin, danach den Dienst neu starten.".into());
     }
     if s.db.setting("dr_passphrase", "").is_empty() {
-        out.push("Die Server-Sicherung ist nicht eingerichtet. Ohne sie lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.".into());
+        out.push("Das Server-Backup ist nicht eingerichtet. Ohne es lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.".into());
     }
     Ok(out)
 }
@@ -388,6 +392,7 @@ const SETTINGS: &[Setting] = &[
     ("notify_to", "", None),
     ("notify_failure", "", None),
     ("notify_stale_days", "Warnen nach Tagen ohne Backup", ANY),
+    ("laptop_days", "Laptops melden nach Tagen ohne Verbindung", Some((1, 3650))),
     ("pxe_enabled", "", None),
     ("pxe_ip", "IP-Adresse für PXE", None),
     ("pxe_dhcp", "", None),

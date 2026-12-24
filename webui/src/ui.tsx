@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Ban,
   CircleCheck,
@@ -114,6 +115,11 @@ export function Tabs({
       ))}
     </div>
   );
+}
+// Aktionen der Seite stehen in der Symbolleiste neben dem Titel
+export function Actions({ children }: { children: ReactNode }) {
+  const { slot } = useApp();
+  return slot && createPortal(children, slot);
 }
 // Tabelle mit Suche und Seitenwahl. find liefert die Treffer zur Suche.
 export function List<T>({

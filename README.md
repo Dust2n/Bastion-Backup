@@ -10,15 +10,15 @@
   <a href="#downloads">Downloads</a> · <a href="#schnellstart">Schnellstart</a> · <a href="wiki.md">Handbuch</a> · <a href="README.en.md">English</a>
 </p>
 
-Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Backups, siehst fehlende Sicherungen und holst einzelne Dateien oder ganze Systeme zurück. Die Agents sichern laufende Rechner über VSS unter Windows und über LVM oder btrfs unter Linux.
+Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Backups, siehst fehlende Backups und holst einzelne Dateien oder ganze Systeme zurück. Die Agents sichern laufende Rechner über VSS unter Windows und über LVM oder btrfs unter Linux.
 
 **Einblick** · Aufnahmen der Weboberfläche mit Beispieldaten.
 
-[![Übersicht mit offenen Punkten, Infrastruktur, Speicherbelegung und Sicherungen der letzten 30 Tage](docs/images/dashboard.png)](docs/images/dashboard.png)
+[![Übersicht mit offenen Punkten, Infrastruktur, Speicherbelegung und Backups der letzten 30 Tage](docs/images/dashboard.png)](docs/images/dashboard.png)
 
-| [Systeme und VMs](docs/images/machines.png) | [Aktivitäten](docs/images/jobs.png) | [Wiederherstellung](docs/images/restore.png) |
+| [Systeme und VMs](docs/images/machines.png) | [Aktivitäten](docs/images/jobs.png) | [Backups](docs/images/restore.png) |
 |---|---|---|
-| [![Systeme](docs/images/machines.png)](docs/images/machines.png) | [![Aktivitäten](docs/images/jobs.png)](docs/images/jobs.png) | [![Wiederherstellung](docs/images/restore.png)](docs/images/restore.png) |
+| [![Systeme](docs/images/machines.png)](docs/images/machines.png) | [![Aktivitäten](docs/images/jobs.png)](docs/images/jobs.png) | [![Backups](docs/images/restore.png)](docs/images/restore.png) |
 
 ## Downloads
 
@@ -40,7 +40,7 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 | Hyper-V-Cluster mit S2D | Wiederherstellung als hochverfügbare VM auf CSV |
 | Weboberfläche | HTTPS mit Zertifikatsdateien oder Import eines Domänenzertifikats als PFX oder P12 |
 
-Die **Datenprüfung** liest und entschlüsselt alle Blöcke einer Sicherung und vergleicht ihre Prüfsummen. Der **Starttest** stellt eine temporäre VM her, startet das wiederhergestellte System ohne Netzwerkkarten und wartet auf eine Antwort des Gastbetriebssystems. Für Systemabbilder braucht das Rettungsmedium vorher ein Netz mit DHCP und Zugriff auf Bastion.
+Die **Datenprüfung** liest und entschlüsselt alle Blöcke eines Backups und vergleicht ihre Prüfsummen. Der **Starttest** stellt eine temporäre VM her, startet das wiederhergestellte System ohne Netzwerkkarten und wartet auf eine Antwort des Gastbetriebssystems. Für Systemabbilder braucht das Rettungsmedium vorher ein Netz mit DHCP und Zugriff auf Bastion.
 
 [Alle Kombinationen aus Quelle und Ziel](https://github.com/Dust2n/Bastion-Backup/blob/main/docs/WIEDERHERSTELLUNG.md)
 
@@ -63,9 +63,9 @@ sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :84
 ### Das erste Backup
 
 1. Öffne `https://<server>:8443` und melde dich als `admin` an. Das Startpasswort findest du in `initial-admin-password.txt` im Datenverzeichnis, unter Debian standardmäßig in `/var/lib/bastion-server/`. Ändere das Passwort nach der Anmeldung.
-2. Trage unter **Verwaltung → Allgemein** die Adresse für Agenten ein. Richte die [Server-Sicherung](wiki.md#11-server-sicherung-und-notfall-wiederherstellung-des-servers) ein und bewahre deren Passwort getrennt vom Server auf.
-3. Lege ein [Speicherziel](wiki.md#5-speicherziele) auf einem zweiten Gerät an. Binde unter **Systeme → System hinzufügen** das erste System an und weise ihm einen [Sicherungsauftrag](wiki.md#6-sicherungsaufträge) zu.
-4. Starte die Sicherung. Stelle danach eine Datei in einem separaten Ordner wieder her und vergleiche sie mit dem Original.
+2. Trage unter **Verwaltung → Allgemein** die Adresse für Agenten ein. Richte das [Server-Backup](wiki.md#11-server-backup-und-notfall-wiederherstellung-des-servers) ein und bewahre dessen Passwort getrennt vom Server auf.
+3. Lege ein [Speicherziel](wiki.md#5-speicherziele) auf einem zweiten Gerät an. Binde unter **Systeme → System hinzufügen** das erste System an und weise ihm einen [Backup-Auftrag](wiki.md#6-backup-aufträge) zu.
+4. Starte das Backup. Stelle danach eine Datei in einem separaten Ordner wieder her und vergleiche sie mit dem Original.
 
 ## Wie Bastion arbeitet
 
@@ -87,7 +87,7 @@ Im Labor bestanden:
 - [x] Starttest eines Linux-Systemabbilds auf Proxmox VE.
 - [x] Automatischer Starttest eines Windows-Systemabbilds auf Hyper-V, mit Rückmeldung des Gastbetriebssystems über den Heartbeat und Entfernen der Testkopie.
 - [x] Bare-Metal-Wiederherstellung eines Windows-Server-2025-Abbilds mit dem WinPE-Rettungsmedium auf eine kleinere Platte (UEFI, Secure Boot, SATA statt VirtIO, andere Netzwerkkarte). Ab 0.5.1 kommen dabei auch Registry-Änderungen kurz vor dem Backup mit.
-- [x] Neuaufbau eines verlorenen Bastion-Servers aus der Server-Sicherung.
+- [x] Neuaufbau eines verlorenen Bastion-Servers aus dem Server-Backup.
 - [x] SQL Server unter Schreiblast gesichert und fehlerfrei zurückgeholt.
 - [x] Netzwerkstart (PXE) der Rettungssysteme mit BIOS und UEFI.
 - [x] Systemabbild eines Hyper-V-Cluster-Knotens und eines Proxmox-VE-Hosts, als VM gestartet.
@@ -180,10 +180,10 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 
 ## Weboberfläche
 - Live-Aktualisierung ohne Neuladen (Server-Sent Events): Fortschritt mit Tempo und Restzeit, Rechner online/offline, Verteilung
-- Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Sicherungen der letzten 30 Tage
-- Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Sicherung und verfügbare Updates
+- Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Backups der letzten 30 Tage
+- Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Backups und verfügbare Updates
 - Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche). Es steht auch in der Oberfläche selbst, mit Suche und zum Drucken
-- Gestaltet nach Apples Human Interface Guidelines, hell oder dunkel wie das Betriebssystem, im Benutzerprofil auch fest wählbar
+- Gestaltet nach Apples Human Interface Guidelines, hell oder dunkel wie das Betriebssystem und so groß, wie es zum Fenster passt, im Benutzerprofil auch fest wählbar
 - Der Backup-Browser nutzt einen Index, der nach jedem Backup erzeugt wird:
   - Ordner öffnen sich in Millisekunden, auch bei Hunderttausenden Dateien.
   - Große Ordner werden seitenweise geladen.
@@ -215,7 +215,7 @@ Bricht etwas ab, **bevor** die Festplatte verändert wurde (z. B. Server nicht e
 1. Den Modus „USB / ISO / PXE“ wählen. Die Weboberfläche zeigt einen 8-stelligen Code.
 2. Den Rechner vom Rettungsmedium starten und den Code eingeben.
 
-**Ohne Verbindung zum Server:** Die Sicherung als verschlüsselte Datei exportieren und im Rettungssystem „Von Datenträger wiederherstellen“ wählen. Umgekehrt lässt sich ein Rechner ohne Verbindung in eine Datei sichern und am Server importieren. [Ablauf](wiki.md#exportdatei-sicherung-ohne-verbindung-zum-server)
+**Ohne Verbindung zum Server:** Das Backup als verschlüsselte Datei exportieren und im Rettungssystem „Von Datenträger wiederherstellen“ wählen. Umgekehrt lässt sich ein Rechner ohne Verbindung in eine Datei sichern und am Server importieren. [Ablauf](wiki.md#exportdatei-backup-ohne-verbindung-zum-server)
 
 **Kleinere Festplatte:**
 - Die Seite eines Backups zeigt, wie groß die Zielplatte mindestens sein muss: belegte Daten + 10 % (mind. 1 GB) Reserve + Boot-Partitionen.
@@ -269,7 +269,7 @@ Die genauen Befehle mit Ihrer Server-Adresse und Ihrem Fingerabdruck zeigt die S
 - **Linux:**
   - MBR-Datenträger mit mehr als 4 Partitionen (erweiterte Partitionen) werden bei der Image-Wiederherstellung nicht unterstützt.
   - Software-RAID (mdadm) wird nicht nachgebaut.
-  - Ohne LVM- oder btrfs-Snapshot läuft die Sicherung ohne Snapshot; Bastion gibt dazu eine Warnung aus.
+  - Ohne LVM- oder btrfs-Snapshot läuft das Backup ohne Snapshot; Bastion gibt dazu eine Warnung aus.
 - Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk). Bei sehr vielen Rechnern (> 200) sollte eine externe Datenbank ergänzt werden.
 - Ab 0.4.0 liegen Chunks in Packdateien. Ältere Repositorys werden weiter gelesen und bei der Bereinigung umgestellt; ein Zurück auf 0.3.x ist danach nicht möglich.
 

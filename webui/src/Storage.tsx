@@ -11,6 +11,7 @@ import { server } from "./api";
 import { useApp, useQuick } from "./app";
 import { kinds, number, share, size, used, warnAt, type Volume } from "./model";
 import {
+  Actions,
   Bar,
   Choice,
   Facts,
@@ -35,9 +36,9 @@ function useStoreActions() {
       run: () => void run(() => act.test(v)),
     },
     {
-      name: "Sicherungen anzeigen",
+      name: "Backups anzeigen",
       icon: FolderSearch,
-      run: () => go("Wiederherstellung"),
+      run: () => go("Backups"),
     },
     admin && {
       name: "Bearbeiten",
@@ -51,7 +52,7 @@ function useStoreActions() {
       run: () => void run(() => act.standard(v)),
     },
     admin && {
-      name: "Sicherungen verschieben",
+      name: "Backups verschieben",
       icon: ArrowRightLeft,
       off: d.stores.length < 2 && "Kein weiteres Speicherziel",
       run: () => open({ name: "move", store: v }),
@@ -62,7 +63,7 @@ function useStoreActions() {
       danger: true,
       off: v.is_default
         ? "Das Standardziel kann nicht entfernt werden"
-        : v.snapshots > 0 && "Enthält noch Sicherungen",
+        : v.snapshots > 0 && "Enthält noch Backups",
       run: () =>
         open({
           name: "confirm",
@@ -84,14 +85,13 @@ export default function Storage() {
   const items = useStoreActions();
   return (
     <section className="panel list">
-      <h2>
-        Speicher
+      <Actions>
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "store" })}>
             Speicherziel hinzufügen
           </button>
         )}
-      </h2>
+      </Actions>
       <List
         heads={["Name", "Belegung", "Backups", "Status", "Aktionen"]}
         find={(q) =>
@@ -323,7 +323,7 @@ export function MoveDialog({ store }: { store: Volume }) {
   // Backups ohne Auftrag verschiebt der Server nur gesammelt
   const loose = !!store.unplanned;
   return (
-    <Modal title="Sicherungen verschieben">
+    <Modal title="Backups verschieben">
       <Form
         label="Verschieben"
         off={!plans.length && !loose}
@@ -334,14 +334,14 @@ export function MoveDialog({ store }: { store: Volume }) {
           )
         }
       >
-        <Field label={"Sicherungen auf " + store.name}>
+        <Field label={"Backups auf " + store.name}>
           <select name="plan">
             {plans.map(({ plan }) => (
               <option key={plan.id} value={plan.id}>
                 {plan.name}
               </option>
             ))}
-            {loose && <option value="0">Sicherungen ohne Auftrag</option>}
+            {loose && <option value="0">Backups ohne Auftrag</option>}
           </select>
         </Field>
         <Field label="Neues Speicherziel">
@@ -357,8 +357,8 @@ export function MoveDialog({ store }: { store: Volume }) {
           <Note>Kein Auftrag verwendet dieses Speicherziel.</Note>
         ) : (
           <Note>
-            Der Auftrag sichert künftig auf das neue Ziel. Vorhandene
-            Sicherungen werden im Hintergrund übertragen.
+            Der Auftrag sichert künftig auf das neue Ziel. Vorhandene Backups
+            werden im Hintergrund übertragen.
           </Note>
         )}
       </Form>

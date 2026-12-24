@@ -186,7 +186,7 @@ pub fn start(ui: &Ui, rep: &Report) -> Result<()> {
             ),
             ("Bastion-Server", format!("Direkt in den Speicher von {}", ui.server().url)),
         ];
-        let lines = [format!("{} · {} · {} belegt", src.hostname, src.version, human(src.used())), "Wohin soll die Sicherung?".into()];
+        let lines = [format!("{} · {} · {} belegt", src.hostname, src.version, human(src.used())), "Wohin soll das Backup?".into()];
         let r = match ui.menu(TITLE, &lines, &items) {
             Some(0) => to_disk(ui, rep, &mut src),
             Some(1) => to_share(ui, rep, &src),
@@ -282,7 +282,7 @@ fn agreed(ui: &Ui, src: &Offline, target: &str, free: Option<i64>) -> bool {
     for n in &src.machine.not_included {
         lines.push(format!("Ohne:    {n}"));
     }
-    let items = [("Sicherung starten", "An diesem Rechner ändert sich nichts".into()), ("Zurück", String::new())];
+    let items = [("Backup starten", "An diesem Rechner ändert sich nichts".into()), ("Zurück", String::new())];
     ui.menu("Zusammenfassung", &lines, &items) == Some(0)
 }
 
@@ -402,7 +402,7 @@ fn to_file(ui: &Ui, rep: &Report, src: &Offline, folder: Folder, target: &str, f
     let r = watched(ui, &rep, &src.hostname, || {
         offline::write(&folder.path, &pass, &info, |store| backup::save(store, &rep, &p, snap, &src.sources(), None, Some("offline")))
     });
-    let (file, out) = r.context("Sicherung fehlgeschlagen")?;
+    let (file, out) = r.context("Backup fehlgeschlagen")?;
     rep.log(&out.message);
     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut lines = vec![
@@ -412,7 +412,7 @@ fn to_file(ui: &Ui, rep: &Report, src: &Offline, folder: Folder, target: &str, f
     ];
     let items =
         [("Datei prüfen", "Liest alles noch einmal und vergleicht die Prüfsummen".into()), ("Fertig", "Zurück zum Hauptmenü".to_owned())];
-    while ui.menu("Sicherung fertig", &lines, &items) == Some(0) {
+    while ui.menu("Backup fertig", &lines, &items) == Some(0) {
         let p = ui.progress("Datei prüfen");
         let r = Reader::open(&file.to_string_lossy(), &pass).and_then(|r| r.verify(|done| p.set(done, &[&name])));
         drop(p);
@@ -437,7 +437,7 @@ fn watched<T>(ui: &Ui, rep: &Report, name: &str, f: impl FnOnce() -> Result<T>) 
             while stopped.try_recv() == Err(TryRecvError::Empty) {
                 if view.escaped(Duration::from_millis(500)) && !rep.cancel.is_set() {
                     drop(view);
-                    if ui.confirm("Sicherung abbrechen", &["Was bisher gesichert ist, wird verworfen.".into()]) {
+                    if ui.confirm("Backup abbrechen", &["Was bisher gesichert ist, wird verworfen.".into()]) {
                         rep.log("Abbruch am Rettungssystem");
                         rep.cancel.set();
                     }
@@ -480,7 +480,7 @@ fn to_server(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {
         let last = |k: &Known| if k.last_backup > 0 { day(k.last_backup) } else { "–".into() };
         let mut rows: Vec<_> = known.iter().map(|k| vec![k.hostname.clone(), k.os_version.clone(), last(k)]).collect();
         rows.push(vec!["Neues System".into(), "eigener Eintrag".into(), String::new()]);
-        let lines = ["Ein System mit diesem Namen gibt es schon. Gehört die Sicherung dazu?".into()];
+        let lines = ["Ein System mit diesem Namen gibt es schon. Gehört das Backup dazu?".into()];
         let cols = [("System", 20), ("Betriebssystem", 40), ("Letztes Backup", 16)];
         let Some(i) = ui.choose("System wählen", &lines, &cols, &rows) else { return Ok(false) };
         agent = known.get(i).map(|k| k.id.clone()).unwrap_or_default();
@@ -519,10 +519,10 @@ fn to_server(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {
             break;
         }
     }
-    ensure!(out.success, "Sicherung fehlgeschlagen: {}", out.message);
+    ensure!(out.success, "Backup fehlgeschlagen: {}", out.message);
     told.context("Die Daten sind auf dem Server, aber das Ergebnis kam nicht an")?;
     let lines = [format!("{} liegt auf {}.", src.hostname, server.url), out.message, format!("Dauer {}", span(start.elapsed()))];
-    ui.message("Sicherung fertig", &lines, false, None);
+    ui.message("Backup fertig", &lines, false, None);
     Ok(true)
 }
 

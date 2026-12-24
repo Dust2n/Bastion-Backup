@@ -445,7 +445,7 @@ def main():
                 m.keys("\x1b[B" * next(i for i, r in enumerate(rows) if r[1] == without) + " ")
                 m.see("[ ]")
             m.keys("\r")
-            m.see("Wohin soll die Sicherung", 60)
+            m.see("Wohin soll das Backup", 60)
             assert src["hostname"] in m.screen(), m.screen()
             m.keys(target)
 
@@ -465,7 +465,7 @@ def main():
             for text in ("Neues Passwort", "wiederholen") if secret else ():
                 m.see(text)
                 m.keys(PASS + "\r")
-            m.see("Sicherung fertig", 240)
+            m.see("Backup fertig", 240)
             m.keys("1")
             m.see("Geprüft: Die Datei ist vollständig", 120)
             m.keys("2")
@@ -495,7 +495,7 @@ def main():
         sign_in("falsches Passwort")
         m.see("error(13)")  # keine Berechtigung
         m.keys("\r")
-        m.see("Wohin soll die Sicherung")
+        m.see("Wohin soll das Backup")
         m.keys("2")
         sign_in(PASS)
         new_file("/daten2", secret=False)
@@ -518,7 +518,7 @@ def main():
         m.keys("\r")
         m.see("Zusammenfassung")
         m.keys("1")
-        m.see("Sicherung fertig", 240)
+        m.see("Backup fertig", 240)
         m.keys("\r")
         m.see("Bastion Rettungssystem")
         m.off()

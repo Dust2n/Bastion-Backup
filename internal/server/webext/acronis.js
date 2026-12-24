@@ -1,5 +1,5 @@
 // Wiederherstellung › Acronis-Import: Speicherorte mit .tibx-Archiven
-// durchsuchen und einzelne Zeitpunkte als Sicherung oder neue VM übernehmen.
+// durchsuchen und einzelne Zeitpunkte als Backup oder neue VM übernehmen.
 import { h, api, state, note, field, check, block, fold, actions, grid, options, jobState, openJob, table, button, dialog, confirm, form, toast } from './ui.js';
 import { bytes, when, networks, volumesText, collectArchives, placeFor } from './logic.js';
 
@@ -28,7 +28,7 @@ function sourceDialog(s, readers, reload) {
 
 // Einzelnes Archiv oder VHDX-Dateien ohne Speicherort.
 function fileDialog(agents, readers) {
-  const mode = h('select', {}, options([['tibx', 'Acronis-Archiv (.tibx)'], ['vhdx', 'In VHDX umgewandelte Sicherung']]));
+  const mode = h('select', {}, options([['tibx', 'Acronis-Archiv (.tibx)'], ['vhdx', 'In VHDX umgewandeltes Backup']]));
   const archive = h('input', { name: 'archive', required: true, placeholder: '\\\\nas\\acronis\\PC-01.tibx' });
   const files = h('textarea', { name: 'files', rows: 3, placeholder: 'D:\\Export\\PC-01.vhdx' });
   const tibx = h('div', { class: 'form' }, field('Archivdatei', archive, 'Übernommen wird der neueste Zeitpunkt.'), fold('Zugangsdaten',
@@ -38,14 +38,14 @@ function fileDialog(agents, readers) {
   const sync = () => { const t = mode.value === 'tibx'; tibx.hidden = !t; vhdx.hidden = t; archive.required = t; files.required = !t; };
   mode.onchange = sync;
   sync();
-  const name = h('input', { name: 'hostname', placeholder: 'Leer = Name aus der Sicherung' });
+  const name = h('input', { name: 'hostname', placeholder: 'Leer = Name aus dem Backup' });
   const nameField = field('Name', name);
   const target = h('select', { name: 'target', onchange: () => { nameField.hidden = !!target.value; } }, options([['', 'Neues System'], ...machines(agents).map((a) => [a.id, a.hostname])]));
   const d = dialog('Einzelne Datei importieren', form([
     field('Quelle', mode), tibx, vhdx,
     field('Gelesen von', h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a)])))),
     grid(field('Gehört zu', target), nameField),
-    field('Zeitpunkt der Sicherung', h('input', { type: 'datetime-local', name: 'time' }), 'Leer = Zeitpunkt aus dem Archiv, bei VHDX jetzt.'),
+    field('Zeitpunkt des Backups', h('input', { type: 'datetime-local', name: 'time' }), 'Leer = Zeitpunkt aus dem Archiv, bei VHDX jetzt.'),
   ], 'Importieren', async (v) => {
     const body = { agent_id: v.agent_id, target: v.target, hostname: v.target ? '' : v.hostname.trim(), source: 'Acronis', time: v.time ? Math.floor(new Date(v.time).getTime() / 1000) : 0 };
     if (mode.value === 'tibx') Object.assign(body, { archive: v.archive.trim(), share_user: v.share_user.trim(), share_password: v.share_password, archive_password: v.archive_password });
@@ -100,10 +100,10 @@ async function importDialog(e, agents) {
     vm.recovery.required = asVM;
   } }, h('b', {}, title), h('small', {}, text));
   const d = dialog(e.name + ' importieren', form([
-    grid(field('Zeitpunkt', h('select', { name: 'backup_id' }, options(e.backups.map((b) => [b.id, `${when(b.time)} · ${kinds[b.type] || b.type || 'Sicherung'}${done.has(b.id) ? ' · schon importiert' : busy.has(b.id) ? ' · wird importiert' : ''}`, busy.has(b.id)]), next?.id))),
+    grid(field('Zeitpunkt', h('select', { name: 'backup_id' }, options(e.backups.map((b) => [b.id, `${when(b.time)} · ${kinds[b.type] || b.type || 'Backup'}${done.has(b.id) ? ' · schon importiert' : busy.has(b.id) ? ' · wird importiert' : ''}`, busy.has(b.id)]), next?.id))),
       e.places.length > 1 ? field('Lesen aus', h('select', { name: 'place' }, options(e.places.map((p, i) => [i, p.source.name + (p.source.agent_online ? '' : ' (offline)')]), 0))) : null),
     grid(field('Gehört zu', target, 'Läuft dort schon ein Bastion-Agent, das System auswählen.'), nameField),
-    h('div', { class: 'ext-choice' }, choice(false, 'Als Sicherung', 'Steht danach bei den Sicherungsständen und lässt sich jederzeit wiederherstellen.'),
+    h('div', { class: 'ext-choice' }, choice(false, 'Als Backup', 'Steht danach bei den Backup-Ständen und lässt sich jederzeit wiederherstellen.'),
       choice(true, 'Als neue VM', targets.length ? 'Legt nach dem Import eine VM auf Hyper-V oder Proxmox an.' : 'Kein Hyper-V- oder Proxmox-Host online.', !targets.length)),
     vm.el,
   ], 'Importieren', async (v) => {
@@ -163,7 +163,7 @@ export async function acronisPage(el, ctx) {
     ['', (s) => h('div', { class: 'inline' },
       button('Durchsuchen', async () => { await api(`acronis/${s.id}/scan`, 'POST'); await load(); }),
       button('Bearbeiten', () => sourceDialog(s, readers, load)),
-      button('Entfernen', () => confirm('Speicherort entfernen', `„${s.name}“ wird entfernt. Importierte Sicherungen und die Acronis-Archive bleiben erhalten.`, 'Entfernen', async () => { await api('acronis/' + s.id, 'DELETE'); await load(); }, true), 'danger'))],
+      button('Entfernen', () => confirm('Speicherort entfernen', `„${s.name}“ wird entfernt. Importierte Backups und die Acronis-Archive bleiben erhalten.`, 'Entfernen', async () => { await api('acronis/' + s.id, 'DELETE'); await load(); }, true), 'danger'))],
   ], data.sources, 'Noch kein Speicherort. Hinzufügen, wo Acronis die .tibx-Archive ablegt.'));
   const load = async () => {
     [data, agents] = await Promise.all([api('acronis'), api('agents')]);

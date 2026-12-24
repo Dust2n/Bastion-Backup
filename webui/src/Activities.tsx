@@ -72,7 +72,7 @@ function useJobActions() {
           open({
             name: "confirm",
             title: "Vorgang abbrechen",
-            text: `${title(j)} für ${machine(j)} abbrechen? Bereits übertragene Daten ergeben keinen Sicherungsstand.`,
+            text: `${title(j)} für ${machine(j)} abbrechen? Bereits übertragene Daten ergeben keinen Backup-Stand.`,
             label: "Vorgang abbrechen",
             danger: true,
             run: () => act.cancel(j),
@@ -86,7 +86,6 @@ export default function Activities({ tab }: { tab: string }) {
   const { go } = useApp();
   return (
     <section className="panel list">
-      <h2>Aktivitäten</h2>
       <Tabs tabs={activityTabs} tab={tab} go={(t) => go("Aktivitäten", t)} />
       {tab === "Verlauf" ? <Past key={tab} /> : <Running key="Laufend" />}
     </section>

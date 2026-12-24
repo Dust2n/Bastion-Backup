@@ -26,8 +26,8 @@ export const scheduleText = (rule) => rule ? (rule.day === -1 ? 'Täglich' : day
 const scopes = {
   '@image': 'Systemabbild starten',
   '@check-image': 'Systemabbild prüfen',
-  '@check-files': 'Dateisicherung prüfen',
-  '@check-vm': 'VM-Sicherungen des Hosts prüfen',
+  '@check-files': 'Datei-Backup prüfen',
+  '@check-vm': 'VM-Backups des Hosts prüfen',
 };
 export const testKind = (vm) => scopes[vm] || 'VM starten';
 export const isCheck = (vm) => vm.startsWith('@check-');

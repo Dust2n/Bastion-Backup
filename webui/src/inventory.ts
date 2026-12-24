@@ -34,18 +34,24 @@ export function normalizeInventory(records: HostRecord[]) {
 export const imageable = (a: Agent) =>
   !!a.parentId || (platformName(a) !== "VMware ESXi" && !a.proxy);
 // Eine ausgeschaltete VM ist kein Ausfall
-export const isOffline = (a: Agent) => !a.online && !a.parentId;
-// Alter der letzten Sicherung nach der Warnfrist des Servers. 0 Tage schaltet
-// die Frist ab, dann zählt nur, ob es überhaupt eine Sicherung gibt
+export const isOffline = (a: Agent) => !a.online && !a.parentId && !a.away;
+// Ab diesem Zeitpunkt ist eine Sicherung aktuell. Für Laptops gilt ihre längere
+// Frist. 0 Tage schaltet die Frist ab, dann reicht irgendeine Sicherung
+export function dueSince(d: Data, a: Agent) {
+  const { stale_days: days = 3, laptop_days = 14 } = d.summary;
+  return days > 0
+    ? now() - (a.laptop ? Math.max(days, laptop_days) : days) * 86400
+    : 0;
+}
+// Alter der letzten Sicherung nach der Warnfrist des Servers
 export function freshness(d: Data, a: Agent): "ok" | "late" | "never" | "none" {
   if (!imageable(a)) return "none";
   if (!a.last_backup) return "never";
-  const days = d.summary.stale_days ?? 3;
-  return days > 0 && a.last_backup < now() - days * 86400 ? "late" : "ok";
+  return a.last_backup < dueSince(d, a) ? "late" : "ok";
 }
 export const systemFilters: Record<string, (d: Data, a: Agent) => boolean> = {
   Offline: (_, a) => isOffline(a),
-  "Sicherung überfällig": (d, a) => ["late", "never"].includes(freshness(d, a)),
+  "Backup überfällig": (d, a) => ["late", "never"].includes(freshness(d, a)),
   "Update verfügbar": (_, a) => !!a.update_available,
 };
 

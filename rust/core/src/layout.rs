@@ -266,7 +266,7 @@ pub fn image_disks(s: &Snapshot) -> Result<Vec<Disk>> {
     if let Some(v) = s.volumes.iter().find(|v| v.key.is_empty() || v.bytes < 0) {
         bail!("ungültiges Volume {:?}", v.key);
     }
-    ensure!(sizes.len() == s.volumes.len(), "Ein Volume steht mehrfach in der Sicherung");
+    ensure!(sizes.len() == s.volumes.len(), "Ein Volume steht mehrfach im Backup");
     let (mut seen, mut used, mut out, mut systems) = (HashSet::new(), HashSet::new(), vec![], 0);
     for src in &layout.disks {
         let mut d = src.with_sizes(&sizes);

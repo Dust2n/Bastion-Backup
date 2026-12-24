@@ -346,20 +346,27 @@ impl Server {
         let (agent, plan, params, attempts) = row.context("Nur fehlgeschlagene Backups ohne gespeicherten Snapshot und ohne Folgeauftrag können wiederholt werden. Prüfe auch die Maschine.")?;
         let mut b: BackupParams = serde_json::from_str(&params).context("Backup-Typ fehlt oder ist ungültig")?;
         ensure!(["image", "files", VM].contains(&&*b.kind), "Backup-Typ fehlt oder ist ungültig");
-        ensure!(!b.rescue, "Diese Sicherung lässt sich nur im Rettungssystem wiederholen");
+        ensure!(!b.rescue, "Dieses Backup lässt sich nur im Rettungssystem wiederholen");
         self.check_plan(plan, &agent, &b.kind, auto)?;
         let mut retry = Retry { parent: id, ..Retry::default() };
+        let laptop = auto && self.is_laptop(&agent)?;
         if auto {
-            if attempts >= self.db.setting_int("backup_retries", 1).min(3) {
+            if !laptop && attempts >= self.db.setting_int("backup_retries", 1).min(3) {
                 return Ok(None);
             }
             retry.attempt = attempts + 1;
-            retry.due = now() + 300 * retry.attempt;
+            retry.due = now() + 300 * retry.attempt.min(3);
         }
         // Vorgänger und Ausnahmen gelten von dem Zeitpunkt, zu dem es losgeht
         (b.parent, b.exclude_paths, b.plan_id) = (String::new(), vec![], plan);
         let child = self.enqueue_locked(&agent, plan, BACKUP, &json!(b), by, &retry)?;
         self.db.audit(by, "backup_retry", &format!("{id} → {child}"));
+        if laptop {
+            // Zugeklappt oder unterwegs ist kein Fehler
+            let sql =
+                "UPDATE jobs SET status='canceled',message='Verbindung zum Laptop unterbrochen, das Backup wird nachgeholt' WHERE id=?";
+            self.db.exec(sql, [id])?;
+        }
         self.publish_job(id);
         Ok(Some(child))
     }
@@ -387,7 +394,7 @@ impl Server {
     fn retry_valid(&self, r: &Retry, plan: i64, agent: &str, params: &str) -> Result<()> {
         let sql = "SELECT COUNT(*) FROM agents WHERE id=? AND removed=0 AND NOT EXISTS(SELECT 1 FROM snapshots WHERE job_id=?)";
         ensure!(self.db.count(sql, (agent, r.parent))? > 0, "Maschine nicht verfügbar oder Backup bereits gespeichert");
-        ensure!(r.attempt <= self.db.setting_int("backup_retries", 1), "Automatische Wiederholung deaktiviert");
+        ensure!(r.attempt <= self.db.setting_int("backup_retries", 1) || self.is_laptop(agent)?, "Automatische Wiederholung deaktiviert");
         let b: BackupParams = serde_json::from_str(params).context("Ungültige Backup-Parameter")?;
         self.check_plan(plan, agent, &b.kind, r.attempt > 0)
     }

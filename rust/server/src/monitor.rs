@@ -5,6 +5,7 @@ use crate::auth::same;
 use crate::db::now;
 use crate::http::{App, Reply, Req, fail, json};
 use crate::jobs::ONLINE;
+use crate::machines::LAPTOPS;
 use crate::state::{Server, disk_free};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -26,17 +27,22 @@ pub fn show(s: &App, r: &Req, (): &()) -> Reply {
 }
 
 fn status(s: &Server) -> Result<Value> {
-    let (t, stale) = (now(), s.db.setting_int("notify_stale_days", 3) * 86400);
+    let (t, limits) = (now(), s.limits());
     let mut problems = vec![];
-    let sql = "SELECT a.id,a.hostname,a.last_seen,
+    let sql = format!(
+        "SELECT a.id,a.hostname,a.last_seen,
         COALESCE((SELECT MAX(time) FROM snapshots sn WHERE sn.agent_id=a.id AND sn.deleted=0 AND sn.damaged=0),0),
-        COALESCE((SELECT status FROM jobs j WHERE j.agent_id=a.id AND j.type='backup' AND j.status IN ('success','failed','canceled') ORDER BY j.id DESC LIMIT 1),'')
-        FROM agents a WHERE a.removed=0 AND a.imported=0 ORDER BY a.hostname";
-    let agents = s.db.rows(sql, [], |r| {
+        COALESCE((SELECT status FROM jobs j WHERE j.agent_id=a.id AND j.type='backup' AND j.status IN ('success','failed','canceled') ORDER BY j.id DESC LIMIT 1),''),a.id IN {LAPTOPS}
+        FROM agents a WHERE a.removed=0 AND a.imported=0 ORDER BY a.hostname"
+    );
+    let agents = s.db.rows(&sql, [], |r| {
         let (host, seen, last, result) = (r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?);
         let age = if last > 0 { t - last } else { -1 };
-        let old = last == 0 || (stale > 0 && age > stale);
-        if last == 0 {
+        let laptop = r.get::<_, bool>(5)?;
+        let old = last < if laptop { limits.laptop_backup } else { limits.backup };
+        if laptop && seen < limits.laptop_seen {
+            problems.push(format!("{host}: seit {} Tagen nicht verbunden", (t - seen) / 86400));
+        } else if last == 0 {
             problems.push(format!("{host}: kein Backup vorhanden"));
         } else if old {
             problems.push(format!("{host}: letztes Backup zu alt"));
@@ -71,13 +77,13 @@ fn status(s: &Server) -> Result<Value> {
     let last = parsed("dr_status");
     let mut saved = 0;
     if s.db.setting("dr_passphrase", "").is_empty() {
-        problems.push("Server-Sicherung nicht eingerichtet".into());
+        problems.push("Server-Backup nicht eingerichtet".into());
     } else if last["ok"] != true {
-        problems.push("letzte Server-Sicherung fehlgeschlagen oder nie gelaufen".into());
+        problems.push("letztes Server-Backup fehlgeschlagen oder nie gelaufen".into());
     } else {
         saved = last["time"].as_i64().unwrap_or(0);
         if t - saved > 3 * 86400 {
-            problems.push("Server-Sicherung älter als 3 Tage".into());
+            problems.push("Server-Backup älter als 3 Tage".into());
         }
     }
     Ok(

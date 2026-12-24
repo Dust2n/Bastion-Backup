@@ -22,9 +22,11 @@ export default function Chart({
     const node = ref.current!,
       chart = init(node, undefined, { renderer: "svg" });
     const fontFamily = getComputedStyle(node).fontFamily;
+    // Beschriftung im Verhältnis zur übrigen Schrift
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     const axis = {
       fontFamily,
-      fontSize: 13,
+      fontSize: 0.8125 * rem,
       // Merkfarbe: style.css ersetzt sie durch --muted, passend zum Farbschema
       color: "#7d8796",
     };
@@ -44,7 +46,7 @@ export default function Chart({
         padding: [8, 11],
         textStyle: {
           color: "#ffffff",
-          fontSize: 14,
+          fontSize: 0.875 * rem,
           fontFamily,
         },
         valueFormatter: (x: number) => x.toLocaleString("de-DE") + " " + unit,

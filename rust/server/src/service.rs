@@ -27,7 +27,7 @@ pub fn install(args: &[String]) -> Result<()> {
     let exe = std::env::current_exe()?;
     let line = std::iter::once(quote(&exe.to_string_lossy())).chain(args.iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ");
     let unit = format!(
-        "[Unit]\nDescription=Bastion Backup Server\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart={line}\nRestart=always\nRestartSec=5\nLimitNOFILE=65536\n\n[Install]\nWantedBy=multi-user.target\n"
+        "[Unit]\nDescription=Bastion Backup Server\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart={line}\nRestart=always\nRestartSec=5\nLimitNOFILE=65536\nEnvironment=MALLOC_ARENA_MAX=2\n\n[Install]\nWantedBy=multi-user.target\n"
     );
     fs::write(UNIT, unit).context(UNIT)?;
     systemctl(&["daemon-reload"])?;

@@ -22,7 +22,7 @@ Was nachweislich funktioniert, womit es geprüft wurde und was noch offen ist.
 | 24.12.2026 | 0.8.0+rc2 (Vorstand) | derselbe | Installiertes Windows finden | ❌ Die Windows-Partition hatte keinen Laufwerksbuchstaben. Behoben, danach ✅ |
 | 24.12.2026 | 0.8.0+rc2 (Vorstand) | derselbe | USB-NVMe (954 GiB) im Rettungssystem formatiert und den PC darauf gesichert, anfangs rund 250 MiB/s | ✅ |
 | 24.12.2026 | 0.8.0+rc1 (Server) | derselbe | Die Datei im Browser am Server importiert, 40,7 GiB | ✅ im zweiten Anlauf. Beim ersten brach die Übertragung nach 5 % ab, Ursache nicht geklärt |
-| 24.12.2026 | 0.8.0+rc2 | zweiter Büro-PC, gleiches Modell, anderes Gerät | Diese Sicherung vom Server zurückgespielt, 40,7 GiB in 8:18 Minuten | ✅ |
+| 24.12.2026 | 0.8.0+rc2 | zweiter Büro-PC, gleiches Modell, anderes Gerät | Dieses Backup vom Server zurückgespielt, 40,7 GiB in 8:18 Minuten | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | derselbe zweite PC | Zurückgespieltes Windows startet, Anmeldung klappt, Geräte-Manager ohne Warnungen | ✅ |
 
 ## Quer zwischen den Hosts
@@ -34,12 +34,12 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 24.12.2026 | nach 0.8.0+rc2 | ESXi, Proxmox und Hyper-V nur mit Adresse, Benutzer und Passwort angebunden, in 2, 4 und 33 Sekunden | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | ESXi direkt vom Server: VM mit drei Platten an drei Controllern zweimal gesichert, als neue VM zurück, gleich | ✅ im zweiten Anlauf. Vorher scheiterte die zweite Platte an einer wiederverwendeten Verbindung |
 | 24.12.2026 | nach 0.8.0+rc2 | Linux-VM im Kreis: Proxmox → ESXi → Hyper-V → Proxmox → Hyper-V → ESXi → Proxmox, nach jedem Schritt gleich | ✅ Kopien auf ESXi, Hyper-V und Proxmox gestartet |
-| 24.12.2026 | nach 0.8.0+rc2 | Netzwerkkarte bleibt dabei erhalten | ❌ Bei einer nie gestarteten VM auf ESXi fehlte sie in der Sicherung. Behoben |
+| 24.12.2026 | nach 0.8.0+rc2 | Netzwerkkarte bleibt dabei erhalten | ❌ Bei einer nie gestarteten VM auf ESXi fehlte sie im Backup. Behoben |
 | 24.12.2026 | nach 0.8.0+rc2 | VM mit drei Platten und Netzwerkkarte im Kreis: ESXi → Hyper-V → Proxmox → ESXi → Proxmox → Hyper-V → ESXi, nach jedem Schritt gleich | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Systemabbild Debian 13 → ESXi, startet bis zur Anmeldung | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Systemabbild Windows Server 2025 (17,5 GiB) → ESXi, startet bis zur Anmeldung | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Systemabbild Debian 13 → Proxmox und → Hyper-V, startet jeweils bis zur Anmeldung | ✅ |
-| 24.12.2026 | nach 0.8.0+rc2 | VM-Sicherungen von ESXi und Hyper-V mit dem Linux-Rettungssystem auf einen leeren Rechner (QEMU), starten, Prüfsumme im Gast stimmt | ✅ |
+| 24.12.2026 | nach 0.8.0+rc2 | VM-Backups von ESXi und Hyper-V mit dem Linux-Rettungssystem auf einen leeren Rechner (QEMU), starten, Prüfsumme im Gast stimmt | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | ESXi: laufende VM ohne VMware Tools gesichert und zurückgespielt; Verbindung über einen Agent statt direkt | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | ESXi: Abbruch beim Hochladen und mitten im Rettungssystem, es bleiben keine VM und keine Dateien zurück | ✅ |
 
@@ -47,7 +47,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
-| 24.12.2026 | 0.8.0+rc2 | Linux, `rettungstest.py` vollständig (12 Minuten). Darin: sichern auf eine dabei formatierte Platte, auf eine Freigabe ohne Passwort und auf den Server; alle drei Sicherungen zurückgespielt und gestartet; Inhalt gleich; gesicherte Platten unverändert | ✅ |
+| 24.12.2026 | 0.8.0+rc2 | Linux, `rettungstest.py` vollständig (12 Minuten). Darin: sichern auf eine dabei formatierte Platte, auf eine Freigabe ohne Passwort und auf den Server; alle drei Backups zurückgespielt und gestartet; Inhalt gleich; gesicherte Platten unverändert | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Linux, `rettungstest.py` erneut vollständig, mit dem Agent für ESXi | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | Linux: Platte zum Formatieren auswählen | ❌ Auch die Systemplatte stand zur Wahl. Vor der Veröffentlichung behoben, der Test prüft es seitdem |
 | 24.12.2026 | 0.8.0+rc2 | Windows Server 2025 auf NVMe ohne Laufwerksbuchstaben: USB-Platte formatiert, ohne Passwort gesichert (25,9 GiB in knapp 2 Minuten), Datei geprüft | ✅ |
@@ -58,7 +58,11 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
-| 24.12.2026 | 0.8.0+rc2 | `servertest.py`: Abstürze von Server und Agent mitten in der Sicherung, beschädigter Block, Löschen mit Freigabe, Wechsel zum Go-Server und zurück | ✅ |
+| 25.12.2026 | nach 0.8.0+rc3 | `lasttest.py` mit 200 gespielten Geräten und 180 Tagen Verlauf (36.000 Vorgänge, Datenbank 77 MiB), alle Backups (je 2 MiB) auf einmal: jede Abfrage der Oberfläche in höchstens 79 ms, Server 136 MiB Arbeitsspeicher | ✅ Vorher 753 MiB: Der Server gab Speicher nicht zurück. Behoben |
+| 25.12.2026 | nach 0.8.0+rc3 | Dasselbe mit 1000 Geräten (180.000 Vorgänge, Datenbank 386 MiB): jede Abfrage in höchstens 440 ms, 618 MiB Arbeitsspeicher | ✅ Vorher 3,7 GiB |
+| 25.12.2026 | nach 0.8.0+rc3 | `servertest.py`, dazu Laptops: 5 Tage ohne Verbindung keine Meldung, nach 20 Tagen Warnung in Monitoring und E-Mail, wartendes Backup verfällt nicht und läuft beim Verbinden, Abbruch mitten im Backup zählt nicht als Fehler | ✅ |
+| 25.12.2026 | nach 0.8.0+rc3 | `dateitest.py` und `vmtest.py`, auch gegen den Go-Server | ✅ |
+| 24.12.2026 | 0.8.0+rc2 | `servertest.py`: Abstürze von Server und Agent mitten im Backup, beschädigter Block, Löschen mit Freigabe, Wechsel zum Go-Server und zurück | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | `dateitest.py`: blättern, herunterladen, Export und Import, verschieben, Server neu aufsetzen | ✅ |
 
 ## Frühere Versionen
@@ -76,8 +80,9 @@ Hier stehen die Ergebnisse im Einzelnen:
 
 - Aus dem Rettungssystem auf eine NFS-Freigabe sichern
 - BitLocker auf echter Hardware
+- Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
-- Sicherung einer VM auf echte Hardware zurückspielen
+- Backup einer VM auf echte Hardware zurückspielen
 - Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
 - Pakete für ARM64 im Betrieb

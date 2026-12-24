@@ -413,7 +413,7 @@ fn folders(rep: &Report, p: &Params, missing: &mut Vec<String>, warnings: &mut V
 fn image(rep: &Report, p: &Params, snap: &mut Snapshot) -> Result<Vec<Source>> {
     let mut m = system::layout()?;
     for n in &m.not_included {
-        say!(rep, "Nicht im Systemabbild: {n}. VMs darauf mit einem VM-Backup sichern, Ordner mit einer Dateisicherung");
+        say!(rep, "Nicht im Systemabbild: {n}. VMs darauf mit einem VM-Backup sichern, Ordner mit einem Datei-Backup");
     }
     let mut skip = p.skip_volumes.clone();
     if cfg!(windows) {

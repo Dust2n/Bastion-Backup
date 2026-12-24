@@ -18,7 +18,7 @@ export function ExportDialog({ snapshot: s }: { snapshot: Snapshot }) {
     if (vm) void run(async () => know(await act.volumes(s)));
   }, []);
   return (
-    <Modal title="Sicherung exportieren">
+    <Modal title="Backup exportieren">
       <Form
         label="Exportieren"
         off={vm && !vms}
@@ -39,7 +39,7 @@ export function ExportDialog({ snapshot: s }: { snapshot: Snapshot }) {
         {vm && (
           <Field label="Umfang">
             <select name="volume">
-              <option value="">Alle VMs dieser Sicherung</option>
+              <option value="">Alle VMs dieses Backups</option>
               {vms?.map((v) => (
                 <option key={v.key} value={v.key}>
                   {v.key} ({size(v.bytes)})

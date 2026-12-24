@@ -139,7 +139,7 @@ impl Drop for Shadow {
     fn drop(&mut self) {
         // Sagt den Writern, wie es ausging. Mit dem Objekt endet die Kopie
         if self.done {
-            let _ = self.vss.wait("Sicherung abschließen", at::BACKUP_COMPLETE);
+            let _ = self.vss.wait("Backup abschließen", at::BACKUP_COMPLETE);
         } else {
             // SAFETY: ohne Angaben
             unsafe { call!(self.vss, at::ABORT_BACKUP) };

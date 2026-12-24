@@ -2,13 +2,13 @@
 import { h, api, note, button, confirm, toast } from './ui.js';
 import { whenInText } from './logic.js';
 
-const snapshots = (n) => n === 1 ? '1 Sicherung' : n + ' Sicherungen';
+const snapshots = (n) => n === 1 ? '1 Backup' : n + ' Backups';
 
 function text(n) {
   if (n.kind === 'replaces') {
     return [h('b', {}, n.hostname), ` wurde vermutlich neu installiert. Der bisherige Eintrag (zuletzt online: ${whenInText(n.other.last_seen)}) hat ${snapshots(n.other.snapshots)}.`,
       h('div', { class: 'inline' }, button('Verlauf übernehmen', () => confirm('Verlauf übernehmen',
-        `Sicherungen, Aufträge und Gruppe des bisherigen Eintrags von ${n.other.hostname} gehen auf den neuen Agent über. Der bisherige Eintrag wird entfernt. Nur übernehmen, wenn es dieselbe Maschine ist.`,
+        `Backups, Aufträge und Gruppe des bisherigen Eintrags von ${n.other.hostname} gehen auf den neuen Agent über. Der bisherige Eintrag wird entfernt. Nur übernehmen, wenn es dieselbe Maschine ist.`,
         'Übernehmen', async () => { await api(`agents/${n.id}/merge`, 'POST'); toast('Verlauf übernommen'); load(); })))];
   }
   if (n.kind === 'vmware_cert') {

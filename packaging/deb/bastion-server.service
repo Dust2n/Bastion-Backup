@@ -12,6 +12,8 @@ ExecStart=/opt/bastion-server/bastion-server -data ${BASTION_DATA} $BASTION_OPTS
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
+# Sonst behält jeder Thread nach großen Datenblöcken eigenen Speicher
+Environment=MALLOC_ARENA_MAX=2
 
 [Install]
 WantedBy=multi-user.target

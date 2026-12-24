@@ -11,7 +11,7 @@ Ziel. Das Ziel ist ein Hyper-V- oder Proxmox-Host mit Bastion-Agent oder ein
 | VM aus ESXi-Backup | Platten 1:1, Hardware angepasst | Platten 1:1 + Clusterrolle | Platten 1:1, Hardware angepasst | Platten 1:1, eigene Controller und Netzwerkkarten |
 | Systemabbild (Windows/Linux) | Rettungssystem in der VM | Rettungssystem in der VM + Clusterrolle | Rettungssystem in der VM | Rettungssystem in der VM |
 
-Auf einen **echten Rechner** geht jede dieser Sicherungen mit dem
+Auf einen **echten Rechner** geht jedes dieser Backups mit dem
 [Rettungssystem](../wiki.md#9-rettungssystem-winpe--linux--pxe), auch die einer VM.
 
 ## VM-Backups

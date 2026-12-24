@@ -185,7 +185,7 @@ export default function JobWizard({
                   required
                   maxLength={80}
                   value={p.name}
-                  placeholder="Nachtsicherung"
+                  placeholder="Nacht-Backup"
                   onChange={(e) => edit({ name: e.target.value })}
                 />
               </Field>
@@ -213,7 +213,7 @@ export default function JobWizard({
               )}
               {p.kind === "vm" && (
                 <Note>
-                  {"Sicherung der VMs auf den ausgewählten Hosts" +
+                  {"Backup der VMs auf den ausgewählten Hosts" +
                     (p.paths?.length ? ": " + p.paths.join(", ") : "")}
                 </Note>
               )}
@@ -235,7 +235,7 @@ export default function JobWizard({
               {(p.targets?.length ?? 0) > 1 && (
                 <small>
                   Die Ordner gelten für alle ausgewählten Systeme. Fehlt einer,
-                  steht das in der Meldung der Sicherung.
+                  steht das in der Meldung des Backups.
                 </small>
               )}
             </>
@@ -264,7 +264,7 @@ export default function JobWizard({
                   checked={transfer}
                   onChange={(e) => move(e.target.checked)}
                 >
-                  Vorhandene Sicherungen auf das neue Ziel verschieben
+                  Vorhandene Backups auf das neue Ziel verschieben
                 </Check>
               )}
             </>
@@ -424,7 +424,7 @@ export default function JobWizard({
               <div className="grid">
                 <Choice
                   on={!gfs}
-                  title="Letzte Sicherungen"
+                  title="Letzte Backups"
                   hint="Feste Anzahl, ältere werden gelöscht"
                   pick={() => {
                     choose(false);
@@ -482,8 +482,8 @@ export default function JobWizard({
               </div>
               {all ? (
                 <Note tone="warn">
-                  Ohne Anzahl bleiben alle Sicherungen erhalten. Der Speicher
-                  füllt sich fortlaufend.
+                  Ohne Anzahl bleiben alle Backups erhalten. Der Speicher füllt
+                  sich fortlaufend.
                 </Note>
               ) : (
                 server &&
@@ -544,8 +544,8 @@ export default function JobWizard({
               <p>Komprimierung und Verschlüsselung sind immer aktiv.</p>
               {server ? (
                 <Note>
-                  Prüfung direkt nach der Sicherung, eigene Benachrichtigungen,
-                  Skripte und Sicherungszeitfenster sind im Server noch nicht
+                  Prüfung direkt nach dem Backup, eigene Benachrichtigungen,
+                  Skripte und Backup-Zeitfenster sind im Server noch nicht
                   verfügbar.
                 </Note>
               ) : (
@@ -554,7 +554,7 @@ export default function JobWizard({
                     checked={!!p.extra?.verify}
                     onChange={(e) => more({ verify: e.target.checked })}
                   >
-                    Integrität nach der Sicherung prüfen
+                    Integrität nach dem Backup prüfen
                   </Check>
                   <Field label="Benachrichtigung">
                     <select
@@ -569,14 +569,14 @@ export default function JobWizard({
                     </select>
                   </Field>
                   <div className="grid">
-                    <Field label="Skript vor der Sicherung">
+                    <Field label="Skript vor dem Backup">
                       <input
                         value={p.extra?.before ?? ""}
                         placeholder="/opt/skripte/vorher.sh"
                         onChange={(e) => more({ before: e.target.value })}
                       />
                     </Field>
-                    <Field label="Skript nach der Sicherung">
+                    <Field label="Skript nach dem Backup">
                       <input
                         value={p.extra?.behind ?? ""}
                         placeholder="/opt/skripte/danach.sh"
@@ -618,7 +618,7 @@ export default function JobWizard({
                   Math.round((p.bandwidth_kbps * 8.192) / 1000) + " Mbit/s",
                 ],
                 moved &&
-                  transfer && ["Vorhandene Sicherungen", "Werden verschoben"],
+                  transfer && ["Vorhandene Backups", "Werden verschoben"],
               ]}
             />
           )}

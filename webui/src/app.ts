@@ -36,6 +36,8 @@ export type Dialog =
       run: () => Promise<string>;
     };
 export type App = {
+  // Platz für die Aktionen der Seite in der Symbolleiste
+  slot: HTMLElement | null;
   d: Data;
   act: Actions;
   // Rechte nach Rolle, der Server prüft sie zusätzlich

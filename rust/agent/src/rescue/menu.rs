@@ -166,7 +166,7 @@ pub fn connect(ui: &Ui, rep: &Report, ticket: Ticket) -> Result<Option<Order>> {
         for n in 1..=10 {
             match client.get_json::<Info>("/api/rescue/info", SHORT) {
                 Ok(i) => {
-                    ensure!(i.job_id == ticket.job_id && i.snapshot.id == ticket.snapshot_id, "Der Auftrag passt nicht zur Sicherung");
+                    ensure!(i.job_id == ticket.job_id && i.snapshot.id == ticket.snapshot_id, "Der Auftrag passt nicht zum Backup");
                     super::sync_clock(&server);
                     return Ok(Some(Order { ticket, source: Source::Server(client), snap: i.snapshot, volume: i.volume }));
                 }

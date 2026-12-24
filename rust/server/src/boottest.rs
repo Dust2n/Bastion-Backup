@@ -64,7 +64,7 @@ fn prepare(s: &Server, r: &Rule) -> Result<Value> {
         let sql = "SELECT id,damaged<>0 OR (verified<>0 AND verify_ok<>1) FROM snapshots WHERE deleted=0 AND agent_id=? AND kind=?
             ORDER BY time DESC,rowid DESC LIMIT 1";
         let row = s.db.row(sql, (&r.source, kind), |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
-        let (id, broken) = row.context("Keine passende Sicherung für diese Maschine vorhanden")?;
+        let (id, broken) = row.context("Kein passendes Backup für diese Maschine vorhanden")?;
         p["snapshot_id"] = json!(id);
         if !image {
             p["volume"] = json!("");
@@ -77,7 +77,7 @@ fn prepare(s: &Server, r: &Rule) -> Result<Value> {
     } else {
         let backups = vm_backups(s, &r.source)?.remove(&(r.source.clone(), r.vm.clone())).unwrap_or_default();
         let b = backups.first().context("Kein VM-Backup für diesen Gast vorhanden")?;
-        ensure!(!b.broken, "Die neueste Sicherung ist beschädigt oder hat einen Prüffehler");
+        ensure!(!b.broken, "Das neueste Backup ist beschädigt oder hat einen Prüffehler");
         ensure!(!b.name.is_empty(), "Kein VM-Name im Backup");
         (p["snapshot_id"], p["volume"]) = (json!(b.snapshot_id), json!(b.name));
     }

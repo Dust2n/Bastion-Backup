@@ -25,7 +25,7 @@ import {
 import { Check, Choice, Facts, Field, Modal, Note, State, Steps } from "./ui";
 
 type Kind = "files" | "system" | "vm" | "instant";
-const names = ["Sicherungsstand", "Art", "Ziel", "Bestätigung"];
+const names = ["Backup-Stand", "Art", "Ziel", "Bestätigung"];
 const labels: Record<Kind, string> = {
   files: "Einzelne Dateien und Ordner",
   system: "Ganzes System",
@@ -104,7 +104,7 @@ export default function RestoreWizard({
       : !can("restore") && "Nur für Restore-Operatoren und Administratoren";
   const off: Record<Kind, string | false> = {
     files:
-      chosen?.kind === "vm" && "VM-Sicherungen enthalten nur ganze Datenträger",
+      chosen?.kind === "vm" && "VM-Backups enthalten nur ganze Datenträger",
     system: full,
     vm: full,
     instant: server && "Im Server noch nicht verfügbar",
@@ -208,7 +208,7 @@ export default function RestoreWizard({
     (kind === "vm" && vm.mode === "replace") ||
     (kind === "files" && files.overwrite === "always");
   const problem = [
-    chosen ? "" : "Bitte einen Sicherungsstand auswählen.",
+    chosen ? "" : "Bitte einen Backup-Stand auswählen.",
     several && !guest
       ? "Bitte eine virtuelle Maschine auswählen."
       : off[kind]
@@ -316,12 +316,12 @@ export default function RestoreWizard({
               {failed && <Note tone="bad">{failed}</Note>}
               {!list && !failed && !snapshot && <p>Wird geladen …</p>}
               {list && !list.length && (
-                <Note>Für dieses System gibt es noch keine Sicherung.</Note>
+                <Note>Für dieses System gibt es noch kein Backup.</Note>
               )}
               <div
                 className="picker"
                 role="radiogroup"
-                aria-label="Sicherungsstand"
+                aria-label="Backup-Stand"
               >
                 {(list ?? (chosen ? [chosen] : [])).map((s) => (
                   <label key={s.id} className="check">
@@ -575,7 +575,7 @@ export default function RestoreWizard({
                   </div>
                   {kind === "instant" ? (
                     <Note>
-                      Die VM startet direkt aus der Sicherung. Danach werden die
+                      Die VM startet direkt aus dem Backup. Danach werden die
                       Daten im laufenden Betrieb auf den Host übertragen.
                     </Note>
                   ) : (
@@ -738,7 +738,7 @@ export default function RestoreWizard({
               <Facts
                 rows={[
                   ["System", chosen.volume ?? chosen.hostname],
-                  ["Sicherungsstand", date(chosen.time)],
+                  ["Backup-Stand", date(chosen.time)],
                   ["Art", labels[kind]],
                   kind === "files" && [
                     "Auswahl",
@@ -764,7 +764,7 @@ export default function RestoreWizard({
               />
               {chosen.verified && !chosen.verify_ok ? (
                 <Note tone="bad">
-                  Die letzte Prüfung dieser Sicherung ist fehlgeschlagen.{" "}
+                  Die letzte Prüfung dieses Backups ist fehlgeschlagen.{" "}
                   {chosen.verify_msg}
                 </Note>
               ) : null}

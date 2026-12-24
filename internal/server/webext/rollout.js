@@ -78,7 +78,7 @@ export async function rolloutPage(el, ctx) {
 
   // ---------- Installieren ----------
   const imagePlans = (plans || []).map((p) => p.plan ?? p).filter((p) => p.kind !== 'vm');
-  const roleNote = note('', 'Der Sicherungsauftrag sichert nur den Host. VMs danach unter „Sicherungen“ auswählen.');
+  const roleNote = note('', 'Der Backup-Auftrag sichert nur den Host. VMs danach unter „Aufträge“ auswählen.');
   roleNote.hidden = true;
   const install = async (v, list) => {
     const r = await api('rollouts', 'POST', { targets: list, method: v.method, cred_id: Number(v.cred_id), plan_id: Number(v.plan_id), group: v.group.trim() });
@@ -101,7 +101,7 @@ export async function rolloutPage(el, ctx) {
     roleNote,
     fold('Methode, Auftrag und Gruppe', grid(
       field('Methode', h('select', { name: 'method' }, options([['auto', 'Automatisch'], ['winrm', 'WinRM'], ['ssh', 'SSH (Linux)']])), 'Automatisch nimmt WinRM nur über HTTPS mit vertrauenswürdigem Zertifikat. Ausdrücklich gewählt läuft es auch über HTTP, dann lässt sich der Rechner nicht prüfen: kein Domänen-Admin-Konto verwenden.'),
-      field('Sicherungsauftrag', h('select', { name: 'plan_id' }, options([[0, 'Keiner'], ...imagePlans.map((p) => [p.id, p.name])]))),
+      field('Backup-Auftrag', h('select', { name: 'plan_id' }, options([[0, 'Keiner'], ...imagePlans.map((p) => [p.id, p.name])]))),
       field('Gruppe', h('input', { name: 'group' })))),
   ], 'Prüfen und installieren', async (v) => {
     const list = chosen();
