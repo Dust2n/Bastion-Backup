@@ -11,6 +11,7 @@ import { server } from "./api";
 import { useApp, useQuick } from "./app";
 import { kinds, number, share, size, used, warnAt, type Volume } from "./model";
 import {
+  Actions,
   Bar,
   Choice,
   Facts,
@@ -84,14 +85,13 @@ export default function Storage() {
   const items = useStoreActions();
   return (
     <section className="panel list">
-      <h2>
-        Speicher
+      <Actions>
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "store" })}>
             Speicherziel hinzufügen
           </button>
         )}
-      </h2>
+      </Actions>
       <List
         heads={["Name", "Belegung", "Backups", "Status", "Aktionen"]}
         find={(q) =>

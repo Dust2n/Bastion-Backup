@@ -43,14 +43,25 @@ export function alerts(d: Data): Alert[] {
         page: ["Speicher"],
       });
   }
-  for (const p of (s.problems ?? []).slice(0, 10))
+  // Viele Systeme ergeben eine Zeile, die Liste dazu steht unter „Systeme“
+  const stale = s.problems ?? [];
+  const never = stale.filter((p) => !p.last_backup).length;
+  if (stale.length)
     list.push({
-      id: "p" + p.id,
+      id: "stale",
       tone: "warn",
-      text: p.hostname + " ohne aktuelles Backup",
-      detail: p.last_backup
-        ? "Zuletzt " + date(p.last_backup)
-        : "Noch nie gesichert",
+      text:
+        stale.length === 1
+          ? stale[0].hostname + " ohne aktuelles Backup"
+          : number(stale.length) + " Systeme ohne aktuelles Backup",
+      detail:
+        never === stale.length
+          ? "Noch nie gesichert"
+          : stale.length === 1
+            ? "Zuletzt " + date(stale[0].last_backup)
+            : never
+              ? number(never) + " davon noch nie gesichert"
+              : undefined,
       page: ["Systeme", "Backup überfällig"],
     });
   for (const text of s.warnings ?? [])

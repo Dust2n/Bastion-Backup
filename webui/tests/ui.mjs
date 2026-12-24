@@ -134,15 +134,29 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     const icon = await p.locator('link[rel="icon"]').getAttribute("href");
     const file = await p.request.get(new URL(icon, origin).href);
     assert.match(file.headers()["content-type"], /svg/);
-    // Feste Schriftgröße auf jedem Bildschirm
+    // Größere Fenster und die eigene Wahl vergrößern die ganze Oberfläche
     const base = () =>
       p.evaluate(() =>
         parseFloat(getComputedStyle(document.documentElement).fontSize),
       );
-    assert.equal(await base(), 16);
+    const wide = await base();
+    assert.ok(wide > 19.5 && wide < 20.5, `${wide} px bei 1920 px Breite`);
     await p.setViewportSize({ width: 1100, height: 720 });
-    assert.equal(await base(), 16);
+    assert.ok((await base()) < 16);
     await p.setViewportSize({ width: 1920, height: 1080 });
+    await p.locator(".user").click();
+    await click("Größer");
+    assert.ok((await base()) > wide * 1.1);
+    await p.reload();
+    await p.locator(".dashboard").waitFor();
+    assert.ok((await base()) > wide * 1.1);
+    await p.locator(".user").click();
+    await p
+      .getByRole("group", { name: "Anzeigegröße" })
+      .getByText("Automatisch")
+      .click();
+    assert.equal(await base(), wide);
+    await p.keyboard.press("Escape");
     await click("Ein Löschantrag wartet auf Freigabe");
     await p.getByRole("tab", { name: "Freigaben", selected: true }).waitFor();
     await p.goBack();

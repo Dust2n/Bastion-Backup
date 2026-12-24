@@ -126,7 +126,9 @@ const Brand = () => (
 function App() {
   const [place, show] = useState(readPlace),
     [look, wear] = useState<string>(() => localStorage.theme ?? "system"),
-    [wide, fold] = useState(localStorage.sidebar === "off");
+    [scale, zoom] = useState<string>(() => localStorage.size ?? ""),
+    [wide, fold] = useState(localStorage.sidebar === "off"),
+    [slot, dock] = useState<HTMLElement | null>(null);
   const [q, query] = useState(""),
     [dialog, open] = useState<Dialog | undefined>(() =>
       place.job ? { name: "job", id: place.job } : undefined,
@@ -187,6 +189,9 @@ function App() {
     dark.addEventListener("change", paint);
     return () => dark.removeEventListener("change", paint);
   }, [look]);
+  useEffect(() => {
+    document.documentElement.dataset.size = localStorage.size = scale;
+  }, [scale]);
   useEffect(() => {
     localStorage.sidebar = wide ? "off" : "on";
   }, [wide]);
@@ -266,6 +271,7 @@ function App() {
   const can: Context["can"] = (right) => allowed(d.user.role, right);
   const context: Context = {
     d,
+    slot,
     act,
     can,
     open,
@@ -338,7 +344,9 @@ function App() {
             >
               <PanelLeft />
             </button>
+            <h1>{page}</h1>
             {!server && <span className="mode">Demodaten</span>}
+            <div className="slot tools" ref={dock} />
             <div
               className="search"
               onBlur={(e) => {
@@ -421,6 +429,8 @@ function App() {
             exit={exit}
             look={look}
             wear={wear}
+            scale={scale}
+            zoom={zoom}
           />
         )}
         {notice.text && <Toast key={"n" + notice.id} text={notice.text} />}
@@ -515,9 +525,38 @@ type Look = {
   exit: () => Promise<void>;
   look: string;
   wear: (look: string) => void;
+  scale: string;
+  zoom: (scale: string) => void;
 };
+const scales = { small: "Kleiner", "": "Automatisch", large: "Größer" };
 const looks = { system: "Automatisch", light: "Hell", dark: "Dunkel" };
-function Profile({ exit, look, wear }: Look) {
+// Eine Einstellung mit wenigen Werten als Umschalter
+function Pick({
+  name,
+  names,
+  value,
+  pick,
+}: {
+  name: string;
+  names: Record<string, string>;
+  value: string;
+  pick: (value: string) => void;
+}) {
+  return (
+    <div className="filters" role="group" aria-label={name}>
+      {Object.entries(names).map(([key, text]) => (
+        <button
+          key={key}
+          aria-pressed={key === value}
+          onClick={() => pick(key)}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+function Profile({ exit, look, wear, scale, zoom }: Look) {
   const { d, open } = useApp();
   const { busy, error, run } = useRun();
   return (
@@ -528,17 +567,21 @@ function Profile({ exit, look, wear }: Look) {
           ["Rolle", roles[d.user.role] ?? d.user.role],
           [
             "Erscheinungsbild",
-            <div className="filters" role="group" aria-label="Erscheinungsbild">
-              {Object.entries(looks).map(([key, name]) => (
-                <button
-                  key={key}
-                  aria-pressed={key === look}
-                  onClick={() => wear(key)}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>,
+            <Pick
+              name="Erscheinungsbild"
+              names={looks}
+              value={look}
+              pick={wear}
+            />,
+          ],
+          [
+            "Anzeigegröße",
+            <Pick
+              name="Anzeigegröße"
+              names={scales}
+              value={scale}
+              pick={zoom}
+            />,
           ],
         ]}
       />

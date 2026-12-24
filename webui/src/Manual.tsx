@@ -1,3 +1,4 @@
+import { Actions } from "./ui";
 import { Printer } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request, server } from "./api";
@@ -86,16 +87,15 @@ export default function Manual({ at }: { at: string }) {
   });
   return (
     <section className="panel list manual">
-      <h2>
-        Handbuch
+      <Actions>
         {html && (
-          <span className="tools">
+          <>
             <button onClick={() => print()}>
               <Printer /> Drucken
             </button>
-          </span>
+          </>
         )}
-      </h2>
+      </Actions>
       {!html ? (
         <p role={error ? "alert" : undefined}>
           {error ||

@@ -396,7 +396,11 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Viele Meldungen",
     "viewer",
     async ({ p, click }) => {
-      await p.locator(".alerts li").nth(4).waitFor();
+      // Gleiche Meldungen stehen in einer Zeile
+      await p
+        .locator(".alerts li", { hasText: "8 Systeme ohne aktuelles Backup" })
+        .getByText("3 davon noch nie gesichert")
+        .waitFor();
       assert.equal(await p.locator(".alerts li").count(), 5);
       await click("Weitere anzeigen (3)");
       assert.equal(await p.locator(".alerts li").count(), 8);
@@ -407,8 +411,9 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         problems: Array.from({ length: 8 }, (_, i) => ({
           id: "p" + i,
           hostname: "alt" + i,
-          last_backup: 0,
+          last_backup: i < 3 ? 0 : old,
         })),
+        warnings: Array.from({ length: 7 }, (_, i) => "Hinweis " + i),
       },
     },
   );

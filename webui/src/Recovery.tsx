@@ -12,16 +12,15 @@ import { server } from "./api";
 import { useApp, useQuick } from "./app";
 import { csv, date, kinds, now, size, title, type Snapshot } from "./model";
 import { Verified } from "./Restore";
-import { Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
+import { Actions, Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
 
 export const recoveryTabs = ["Backup-Stände", "Durchgeführt"];
 export default function Recovery({ tab }: { tab: string }) {
   const { go, open, can } = useApp();
   return (
     <section className="panel list">
-      <h2>
-        Wiederherstellung
-        <div className="tools">
+      <Actions>
+        <>
           {can("admin") && (
             <button onClick={() => open({ name: "import" })}>
               Datei importieren
@@ -35,8 +34,8 @@ export default function Recovery({ tab }: { tab: string }) {
               Wiederherstellen
             </button>
           )}
-        </div>
-      </h2>
+        </>
+      </Actions>
       <Tabs
         tabs={recoveryTabs}
         tab={tab}

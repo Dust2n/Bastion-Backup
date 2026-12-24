@@ -29,6 +29,7 @@ import {
 import { OperatingSystem } from "./OperatingSystem";
 import { Platform, PlatformLabel, platformName } from "./Platform";
 import {
+  Actions,
   Check,
   Choice,
   Facts,
@@ -125,14 +126,13 @@ export default function Systems({ filter }: { filter: string }) {
   const only = test && ((a: Agent) => test(d, a));
   return (
     <section className="panel list">
-      <h2>
-        Systeme
+      <Actions>
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "add" })}>
             System hinzufügen
           </button>
         )}
-      </h2>
+      </Actions>
       {chosen.length > 0 && <Bulk list={chosen} clear={() => select([])} />}
       <List<Group>
         onReset={() => toggle({})}

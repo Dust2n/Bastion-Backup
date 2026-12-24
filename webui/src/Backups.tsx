@@ -4,21 +4,20 @@ import { useApp, useQuick } from "./app";
 import { keeps, starts } from "./JobWizard";
 import { date, kinds, number, storeOf, type PlanRow } from "./model";
 import { startsOn, weekdays } from "./schedule";
-import { Facts, List, Menu, Modal, State, Tabs } from "./ui";
+import { Actions, Facts, List, Menu, Modal, State, Tabs } from "./ui";
 
 export const backupTabs = ["Aufträge", "Zeitplan"];
 export default function Backups({ tab }: { tab: string }) {
   const { go, open, can } = useApp();
   return (
     <section className="panel list">
-      <h2>
-        Backups
+      <Actions>
         {can("admin") && (
           <button className="primary" onClick={() => open({ name: "plan" })}>
             Auftrag erstellen
           </button>
         )}
-      </h2>
+      </Actions>
       <Tabs tabs={backupTabs} tab={tab} go={(t) => go("Backups", t)} />
       {tab === "Zeitplan" ? <Calendar /> : <Plans />}
     </section>

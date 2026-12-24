@@ -58,7 +58,6 @@ export default function Admin({ tab }: { tab: string }) {
     }[tabs.includes(tab) ? tab : ""] ?? null;
   return (
     <section className="panel list areas">
-      <h2>Verwaltung</h2>
       <Tabs
         tabs={tabs}
         tab={Page ? tab : tabs[0]}

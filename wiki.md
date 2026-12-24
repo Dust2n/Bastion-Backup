@@ -523,6 +523,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 - Die Seiten aktualisieren sich von selbst.
 - Ein Klick auf einen Namen zeigt die Einzelheiten, das Dreipunktmenü die möglichen Aktionen.
 - Das Suchfeld oben findet Seiten, Systeme und Aufträge.
+- Schrift und Abstände wachsen mit dem Fenster. Unter dem eigenen Namen oben rechts lassen sich **Anzeigegröße** und **Erscheinungsbild** (hell oder dunkel) fest wählen, jeweils für diesen Browser.
 - Unter **Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache.
 - Ein System gilt als **Backup überfällig**, wenn das letzte Backup älter ist als unter **Verwaltung → Benachrichtigungen** eingestellt. Ein aktuelles Backup ist noch kein Beweis, dass es sich zurückspielen lässt. Dafür gibt es die [Restore-Prüfung](#10-restore-prüfung) und die [Tests](#wiederherstellungstest-je-system).
 

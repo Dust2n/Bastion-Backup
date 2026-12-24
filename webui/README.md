@@ -14,7 +14,7 @@ Getestet unter Linux mit Node 22.22.1 und npm 9. Bei einer frischen Kopie zuerst
 npm run dev -- --host 127.0.0.1 --port 5184 --strictPort
 ```
 
-Neuladen setzt die Demo zurück. Gespeichert wird nur das Erscheinungsbild und ob die Seitenleiste offen ist.
+Neuladen setzt die Demo zurück. Gespeichert werden nur Erscheinungsbild, Anzeigegröße und ob die Seitenleiste offen ist.
 
 **Entwicklung gegen einen echten Server.** `/api` wird an `BASTION_URL` weitergeleitet (Standard `https://127.0.0.1:8443`):
 

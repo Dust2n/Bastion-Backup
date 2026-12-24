@@ -183,7 +183,7 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 - Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Backups der letzten 30 Tage
 - Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Backups und verfügbare Updates
 - Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche). Es steht auch in der Oberfläche selbst, mit Suche und zum Drucken
-- Gestaltet nach Apples Human Interface Guidelines, hell oder dunkel wie das Betriebssystem, im Benutzerprofil auch fest wählbar
+- Gestaltet nach Apples Human Interface Guidelines, hell oder dunkel wie das Betriebssystem und so groß, wie es zum Fenster passt, im Benutzerprofil auch fest wählbar
 - Der Backup-Browser nutzt einen Index, der nach jedem Backup erzeugt wird:
   - Ordner öffnen sich in Millisekunden, auch bei Hunderttausenden Dateien.
   - Große Ordner werden seitenweise geladen.

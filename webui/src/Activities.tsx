@@ -86,7 +86,6 @@ export default function Activities({ tab }: { tab: string }) {
   const { go } = useApp();
   return (
     <section className="panel list">
-      <h2>Aktivitäten</h2>
       <Tabs tabs={activityTabs} tab={tab} go={(t) => go("Aktivitäten", t)} />
       {tab === "Verlauf" ? <Past key={tab} /> : <Running key="Laufend" />}
     </section>
