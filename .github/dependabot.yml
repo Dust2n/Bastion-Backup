@@ -1,9 +1,9 @@
 version: 2
 updates:
-  - package-ecosystem: gomod
-    directory: /
+  - package-ecosystem: cargo
+    directory: /rust
     schedule: {interval: weekly}
-    groups: {go: {patterns: ["*"]}}
+    groups: {rust: {patterns: ["*"]}}
   - package-ecosystem: npm
     directory: /webui
     schedule: {interval: weekly}

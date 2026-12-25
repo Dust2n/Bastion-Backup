@@ -18,63 +18,86 @@ on:
 permissions:
   contents: read
 
+# Ein neuer Stand eines Pull Requests beendet die Prüfung des vorigen
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Ohne Debug-Angaben ist der Zwischenspeicher nur ein Bruchteil so groß
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
   rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7
+      # Fertig übersetzte Bibliotheken. Nur `main` schreibt den Speicher, damit
+      # ein Pull Request ihn nicht verändern kann.
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: &rust-pfad |
+            ~/.cargo/registry
+            rust/target
+          key: &rust-name rust-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm musl-tools
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --target x86_64-pc-windows-gnu -p bastion-agent -p bastion-windows -- -D warnings
       - run: cargo test --locked
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: *rust-pfad
+          key: *rust-name
 
   rust-windows:
     runs-on: windows-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: &windows-pfad |
+            ~/.cargo/registry
+            rust/target
+          key: &windows-name rust-windows-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - run: choco install nasm -y --no-progress
       - run: echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
       - run: cargo test --locked --target x86_64-pc-windows-gnu -p bastion-agent -p bastion-core -p bastion-windows
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: *windows-pfad
+          key: *windows-name
 
   # Bekannte Sicherheitslücken in eingebundenen Bibliotheken
   audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: cargo install cargo-audit --locked
-      - run: cargo audit --file rust/Cargo.lock
-
-  # Die Go-Version dient noch als Gegenprobe
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/cache@v6
+        id: cache
         with:
-          go-version-file: go.mod
-      - name: Formatierung
-        if: runner.os == 'Linux'
-        run: test -z "$(gofmt -l cmd internal manual.go)" || { gofmt -l cmd internal manual.go; exit 1; }
-      - run: go vet ./...
-      - name: go vet für das jeweils andere System
-        if: runner.os == 'Linux'
-        run: GOOS=windows go vet ./...
-      # unter Linux mit Race-Erkennung
-      - run: go test ${{ runner.os == 'Linux' && '-race' || '' }} ./...
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --file rust/Cargo.lock
 
   webui:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -91,18 +114,9 @@ jobs:
       - name: Build im Server passt zum Quellcode
         run: diff -r webui/dist-server internal/server/web
 
-  govulncheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
-      - run: govulncheck ./...
-
   deb:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
@@ -144,6 +158,15 @@ jobs:
           # Nicht neuer: Ab Zig 0.16 gibt dessen C-Bibliothek Speicher nicht zurück, der Agent wächst mit jedem Backup
           "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.15.2 cargo-zigbuild==0.25.1
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      # Veröffentlichte Pakete entstehen immer ganz neu, ohne Zwischenspeicher
+      - uses: actions/cache/restore@v6
+        id: cache
+        if: steps.version.outputs.release != 'true'
+        with:
+          path: &paket-pfad |
+            ~/.cargo/registry
+            rust/target
+          key: &paket-name paket-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - name: Pakete bauen
         env:
           V: ${{ steps.version.outputs.version }}
@@ -151,6 +174,11 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: ${{ steps.version.outputs.release == 'true' && 'fat' || 'off' }}
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ steps.version.outputs.release == 'true' && '1' || '16' }}
         run: tools/release-rust.sh "$V"
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && steps.version.outputs.release != 'true'
+        with:
+          path: *paket-pfad
+          key: *paket-name
       - name: lintian (nur Hinweise)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq lintian >/dev/null
@@ -180,6 +208,7 @@ jobs:
   praxistest:
     needs: deb
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -193,9 +222,10 @@ jobs:
 
   # Veröffentlicht genau die Dateien, die der Job deb gebaut und installiert hat
   release:
-    needs: [rust, rust-windows, audit, test, webui, govulncheck, deb, praxistest]
+    needs: [rust, rust-windows, audit, webui, deb, praxistest]
     if: needs.deb.outputs.release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     env:
@@ -233,7 +263,7 @@ jobs:
             echo
             echo "## Update"
             echo
-            echo "Vorher die Server-Sicherung prüfen. Der Ablauf steht im [Handbuch](https://github.com/$GITHUB_REPOSITORY/blob/v$V/wiki.md#17-wartung-und-updates)."
+            echo "Vorher das Server-Backup prüfen. Der Ablauf steht im [Handbuch](https://github.com/$GITHUB_REPOSITORY/blob/v$V/wiki.md#17-wartung-und-updates)."
           } > notes.md
           pre=; case $V in *+*) pre=--prerelease ;; esac
           draft=; [ "$DRAFT" = true ] && draft=--draft
