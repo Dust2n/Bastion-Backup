@@ -21,7 +21,8 @@ use ring::aead::{Aad, LessSafeKey, NONCE_LEN, Nonce};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind::NotFound, Write};
+use std::io::ErrorKind::{NotADirectory, NotFound};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, SystemTime};
@@ -295,7 +296,19 @@ fn has_entries(dir: &Path) -> bool {
 
 /// Liegt unter `dir` ein Bastion-Speicher?
 pub fn exists(dir: &Path) -> bool {
-    ["packs", "chunks"].iter().any(|d| dir.join(d).is_dir())
+    look(dir).unwrap_or(false)
+}
+
+/// Wie `exists`. Ein Fehler heißt: Der Ordner lässt sich gerade nicht lesen.
+pub fn look(dir: &Path) -> io::Result<bool> {
+    for d in ["packs", "chunks"] {
+        match fs::metadata(dir.join(d)) {
+            Ok(m) if m.is_dir() => return Ok(true),
+            Err(e) if ![NotFound, NotADirectory].contains(&e.kind()) => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 impl State {

@@ -79,6 +79,8 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |
 | `kreuztest-speicher.sh` | Go und Rust arbeiten abwechselnd im selben Blockspeicher |
 | `lasttest.py` | Antwortzeiten und Speicher des Servers mit vielen gespielten Geräten, einem halben Jahr Verlauf und allen Backups auf einmal |
+| `dauertest.py` | stundenlang sichern, zurückspielen, prüfen und aufräumen, mit harten Abstürzen |
+| `nastest.py` | NAS fällt mitten im Betrieb aus und kommt wieder |
 | `messen.py` | Zeit, Rechenzeit und Arbeitsspeicher von beiden |
 
 In `vergleich` liegen die Gegenstücke in Go.

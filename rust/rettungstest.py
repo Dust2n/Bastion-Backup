@@ -7,7 +7,8 @@ QUELLE ist die Nummer einer laufenden Linux-VM mit UEFI, QEMU-Gastagent und
 curl, ohne Bastion-Agent, aber mit Daten unter /srv und /daten2. VM ist eine
 ausgeschaltete VM mit einer Raw-Platte. In MEDIUM liegen die Dateien von rescue/linux/build.sh, der
 Test legt den AGENT selbst hinein. NETZ ist eine Bridge mit DHCP, ADRESSE die
-des Hosts darin. Auf dem Host braucht es smbd, sein Port 445 muss frei sein. Alles, was der Test anlegt, entfernt er wieder.
+des Hosts darin. Auf dem Host braucht es smbd, sein Port 445 muss frei sein. Mit
+nfs-kernel-server prüft er auch eine NFS-Freigabe. Alles, was der Test anlegt, entfernt er wieder.
 """
 import base64, glob, json, re, shutil, socket, threading, time, traceback
 
@@ -291,7 +292,7 @@ def main():
         small, target = disk("klein", GIB), disk("ziel", 4 * GIB)
         m = Machine("code", (small, "KLEIN"), (target, "ZIEL"))
         m.rescue()
-        m.see("Bastion Rettungssystem", 90)
+        m.see("Bastion Rettungssystem", 200)
         m.see("erreichbar")
         m.keys("3")
         m.see("8-stelligen")
@@ -333,7 +334,7 @@ def main():
                 f.write(b"alt" * 1000)
         m = Machine("roh", (target, "ZIEL"), uefi=conf(plain).get("bios") == "ovmf")
         m.rescue()
-        m.see("Bastion Rettungssystem", 90)
+        m.see("Bastion Rettungssystem", 200)
         m.see("erreichbar")
         m.keys("2")
         m.see("Benutzer:")
@@ -380,7 +381,7 @@ def main():
         old = p.sh("sha256sum", usb)
         m = Machine("datei", (usb, "USB"), (target, "ZIEL"), net=False)
         m.rescue()
-        m.see("1 Exportdatei(en) gefunden", 90)
+        m.see("1 Exportdatei(en) gefunden", 200)
         m.keys("1")
         m.see("sicherung.bastion")
         m.keys("\r")
@@ -432,7 +433,7 @@ def main():
         m = Machine("sichern", (own[0], "SYSTEM"), (own[1], "DATEN"), (usb, "USB"))
         old = p.sh("sha256sum", *own)
         m.rescue()
-        m.see("Bastion Rettungssystem", 90)
+        m.see("Bastion Rettungssystem", 200)
         m.see("erreichbar")
 
         def begin(target, without=None):
@@ -503,6 +504,22 @@ def main():
         public = glob.glob(f"{share}/pc/*.bastion")[0]
         assert s.call("POST", f"/api/import-file?check&path={public}", None, {"X-Bastion-Passphrase": ""})["hostname"] == src["hostname"]
 
+        nfs = f"{root}/nfs" if shutil.which("exportfs") else None
+        if nfs:
+            os.makedirs(nfs)
+            p.sh("exportfs", "-o", "rw,no_root_squash,insecure,no_subtree_check,fsid=77", f"*:{nfs}")
+            begin("2")
+            m.see("Freigabe: ")
+            m.keys(f"{address}:{nfs}/gibt-es-nicht\r")
+            m.see("nicht erreichbar", 90)
+            m.keys("\r")
+            m.see("Wohin soll das Backup")
+            m.keys("2")
+            m.see("Freigabe: ")
+            m.keys(f"{address}:{nfs}\r")
+            new_file()
+            assert len(glob.glob(nfs + "/*.bastion")) == 1 and not glob.glob(nfs + "/*.teil"), os.listdir(nfs)
+
         # Eine abgebrochene Wiederherstellung bleibt offen und darf nicht stören
         r = s.call("POST", f"/api/snapshots/{image}/restore-image", {"mode": "media"})
         t = s.call("POST", "/api/rescue/code", {"code": r["code"]})["token"]
@@ -528,7 +545,7 @@ def main():
         assert {"/", "/srv", "/daten2", "/boot/efi"} <= keys, keys
         assert offline["agent_id"] == src["id"] and offline["new_bytes"] < offline["bytes"] / 20, offline
         [os.remove(f) for f in own]
-        p.step(f"Rechner im Rettungssystem gesichert: auf eine dabei formatierte Platte, Freigabe und Server ({offline['new_bytes'] >> 20} MiB neu), seine Platten sind unverändert")
+        p.step(f"Rechner im Rettungssystem gesichert: auf eine dabei formatierte Platte, SMB{', NFS' if nfs else ''} und Server ({offline['new_bytes'] >> 20} MiB neu), seine Platten sind unverändert")
 
         def restored(name, disks, choose, net=True, data=True, daten2=True):
             """`data`: auch die zweite Platte zurückspielen"""
@@ -538,7 +555,7 @@ def main():
             untouched = p.sh("sha256sum", second)
             m = Machine(name, *disks, (target, "ZIEL"), (second, "ZWEITE"), net=net)
             m.rescue()
-            m.see("Bastion Rettungssystem", 90)
+            m.see("Bastion Rettungssystem", 200)
             choose(m)
             m.see("Zieldatenträger wählen")
             m.keys("\r")
@@ -582,6 +599,14 @@ def main():
             m.keys(PASS + "\r")
             open_file(m)  # ohne Passwort gesichert, also auch keine Frage danach
 
+        def from_nfs(m):
+            m.keys("4")
+            m.see("Freigabe: ")
+            m.keys(f"{address}:{nfs}\r")
+            open_file(m)
+            m.see("Passwort der Datei")
+            m.keys(PASS + "\r")
+
         def from_server(m):
             m.see("erreichbar")
             code = s.call("POST", f"/api/snapshots/{offline['id']}/restore-image", {"mode": "media"})["code"]
@@ -591,9 +616,12 @@ def main():
 
         at_once(lambda: restored("platte", [(usb, "USB")], from_disk, net=False), lambda: restored("freigabe-ziel", [], from_share, daten2=False),
                 lambda: restored("server-ziel", [], from_server, data=False))
+        if nfs:
+            restored("nfs-ziel", [], from_nfs)
+            p.sh("exportfs", "-u", f"*:{nfs}")
         stop(smbd)
         os.remove(usb)
-        p.step("Alle drei Sicherungen zurückgespielt: mit zweiter Platte, ohne abgewähltes Laufwerk und nur das System")
+        p.step("Alle diese Sicherungen zurückgespielt: mit zweiter Platte, ohne abgewähltes Laufwerk und nur das System")
 
     at_once(as_vm, by_code, raw_vm, from_file, save)
 

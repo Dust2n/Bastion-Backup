@@ -6,7 +6,7 @@ use crate::db::now;
 use crate::http::{App, Reply, Req, fail, json};
 use crate::jobs::ONLINE;
 use crate::machines::LAPTOPS;
-use crate::state::{Server, disk_free};
+use crate::state::Server;
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -57,10 +57,11 @@ fn status(s: &Server) -> Result<Value> {
         let stats: Value = serde_json::from_str(&s.db.setting(&format!("storage_stats:{}", x.id), "{}")).unwrap_or_default();
         let mut row =
             json!({"name": x.name, "online": true, "free": 0, "total": 0, "used": stats["bytes"].as_i64().unwrap_or(0), "free_percent": 0});
-        if let Err(e) = s.store(x.id) {
+        let volume = s.volume(x.id);
+        if let Err(e) = &volume {
             (row["online"], row["error"]) = (json!(false), json!(format!("{e:#}")));
             problems.push(format!("Speicherort {} nicht erreichbar", x.name));
-        } else if let Some((free, total)) = disk_free(&x.path) {
+        } else if let Some((free, total)) = volume.ok().and_then(|v| v.space) {
             let percent = (free as f64 * 100.0 / total as f64) as i64;
             (row["free"], row["total"], row["free_percent"]) = (json!(free), json!(total), json!(percent));
             if percent < 10 {

@@ -69,7 +69,7 @@ fn warnings(s: &Server) -> Result<Vec<String>> {
         out.push(format!("Die „Adresse für Agenten“ ist nicht eingetragen. Die Rechner verbinden sich deshalb mit dem Rechnernamen \"{}\", den sie oft nicht auflösen können. Unter Verwaltung → Allgemein mit IP-Adresse oder DNS-Namen eintragen.", hostname()));
     }
     let own = device(&s.dir);
-    if s.storages()?.iter().all(|x| x.kind != "smb" && device(&x.path) == own) {
+    if s.storages()?.iter().all(|x| x.kind != "smb" && own.is_some() && s.volume(x.id).is_ok_and(|v| v.device == own)) {
         out.push("Alle Speicherziele liegen auf derselben Platte wie der Server. Fällt sie aus, sind Server und Backups zugleich verloren. Ein Speicherziel auf einer zweiten Platte oder einem NAS anlegen.".into());
     }
     if ZonedDateTime::now().offset().seconds() == 0 && ZonedDateTime::now().strftime("%Z").to_string() == "UTC" {
@@ -118,7 +118,7 @@ pub fn record_volumes(s: &Server) -> Result<()> {
     let sql = "DELETE FROM volume_history WHERE day<? OR storage_id NOT IN (SELECT id FROM storages)";
     s.db.exec(sql, [t.date().checked_sub(29.days())?.to_string()])?;
     for st in s.storages()? {
-        let Some((free, total)) = disk_free(&st.path).filter(|_| s.store(st.id).is_ok()) else { continue };
+        let Some((free, total)) = s.store(st.id).ok().and_then(|_| disk_free(&st.path)) else { continue };
         let sql = "INSERT INTO volume_history(storage_id,day,at,free,total) VALUES(?,?,?,?,?)
             ON CONFLICT(storage_id,day) DO UPDATE SET at=excluded.at,free=excluded.free,total=excluded.total";
         s.db.exec(sql, (st.id, t.date().to_string(), t.timestamp().as_second(), free, total))?;
@@ -176,11 +176,11 @@ pub fn storages(s: &App, _: &Req, _: &User) -> Reply {
             "snapshots": count("")?, "unplanned": count("AND (plan_id=0 OR plan_id NOT IN (SELECT id FROM plans))")?, "online": false,
             "logical": s.db.count("SELECT COALESCE(SUM(bytes),0) FROM snapshots WHERE storage_id=? AND deleted=0", [x.id])?,
             "plans": s.db.count("SELECT COUNT(*) FROM plans WHERE storage_id=? OR (storage_id=0 AND ?)", (x.id, x.default))?});
-        match s.store(x.id) {
-            Ok(_) => {
+        match s.volume(x.id) {
+            Ok(v) => {
                 row["online"] = json!(true);
-                (row["free"], row["total"]) = disk_free(&x.path).map_or((json!(0), json!(0)), |(f, t)| (json!(f), json!(t)));
-                row["volume_id"] = json!(device(&x.path).map(|d| format!("dev-{d:x}")));
+                (row["free"], row["total"]) = v.space.map_or((json!(0), json!(0)), |(f, t)| (json!(f), json!(t)));
+                row["volume_id"] = json!(v.device.map(|d| format!("dev-{d:x}")));
             }
             Err(e) => row["error"] = json!(format!("{e:#}")),
         }
