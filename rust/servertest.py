@@ -7,7 +7,7 @@ ORDNER darf es noch nicht geben. Der Test legt darin alles an und beendet
 nur Programme, die er selbst gestartet hat. Mit GO-SERVER öffnet danach auch
 der Go-Server denselben Datenordner und umgekehrt.
 """
-import email.policy, os, signal, socketserver, sqlite3, subprocess, threading, time
+import email.policy, json, os, signal, socketserver, sqlite3, subprocess, threading, time
 
 from hilfen import *
 
@@ -204,6 +204,30 @@ def main():
     assert s.get(f"/api/jobs/{b['job_id']}")["status"] == "running", "Der Agent hat den fremden Auftrag beendet"
     nobody.call("POST", f"/api/agent/jobs/{b['job_id']}/result", {"success": False, "message": "Ende"}, {"Authorization": f"Bearer backup:{b['token']}"})
     p.step("Sicherung aus dem Rettungssystem: eigener Eintrag, Zugang gilt nur für diesen Auftrag, Abbruch kommt an")
+
+    # Gespeichert, aber ein Dienst war nicht bereit: später noch einmal, dann ist Schluss
+    stop(agent)
+    with open(root + "/agent/agent.json") as f:
+        cfg = json.load(f)
+    me = {"Authorization": f"Bearer agent:{cfg['agent_id']}:{cfg['secret']}"}
+    info = {k: a[k] for k in ("hostname", "os", "os_version", "arch", "version")}
+
+    def played(id):
+        got = nobody.call("POST", "/api/agent/poll", info, me)
+        assert got and got["id"] == id, (id, got)
+        nobody.call("POST", "/api/agent/snapshots", {"id": f"gespielt{id}", "hostname": a["hostname"], "os": "linux", "volumes": [{"key": "C:", "tree": []}]}, me, raw=True)
+        nobody.call("POST", f"/api/agent/jobs/{id}/result", {"success": True, "message": "fertig", "again": True}, me, raw=True)
+        assert s.get(f"/api/jobs/{id}")["status"] == "success"
+        return next((j for j in s.get("/api/jobs?status=queued") if j["retry_of"] == id), None)
+
+    s.call("POST", f"/api/plans/{plan_id}/run")
+    again = played(next(j["id"] for j in s.get("/api/jobs?status=queued") if j["plan_id"] == plan_id))
+    assert again["not_before"] > time.time() + 1700 and "nicht bereit" in again["message"], again
+    sql("UPDATE jobs SET not_before=1 WHERE id=?", again["id"])
+    assert not played(again["id"]), "mehr Wiederholungen als eingestellt"
+    sql("UPDATE snapshots SET deleted=1 WHERE id LIKE 'gespielt%'")
+    agent = start_agent()
+    p.step("Dienst beim Backup nicht bereit: eine Wiederholung nach einer halben Stunde")
 
     # Laptop: lange ohne Verbindung ist kein Fehler, erst nach der Frist
     day, token = 86400, "geheim-geheim-geheim"

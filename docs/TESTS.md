@@ -47,6 +47,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 25.12.2026 | 0.8.0+rc3 (Medium) | Windows 11 Pro und Windows Server 2025, unbeaufsichtigt installiert, je 2 GiB Testdaten: ohne Passwort auf eine dabei formatierte USB-Platte gesichert, auf eine leere NVMe-Platte zurückgespielt | ✅ beide starten, alle 3095 Einträge gleich (Inhalt, Zeiten, Rechte). Eine Datei, die auch Windows nicht lesen konnte, wurde gemeldet |
 | 24.12.2026 | 0.8.0+rc2 | Linux, `rettungstest.py` vollständig (12 Minuten). Darin: sichern auf eine dabei formatierte Platte, auf eine Freigabe ohne Passwort und auf den Server; alle drei Backups zurückgespielt und gestartet; Inhalt gleich; gesicherte Platten unverändert | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Linux, `rettungstest.py` erneut vollständig, mit dem Agent für ESXi | ✅ |
 | 25.12.2026 | 0.8.0+rc4 | Linux, `rettungstest.py` vollständig, erstmals mit NFS: auf eine NFS-Freigabe gesichert und von dort zurückgespielt, startet, Inhalt gleich | ✅ im zweiten Anlauf. Beim ersten startete einer von fünf gleichzeitigen Rechnern zu langsam für den Test |
@@ -59,6 +60,13 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 25.12.2026 | nach 0.8.0+rc6 | `sqltest.ps1`, alle Laufwerke im selben Moment eingefroren: zwei Datenbanken unter Last, bei einer liegt das Protokoll auf einem zweiten Laufwerk | ✅ zwei Backups anwendungskonsistent, alle Transaktionen vollständig, Datenbanken fehlerfrei |
+| 25.12.2026 | nach 0.8.0+rc6 | Dasselbe, SQL Server bleibt mitten im Schreiben stehen | ✅ warnt nach 10 Minuten. Beide Datenbanken starten aus dem Backup, jede bestätigte Transaktion ist da |
+| 25.12.2026 | nach 0.8.0+rc6 | `windowstest.ps1` und ein ganzes System (Windows Server 2025 mit SQL Server, 80,5 GiB) in eine Datei gesichert | ✅ alle Einträge gleich, Datei geprüft, kein Snapshot bleibt zurück |
+| 25.12.2026 | nach 0.8.0+rc6 | `servertest.py`: Ein Dienst war beim Backup nicht bereit | ✅ Backup bleibt erhalten, eine Wiederholung nach einer halben Stunde, danach Schluss |
+| 25.12.2026 | nach 0.8.0+rc6 | `sqltest.ps1` mit SQL Server 2022 Express auf Windows Server 2025, rund 4000 Transaktionen pro Sekunde: drei Backups zurückgespielt und als Datenbank angehängt | ✅ bis zu 225.238 Transaktionen, keine halb oder verloren, Datenbanken fehlerfrei |
+| 25.12.2026 | nach 0.8.0+rc6 | Dasselbe, SQL Server antwortet nicht | ❌ Das Backup wartete endlos. Behoben, danach ✅ sichert nach 10 Minuten ohne SQL Server und warnt. |
+| 25.12.2026 | nach 0.8.0+rc6 | Dasselbe, Daten und Protokoll einer Datenbank auf zwei Laufwerken | ❌ SQL Server macht bei keiner Datenbank mit, weil die Laufwerke nacheinander eingefroren werden. Bisher stand trotzdem „anwendungskonsistent“ im Protokoll, jetzt warnt das Backup. Behoben, siehe oben |
 | 25.12.2026 | nach 0.8.0+rc5 | Neue Fassungen von `windows-sys`, `vite` und `lucide-react`: `windowstest.ps1` auf Windows Server 2025, `servertest.py`, `vmtest.py`, Tests der Oberfläche | ✅ |
 | 25.12.2026 | 0.8.0+rc5 | Update eines Servers von rc3 mit 12 Backups auf einem NAS, danach des Agents über die Weboberfläche. Veröffentlichter Agent mit 120 Backups nachgemessen | ✅ alle Backups da, Seiten antworten in unter 0,1 Sekunden, Agent bleibt unter 1 MiB |
 | 25.12.2026 | nach 0.8.0+rc4 | `dauertest.py` 6 Stunden: 7407 Backups, 3429 Rückspielungen, 740 Prüfungen, 680 harte Abstürze von Server oder Agent | ✅ jede Datei gleich. ❌ Der Linux-Agent wuchs ohne Neustart auf 801 MiB Arbeitsspeicher (C-Bibliothek von Zig 0.17, auch im Paket von 0.8.0+rc4) |

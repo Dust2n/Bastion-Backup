@@ -9,7 +9,7 @@ use crate::exclude::{self, Excludes};
 use crate::hardware;
 use crate::report::{Outcome, Report};
 use crate::say;
-use crate::system::{self, Snap, Source};
+use crate::system::{self, Snaps, Source};
 use crate::upload::Uploader;
 use crate::walk::{Place, Walk};
 use anyhow::{Context, Result, bail, ensure};
@@ -141,6 +141,7 @@ struct Run<'a> {
     up: &'a Uploader,
     /// Das System auf den Quellen läuft nicht: `import` oder `offline`.
     idle: Option<&'static str>,
+    snaps: Option<&'a Snaps>,
     total: i64,
     files: i64,
     bytes: i64,
@@ -182,14 +183,13 @@ impl Run<'_> {
             // Da ändert sich nichts
             vol.root = if cfg!(windows) { format!("{}\\", src.key) } else { src.key.clone() };
             vol.snapshot = how.into();
-        } else if self.p.use_snapshot || self.p.kind == "image" {
+        } else if let Some(snaps) = self.snaps {
             let (mount, rel) = system::volume_of(&src.path);
-            say!(rep, "Erstelle Snapshot von {mount}");
-            let s = Snap::create(&mount)?;
-            vol.snapshot = s.kind.into();
-            if !s.info.is_empty() {
-                rep.log(s.info);
+            if !Snaps::TOGETHER {
+                say!(rep, "Erstelle Snapshot von {mount}");
             }
+            let s = snaps.of(&mount)?;
+            vol.snapshot = s.kind.into();
             if let Some(w) = &s.warning {
                 say!(rep, "Warnung: {w}");
                 warnings.push(w.clone());
@@ -354,6 +354,29 @@ pub fn run(store: Arc<dyn Store>, rep: &Report, p: &Params, mut snap: Snapshot, 
     Ok(out)
 }
 
+/// Friert die Volumes aller Quellen ein.
+fn freeze(rep: &Report, sources: &[Source], warnings: &mut Vec<String>) -> Result<Snaps> {
+    let mut mounts: Vec<String> = vec![];
+    for s in sources {
+        let m = system::volume_of(&s.path).0;
+        if !mounts.iter().any(|x| x.eq_ignore_ascii_case(&m)) {
+            mounts.push(m);
+        }
+    }
+    if Snaps::TOGETHER {
+        say!(rep, "Erstelle Snapshot von {}", mounts.join(", "));
+    }
+    let snaps = Snaps::create(&mounts)?;
+    if !snaps.info.is_empty() {
+        rep.log(snaps.info);
+    }
+    if let Some(w) = &snaps.warning {
+        say!(rep, "Warnung: {w}");
+        warnings.push(w.clone());
+    }
+    Ok(snaps)
+}
+
 /// Liest `sources` und schließt die Sicherung ab.
 pub fn save(
     store: Arc<dyn Store>,
@@ -365,10 +388,13 @@ pub fn save(
     idle: Option<&'static str>,
 ) -> Result<Outcome> {
     let total = sources.iter().map(|s| s.used).sum();
+    let wanted = idle.is_none() && !sources.is_empty() && (p.use_snapshot || p.kind == "image");
+    let snaps = wanted.then(|| freeze(rep, sources, &mut snap.warnings)).transpose()?;
     let (files, bytes, new) = thread::scope(|s| -> Result<_> {
         let up = Uploader::start(s, store.clone(), &rep.cancel, p.bandwidth_kbps);
         rep.update(|p| p.set(0, 0, total));
-        let mut run = Run { store: &*store, rep, p, up: &up, idle, total, files: 0, bytes: 0, named: AtomicI64::new(0) };
+        let mut run =
+            Run { store: &*store, rep, p, up: &up, idle, snaps: snaps.as_ref(), total, files: 0, bytes: 0, named: AtomicI64::new(0) };
         let read = sources.iter().try_for_each(|src| {
             let old = old.iter().flat_map(|o| &o.volumes).find(|v| v.key == src.key);
             snap.volumes.push(run.volume(src, old, &mut snap.warnings).with_context(|| src.key.clone())?);
@@ -382,6 +408,8 @@ pub fn save(
             (Ok(()), Ok(n)) => Ok((files, bytes, n)),
         }
     })?;
+    let again = snaps.as_ref().is_some_and(|s| s.again);
+    drop(snaps);
     if let Some(v) = snap.volumes.first_mut() {
         v.new_bytes = new;
     }
@@ -391,7 +419,7 @@ pub fn save(
     if errors > 0 {
         msg += &format!(", {errors} Dateien nicht lesbar");
     }
-    Ok(Outcome { snapshot_id: snap.id, ..Outcome::ok(msg) })
+    Ok(Outcome { snapshot_id: snap.id, again, ..Outcome::ok(msg) })
 }
 
 fn folders(rep: &Report, p: &Params, missing: &mut Vec<String>, warnings: &mut Vec<String>) -> Result<Vec<Source>> {
