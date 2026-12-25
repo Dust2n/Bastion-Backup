@@ -60,6 +60,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
 | 25.12.2026 | nach 0.8.0+rc4 | `nastest.py`: NAS mit NFS mitten im Betrieb eingefroren | ❌ Übersicht und Speicherorte brauchten auf einem Testserver bis zu 82 Sekunden. Behoben, danach ✅ Antwort nach höchstens 3 Sekunden, lokale Backups laufen weiter, nach der Rückkehr alles gleich |
+| 25.12.2026 | nach 0.8.0+rc4 | `windowstest.ps1` auf Windows Server 2025: Rechte, Ströme, Verweise, Löcher, lange Namen, benutzte Dateien, auch gegen den Go-Agent | ✅ |
 | 25.12.2026 | nach 0.8.0+rc4 | `servertest.py`, `dateitest.py` und `vmtest.py`, auch gegen den Go-Server | ✅ |
 | 25.12.2026 | nach 0.8.0+rc3 | `lasttest.py` mit 200 gespielten Geräten und 180 Tagen Verlauf (36.000 Vorgänge, Datenbank 77 MiB), alle Backups (je 2 MiB) auf einmal: jede Abfrage der Oberfläche in höchstens 79 ms, Server 136 MiB Arbeitsspeicher | ✅ Vorher 753 MiB: Der Server gab Speicher nicht zurück. Behoben |
 | 25.12.2026 | nach 0.8.0+rc3 | Dasselbe mit 1000 Geräten (180.000 Vorgänge, Datenbank 386 MiB): jede Abfrage in höchstens 440 ms, 618 MiB Arbeitsspeicher | ✅ Vorher 3,7 GiB |
