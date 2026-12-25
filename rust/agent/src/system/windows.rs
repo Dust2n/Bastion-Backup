@@ -344,9 +344,15 @@ impl Snap {
                     root = powershell(&format!("(Get-CimInstance Win32_ShadowCopy -Filter {q}).DeviceObject"))?;
                 }
                 ensure!(!root.is_empty(), "Gerätepfad der Schattenkopie {} nicht ermittelbar", s.id);
-                let info = "VSS-Snapshot mit Writern (anwendungskonsistent)";
+                let (info, warning) = if s.failed.is_empty() {
+                    ("VSS-Snapshot mit Writern (anwendungskonsistent)", None)
+                } else {
+                    let list = s.failed.join("; ");
+                    let w = format!("Nicht alle Dienste haben ihre Daten festgeschrieben, deren Daten sind nur absturzkonsistent: {list}");
+                    ("VSS-Snapshot mit Writern", Some(w))
+                };
                 let root = format!("{}\\", root.trim_end_matches('\\')).into();
-                return Ok(Self { root, kind: "vss", info, warning: None, _shadow: Some(s), plain: String::new() });
+                return Ok(Self { root, kind: "vss", info, warning, _shadow: Some(s), plain: String::new() });
             }
             Err(e) => e,
         };

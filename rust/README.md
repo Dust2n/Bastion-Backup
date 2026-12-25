@@ -72,6 +72,7 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `pvetest.py` | Agent auf einem echten Proxmox-Host: sichern, zurückspielen, Kopie starten, Starttest, Abbruch |
 | `rettungstest.py` | Rettungssystem mit echten Starts auf einem Proxmox-Host: ganze VM, mit Code, ohne Netz aus einer Exportdatei, laufendes System, Sichern ohne Agent auf drei Ziele |
 | `windowstest.ps1` | auf einem Windows-Rechner: Rechte, Ströme, Verweise, Löcher, lange Namen; Go und Rust lesen gegenseitig ihre Exportdateien |
+| `sqltest.ps1` | auf einem Wegwerf-Rechner mit SQL Server: Backups unter Dauerlast, jede Transaktion nach dem Zurückspielen, Warnung bei gestörtem SQL Server |
 | `esxtest.py` | VMs eines echten ESXi-Hosts sichern, Platten vergleichen, als neue VM zurückspielen und wieder löschen |
 | `quertest.py` | echte Hosts anbinden (ESXi, Proxmox, Hyper-V), VMs und Systemabbilder quer zwischen ihnen zurückspielen |
 | `../tools/praxistest.py` | fertige Pakete: Go installieren, sichern, auf Rust aktualisieren, zurückspielen, Server neu aufbauen |

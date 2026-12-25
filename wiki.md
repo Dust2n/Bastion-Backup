@@ -296,6 +296,9 @@ Nach einem Verbindungsabbruch, einem Neustart des Agents oder einer Zeitübersch
      - SQL Server, Exchange, Hyper-V, Active Directory usw. schreiben ihre Daten vor dem Snapshot konsistent weg → **anwendungskonsistent**.
      - *COPY* kürzt keine Transaktionsprotokolle; andere Backup-Programme (z. B. SQL-Log-Backups) bleiben unbeeinflusst.
      - Das Auftragsprotokoll zeigt „VSS-Snapshot mit Writern (anwendungskonsistent)“.
+     - Meldet ein einzelner Dienst einen Fehler, läuft das Backup weiter und nennt ihn in einer **Warnung**. Nur seine Daten sind dann absturzkonsistent.
+     - Darf der SQL-Writer nicht an eine SQL-Server-Instanz, meldet Windows das nicht weiter. Es steht nur als `SQLWRITER` in der Ereignisanzeige.
+     - Antwortet ein Dienst 10 Minuten lang nicht, sichert Bastion ohne die Writer und warnt.
      - Sind die Writer nicht nutzbar, fällt Bastion auf einen Snapshot ohne Writer zurück und schreibt eine **Warnung** (Datenbanken dann nur absturzkonsistent).
    - **Linux:** LVM- oder btrfs-Snapshot; ohne beides läuft das Backup ohne Snapshot mit Warnung.
 3. **Lesen:** Unveränderte Dateien (Größe und Zeitstempel gleich) werden aus dem vorherigen Backup übernommen, ohne sie zu lesen. Nur geänderte Dateien werden gelesen und in Chunks zerlegt.
@@ -743,7 +746,7 @@ Protokolle:
 ## 19. Grenzen
 
 - **Abweichende Hardware:** Treiber werden nicht in das wiederhergestellte Windows injiziert (kein „Universal Restore“).
-- **VSS:** ein Snapshot je Volume; Datenbanken mit Daten und Logs auf verschiedenen Volumes sind je Volume konsistent, nicht volumeübergreifend.
+- **VSS:** ein Snapshot je Volume; Datenbanken mit Daten und Logs auf verschiedenen Volumes sind je Volume konsistent, nicht volumeübergreifend. Liegt auch nur eine Datenbank einer SQL-Server-Instanz so, macht SQL Server für alle nicht mit und das Backup warnt.
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
 - **EFS-Dateien** werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
