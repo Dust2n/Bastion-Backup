@@ -59,6 +59,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 25.12.2026 | 0.8.0+rc5 | Update eines Servers von rc3 mit 12 Backups auf einem NAS, danach des Agents über die Weboberfläche. Veröffentlichter Agent mit 120 Backups nachgemessen | ✅ alle Backups da, Seiten antworten in unter 0,1 Sekunden, Agent bleibt unter 1 MiB |
 | 25.12.2026 | nach 0.8.0+rc4 | `dauertest.py` 6 Stunden: 7407 Backups, 3429 Rückspielungen, 740 Prüfungen, 680 harte Abstürze von Server oder Agent | ✅ jede Datei gleich. ❌ Der Linux-Agent wuchs ohne Neustart auf 801 MiB Arbeitsspeicher (C-Bibliothek von Zig 0.17, auch im Paket von 0.8.0+rc4) |
 | 25.12.2026 | nach 0.8.0+rc4 | Dasselbe 50 Minuten mit Zig 0.15.2: 1036 Backups, 468 Rückspielungen, 95 Abstürze | ✅ Agent bleibt bei 1 MiB, jede Datei gleich |
 | 25.12.2026 | nach 0.8.0+rc4 | `nastest.py`: NAS mit NFS mitten im Betrieb eingefroren | ❌ Übersicht und Speicherorte brauchten auf einem Testserver bis zu 82 Sekunden. Behoben, danach ✅ Antwort nach höchstens 3 Sekunden, lokale Backups laufen weiter, nach der Rückkehr alles gleich |
