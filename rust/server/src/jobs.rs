@@ -65,6 +65,17 @@ pub struct Retry {
     parent: i64,
     attempt: i64,
     due: i64,
+    why: &'static str,
+}
+
+/// Weshalb ein Backup noch einmal läuft.
+#[derive(Clone, Copy, PartialEq)]
+enum Cause {
+    /// Ein Benutzer will es.
+    Asked,
+    Disconnected,
+    /// Es ist gespeichert, aber ein Dienst wie SQL Server war nicht bereit.
+    Busy,
 }
 
 pub fn waiting(typ: &str) -> String {
@@ -120,7 +131,7 @@ impl Server {
         let msg = match retry.due {
             0 if offline => waiting(typ),
             0 => String::new(),
-            _ => format!("Automatische Wiederholung {} nach Verbindungsabbruch", retry.attempt),
+            _ => format!("Automatische Wiederholung {}{}", retry.attempt, retry.why),
         };
         let id = self.db.insert(
             "INSERT INTO jobs(agent_id,plan_id,type,params,status,created,created_by,message,retry_of,retry_attempt,not_before) VALUES(?,?,?,?,'queued',?,?,?,?,?,?)",
@@ -176,7 +187,7 @@ impl Server {
     pub fn dispatch(&self, agent: &str) -> Result<Option<Value>> {
         let sql = "SELECT id,type,plan_id,params,retry_of,retry_attempt FROM jobs WHERE agent_id=? AND status='queued' AND not_before<=? ORDER BY id";
         let queued = self.db.rows(sql, (agent, now()), |r| {
-            let retry = Retry { parent: r.get(4)?, attempt: r.get(5)?, due: 0 };
+            let retry = Retry { parent: r.get(4)?, attempt: r.get(5)?, ..Retry::default() };
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, retry))
         })?;
         for (id, typ, plan, mut params, retry) in queued {
@@ -337,25 +348,31 @@ impl Server {
 
     /// Reiht eine fehlgeschlagene Sicherung neu ein. Der alte Auftrag bleibt,
     /// wie er war. `None`: keine automatische Wiederholung mehr.
-    fn retry_backup(&self, id: i64, by: &str, auto: bool) -> Result<Option<i64>> {
+    fn retry_backup(&self, id: i64, by: &str, cause: Cause) -> Result<Option<i64>> {
         let _one = lock(&self.enqueue);
+        let (auto, busy) = (cause != Cause::Asked, cause == Cause::Busy);
         let sql = "SELECT j.agent_id,j.plan_id,j.params,j.retry_attempt FROM jobs j JOIN agents a ON j.agent_id=a.id
-            WHERE j.id=? AND j.type='backup' AND j.status='failed' AND j.cancel=0 AND a.removed=0
-            AND j.snapshot_id='' AND NOT EXISTS(SELECT 1 FROM snapshots WHERE job_id=j.id) AND NOT EXISTS(SELECT 1 FROM jobs WHERE retry_of=j.id)";
-        let row = self.db.row(sql, [id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))?;
+            WHERE j.id=?1 AND j.type='backup' AND j.cancel=0 AND a.removed=0 AND NOT EXISTS(SELECT 1 FROM jobs WHERE retry_of=j.id)
+            AND CASE WHEN ?2 THEN j.status='success'
+                ELSE j.status='failed' AND j.snapshot_id='' AND NOT EXISTS(SELECT 1 FROM snapshots WHERE job_id=j.id) END";
+        let row = self.db.row(sql, (id, busy), |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))?;
         let (agent, plan, params, attempts) = row.context("Nur fehlgeschlagene Backups ohne gespeicherten Snapshot und ohne Folgeauftrag können wiederholt werden. Prüfe auch die Maschine.")?;
         let mut b: BackupParams = serde_json::from_str(&params).context("Backup-Typ fehlt oder ist ungültig")?;
         ensure!(["image", "files", VM].contains(&&*b.kind), "Backup-Typ fehlt oder ist ungültig");
         ensure!(!b.rescue, "Dieses Backup lässt sich nur im Rettungssystem wiederholen");
         self.check_plan(plan, &agent, &b.kind, auto)?;
         let mut retry = Retry { parent: id, ..Retry::default() };
-        let laptop = auto && self.is_laptop(&agent)?;
+        let laptop = cause == Cause::Disconnected && self.is_laptop(&agent)?;
         if auto {
             if !laptop && attempts >= self.db.setting_int("backup_retries", 1).min(3) {
                 return Ok(None);
             }
             retry.attempt = attempts + 1;
-            retry.due = now() + 300 * retry.attempt.min(3);
+            (retry.due, retry.why) = if busy {
+                (now() + 1800, ", weil ein Dienst beim Backup nicht bereit war")
+            } else {
+                (now() + 300 * retry.attempt.min(3), " nach Verbindungsabbruch")
+            };
         }
         // Vorgänger und Ausnahmen gelten von dem Zeitpunkt, zu dem es losgeht
         (b.parent, b.exclude_paths, b.plan_id) = (String::new(), vec![], plan);
@@ -372,7 +389,15 @@ impl Server {
     }
 
     pub fn retry_after_disconnect(&self, id: i64) {
-        if let Err(e) = self.retry_backup(id, "Automatik", true) {
+        self.retry_alone(id, Cause::Disconnected);
+    }
+
+    pub fn retry_when_ready(&self, id: i64) {
+        self.retry_alone(id, Cause::Busy);
+    }
+
+    fn retry_alone(&self, id: i64, cause: Cause) {
+        if let Err(e) = self.retry_backup(id, "Automatik", cause) {
             log!("Auftrag {id}: keine automatische Wiederholung: {e:#}");
         }
     }
@@ -392,7 +417,8 @@ impl Server {
 
     /// Ein Agent kann Stunden später zurückkommen: Passt die Wiederholung noch?
     fn retry_valid(&self, r: &Retry, plan: i64, agent: &str, params: &str) -> Result<()> {
-        let sql = "SELECT COUNT(*) FROM agents WHERE id=? AND removed=0 AND NOT EXISTS(SELECT 1 FROM snapshots WHERE job_id=?)";
+        let sql = "SELECT COUNT(*) FROM agents WHERE id=?1 AND removed=0
+            AND (NOT EXISTS(SELECT 1 FROM snapshots WHERE job_id=?2) OR EXISTS(SELECT 1 FROM jobs WHERE id=?2 AND status='success'))";
         ensure!(self.db.count(sql, (agent, r.parent))? > 0, "Maschine nicht verfügbar oder Backup bereits gespeichert");
         ensure!(r.attempt <= self.db.setting_int("backup_retries", 1) || self.is_laptop(agent)?, "Automatische Wiederholung deaktiviert");
         let b: BackupParams = serde_json::from_str(params).context("Ungültige Backup-Parameter")?;
@@ -700,7 +726,7 @@ pub fn cancel(s: &App, r: &Req, u: &User) -> Reply {
 }
 
 pub fn retry(s: &App, r: &Req, u: &User) -> Reply {
-    match s.retry_backup(r.id(), &u.name, false) {
+    match s.retry_backup(r.id(), &u.name, Cause::Asked) {
         Ok(id) => json(&json!({"job_id": id})),
         Err(e) => Err(Fail(axum::http::StatusCode::CONFLICT, format!("{e:#}"))),
     }

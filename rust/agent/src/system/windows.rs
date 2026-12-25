@@ -310,74 +310,66 @@ pub fn machine(disks: &[PsDisk], system: &str) -> Machine {
     Machine { os: "windows".into(), disks: disks.iter().map(disk).collect(), ..Machine::default() }
 }
 
-/// Eingefrorener Stand eines Volumes. Verschwindet mit `drop`.
+/// Eingefrorener Stand eines Volumes. Gilt, solange es `Snaps` gibt.
 pub struct Snap {
     pub root: PathBuf,
     pub kind: &'static str,
+    pub warning: Option<String>,
+}
+
+/// Alle Volumes eines Backups, eingefroren im selben Moment. Nur so passt eine
+/// Datenbank zusammen, die auf mehreren liegt.
+pub struct Snaps {
     /// Was dazu ins Protokoll gehört.
     pub info: &'static str,
     pub warning: Option<String>,
-    _shadow: Option<Shadow>,
-    /// Kennung einer Kopie ohne Writer.
-    plain: String,
+    /// Ein Dienst war nicht bereit. Später kann es gelingen.
+    pub again: bool,
+    shadow: Shadow,
 }
 
-impl Drop for Snap {
-    fn drop(&mut self) {
-        if !self.plain.is_empty() {
-            let q = quote(&format!("ID='{}'", self.plain));
-            let _ = powershell(&format!("Get-CimInstance Win32_ShadowCopy -Filter {q} | Remove-CimInstance"));
-        }
-    }
-}
+impl Snaps {
+    pub const TOGETHER: bool = true;
 
-impl Snap {
-    /// `volume` ist ein Laufwerk (`C:`).
-    pub fn create(volume: &str) -> Result<Self> {
-        let volume = format!("{}\\", volume.trim_end_matches('\\'));
-        let e = match Shadow::create(&volume) {
-            Ok(s) => {
-                let mut root = s.device.clone();
-                if root.is_empty() {
-                    // Manche Systeme nennen das Gerät nur WMI
-                    let q = quote(&format!("ID='{}'", s.id));
-                    root = powershell(&format!("(Get-CimInstance Win32_ShadowCopy -Filter {q}).DeviceObject"))?;
-                }
-                ensure!(!root.is_empty(), "Gerätepfad der Schattenkopie {} nicht ermittelbar", s.id);
-                let (info, warning) = if s.failed.is_empty() {
-                    ("VSS-Snapshot mit Writern (anwendungskonsistent)", None)
-                } else {
-                    let list = s.failed.join("; ");
-                    let w = format!("Nicht alle Dienste haben ihre Daten festgeschrieben, deren Daten sind nur absturzkonsistent: {list}");
-                    ("VSS-Snapshot mit Writern", Some(w))
-                };
-                let root = format!("{}\\", root.trim_end_matches('\\')).into();
-                return Ok(Self { root, kind: "vss", info, warning, _shadow: Some(s), plain: String::new() });
+    /// `volumes` sind Laufwerke (`C:`).
+    pub fn create(volumes: &[String]) -> Result<Self> {
+        let list: Vec<_> = volumes.iter().map(|v| root_of(v)).collect();
+        match Shadow::create(&list, true) {
+            Ok(s) if s.failed.is_empty() => {
+                Ok(Self { info: "VSS-Snapshot mit Writern (anwendungskonsistent)", warning: None, again: false, shadow: s })
             }
-            Err(e) => e,
-        };
-        #[derive(Deserialize)]
-        struct Made {
-            id: String,
-            device: String,
+            Ok(s) => {
+                let failed = s.failed.join("; ");
+                let w = format!("Nicht alle Dienste haben ihre Daten festgeschrieben, deren Daten sind nur absturzkonsistent: {failed}");
+                Ok(Self { info: "VSS-Snapshot mit Writern", warning: Some(w), again: s.again, shadow: s })
+            }
+            Err(e) => {
+                let shadow = Shadow::create(&list, false).with_context(|| format!("VSS-Snapshot fehlgeschlagen: {e}; ohne Writer"))?;
+                let w = format!("VSS-Writer nicht nutzbar ({e}) – Snapshot ohne Writer, Datenbanken nur absturzkonsistent");
+                Ok(Self { info: "", warning: Some(w), again: e.kind() == std::io::ErrorKind::TimedOut, shadow })
+            }
         }
-        let made: Made = powershell_json(&format!(
-            r#"$r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{{Volume={}; Context='ClientAccessible'}}
-if ($r.ReturnValue -ne 0) {{ throw "VSS-Fehler $($r.ReturnValue)" }}
-$s = Get-CimInstance Win32_ShadowCopy -Filter "ID='$($r.ShadowID)'"
-[pscustomobject]@{{ id = "$($r.ShadowID)"; device = "$($s.DeviceObject)" }} | ConvertTo-Json -Compress"#,
-            quote(&volume)
-        ))
-        .with_context(|| format!("VSS-Snapshot von {volume} fehlgeschlagen: {e}; ohne Writer"))?;
-        Ok(Self {
-            root: format!("{}\\", made.device).into(),
-            kind: "vss",
-            info: "",
-            warning: Some(format!("VSS-Writer nicht nutzbar ({e}) – Snapshot ohne Writer, Datenbanken nur absturzkonsistent")),
-            _shadow: None,
-            plain: made.id,
-        })
     }
+
+    pub fn of(&self, volume: &str) -> Result<Snap> {
+        let volume = root_of(volume);
+        if let Some((_, e)) = self.shadow.refused.iter().find(|(v, _)| *v == volume) {
+            bail!("VSS-Snapshot von {volume} fehlgeschlagen: {e}");
+        }
+        let c = self.shadow.copies.iter().find(|c| c.volume == volume).with_context(|| format!("Kein Snapshot von {volume}"))?;
+        let mut root = c.device.clone();
+        if root.is_empty() {
+            // Manche Systeme nennen das Gerät nur WMI
+            let q = quote(&format!("ID='{}'", c.id));
+            root = powershell(&format!("(Get-CimInstance Win32_ShadowCopy -Filter {q}).DeviceObject"))?;
+        }
+        ensure!(!root.is_empty(), "Gerätepfad der Schattenkopie {} nicht ermittelbar", c.id);
+        Ok(Snap { root: format!("{}\\", root.trim_end_matches('\\')).into(), kind: "vss", warning: None })
+    }
+}
+
+fn root_of(volume: &str) -> String {
+    format!("{}\\", volume.trim_end_matches('\\').to_uppercase())
 }
 
 /// Laufwerk, in dem `p` liegt, und der Weg darunter.

@@ -345,8 +345,6 @@ pub struct Snap {
     pub root: PathBuf,
     /// `lvm`, `btrfs` oder `none`
     pub kind: &'static str,
-    /// Was dazu ins Protokoll gehört.
-    pub info: &'static str,
     pub warning: Option<String>,
     undo: Vec<Vec<String>>,
 }
@@ -364,13 +362,35 @@ fn owned(c: &[&str]) -> Vec<String> {
     c.iter().map(|s| (*s).to_owned()).collect()
 }
 
+/// Unter Linux entsteht jeder Snapshot erst, wenn sein Volume dran ist: LVM hat
+/// dafür nur begrenzt Platz.
+pub struct Snaps {
+    pub info: &'static str,
+    pub warning: Option<String>,
+    pub again: bool,
+}
+
+impl Snaps {
+    pub const TOGETHER: bool = false;
+
+    #[allow(clippy::unnecessary_wraps)] // wie unter Windows
+    pub fn create(_: &[String]) -> Result<Self> {
+        Ok(Self { info: "", warning: None, again: false })
+    }
+
+    #[allow(clippy::unused_self)]
+    pub fn of(&self, mount: &str) -> Result<Snap> {
+        Snap::create(mount)
+    }
+}
+
 impl Snap {
-    pub fn create(mount: &str) -> Result<Self> {
+    fn create(mount: &str) -> Result<Self> {
         let out = run("findmnt", &["-n", "-o", "SOURCE,FSTYPE", "-M", mount])?;
         let mut f = out.split_whitespace();
         let (Some(src), Some(fs_type)) = (f.next(), f.next()) else { bail!("findmnt {mount}: {out:?}") };
         let src = src.split('[').next().unwrap_or(src);
-        let without = |w: String| Ok(Self { root: mount.into(), kind: "none", info: "", warning: Some(w), undo: vec![] });
+        let without = |w: String| Ok(Self { root: mount.into(), kind: "none", warning: Some(w), undo: vec![] });
 
         if fs_type == "btrfs" {
             let dir = format!("{}/.bastion-snap", mount.trim_end_matches('/'));
@@ -379,7 +399,7 @@ impl Snap {
                 let _ = run(delete[0], &delete[1..]); // Rest einer abgebrochenen Sicherung
             }
             return match run("btrfs", &["subvolume", "snapshot", "-r", mount, &dir]) {
-                Ok(_) => Ok(Self { root: (&dir).into(), kind: "btrfs", info: "", warning: None, undo: vec![owned(&delete)] }),
+                Ok(_) => Ok(Self { root: (&dir).into(), kind: "btrfs", warning: None, undo: vec![owned(&delete)] }),
                 Err(e) => without(format!("btrfs-Snapshot fehlgeschlagen: {e:#}")),
             };
         }
@@ -399,7 +419,7 @@ impl Snap {
         if let Err(e) = run("lvcreate", &["-s", "-n", &snap, "-l", "20%ORIGIN", &format!("{vg}/{lv}")]) {
             return without(format!("LVM-Snapshot nicht möglich (freier Platz in VG {vg}?): {e:#}"));
         }
-        let mut s = Self { root: (&dir).into(), kind: "lvm", info: "", warning: None, undo: vec![owned(&["lvremove", "-f", &name])] };
+        let mut s = Self { root: (&dir).into(), kind: "lvm", warning: None, undo: vec![owned(&["lvremove", "-f", &name])] };
         fs::create_dir_all(&dir)?;
         let opts = if fs_type == "xfs" { "ro,nouuid" } else { "ro" };
         if let Err(e) = run("mount", &["-o", opts, &format!("/dev/{vg}/{snap}"), &dir]) {

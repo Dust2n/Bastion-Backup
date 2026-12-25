@@ -43,6 +43,9 @@ pub struct Outcome {
     /// Es geht nach einem Neustart weiter.
     #[serde(skip_serializing_if = "zero")]
     pub waiting: bool,
+    /// Gesichert, aber ein Dienst war nicht bereit. Ein neuer Versuch lohnt sich.
+    #[serde(skip_serializing_if = "zero")]
+    pub again: bool,
     /// Nachweis einer Wiederherstellung.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<Value>,

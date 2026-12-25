@@ -327,6 +327,9 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
     if j.typ == BACKUP && status == "failed" && snapshot.is_empty() && connection_failure(message) {
         s.retry_after_disconnect(j.id);
     }
+    if j.typ == BACKUP && status == "success" && flag("again") {
+        s.retry_when_ready(j.id);
+    }
     match &*j.typ {
         IMPORT | ACRONIS_SCAN => {
             imports::scrub_secrets(s)?;
