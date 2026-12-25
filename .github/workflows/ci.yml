@@ -141,7 +141,8 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm cmake
           python3 -m venv "$RUNNER_TEMP/zig"
-          "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.17.1 cargo-zigbuild==0.25.1
+          # Nicht neuer: Ab Zig 0.16 gibt dessen C-Bibliothek Speicher nicht zurück, der Agent wächst mit jedem Backup
+          "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.15.2 cargo-zigbuild==0.25.1
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - name: Pakete bauen
         env:
