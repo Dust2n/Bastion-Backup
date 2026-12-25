@@ -143,6 +143,17 @@ mod tests {
     }
 
     #[test]
+    fn readme_links_have_targets() {
+        let page = page().unwrap();
+        for (name, text) in [("README.md", include_str!("../../../README.md")), ("README.en.md", include_str!("../../../README.en.md"))] {
+            for part in text.split("(wiki.md#").skip(1) {
+                let to = part.split(')').next().unwrap();
+                assert!(page.contains(&format!("id=\"{to}\"")), "{name}: {to}");
+            }
+        }
+    }
+
+    #[test]
     fn links() {
         assert_eq!(link("docs/PROXMOX.md#ein-ziel", ""), "#Handbuch/proxmox-ein-ziel");
         assert_eq!(link("../wiki.md#x", "PROXMOX"), "#Handbuch/x");

@@ -15,9 +15,9 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -60,10 +60,43 @@ pub struct Server {
     pub moving: Mutex<HashSet<i64>>,
     pub metrics: Mutex<VecDeque<serde_json::Value>>,
     stores: Mutex<HashMap<i64, Arc<Store>>>,
+    silent: Silent,
     /// VMware-Hosts ohne Agent dazwischen.
     pub direct: Mutex<crate::vmware::Direct>,
     agent_store: Mutex<HashMap<String, i64>>,
     wake: Mutex<HashMap<String, Arc<Notify>>>,
+}
+
+/// So lange wartet eine Anzeige auf einen Speicherort.
+const ANSWER: Duration = Duration::from_secs(3);
+
+/// Ordner, die gerade nicht antworten. Ist ein NAS ausgeschaltet, hängt jeder
+/// Zugriff auf seine Freigabe minutenlang und mit ihm sonst die Oberfläche.
+#[derive(Default)]
+struct Silent(Mutex<HashMap<PathBuf, Arc<AtomicBool>>>);
+
+impl Silent {
+    /// Fragt nebenher und wartet höchstens `wait`. Solange eine Frage hängt,
+    /// kommt für diesen Ordner keine zweite dazu.
+    fn ask<T: Send + 'static>(&self, dir: &Path, wait: Duration, f: impl FnOnce(&Path) -> io::Result<T> + Send + 'static) -> Result<T> {
+        const SILENT: &str = "antwortet nicht. Ist das NAS eingeschaltet und erreichbar?";
+        ensure!(lock(&self.0).get(dir).is_none_or(|back| back.load(SeqCst)), SILENT);
+        let (back, path) = (Arc::new(AtomicBool::new(false)), dir.to_owned());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let done = back.clone();
+        std::thread::spawn(move || {
+            let r = f(&path);
+            done.store(true, SeqCst);
+            _ = tx.send(r);
+        });
+        match rx.recv_timeout(wait) {
+            Ok(r) => Ok(r?),
+            Err(_) => {
+                lock(&self.0).insert(dir.to_owned(), back);
+                bail!(SILENT)
+            }
+        }
+    }
 }
 
 /// Veröffentlichte Version des Agents.
@@ -132,6 +165,13 @@ pub fn disk_free(p: &Path) -> Option<(i64, i64)> {
     (s.f_blocks > 0).then(|| (size(s.f_bavail), size(s.f_blocks)))
 }
 
+/// Laufwerk unter einem Speicherort.
+pub struct Volume {
+    /// Frei und gesamt.
+    pub space: Option<(i64, i64)>,
+    pub device: Option<u64>,
+}
+
 pub struct Storage {
     pub id: i64,
     pub name: String,
@@ -186,6 +226,7 @@ impl Server {
             moving: Mutex::default(),
             metrics: Mutex::default(),
             stores: Mutex::default(),
+            silent: Silent::default(),
             direct: Mutex::default(),
             agent_store: Mutex::default(),
             wake: Mutex::default(),
@@ -332,18 +373,35 @@ impl Server {
 
     /// Öffnet einen Speicherort, jeden nur einmal.
     pub fn store(&self, id: i64) -> Result<Arc<Store>> {
+        let row = self.storage(id)?;
+        let there = store::look(&row.path);
+        self.opened(row, there.map_err(Into::into))
+    }
+
+    /// Für Anzeigen: Ein stummes NAS hält sie nicht auf. Ein Backup darf
+    /// dagegen warten, wenn der Speicherort nur ausgelastet ist.
+    pub fn volume(&self, id: i64) -> Result<Volume> {
+        let row = self.storage(id)?;
+        let look = |p: &Path| Ok((store::look(p)?, Volume { space: disk_free(p), device: fs::metadata(p).ok().map(|m| m.dev()) }));
+        let (there, v) = self.silent.ask(&row.path, ANSWER, look).with_context(|| format!("{}: {}", row.name, row.path.display()))?;
+        self.opened(row, Ok(there)).map(|_| v)
+    }
+
+    /// `there`: ob in dem Ordner ein Speicher liegt. Danach fragt der Aufrufer
+    /// vor der Sperre, damit niemand anderes auf die Antwort wartet.
+    fn opened(&self, row: Storage, there: Result<bool>) -> Result<Arc<Store>> {
+        let id = row.id;
+        let there = there.with_context(|| format!("{}: {}", row.name, row.path.display()))?;
         // Die Sperre gilt auch beim Öffnen: Zwei offene Speicher im selben
         // Ordner wüssten nichts voneinander.
         let mut stores = lock(&self.stores);
-        if let Some(s) = stores.get(&id).filter(|s| store::exists(s.dir())) {
+        if let Some(s) = stores.get(&id).filter(|_| there) {
             return Ok(s.clone());
         }
-        let row = self.storage(id)?;
         ensure!(row.kind != "smb", "{}: unter Linux die Freigabe per CIFS einhängen und als lokalen Pfad eintragen", row.name);
         // Ein Speicherort mit Sicherungen kann nicht leer sein. Dann ist die
         // Freigabe nicht eingehängt, und wir würden daneben neu anfangen.
-        if !store::exists(&row.path) && self.db.count("SELECT EXISTS (SELECT 1 FROM snapshots WHERE storage_id=? AND deleted=0)", [id])? > 0
-        {
+        if !there && self.db.count("SELECT EXISTS (SELECT 1 FROM snapshots WHERE storage_id=? AND deleted=0)", [id])? > 0 {
             bail!(
                 "{}: unter {} liegen keine Bastion-Daten mehr. Ist das Laufwerk oder die Freigabe eingehängt? Sind die Daten verloren, die Backups dieses Speicherorts löschen, dann legt Bastion ihn neu an",
                 row.name,
@@ -421,5 +479,28 @@ impl Server {
                 log!("Speicherort {}: {e:#}", s.dir().display());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn silent_folders_do_not_hold_anyone_up() {
+        let (s, short) = (Silent::default(), Duration::from_millis(50));
+        let (nas, other) = (Path::new("/nas"), Path::new("/andere"));
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        assert!(s.ask(nas, short, move |_| Ok(wait.recv().is_ok())).is_err());
+        // Solange die Frage hängt: sofort ein Fehler, ohne eine zweite zu stellen
+        let begun = Instant::now();
+        assert!(s.ask(nas, Duration::from_secs(9), |_| -> io::Result<()> { unreachable!() }).is_err());
+        assert!(begun.elapsed() < Duration::from_secs(5) && s.ask(other, Duration::from_secs(9), |_| Ok(7)).unwrap() == 7);
+        go.send(()).unwrap();
+        while s.ask(nas, Duration::from_secs(9), |_| Ok(8)).is_err() {
+            std::thread::sleep(short);
+        }
+        assert!(s.ask(nas, Duration::from_secs(9), |_| io::Result::<()>::Err(ErrorKind::HostUnreachable.into())).is_err());
     }
 }

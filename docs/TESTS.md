@@ -49,6 +49,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 |---|---|---|---|
 | 24.12.2026 | 0.8.0+rc2 | Linux, `rettungstest.py` vollständig (12 Minuten). Darin: sichern auf eine dabei formatierte Platte, auf eine Freigabe ohne Passwort und auf den Server; alle drei Backups zurückgespielt und gestartet; Inhalt gleich; gesicherte Platten unverändert | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Linux, `rettungstest.py` erneut vollständig, mit dem Agent für ESXi | ✅ |
+| 25.12.2026 | 0.8.0+rc4 | Linux, `rettungstest.py` vollständig, erstmals mit NFS: auf eine NFS-Freigabe gesichert und von dort zurückgespielt, startet, Inhalt gleich | ✅ im zweiten Anlauf. Beim ersten startete einer von fünf gleichzeitigen Rechnern zu langsam für den Test |
 | 24.12.2026 | 0.8.0+rc2 | Linux: Platte zum Formatieren auswählen | ❌ Auch die Systemplatte stand zur Wahl. Vor der Veröffentlichung behoben, der Test prüft es seitdem |
 | 24.12.2026 | 0.8.0+rc2 | Windows Server 2025 auf NVMe ohne Laufwerksbuchstaben: USB-Platte formatiert, ohne Passwort gesichert (25,9 GiB in knapp 2 Minuten), Datei geprüft | ✅ |
 | 24.12.2026 | 0.8.0+rc2 (Vorstand) | Dasselbe mit Passwort, danach „Datei prüfen“ | ✅ |
@@ -58,6 +59,11 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 25.12.2026 | nach 0.8.0+rc4 | `dauertest.py` 6 Stunden: 7407 Backups, 3429 Rückspielungen, 740 Prüfungen, 680 harte Abstürze von Server oder Agent | ✅ jede Datei gleich. ❌ Der Linux-Agent wuchs ohne Neustart auf 801 MiB Arbeitsspeicher (C-Bibliothek von Zig 0.17, auch im Paket von 0.8.0+rc4) |
+| 25.12.2026 | nach 0.8.0+rc4 | Dasselbe 50 Minuten mit Zig 0.15.2: 1036 Backups, 468 Rückspielungen, 95 Abstürze | ✅ Agent bleibt bei 1 MiB, jede Datei gleich |
+| 25.12.2026 | nach 0.8.0+rc4 | `nastest.py`: NAS mit NFS mitten im Betrieb eingefroren | ❌ Übersicht und Speicherorte brauchten auf einem Testserver bis zu 82 Sekunden. Behoben, danach ✅ Antwort nach höchstens 3 Sekunden, lokale Backups laufen weiter, nach der Rückkehr alles gleich |
+| 25.12.2026 | nach 0.8.0+rc4 | `windowstest.ps1` auf Windows Server 2025: Rechte, Ströme, Verweise, Löcher, lange Namen, benutzte Dateien, auch gegen den Go-Agent | ✅ |
+| 25.12.2026 | nach 0.8.0+rc4 | `servertest.py`, `dateitest.py` und `vmtest.py`, auch gegen den Go-Server | ✅ |
 | 25.12.2026 | nach 0.8.0+rc3 | `lasttest.py` mit 200 gespielten Geräten und 180 Tagen Verlauf (36.000 Vorgänge, Datenbank 77 MiB), alle Backups (je 2 MiB) auf einmal: jede Abfrage der Oberfläche in höchstens 79 ms, Server 136 MiB Arbeitsspeicher | ✅ Vorher 753 MiB: Der Server gab Speicher nicht zurück. Behoben |
 | 25.12.2026 | nach 0.8.0+rc3 | Dasselbe mit 1000 Geräten (180.000 Vorgänge, Datenbank 386 MiB): jede Abfrage in höchstens 440 ms, 618 MiB Arbeitsspeicher | ✅ Vorher 3,7 GiB |
 | 25.12.2026 | nach 0.8.0+rc3 | `servertest.py`, dazu Laptops: 5 Tage ohne Verbindung keine Meldung, nach 20 Tagen Warnung in Monitoring und E-Mail, wartendes Backup verfällt nicht und läuft beim Verbinden, Abbruch mitten im Backup zählt nicht als Fehler | ✅ |
@@ -78,7 +84,6 @@ Hier stehen die Ergebnisse im Einzelnen:
 
 ## Noch nicht geprüft
 
-- Aus dem Rettungssystem auf eine NFS-Freigabe sichern
 - BitLocker auf echter Hardware
 - Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
