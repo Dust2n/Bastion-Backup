@@ -224,9 +224,22 @@ jobs:
       - run: gh release download "v${{ needs.deb.outputs.last }}" -p '*_amd64.deb' -D alt
       - run: sudo tools/praxistest.py out/*_amd64.deb alt/*_amd64.deb
 
+  # Server über die Weboberfläche aktualisieren, auch mit einem Paket, das nicht startet
+  updatetest:
+    needs: deb
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: bastion-${{ needs.deb.outputs.version }}
+          path: out
+      - run: sudo rust/updatetest.py out/*_amd64.deb
+
   # Veröffentlicht genau die Dateien, die der Job deb gebaut und installiert hat
   release:
-    needs: [rust, rust-windows, audit, webui, deb, praxistest]
+    needs: [rust, rust-windows, audit, webui, deb, praxistest, updatetest]
     if: needs.deb.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
