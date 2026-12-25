@@ -36,6 +36,7 @@ mod restores;
 mod rollout;
 mod schedule;
 mod serverbackup;
+mod serverupdate;
 mod service;
 mod snapshots;
 mod ssh;
@@ -184,6 +185,15 @@ fn routes(s: App) -> Router {
         .route("/api/server-backup", a(M::GET, Admin, serverbackup::show).merge(a(M::PUT, Admin, serverbackup::save)))
         .route("/api/server-backup/run", a(M::POST, Admin, serverbackup::run))
         .route("/api/server-backup/download", a(M::GET, Admin, serverbackup::fetch))
+        .route(
+            "/api/server-update",
+            a(M::GET, Admin, serverupdate::show).merge(upload(M::POST, Super, serverupdate::upload)).merge(a(
+                M::DELETE,
+                Super,
+                serverupdate::discard,
+            )),
+        )
+        .route("/api/server-update/install", a(M::POST, Super, serverupdate::install))
         .route("/api/rescue-status", a(M::GET, Viewer, rescue::status))
         .route("/api/rescue/build", a(M::POST, Admin, rescue::build))
         .route("/api/rescue/kit/{kind}", a(M::GET, Admin, rescue::kit))
@@ -286,6 +296,13 @@ async fn serve(o: Options) -> Result<()> {
     }
     log!("Bastion-Server {VERSION} läuft auf {}", s.public_url());
     log!("Zertifikats-Fingerabdruck: {}", s.fingerprint());
+    let s1 = s.clone();
+    let listening = handle.clone();
+    tokio::spawn(async move {
+        if listening.listening().await.is_some() {
+            serverupdate::started(&s1);
+        }
+    });
 
     let s1 = s.clone();
     let scheduler = std::thread::spawn(move || schedule::run(&s1));
@@ -339,6 +356,7 @@ fn main() {
         match std::env::args().nth(1).as_deref() {
             Some("restore") => return serverbackup::restore(rest),
             Some("update") => return service::update(rest),
+            Some("install-update") => return serverupdate::perform(rest),
             Some("-install-service" | "--install-service") => return service::install(&rest.collect::<Vec<_>>()),
             _ => {}
         }

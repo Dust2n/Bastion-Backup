@@ -16,7 +16,7 @@ const UNIT: &str = "/etc/systemd/system/bastion-server.service";
 /// So sucht auch systemd: zuerst die eigene, dann die des Pakets.
 const UNITS: [&str; 3] = [UNIT, "/usr/lib/systemd/system/bastion-server.service", "/lib/systemd/system/bastion-server.service"];
 
-fn systemctl(args: &[&str]) -> Result<()> {
+pub fn systemctl(args: &[&str]) -> Result<()> {
     let out = Command::new("systemctl").args(args).output().context("systemctl")?;
     ensure!(out.status.success(), "systemctl {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     Ok(())
@@ -86,7 +86,7 @@ fn installed() -> Option<(Option<String>, Option<String>)> {
 }
 
 /// Gehört das Programm zum Debian-Paket?
-fn packaged(exe: &Path) -> bool {
+pub fn packaged(exe: &Path) -> bool {
     let list = fs::read_to_string("/var/lib/dpkg/info/bastion-server.list").unwrap_or_default();
     let exe = exe.canonicalize().unwrap_or_else(|_| exe.to_owned());
     list.lines().any(|l| Path::new(l) == exe)
@@ -123,7 +123,7 @@ fn program(base: &str, platform: &str) -> String {
     if platform.starts_with("windows-") { format!("{base}.exe") } else { base.to_owned() }
 }
 
-fn own_platform() -> String {
+pub fn own_platform() -> String {
     let arch = match std::env::consts::ARCH {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
@@ -209,7 +209,7 @@ pub fn update(mut args: impl Iterator<Item = String>) -> Result<()> {
     let exe = exe.or(svc_exe).map_or_else(std::env::current_exe, |e| Ok(e.into()))?;
     if packaged(&exe) && !force {
         bail!(
-            "{} stammt aus dem Debian-Paket bastion-server.\nUpdate mit dem neuen Paket: sudo apt install ./bastion-server_<Version>_<Architektur>.deb\n(-force überschreibt trotzdem; dpkg weiß dann nichts von den geänderten Dateien.)",
+            "{} stammt aus dem Debian-Paket bastion-server.\nUpdate in der Weboberfläche unter Verwaltung → Updates und Wartung oder hier: sudo apt install ./bastion-server_<Version>_<Architektur>.deb\n(-force überschreibt trotzdem; dpkg weiß dann nichts von den geänderten Dateien.)",
             exe.display()
         );
     }

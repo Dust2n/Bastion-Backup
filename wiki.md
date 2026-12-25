@@ -694,6 +694,17 @@ Agent-Dateien:
 
 **Server aktualisieren**
 
+Mit Debian-Paket geht es in der Weboberfläche. Dafür braucht man die Rolle Superadministrator:
+
+1. `bastion-server_<Version>_amd64.deb` und `SHA256SUMS.txt` vom Release herunterladen
+2. **Verwaltung → Updates und Wartung → Server-Update (.deb)**: Paket auswählen. Der Server nimmt nur ein vollständiges Paket von Bastion für seine Prozessorart an, das nicht älter als die laufende Version ist
+3. Angezeigte Prüfsumme mit der in `SHA256SUMS.txt` vergleichen
+4. **Server aktualisieren**. Solange ein Vorgang läuft, geht es nicht los
+
+Der Server ist dabei kurz nicht erreichbar, danach lädt die Seite von selbst neu. Startet die neue Version nicht, kommen das alte Paket und der alte Stand von Datenbank, Schlüsseln und Zertifikat zurück. Den Grund zeigt dieselbe Seite. `/etc/default/bastion-server` bleibt erhalten. Beides liegt bis zum nächsten Update in `<data>/update`, lesbar nur für root. Ein Ersatz für das Server-Backup ist das nicht, denn es liegt auf demselben Laufwerk wie der Server. Protokoll auf dem Server: `journalctl -u bastion-server-update`.
+
+Der erste Wechsel von 0.8.0+rc7 oder älter geht nur auf dem Server selbst: `sudo apt install ./bastion-server_<Version>_amd64.deb`. Dieser Weg funktioniert auch später noch, aber ohne den automatischen Rückweg.
+
 Ohne Debian-Paket das Release-Archiv entpacken und als root ausführen:
 ```bash
 bastion-server update -from <Ordner>
@@ -707,7 +718,7 @@ bastion-server update -from <Ordner>
 
 Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Datenbank-Änderungen werden beim Start automatisch nachgezogen. Nach dem Start in einer neuen Version aktualisiert der Server die Agents, wenn `auto_update_agents` auf 1 steht (Standard aus).
 
-**Server aus dem Debian-Paket:** einfach das neue Paket installieren (`sudo apt install ./bastion-server_x.y.z_amd64.deb`). Es stellt die neuen Agents bereit und startet den Dienst neu; `/etc/default/bastion-server` bleibt erhalten. `bastion-server update` lehnt eine Paket-Installation ab, weil dpkg sonst nichts von den geänderten Dateien weiß (`-force` überschreibt trotzdem).
+`bastion-server update` lehnt eine Paket-Installation ab, weil dpkg sonst nichts von den geänderten Dateien weiß (`-force` überschreibt trotzdem).
 
 **Agents von Hand aktualisieren:** **Verwaltung → Updates und Wartung → Veraltete jetzt aktualisieren** oder je System im Menü unter **Systeme**.
 

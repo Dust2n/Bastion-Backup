@@ -156,6 +156,7 @@ const answers = {
   audit: [{ time: old, user: "Prüfer", action: "login", detail: "10.0.0.9" }],
   settings: { max_parallel_backups: "10", fingerprint: "AB:CD" },
   "settings/web-certificate": {},
+  "server-update": { version: "9.9.9", obstacle: null, running: false },
   "server-backup": { passphrase_set: false, time: "02:00", last: null },
   "rescue-status": { linux_iso: true, can_build: true },
 };
@@ -186,7 +187,8 @@ const flow = (name, role, run, change = {}) =>
         assert.equal(req.headers()["x-bastion"], "1");
         writes.push([
           req.method() + " " + path + url.search,
-          path === "import-file"
+          ["import-file", "server-update"].includes(path) &&
+          req.method() === "POST"
             ? req.postData()
             : JSON.parse(req.postData() || "{}"),
         ]);
@@ -1260,4 +1262,86 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       assert.ok(!/SRV-|NAS 0|bastion-01|firma\.local|Demo/.test(text), hash);
     }
   });
+  const fresh = { version: "9.9.10", sha256: "ab".repeat(32), size: 15e6 };
+  const update = { version: "9.9.9", obstacle: null, running: false };
+  let step = 0;
+  flow(
+    "Server-Update hochladen, installieren, zurück bei Fehler",
+    "super",
+    async ({ p, click, page, sent }) => {
+      await page("Verwaltung/Updates und Wartung");
+      const file = p.getByLabel("Server-Update (.deb)");
+      await file.waitFor();
+      step = 1;
+      await file.setInputFiles({
+        name: "neu.deb",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from("paket"),
+      });
+      await p.getByText(fresh.sha256).waitFor();
+      sent("POST server-update", "paket");
+      await click("Server aktualisieren");
+      await p.getByText("Von 9.9.9 auf 9.9.10 aktualisieren?").waitFor();
+      step = 2;
+      await click("Aktualisieren");
+      await p.getByText("Update läuft").waitFor();
+      sent("POST server-update/install", { sha256: fresh.sha256 });
+      // Während des Neustarts kommt keine Antwort
+      await p.waitForTimeout(2500);
+      await p.getByText("Update läuft").waitFor();
+      step = 3;
+      await p.getByText("Update auf 9.9.10 gescheitert").waitFor();
+      await p.getByText("9.9.9 läuft wieder").waitFor();
+      // Gelingt es, lädt die Seite mit der neuen Oberfläche neu
+      step = 1;
+      await page("Verwaltung/Allgemein");
+      await page("Verwaltung/Updates und Wartung");
+      await click("Server aktualisieren");
+      step = 4;
+      const again = p.waitForEvent("load");
+      await click("Aktualisieren");
+      await again;
+      await p.getByText("Server auf 9.9.10 aktualisiert").waitFor();
+      sent("POST server-update/install", { sha256: fresh.sha256 });
+    },
+    {
+      "server-update": () =>
+        [
+          update,
+          { ...update, uploaded: fresh },
+          404,
+          {
+            ...update,
+            last: {
+              ok: false,
+              from: "9.9.9",
+              to: "9.9.10",
+              time: old,
+              message: "Version 9.9.9 läuft wieder, alle Daten sind da",
+            },
+          },
+          {
+            ...update,
+            version: "9.9.10",
+            last: {
+              ok: true,
+              from: "9.9.9",
+              to: "9.9.10",
+              time: old,
+              message: "",
+            },
+          },
+        ][step],
+    },
+  );
+  flow(
+    "Server-Update ohne Paket oder ohne Recht",
+    "admin",
+    async ({ p, page }) => {
+      await page("Verwaltung/Updates und Wartung");
+      await p.getByText("nur ein Superadministrator").waitFor();
+      assert.equal(await p.getByLabel("Server-Update (.deb)").count(), 0);
+    },
+    { "server-update": update },
+  );
 });

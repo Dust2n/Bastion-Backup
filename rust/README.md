@@ -75,6 +75,7 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `sqltest.ps1` | auf einem Wegwerf-Rechner mit SQL Server: Backups unter Dauerlast, jede Transaktion nach dem Zurückspielen, Warnung bei gestörtem SQL Server |
 | `esxtest.py` | VMs eines echten ESXi-Hosts sichern, Platten vergleichen, als neue VM zurückspielen und wieder löschen |
 | `quertest.py` | echte Hosts anbinden (ESXi, Proxmox, Hyper-V), VMs und Systemabbilder quer zwischen ihnen zurückspielen |
+| `updatetest.py` | fertiges Paket: Server über die Weboberfläche aktualisieren, falsche Pakete ablehnen, bei einem Fehler zurück zur alten Version |
 | `../tools/praxistest.py` | fertige Pakete: Go installieren, sichern, auf Rust aktualisieren, zurückspielen, Server neu aufbauen |
 | `netztest.py` | Mail, eigenes Zertifikat, Update, auf Wunsch Verteilung an echte Rechner und Active Directory |
 | `kreuztest.py` | Go und Rust lesen gegenseitig ihre Exportdateien |

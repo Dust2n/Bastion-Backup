@@ -315,7 +315,7 @@ def main():
     p.step("Laptop: unterwegs keine Meldung, nach der Frist schon, das Backup holt er beim Verbinden nach")
 
     for page in ("dashboard", "stats?days=30", "agents?health=1", f"agents/{a['id']}", "plan-machines", "plans", "storages", "tokens",
-                 "install-info", "settings", "settings/web-certificate", "server-backup", "identity-notices", "server/metrics", "manual", "rescue-status", "users", "audit",
+                 "install-info", "settings", "settings/web-certificate", "server-backup", "identity-notices", "server/metrics", "manual", "rescue-status", "server-update", "users", "audit",
                  "deletion-requests", f"snapshots/{snap1}", "jobs?status=failed&limit=300"):
         s.get("/api/" + page)
     p.step("Alle Seiten der Oberfläche bekommen ihre Daten")

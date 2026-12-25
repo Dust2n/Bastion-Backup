@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Download, Trash2 } from "lucide-react";
 import { allowed, server } from "./api";
 import Load from "./Load";
+import ServerUpdate from "./ServerUpdate";
 import { useApp, useRun } from "./app";
 import {
   csv,
@@ -784,6 +785,8 @@ const events: Record<string, [string, string]> = {
   gc: ["Verwaltung", "Speicher bereinigt"],
   scrub: ["Verwaltung", "Speicher geprüft"],
   rescue_build: ["Verwaltung", "Rettungssystem gebaut"],
+  server_update_upload: ["Verwaltung", "Server-Update hochgeladen"],
+  server_update: ["Verwaltung", "Server-Update gestartet"],
   version: ["Verwaltung", "Serverversion geändert"],
 };
 const severe = /failed|rejected|damaged|clone/;
@@ -1240,8 +1243,7 @@ function Maintenance() {
   const { busy, error, run } = useRun();
   const outdated = d.agents.filter((a) => a.update_available);
   const [phrase, write] = useState(""),
-    [time, at] = useState(d.backup?.time || "02:15"),
-    [file, pick] = useState("");
+    [time, at] = useState(d.backup?.time || "02:15");
   const b = d.backup,
     r = d.rescue;
   return (
@@ -1282,38 +1284,7 @@ function Maintenance() {
             </button>
           }
         />
-        {server ? (
-          <Missing>
-            Hochladen eines Server-Updates als .deb-Paket. Bis dahin auf dem
-            Server mit „apt install ./paket.deb“ aktualisieren.
-          </Missing>
-        ) : (
-          <div className="grid">
-            <Field label="Server-Update (.deb)">
-              <input
-                type="file"
-                accept=".deb"
-                onChange={(e) => pick(e.target.files?.[0]?.name ?? "")}
-              />
-            </Field>
-            <div className="actions left">
-              <button
-                disabled={!file}
-                onClick={() =>
-                  open({
-                    name: "confirm",
-                    title: "Server aktualisieren",
-                    text: `${file} installieren? Laufende Backups werden unterbrochen.`,
-                    label: "Installieren",
-                    run: async () => "Demo · Keine Installation",
-                  })
-                }
-              >
-                Installieren
-              </button>
-            </div>
-          </div>
-        )}
+        <ServerUpdate />
       </Block>
       <Block title="Wartung">
         <Settings
