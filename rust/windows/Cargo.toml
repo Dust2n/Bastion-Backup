@@ -11,7 +11,7 @@ publish.workspace = true
 unsafe_op_in_unsafe_fn = "deny"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
-version = "0.61.2"
+version = "0.101.0"
 features = [
     "Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices",
     "Win32_Foundation", "Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",

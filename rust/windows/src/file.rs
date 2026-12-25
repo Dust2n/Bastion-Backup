@@ -267,7 +267,7 @@ pub fn rename(f: &File, to: &Path) -> io::Result<()> {
     // SAFETY: `buf` fasst den Kopf und den Namen
     unsafe {
         let r: *mut FILE_RENAME_INFO = buf.as_mut_ptr().cast();
-        (*r).Anonymous.ReplaceIfExists = true;
+        (*r).Anonymous.ReplaceIfExists = 1;
         (*r).FileNameLength = (name.len() as u32 - 1) * 2;
         std::ptr::copy_nonoverlapping(name.as_ptr(), buf.as_mut_ptr().cast::<u8>().add(at).cast(), name.len());
         check(SetFileInformationByHandle(raw(f), FileRenameInfo, buf.as_ptr().cast(), (buf.len() * 8) as u32))
