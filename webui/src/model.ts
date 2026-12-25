@@ -31,6 +31,8 @@ export type Agent = {
   proxy?: string;
   proxy_host?: string;
   last_seen?: number;
+  // Echter Rechner, keine VM
+  physical?: boolean;
   laptop?: boolean;
   // Laptop, der noch nicht länger als erlaubt ohne Verbindung ist
   away?: boolean;
@@ -248,10 +250,12 @@ export type Data = Extra & {
 };
 // Einzelheiten zu einem System, werden erst mit dem Detailfenster geladen
 export type Detail = {
+  model?: string;
+  serial?: string;
   cpu?: string;
   memory?: number;
   firmware?: string;
-  disks: { name: string; size: number }[];
+  disks: { name: string; size: number; used?: number }[];
   macs: string[];
   enrolled?: number;
   snapshots: Snapshot[];

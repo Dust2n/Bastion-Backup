@@ -27,7 +27,8 @@ export function platformName(a: Agent) {
     case "pc":
       return "PC";
     default:
-      return raw && raw !== "laptop" ? raw : a.laptop ? "Laptop" : "–";
+      if (raw && raw !== "laptop") return raw;
+      return a.laptop ? "Laptop" : a.physical ? "Bare Metal" : "–";
   }
 }
 export function Platform({ agent }: { agent: Agent }) {

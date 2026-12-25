@@ -324,6 +324,15 @@ export function createActions(
         };
       }
       const r = await request<{
+        agent?: { volumes?: { disk: number; used?: number }[] | null };
+        // Fehlt bei älteren Agenten und bei Hosts ohne Agent
+        hardware?: {
+          manufacturer?: string;
+          model?: string;
+          serial?: string;
+          cpu?: string;
+          memory?: number;
+        } | null;
         layout: Layout | null;
         macs: string[] | null;
         enrolled: number;
@@ -331,11 +340,19 @@ export function createActions(
         jobs: Job[];
         plans: string[] | null;
       }>("agents/" + a.id);
+      const h = r.hardware ?? {};
       return {
+        model: [h.manufacturer, h.model].filter(Boolean).join(" "),
+        serial: h.serial,
+        cpu: h.cpu?.replace(/\((R|TM)\)/g, "").replace(/ CPU @/, ","),
+        memory: h.memory,
         firmware: r.layout?.firmware,
         disks: (r.layout?.disks ?? []).map((x) => ({
           name: x.model || "Datenträger " + x.number,
           size: x.size,
+          used: r.agent?.volumes
+            ?.filter((v) => v.disk === x.number)
+            .reduce((n, v) => n + (v.used ?? 0), 0),
         })),
         macs: r.macs ?? [],
         enrolled: r.enrolled,

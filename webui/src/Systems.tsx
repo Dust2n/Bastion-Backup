@@ -150,9 +150,11 @@ export default function Systems({ filter }: { filter: string }) {
               onChange={(e) => choose(e.target.value)}
             >
               <option value="">Alle Plattformen</option>
-              {[...new Set(d.agents.map(platformName))].map((s) => (
-                <option key={s}>{s}</option>
-              ))}
+              {[...new Set(d.agents.map(platformName))]
+                .filter((s) => s !== "–")
+                .map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
             </select>
             <div className="filters" role="group" aria-label="Schnellfilter">
               <button aria-pressed={!filter} onClick={() => go("Systeme")}>
@@ -415,10 +417,25 @@ export function SystemDetails({ agent }: { agent: Agent }) {
   const events = detail?.jobs.filter(
     (j) => j.type !== "backup" || j.status !== "success",
   );
+  // Was ein System nicht meldet, fehlt hier einfach
+  const hardware: [string, string][] = [
+    ["Modell", detail?.model],
+    ["Seriennummer", detail?.serial],
+    ["Prozessor", detail?.cpu],
+    [
+      "Arbeitsspeicher",
+      detail?.memory && number(gigabytes(detail.memory), 0) + " GB",
+    ],
+    ...(detail?.disks ?? []).map((x) => [
+      x.name,
+      x.used ? `${size(x.used)} von ${size(x.size)} belegt` : size(x.size),
+    ]),
+    ["Firmware", detail?.firmware?.toUpperCase()],
+  ].filter((x): x is [string, string] => !!x[1]);
   return (
     <Modal side title={a.hostname}>
       <div className="summary">
-        <Platform agent={a} />
+        {platformName(a) !== "–" && <Platform agent={a} />}
         {a.vmState ? (
           <VmState a={a} />
         ) : a.away ? (
@@ -461,29 +478,12 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           !!a.group && ["Gruppe", a.group],
         ]}
       />
-      <h4>Hardware</h4>
-      <Facts
-        rows={[
-          ["Prozessor", detail ? (detail.cpu ?? "Nicht gemeldet") : wait],
-          [
-            "Arbeitsspeicher",
-            detail
-              ? detail.memory
-                ? number(gigabytes(detail.memory), 0) + " GB"
-                : "Nicht gemeldet"
-              : wait,
-          ],
-          ...(detail?.disks.length
-            ? detail.disks.map((x): [string, string] => [x.name, size(x.size)])
-            : [
-                ["Festplatten", detail ? "Nicht gemeldet" : wait] as [
-                  string,
-                  string,
-                ],
-              ]),
-          !!detail?.firmware && ["Firmware", detail.firmware.toUpperCase()],
-        ]}
-      />
+      {hardware.length > 0 && (
+        <>
+          <h4>Hardware</h4>
+          <Facts rows={hardware} />
+        </>
+      )}
       {!a.parentId && (
         <>
           <h4>Agent</h4>
@@ -526,20 +526,23 @@ export function SystemDetails({ agent }: { agent: Agent }) {
         {detail && !detail.snapshots.length && <li>Noch kein Backup</li>}
         {!detail && <li>{wait}</li>}
       </ul>
-      <h4>Ereignisse</h4>
-      <ul className="rows">
-        {events?.slice(0, 8).map((j) => (
-          <li key={j.id}>
-            <span>
-              {title(j)}
-              {a.parentId ? " · " + machine(j) : ""}
-              <small>{date(j.finished || j.started || j.created)}</small>
-            </span>
-            <Status s={j.status} />
-          </li>
-        ))}
-        {events && !events.length && <li>Keine Ereignisse</li>}
-      </ul>
+      {!!events?.length && (
+        <>
+          <h4>Ereignisse</h4>
+          <ul className="rows">
+            {events.slice(0, 8).map((j) => (
+              <li key={j.id}>
+                <span>
+                  {title(j)}
+                  {a.parentId ? " · " + machine(j) : ""}
+                  <small>{date(j.finished || j.started || j.created)}</small>
+                </span>
+                <Status s={j.status} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </Modal>
   );
 }

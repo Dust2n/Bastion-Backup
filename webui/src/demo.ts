@@ -265,7 +265,8 @@ export function demo(): Data {
       percent: 68,
       plan_id: 1,
       plan_name: "Nacht-Backup",
-      message: "Daten werden übertragen",
+      message:
+        "C: ProgramData/Microsoft/Windows Defender/Scans/Verlauf/mpcache-672FC9CE452B324BD0F77.bin",
       total: 100e9,
       bytes: 68e9,
       speed: 80e6,
@@ -502,6 +503,7 @@ export function demoDetail(d: Data, a: Agent): Detail {
     disks: Array.from({ length: 1 + (n % 3) }, (_, i) => ({
       name: "Datenträger " + i,
       size: [240e9, 960e9, 1.92e12][(n + i) % 3],
+      used: a.parentId ? undefined : [82e9, 310e9, 705e9][(n + i) % 3],
     })),
     macs: ["52:54:00:" + [n, n * 3, n * 7].map(hex).join(":")],
     enrolled: now() - 86400 * (90 + n),

@@ -66,7 +66,7 @@ const pages = [
   ...["Laufend", "Verlauf"].map((t) => "Aktivitäten/" + t),
   ...[
     "Allgemein",
-    "Auslastung",
+    "Zu erledigen",
     "Benutzer",
     "Freigaben",
     "Protokolle",
@@ -107,23 +107,27 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     }
   });
   flow("Übersicht", "", async ({ p, click }) => {
-    // Offene Punkte zuerst, jeder mit Verweis auf die zuständige Seite
-    await p.locator(".alerts li").first().waitFor();
-    assert.equal(await p.locator(".alerts li").count(), 5);
+    // Offene Punkte stehen nicht hier, die Glocke führt dorthin
+    const bell = p.getByRole("button", { name: "5 Meldungen ansehen" });
+    await bell.waitFor();
+    assert.equal(await p.locator(".alerts").count(), 0);
     assert.equal(await p.locator(".disk").count(), 4);
     assert.deepEqual(await p.locator(".nodes button").allInnerTexts(), [
       "HV-CL01\n4 Nodes online",
       "PVE-CL01\n3 Nodes online",
       "VC-CL01\n6 Nodes online",
+      "Bare Metal\n39 Systeme online",
     ]);
     assert.equal(await p.locator(".columns .plot > span").count(), 60);
     await p.locator(".columns .plot > span").nth(3).hover();
     await p.locator("figcaption", { hasText: "176 erfolgreich" }).waitFor();
-    // Auf der Übersicht stehen die Meldungen selbst, die Glocke entfällt
-    const bell = p.getByRole("button", { name: "5 Meldungen ansehen" });
-    assert.equal(await bell.count(), 0);
-    await click("Speicher");
     await bell.click();
+    await p
+      .getByRole("tab", { name: "Zu erledigen", selected: true })
+      .waitFor();
+    assert.equal(await p.locator(".alerts li").count(), 5);
+    assert.equal(await bell.count(), 0);
+    await click("Übersicht");
     await p.locator(".dashboard").waitFor();
     await p.locator(".disk").first().click();
     await p.locator("dialog").getByText("/backup").waitFor();
@@ -134,13 +138,38 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     const icon = await p.locator('link[rel="icon"]').getAttribute("href");
     const file = await p.request.get(new URL(icon, origin).href);
     assert.match(file.headers()["content-type"], /svg/);
+    // Beim Rollen bleibt Schließen da, der Dateiname steht in einer Zeile
+    await p.evaluate(() => (location.hash = "Aktivitäten/Laufend"));
+    await p.locator("main tbody td button").first().click();
+    const line = p.locator("dialog .current");
+    await line.getByText("mpcache-").waitFor();
+    assert.ok((await line.boundingBox()).height < 25);
+    await p.setViewportSize({ width: 1920, height: 500 });
+    const rolled = await p.locator("dialog").evaluate((e) => {
+      e.scrollTo(0, 200);
+      return e.scrollTop;
+    });
+    assert.ok(rolled > 100, `${rolled} px gerollt`);
+    // Klickt nur, wenn nichts darüber liegt
+    await p
+      .locator("dialog")
+      .getByRole("button", { name: "Schließen" })
+      .click({ trial: true });
+    const shut = await p
+      .getByRole("button", { name: "Schließen" })
+      .boundingBox();
+    assert.ok(shut.y > 0 && shut.y < 60, `Schließen bei ${shut.y}`);
+    await p.keyboard.press("Escape");
+    await p.setViewportSize({ width: 1920, height: 1080 });
+    await click("Übersicht");
+    await p.locator(".dashboard").waitFor();
     // Größere Fenster und die eigene Wahl vergrößern die ganze Oberfläche
     const base = () =>
       p.evaluate(() =>
         parseFloat(getComputedStyle(document.documentElement).fontSize),
       );
     const wide = await base();
-    assert.ok(wide > 19.5 && wide < 20.5, `${wide} px bei 1920 px Breite`);
+    assert.ok(wide > 16.5 && wide < 17.5, `${wide} px bei 1920 px Breite`);
     await p.setViewportSize({ width: 1100, height: 720 });
     assert.ok((await base()) < 16);
     await p.setViewportSize({ width: 1920, height: 1080 });
@@ -157,9 +186,12 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       .click();
     assert.equal(await base(), wide);
     await p.keyboard.press("Escape");
+    await bell.click();
     await click("Ein Löschantrag wartet auf Freigabe");
     await p.getByRole("tab", { name: "Freigaben", selected: true }).waitFor();
     await p.goBack();
+    await p.locator(".alerts").waitFor();
+    await click("Übersicht");
     await p.locator(".dashboard").waitFor();
     const mode = () => p.locator("html").getAttribute("data-mode");
     // Ohne eigene Wahl folgt die Oberfläche dem Betriebssystem
@@ -193,7 +225,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       await p.getByRole("tab", { name: tab, selected: true }).waitFor();
     }
   });
-  flow("Auslastung", "Verwaltung/Auslastung", async ({ p }) => {
+  flow("Auslastung", "", async ({ p }) => {
     await p.waitForFunction(
       () => document.querySelector(".chart svg")?.clientWidth > 300,
     );
@@ -302,6 +334,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       dialog = p.locator("dialog");
     // Laptops melden sich erst nach ihrer Frist, die Meldung führt genau dorthin
     assert.equal(await p.getByText(/offline$/).count(), 0);
+    await click("5 Meldungen ansehen");
     await p.getByText("NB-132 war lange nicht verbunden").click();
     await rows.filter({ hasText: "NB-132" }).getByText("Offline").waitFor();
     assert.equal(await rows.count(), 1);
