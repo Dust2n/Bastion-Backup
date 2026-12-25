@@ -44,7 +44,9 @@ jobs:
           path: &rust-pfad |
             ~/.cargo/registry
             rust/target
-          key: &rust-name rust-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          key: &rust-name rust-${{ hashFiles('rust/rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}
+          # Nach einem Update den letzten Stand nehmen, dann baut nur das Geänderte neu
+          restore-keys: rust-${{ hashFiles('rust/rust-toolchain.toml') }}-
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm musl-tools
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -70,7 +72,8 @@ jobs:
           path: &windows-pfad |
             ~/.cargo/registry
             rust/target
-          key: &windows-name rust-windows-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          key: &windows-name rust-windows-${{ hashFiles('rust/rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-windows-${{ hashFiles('rust/rust-toolchain.toml') }}-
       - run: choco install nasm -y --no-progress
       - run: echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
       - run: cargo test --locked --target x86_64-pc-windows-gnu -p bastion-agent -p bastion-core -p bastion-windows
@@ -166,7 +169,8 @@ jobs:
           path: &paket-pfad |
             ~/.cargo/registry
             rust/target
-          key: &paket-name paket-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          key: &paket-name paket-${{ hashFiles('rust/rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: paket-${{ hashFiles('rust/rust-toolchain.toml') }}-
       - name: Pakete bauen
         env:
           V: ${{ steps.version.outputs.version }}
