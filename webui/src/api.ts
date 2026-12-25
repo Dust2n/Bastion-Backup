@@ -213,7 +213,7 @@ export function useBastion(page: string) {
             request<Data["summary"]>("dashboard"),
             request<Job[]>("jobs?status=active&limit=1000"),
             // Ältere Server kennen die Messwerte noch nicht
-            page === "Verwaltung"
+            page === "Übersicht"
               ? request<{ samples: Data["metrics"] }>("server/metrics").catch(
                   (e) => {
                     if (e instanceof ApiError && e.status === 401) throw e;

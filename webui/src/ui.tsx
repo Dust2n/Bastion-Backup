@@ -429,6 +429,7 @@ export const Steps = ({ names, step }: { names: string[]; step: number }) => (
     ))}
   </ol>
 );
+// Angaben ohne Wert entfallen
 export const Facts = ({
   rows,
 }: {
@@ -437,10 +438,12 @@ export const Facts = ({
   <dl>
     {rows.map(
       (r) =>
-        r && (
+        r &&
+        r[1] &&
+        r[1] !== "–" && (
           <div key={r[0]}>
             <dt>{r[0]}</dt>
-            <dd>{r[1] || "–"}</dd>
+            <dd>{r[1]}</dd>
           </div>
         ),
     )}

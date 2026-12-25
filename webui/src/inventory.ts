@@ -33,6 +33,13 @@ export function normalizeInventory(records: HostRecord[]) {
 // VMware-Hosts haben keinen eigenen Agent, gesichert werden nur ihre VMs
 export const imageable = (a: Agent) =>
   !!a.parentId || (platformName(a) !== "VMware ESXi" && !a.proxy);
+// Hosts mit VMs stehen schon unter ihrer Plattform
+export const bareMetal = (a: Agent) =>
+  !a.parentId &&
+  !a.hypervisor &&
+  !a.proxy &&
+  !a.cluster_id &&
+  (!!a.physical || platformName(a) === "Bare Metal");
 // Eine ausgeschaltete VM ist kein Ausfall
 export const isOffline = (a: Agent) => !a.online && !a.parentId && !a.away;
 // Ab diesem Zeitpunkt ist eine Sicherung aktuell. Für Laptops gilt ihre längere
@@ -50,6 +57,7 @@ export function freshness(d: Data, a: Agent): "ok" | "late" | "never" | "none" {
   return a.last_backup < dueSince(d, a) ? "late" : "ok";
 }
 export const systemFilters: Record<string, (d: Data, a: Agent) => boolean> = {
+  "Bare Metal": (_, a) => bareMetal(a),
   Offline: (_, a) => isOffline(a),
   "Backup überfällig": (d, a) => ["late", "never"].includes(freshness(d, a)),
   "Update verfügbar": (_, a) => !!a.update_available,

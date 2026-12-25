@@ -314,6 +314,13 @@ def main():
     s.call("PATCH", f"/api/agents/{a['id']}", {"machine_type": ""})
     p.step("Laptop: unterwegs keine Meldung, nach der Frist schon, das Backup holt er beim Verbinden nach")
 
+    hw = s.get(f"/api/agents/{a['id']}")["hardware"]
+    # In einer VM meldet der Agent deren Hypervisor
+    assert row()["physical"] == (not hw.get("virtual")), hw
+    s.call("PATCH", f"/api/agents/{a['id']}", {"machine_type": "vm"})
+    assert row()["physical"] is False
+    s.call("PATCH", f"/api/agents/{a['id']}", {"machine_type": ""})
+    assert hw["memory"] > 1 << 28 and hw["threads"] == os.cpu_count(), hw
     for page in ("dashboard", "stats?days=30", "agents?health=1", f"agents/{a['id']}", "plan-machines", "plans", "storages", "tokens",
                  "install-info", "settings", "settings/web-certificate", "server-backup", "identity-notices", "server/metrics", "manual", "rescue-status", "server-update", "users", "audit",
                  "deletion-requests", f"snapshots/{snap1}", "jobs?status=failed&limit=300"):

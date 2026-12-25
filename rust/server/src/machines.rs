@@ -237,6 +237,10 @@ fn with_backups(mut v: Value, b: &[VmBackup]) -> Value {
 pub const LAPTOPS: &str = "(SELECT id FROM agents WHERE machine_type='laptop'
     OR (machine_type='' AND json_extract(NULLIF(hardware,''),'$.laptop')=1))";
 
+/// Echte Rechner, also keine VMs. Auch hier geht die eingestellte Geräteart vor.
+const PHYSICAL: &str = "(SELECT id FROM agents WHERE machine_type IN ('server','pc','laptop')
+    OR (machine_type='' AND COALESCE(hardware,'') LIKE '{%' AND COALESCE(json_extract(NULLIF(hardware,''),'$.virtual'),'')=''))";
+
 /// Fristen, nach denen ein fehlendes Backup oder ein Laptop ohne Verbindung
 /// gemeldet wird, als Zeitpunkte. Ein Laptop hat für beides dieselbe Frist.
 pub struct Limits {
@@ -285,6 +289,7 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
     let laptops: HashSet<String> = s.db.column(&format!("SELECT id FROM {LAPTOPS}"), [])?.into_iter().collect();
+    let physical: HashSet<String> = s.db.column(&format!("SELECT id FROM {PHYSICAL}"), [])?.into_iter().collect();
     let limit = s.limits().laptop_seen;
     let sql = format!("{AGENT} WHERE ?1='' OR a.id=?1 ORDER BY a.removed>0, lower(a.hostname)");
     Ok(s.db.rows(&sql, [id], |r| {
@@ -293,7 +298,7 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
         let (seen, removed, imported) = (r.get::<_, i64>(8)?, r.get::<_, i64>(13)?, r.get::<_, bool>(17)?);
         let (online, laptop) = (now() - seen < ONLINE && removed == 0, laptops.contains(&id));
         Ok(json!({"id": id, "hostname": text(1)?, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
-            "group": text(7)?, "last_seen": seen, "online": online, "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
+            "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
             "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
             "proxy": text(18)?, "proxy_host": text(19)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
@@ -335,9 +340,12 @@ pub fn one(s: &App, r: &Req, _: &User) -> Reply {
     let id = r.param("id");
     let vms = vms(s, id)?;
     let Some(agent) = agents(s, id, &vms)?.pop() else { return fail(404, "Agent nicht gefunden") };
-    let sql = "SELECT COALESCE(macs,'[]'),COALESCE(layout,'null'),enrolled,COALESCE(replaces,'') FROM agents WHERE id=?";
-    let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?));
-    let (macs, layout, enrolled, replaces) = s.db.row(sql, [id], row)?.context("Agent nicht gefunden")?;
+    let sql =
+        "SELECT COALESCE(macs,'[]'),COALESCE(layout,'null'),COALESCE(hardware,''),enrolled,COALESCE(replaces,'') FROM agents WHERE id=?";
+    let row = |r: &rusqlite::Row| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))
+    };
+    let (macs, layout, hardware, enrolled, replaces) = s.db.row(sql, [id], row)?.context("Agent nicht gefunden")?;
     let sql = "SELECT hostname,last_seen,(SELECT COUNT(*) FROM snapshots WHERE agent_id=agents.id AND deleted=0) FROM agents WHERE id=?";
     let previous = s.db.row(sql, [&replaces], |r| {
         Ok(json!({"id": replaces, "hostname": r.get::<_, String>(0)?, "last_seen": r.get::<_, i64>(1)?, "snapshots": r.get::<_, i64>(2)?}))
@@ -345,7 +353,7 @@ pub fn one(s: &App, r: &Req, _: &User) -> Reply {
     let vms = agent["vms"].clone();
     let plans = agent["plans"].clone();
     json(&json!({"agent": agent, "macs": list(&macs), "layout": serde_json::from_str::<Value>(&layout).unwrap_or_default(),
-        "enrolled": enrolled, "replaces": previous, "clones": clones(s, id)?,
+        "hardware": serde_json::from_str::<Value>(&hardware).unwrap_or_default(), "enrolled": enrolled, "replaces": previous, "clones": clones(s, id)?,
         "snapshots": crate::snapshots::query(s, "WHERE s.agent_id=? AND s.deleted=0", &[&id], 500)?, "test_scopes": crate::boottest::scopes(s, id)?,
         "jobs": jobs::query(s, "WHERE j.agent_id=?", &[&id], 30)?, "plans": plans, "vms": vms}))
 }

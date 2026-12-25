@@ -119,6 +119,23 @@ const answers = {
     total: 2,
   },
   "agents/2/browse": { path: "/", parent: "", entries: [], total: 0 },
+  "agents/1": { layout: null, snapshots: [], jobs: [], enrolled: old },
+  "agents/2": {
+    agent: {
+      volumes: [
+        { key: "/", disk: 0, used: 70e9 },
+        { key: "/srv", disk: 0, used: 12e9 },
+      ],
+    },
+    layout: { disks: [{ number: 0, model: "NVMe 512", size: 512e9 }] },
+    hardware: {
+      manufacturer: "Muster AG",
+      model: "Büro 3000",
+      serial: "ABC123",
+      cpu: "Intel(R) Core(TM) i5-9500T CPU @ 2.20GHz",
+      memory: 20 * 1024 ** 3,
+    },
+  },
   "vm-targets": [
     {
       agent_id: "1",
@@ -282,7 +299,9 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Anzeige und Rechte eines Auditors",
     "viewer",
     async ({ p, click, page, sent }) => {
+      await click("1 Meldung ansehen");
       await p.locator(".alerts", { hasText: "1 Backup fehl" }).waitFor();
+      await page("Übersicht");
       await p.getByText("8 erfolgreich").waitFor();
       // Belegung mit Einheit, bei zwei Zielen je eine Zeile
       assert.equal(await p.locator(".disk").count(), 2);
@@ -304,7 +323,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         assert.equal(await p.locator("main .primary").count(), 0, hash);
       }
       assert.equal(await p.getByRole("tab").count(), 2);
-      await page("Verwaltung/Auslastung");
+      await page("Übersicht");
       await p.getByText("30 %", { exact: true }).waitFor();
       assert.equal(await p.locator(".chart").count(), 3);
       // Verwaltungsreiter bleiben auch über die Adresse gesperrt
@@ -321,12 +340,13 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "viewer",
     async ({ p, page }) => {
       // Ohne Meldungen, aber nicht jedes System hat eine Sicherung
+      await page("Verwaltung/Zu erledigen");
       await p.getByText("Keine offenen Meldungen").waitFor();
       // Letzte erfolgreiche Sicherung kommt dann aus den Vorgängen
       await p.getByText(/Letztes erfolgreiches Backup: .*Uhr/).waitFor();
-      await page("Verwaltung/Auslastung");
-      await p.getByText("Keine Messwerte verfügbar").first().waitFor();
-      assert.equal(await p.getByText("Keine Messwerte verfügbar").count(), 3);
+      await page("Übersicht");
+      await p.getByText("Speicherbelegung").waitFor();
+      assert.equal(await p.getByText("Auslastung des Servers").count(), 0);
     },
     { "server/metrics": 404, dashboard: { snapshots: 77 } },
   );
@@ -335,7 +355,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   flow(
     "Alles gesichert",
     "viewer",
-    async ({ p }) => {
+    async ({ p, page }) => {
+      await page("Verwaltung/Zu erledigen");
       await p.getByText("Alle Systeme gesichert").waitFor();
       assert.equal(await p.locator(".alerts").count(), 0);
     },
@@ -388,7 +409,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   flow(
     "Neuer Server ohne Backup",
     "viewer",
-    async ({ p }) => {
+    async ({ p, page }) => {
+      await page("Verwaltung/Zu erledigen");
       await p.getByText("Noch kein Backup vorhanden").waitFor();
       assert.equal(await p.getByText("Alle Systeme gesichert").count(), 0);
     },
@@ -397,14 +419,13 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   flow(
     "Viele Meldungen",
     "viewer",
-    async ({ p, click }) => {
+    async ({ p, page }) => {
+      await page("Verwaltung/Zu erledigen");
       // Gleiche Meldungen stehen in einer Zeile
       await p
         .locator(".alerts li", { hasText: "8 Systeme ohne aktuelles Backup" })
         .getByText("3 davon noch nie gesichert")
         .waitFor();
-      assert.equal(await p.locator(".alerts li").count(), 5);
-      await click("Weitere anzeigen (3)");
       assert.equal(await p.locator(".alerts li").count(), 8);
     },
     {
@@ -1046,6 +1067,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Freigaben, Löschschutz und Active Directory",
     "super",
     async ({ p, click, menu, said, page, sent, writes }) => {
+      await page("Verwaltung/Zu erledigen");
       await p.getByText("2 Löschanträge warten auf Freigabe").waitFor();
       await page("Backups");
       const item = async (name) => {
@@ -1332,6 +1354,64 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
             },
           },
         ][step],
+    },
+  );
+  const pc = { os: "windows", ips: null, plans: null, version: "1", vms: null };
+  flow(
+    "Bare Metal auf der Übersicht",
+    "viewer",
+    async ({ p }) => {
+      // Die VM und der Host zählen nicht mit
+      await p.getByRole("button", { name: /Bare Metal/ }).click();
+      await p.getByRole("button", { name: "pc1", exact: true }).waitFor();
+      assert.equal(await p.locator("tr.system").count(), 2);
+      await p.evaluate(() => (location.hash = "Übersicht"));
+      await p.getByText("1 von 2 Systemen online").waitFor();
+    },
+    {
+      agents: [
+        { ...pc, id: "1", hostname: "pc1", online: true, physical: true },
+        { ...pc, id: "2", hostname: "pc2", online: false, physical: true },
+        { ...pc, id: "3", hostname: "vm1", online: true, physical: false },
+        {
+          ...pc,
+          id: "4",
+          hostname: "hv1",
+          online: true,
+          physical: true,
+          hypervisor: true,
+        },
+      ],
+    },
+  );
+  flow("Ohne gemeldete Hardware kein leerer Abschnitt", "viewer", async (t) => {
+    await t.page("Systeme");
+    await t.p.getByRole("button", { name: "host", exact: true }).click();
+    await t.p.locator("dialog").getByText("Noch kein Backup").waitFor();
+    const text = await t.p.locator("dialog").innerText();
+    assert.ok(
+      !/Hardware|Nicht gemeldet|Ereignisse|IP-Adresse|–/.test(text),
+      text,
+    );
+  });
+  flow(
+    "Hardware und belegter Platz eines Systems",
+    "viewer",
+    async ({ p, page }) => {
+      await page("Systeme");
+      await p.getByRole("button", { name: "linux1", exact: true }).click();
+      for (const text of [
+        "82 GB von 512 GB belegt",
+        "Muster AG Büro 3000",
+        "ABC123",
+        "Intel Core i5-9500T, 2.20GHz",
+        "20 GB",
+      ])
+        await p.locator("dialog").getByText(text, { exact: true }).waitFor();
+      // Ohne gemeldete Geräteart steht nur der Zustand da, kein Strich
+      assert.ok(
+        !(await p.locator("dialog .summary").innerText()).includes("–"),
+      );
     },
   );
   flow(

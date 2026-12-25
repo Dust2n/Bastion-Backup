@@ -14,7 +14,7 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 
 **Einblick** · Aufnahmen der Weboberfläche mit Beispieldaten.
 
-[![Übersicht mit offenen Punkten, Infrastruktur, Speicherbelegung und Backups der letzten 30 Tage](docs/images/dashboard.png)](docs/images/dashboard.png)
+[![Übersicht mit Infrastruktur, Speicherbelegung und Backups der letzten 30 Tage](docs/images/dashboard.png)](docs/images/dashboard.png)
 
 | [Systeme und VMs](docs/images/machines.png) | [Aktivitäten](docs/images/jobs.png) | [Backups](docs/images/restore.png) |
 |---|---|---|
@@ -180,7 +180,7 @@ Alle Speicherorte sind verschlüsselt. Dedupliziert wird je Speicherort. Jeder S
 
 ## Weboberfläche
 - Live-Aktualisierung ohne Neuladen (Server-Sent Events): Fortschritt mit Tempo und Restzeit, Rechner online/offline, Verteilung
-- Übersicht mit offenen Punkten, Clustern und Nodes, Speicherbelegung und den Backups der letzten 30 Tage
+- Offene Punkte an einer Stelle, Übersicht mit Clustern und Nodes, Speicherbelegung und den Backups der letzten 30 Tage
 - Systeme nach Cluster gruppiert, mit Schnellfiltern für offline, überfällige Backups und verfügbare Updates
 - Rettungssysteme mit PXE, Starttests und Acronis-Import als eigene Reiter, siehe [Handbuch](wiki.md#12-weboberfläche). Es steht auch in der Oberfläche selbst, mit Suche und zum Drucken
 - Gestaltet nach Apples Human Interface Guidelines, hell oder dunkel wie das Betriebssystem und so groß, wie es zum Fenster passt, im Benutzerprofil auch fest wählbar

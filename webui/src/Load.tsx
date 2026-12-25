@@ -46,7 +46,9 @@ export default function Load() {
     };
   }, [samples]);
   const last = samples[samples.length - 1];
-  const rows = last && [
+  // Ältere Server und ein gerade gestarteter haben noch keine Messwerte
+  if (!last) return null;
+  const rows: [string, ReactNode, string, number[]][] = [
     ["CPU", number(last.cpu_percent, 0) + " %", "%", plots.cpu],
     [
       "RAM",
@@ -68,28 +70,25 @@ export default function Load() {
     ],
   ];
   return (
-    <div className="plots">
-      {rows
-        ? (rows as [string, ReactNode, string, number[]][]).map(
-            ([name, value, unit, values], i) => (
-              <div key={name}>
-                <span>{name}</span>
-                <b>{value}</b>
-                <Chart
-                  labels={plots.labels}
-                  values={values}
-                  second={i === 2 ? plots.rx : undefined}
-                  unit={unit}
-                />
-              </div>
-            ),
-          )
-        : ["CPU", "RAM", "Netzwerk"].map((name) => (
-            <div key={name}>
-              <span>{name}</span>
-              <p>Keine Messwerte verfügbar</p>
-            </div>
-          ))}
-    </div>
+    <section className="panel load">
+      <h2>
+        Auslastung des Servers
+        <small>Letzte Stunde</small>
+      </h2>
+      <div className="plots">
+        {rows.map(([name, value, unit, values], i) => (
+          <div key={name}>
+            <span>{name}</span>
+            <b>{value}</b>
+            <Chart
+              labels={plots.labels}
+              values={values}
+              second={i === 2 ? plots.rx : undefined}
+              unit={unit}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

@@ -275,7 +275,7 @@ Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritt
 
 Laptops sind oft lange nicht mit dem Server verbunden. Das ist kein Fehler:
 
-- Bis zur Frist unter **Verwaltung → Benachrichtigungen** (Standard 14 Tage) gelten sie weder als offline noch ihr Backup als überfällig. Erst danach meldet Bastion sie in der Übersicht, per E-Mail und in der [Überwachung von außen](#20-überwachung-von-außen).
+- Bis zur Frist unter **Verwaltung → Benachrichtigungen** (Standard 14 Tage) gelten sie weder als offline noch ihr Backup als überfällig. Erst danach meldet Bastion sie unter **Verwaltung → Zu erledigen**, per E-Mail und in der [Überwachung von außen](#20-überwachung-von-außen).
 - Ein geplantes Backup wartet ohne Zeitgrenze und startet beim nächsten Verbinden. Bricht die Verbindung mitten im Backup ab, holt Bastion es ebenso nach. Schon übertragene Daten werden nicht noch einmal gesendet.
 
 Der Agent erkennt Laptops selbst, ältere Agents erst nach ihrem Update. Von Hand geht es unter **Systeme → System bearbeiten → Geräteart**.
@@ -525,20 +525,20 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 | Seite | Inhalt |
 |---|---|
-| Übersicht | Was zu erledigen ist, Cluster und Nodes mit Zustand, Speicherbelegung, Backups der letzten 30 Tage |
-| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
+| Übersicht | Cluster, Nodes und Bare-Metal-Systeme mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, CPU, Arbeitsspeicher und Netzwerk des Servers in der letzten Stunde |
+| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
+| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen |
 | Aufträge | Aufträge anlegen, ändern und starten, Zeitplan |
 | Backups | Backup-Stände, durchgeführte Wiederherstellungen, Tests, Acronis-Import |
-| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen |
 | Speicher | Speicherziele, Belegung |
-| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Rettungssysteme |
+| Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Rettungssysteme |
 | Handbuch | Dieses Handbuch mit Suche, zum Drucken oder Speichern als PDF |
 
 - Die Seiten aktualisieren sich von selbst.
 - Ein Klick auf einen Namen zeigt die Einzelheiten, das Dreipunktmenü die möglichen Aktionen.
 - Das Suchfeld oben findet Seiten, Systeme und Aufträge.
 - Schrift und Abstände wachsen mit dem Fenster. Unter dem eigenen Namen oben rechts lassen sich **Anzeigegröße** und **Erscheinungsbild** (hell oder dunkel) fest wählen, jeweils für diesen Browser.
-- Unter **Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache.
+- Unter **Verwaltung → Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache. Die Glocke oben zeigt auf jeder Seite, wie viele es sind, und führt dorthin.
 - Ein System gilt als **Backup überfällig**, wenn das letzte Backup älter ist als unter **Verwaltung → Benachrichtigungen** eingestellt. Ein aktuelles Backup ist noch kein Beweis, dass es sich zurückspielen lässt. Dafür gibt es die [Restore-Prüfung](#10-restore-prüfung) und die [Tests](#wiederherstellungstest-je-system).
 
 ### Rollen
@@ -723,7 +723,7 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 **Agents von Hand aktualisieren:** **Verwaltung → Updates und Wartung → Veraltete jetzt aktualisieren** oder je System im Menü unter **Systeme**.
 
 **Regelmäßig:**
-- **Übersicht** ansehen: offene Punkte und Belegung der Speicherziele
+- **Verwaltung → Zu erledigen** und auf der **Übersicht** die Belegung der Speicherziele ansehen
 - Status des Server-Backups unter **Verwaltung → Updates und Wartung** ansehen
 - Beschädigte Backups suchen: **Backups → Backup-Stände**, Filter **Beschädigt**
 - Notfall-Wiederherstellung des Servers einmal im Jahr testen

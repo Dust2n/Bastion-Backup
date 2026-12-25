@@ -147,6 +147,16 @@ const Progress = ({ j }: { j: Job }) => (
     <b>{Math.round(j.percent)} %</b>
   </div>
 );
+// Was gerade gelesen wird: Ordner und Dateiname, gekürzt wird der Ordner
+function Current({ text }: { text: string }) {
+  const cut = text.lastIndexOf("/") + 1;
+  return (
+    <p className="current" title={text}>
+      <span>{text.slice(0, cut) || text}</span>
+      {cut > 0 && <span>{text.slice(cut)}</span>}
+    </p>
+  );
+}
 // Der Server führt nur erfolgreiche Wiederherstellungen im Nachweis. Diese
 // stehen dort, fehlgeschlagene und abgebrochene bleiben im Verlauf sichtbar
 const recorded = (j: Job) =>
@@ -271,16 +281,19 @@ export function JobDetails({ id }: { id: number }) {
       <h3>{machine(j)}</h3>
       <Status s={j.status} />
       {["running", "paused"].includes(j.status) && (
-        <div className="progress large">
-          <Progress j={j} />
-        </div>
+        <>
+          <div className="progress large">
+            <Progress j={j} />
+          </div>
+          <Current text={j.message ?? ""} />
+        </>
       )}
-      {j.message && (
+      {j.message && !["running", "paused"].includes(j.status) && (
         <Note tone={j.status === "failed" ? "bad" : "info"}>{j.message}</Note>
       )}
       <Facts
         rows={[
-          ["Auftrag", j.plan_name],
+          !!j.plan_name && ["Auftrag", j.plan_name],
           !!store && ["Speicherziel", store],
           [
             "Datenmenge",

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Download, Trash2 } from "lucide-react";
 import { allowed, server } from "./api";
-import Load from "./Load";
 import ServerUpdate from "./ServerUpdate";
+import Todo from "./Todo";
 import { useApp, useRun } from "./app";
 import {
   csv,
@@ -34,7 +34,7 @@ import {
 
 export const adminTabs = [
   "Allgemein",
-  "Auslastung",
+  "Zu erledigen",
   "Benutzer",
   "Freigaben",
   "Protokolle",
@@ -48,7 +48,7 @@ export default function Admin({ tab }: { tab: string }) {
   const tabs = can("admin") ? adminTabs : adminTabs.slice(0, 2);
   const Page =
     {
-      Auslastung: Usage,
+      "Zu erledigen": Todo,
       Benutzer: Users,
       Freigaben: Requests,
       Protokolle: Logs,
@@ -318,13 +318,6 @@ function General() {
     </div>
   );
 }
-const Usage = () => (
-  <div className="scroll blocks">
-    <Block title="CPU, Arbeitsspeicher und Netzwerk der letzten Stunde">
-      <Load />
-    </Block>
-  </div>
-);
 function Users() {
   const { d, act, open, can } = useApp();
   const boss = can("super");

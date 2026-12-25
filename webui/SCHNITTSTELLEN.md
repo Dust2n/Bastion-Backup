@@ -9,7 +9,7 @@ Vertragsstand 4, Grundlage ist der Go-Server nach 0.6.0. Neue optionale Felder b
 - 401 führt zur Anmeldung. Andere Fehler kommen als Klartext und erscheinen unverändert in der Oberfläche.
 - Rechte setzt der Server durch. Die Oberfläche blendet nur aus. Rechte: `viewer` (alle), `files` (`restore`, `operator`, `admin`, `super`), `operator` (`operator`, `admin`, `super`), `restore` (`restore`, `admin`, `super`), `admin` (`admin`, `super`), `super`.
 - `X-Bastion-Active: 1` meldet, dass seit der letzten Anfrage jemand Maus oder Tastatur benutzt hat. Nur damit oder durch einen Schreibzugriff verlängert sich die Sitzung.
-- Bei Fehlern erscheinen nie Beispieldaten. Fehlende Werte stehen als „–“ oder „Nicht gemeldet“ da.
+- Bei Fehlern erscheinen nie Beispieldaten. Angaben ohne Wert entfallen in den Fenstern, in Tabellen steht dafür „–“.
 
 ## Aktualisierung
 
@@ -20,6 +20,9 @@ Vertragsstand 4, Grundlage ist der Go-Server nach 0.6.0. Neue optionale Felder b
 
 | Route | Ergänzung |
 |---|---|
+| `GET /server-update` (admin) | `version`, `obstacle` (Grund, warum es hier nicht geht), `running`, `uploaded` (`version`, `sha256`, `size`), `last` (`ok`, `from`, `to`, `time`, `message`). `POST` lädt das Paket als Inhalt der Anfrage hoch, `DELETE` verwirft es, `POST /server-update/install` mit `sha256` installiert (alle drei super) |
+| `GET /agents`, `GET /agents/{id}` | `physical`: echter Rechner, keine VM |
+| `GET /agents/{id}` | `hardware`: `manufacturer`, `model`, `serial`, `cpu`, `threads`, `memory`. `null`, wenn kein Agent sie meldet |
 | `GET /manual` | `html`: das Handbuch. Verweise darin haben die Form `#Handbuch/sprungmarke` |
 | `GET /me` | `source` (leer = lokal, `ad`), `delete_approval` |
 | `GET /snapshots` | `locked_until`: vorher löscht niemand die Sicherung |

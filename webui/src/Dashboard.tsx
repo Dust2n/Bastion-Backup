@@ -1,82 +1,18 @@
 import { useState } from "react";
-import { alerts } from "./Alerts";
 import { useApp } from "./app";
 import { Infrastructure } from "./Infrastructure";
-import {
-  date,
-  now,
-  number,
-  share,
-  size,
-  used,
-  warnAt,
-  type Data,
-  type Day,
-} from "./model";
-import { dueSince, imageable } from "./inventory";
+import Load from "./Load";
+import { number, share, size, used, warnAt, type Day } from "./model";
 import { Bar, State } from "./ui";
 
 export default function Dashboard() {
   return (
     <div className="dashboard">
-      <Overall />
       <Infrastructure />
       <Usage />
       <History />
+      <Load />
     </div>
-  );
-}
-// Der Server meldet nur Systeme mit Agent ohne aktuelle Sicherung. Für die
-// Aussage über alle Systeme zählen hier auch die VMs
-function covered(d: Data) {
-  const list = d.agents.filter(imageable);
-  return (
-    list.length > 0 &&
-    list.every(
-      (a) => (a.last_backup ?? 0) > (dueSince(d, a) || now() - 3 * 86400),
-    )
-  );
-}
-function Overall() {
-  const { d, go } = useApp();
-  const [all, expand] = useState(false);
-  const list = alerts(d);
-  const shown = all ? list : list.slice(0, 5);
-  if (!list.length)
-    return (
-      <section className="panel calm">
-        <State tone={d.last ? "ok" : "off"}>
-          {!d.last
-            ? "Noch kein Backup vorhanden"
-            : covered(d)
-              ? "Alle Systeme gesichert"
-              : "Keine offenen Meldungen"}
-        </State>
-        {d.last > 0 && <p>Letztes erfolgreiches Backup: {date(d.last)}</p>}
-      </section>
-    );
-  return (
-    <section className="panel">
-      <h2>
-        Zu erledigen
-        <small>Letztes erfolgreiches Backup: {date(d.last)}</small>
-      </h2>
-      <ul className="rows alerts">
-        {shown.map((a) => (
-          <li key={a.id}>
-            <button onClick={() => go(...a.page)}>
-              <State tone={a.tone}>{a.text}</State>
-              {a.detail && <small>{a.detail}</small>}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {list.length > shown.length && (
-        <button className="more" onClick={() => expand(true)}>
-          Weitere anzeigen ({list.length - shown.length})
-        </button>
-      )}
-    </section>
   );
 }
 function Usage() {

@@ -61,9 +61,9 @@ import { Confirm, Facts, Modal, Note } from "./ui";
 const pages = [
   "Übersicht",
   "Systeme",
+  "Aktivitäten",
   "Aufträge",
   "Backups",
-  "Aktivitäten",
   "Speicher",
   "Verwaltung",
   "Handbuch",
@@ -71,9 +71,9 @@ const pages = [
 const icons = [
   LayoutGrid,
   Monitor,
+  Activity,
   CalendarClock,
   History,
-  Activity,
   HardDrive,
   Settings,
   BookOpen,
@@ -381,14 +381,14 @@ function App() {
                 </div>
               )}
             </div>
-            {page !== pages[0] && count > 0 && (
+            {tab !== "Zu erledigen" && count > 0 && (
               <button
                 aria-label={
                   count === 1
                     ? "1 Meldung ansehen"
                     : count + " Meldungen ansehen"
                 }
-                onClick={() => go(pages[0])}
+                onClick={() => go("Verwaltung", "Zu erledigen")}
               >
                 <Bell />
                 <span className="count">{count}</span>

@@ -28,13 +28,13 @@ Achtung: Alle Aktionen wirken dort sofort, auch das Löschen von Sicherungen.
 
 | Seite | Inhalt |
 |---|---|
-| Übersicht | Offene Punkte oder „Alle Systeme gesichert“, Cluster und Nodes mit Zustand, Speicherbelegung, Backups der letzten 30 Tage |
-| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter für Offline, überfälliges Backup und Updates, Dreipunktmenü, Details, Mehrfachauswahl, System hinzufügen |
+| Übersicht | Cluster und Nodes mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, Auslastung des Servers |
+| Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter für Bare Metal, Offline, überfälliges Backup und Updates, Dreipunktmenü, Details, Mehrfachauswahl, System hinzufügen |
 | Aufträge | Aufträge mit Assistent, Zeitplan |
 | Backups | Backup-Stände mit Assistent, durchgeführte Wiederherstellungen |
 | Aktivitäten | Laufend mit Fortschritt und Restzeit, Verlauf, abbrechen und wiederholen |
 | Speicher | Ziele anlegen, bearbeiten, prüfen, entfernen, Backups verschieben |
-| Verwaltung | Allgemein, Auslastung, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
+| Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
 | Handbuch | Inhalt aus `wiki.md` und `docs`, Suche, Drucken |
 
 Funktionen, die der Server noch nicht kennt, sind im Serverbetrieb gekennzeichnet und in der Demo bedienbar. Die Liste steht in [SCHNITTSTELLEN.md](SCHNITTSTELLEN.md).
