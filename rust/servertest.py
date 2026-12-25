@@ -276,10 +276,20 @@ def main():
     s.call("PUT", "/api/settings", {"smtp_host": "127.0.0.1", "smtp_port": str(post.server_address[1]),
                                     "smtp_from": "a@firma.example", "notify_to": "b@firma.example"})
     stop(srv)
+    key = p.DATA + "/tls/key.pem"
+    old = subprocess.run(["openssl", "pkey", "-in", key, "-traditional"], capture_output=True, text=True, check=True).stdout
+    assert old.startswith("-----BEGIN EC PRIVATE KEY"), old[:40]
+    with open(key, "w") as f:
+        f.write(old)
     sql("INSERT INTO settings(key,value) VALUES('sched_last',?1) ON CONFLICT(key) DO UPDATE SET value=?1", str(int(time.time()) - day))
     srv = start_server()
     s = p.Server()
     s.login(password)
+    # Mit einem Schlüssel im Format von Go: Der Befehl entsteht, und curl nimmt den Prüfwert an
+    load = s.call("POST", "/api/tokens", {"label": "Test", "days": 1, "uses": 1})["commands"]["linux"]
+    pin = load.split("--pinnedpubkey '")[1].split("'")[0]
+    got = lambda pin: subprocess.run(["curl", "-fsSk", "--pinnedpubkey", pin, p.BASE, "-o", "/dev/null"], capture_output=True).returncode
+    assert (got(pin), got("sha256//" + "A" * 43 + "=")) == (0, 90), load
     subject, text = p.until("E-Mail", lambda: next((m for m in Mail.got if "Laptop" in m[0]), None), 45)
     assert "1 Laptop nicht verbunden" in subject and "ohne aktuelles" not in subject, subject
     assert f"- {a['hostname']}: zuletzt online" in text, text

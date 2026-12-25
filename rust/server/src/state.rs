@@ -260,8 +260,9 @@ impl Server {
 
     /// Prüfwert des öffentlichen Schlüssels für `curl --pinnedpubkey`.
     pub fn key_pin(&self) -> Result<String> {
-        let key = rcgen::KeyPair::from_pem(&fs::read_to_string(self.path(&["tls", "key.pem"]))?)?;
-        Ok(STANDARD.encode(Id::of(&rcgen::PublicKeyData::subject_public_key_info(&key)).0))
+        // Aus dem Zertifikat: Schlüsseldateien gibt es in mehreren Formaten, die von Go liest rcgen nicht
+        let (_, cert) = x509_parser::parse_x509_certificate(&self.cert)?;
+        Ok(STANDARD.encode(Id::of(cert.public_key().raw).0))
     }
 
     /// Adresse für die Agents.
