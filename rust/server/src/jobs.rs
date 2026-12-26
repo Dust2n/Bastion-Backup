@@ -428,6 +428,13 @@ impl Server {
     /// Meldet sich ein Agent ohne seinen Auftrag, wurde er neu gestartet. Eine
     /// Sicherung aus dem Rettungssystem gehört nicht dem Agent.
     pub fn close_forgotten(&self, agent: &str, running: i64) -> Result<()> {
+        // Eine Wiederherstellung, zu der noch nichts kam, ging auf dem Weg zum
+        // Agent verloren. Er bekommt sie noch einmal, aber nicht erst viel später.
+        let sql = "UPDATE jobs SET status='queued',started=0,updated=0 WHERE agent_id=? AND type='restore_image' AND status='running'
+            AND id<>? AND cancel=0 AND started>=? AND updated=started AND message='' RETURNING id";
+        for id in self.db.column::<i64>(sql, (agent, running, now() - 600))? {
+            self.publish_job(id);
+        }
         let sql = "UPDATE jobs SET status=CASE WHEN cancel=1 THEN 'canceled' ELSE 'failed' END,
             message='Agent wurde während des Auftrags neu gestartet',finished=?
             WHERE agent_id=? AND status='running' AND id<>? AND type<>'restore_image' AND COALESCE(created_by,'')<>?

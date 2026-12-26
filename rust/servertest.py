@@ -240,6 +240,15 @@ def main():
     sql("UPDATE jobs SET not_before=1 WHERE id=?", again["id"])
     assert not played(again["id"]), "mehr Wiederholungen als eingestellt"
     sql("UPDATE snapshots SET deleted=1 WHERE id LIKE 'gespielt%'")
+    # Die Antwort mit einer Wiederherstellung geht verloren: Der Agent bekommt sie noch einmal
+    sql("INSERT INTO jobs(id,agent_id,type,status,params,created) VALUES(99999,?,'restore_image','queued','{}',?)", a["id"], int(time.time()))
+    for _ in range(2):
+        assert nobody.call("POST", "/api/agent/poll", info, me)["id"] == 99999
+    nobody.call("POST", "/api/agent/jobs/99999/progress", {"message": "Lade"}, me)
+    nobody.call("POST", "/api/agent/poll", info, me, raw=True)
+    assert s.get("/api/jobs/99999")["status"] == "running", "begonnene Wiederherstellung noch einmal vergeben"
+    nobody.call("POST", "/api/agent/jobs/99999/result", {"success": False, "message": "Ende"}, me, raw=True)
+    sql("DELETE FROM jobs WHERE id=99999")
     agent = start_agent()
     p.step("Dienst beim Backup nicht bereit: eine Wiederholung nach einer halben Stunde")
 
