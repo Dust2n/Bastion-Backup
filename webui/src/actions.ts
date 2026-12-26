@@ -11,6 +11,7 @@ import {
   date,
   now,
   roles,
+  type Rescue,
   storeOf,
   targetOf,
   title,
@@ -796,6 +797,9 @@ export function createActions(
         message: count(v.paths.length, "Eintrag", "Einträge"),
       });
       return "Wiederherstellung gestartet";
+    },
+    async rescue(): Promise<Rescue | undefined> {
+      return server ? request<Rescue>("rescue-status") : get().rescue;
     },
     // Liefert beim Rettungsmedium den Code, der dort einzugeben ist
     async restoreImage(

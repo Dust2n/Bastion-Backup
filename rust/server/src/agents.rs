@@ -692,5 +692,5 @@ pub fn time(_: &App, _: &Req, (): &()) -> Reply {
         let first = tz.preceding(now).last().map_or(now, |t| t.timestamp() - jiff::SignedDuration::from_secs(1));
         zones.push(json!({"from": 0, "offset": tz.to_offset(first).seconds()}));
     }
-    json(&json!({"now": now.as_second(), "zones": zones}))
+    json(&json!({"now": now.as_second(), "zones": zones, "version": crate::VERSION}))
 }

@@ -222,6 +222,10 @@ export type Rescue = {
   linux: boolean;
   linux_iso: boolean;
   can_build: boolean;
+  built?: { agent?: string } | null;
+  linux_built?: { agent?: string } | null;
+  agent_win?: string;
+  agent_linux?: string;
 };
 export type Request = {
   id: number;
@@ -421,6 +425,18 @@ export const model = (h?: Hardware) =>
   h?.model?.startsWith(h.manufacturer ?? "")
     ? h.model
     : [h?.manufacturer, h?.model].filter(Boolean).join(" ");
+// Das Rettungssystem auf dem Server, wenn es älter ist als der Agent dort.
+// Zu 0.8.0+rc9 ist 0.8.0 neuer, deshalb das z
+export function oldRescue(r: Rescue | undefined, windows: boolean) {
+  const has = (windows ? r?.built : r?.linux_built)?.agent;
+  const now = windows ? r?.agent_win : r?.agent_linux;
+  const key = (v: string) => (v.includes("+") ? v : v + "z");
+  return has &&
+    now &&
+    key(has).localeCompare(key(now), "en", { numeric: true }) < 0
+    ? { has, now }
+    : undefined;
+}
 export const machine = (j: Job) => j.snapshot_host || j.hostname;
 export const roles: Record<string, string> = {
   super: "Superadministrator",

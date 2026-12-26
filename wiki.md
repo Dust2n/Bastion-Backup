@@ -393,7 +393,7 @@ Der Bau braucht Internet (Windows ADK bzw. Debian-Paketquellen), der Bastion-Ser
    - Debian/Ubuntu: `sudo bash bauen.sh`
 3. Das Ergebnis `bastion-rescue-winpe-upload.zip` bzw. `bastion-rescue-linux-upload.tar.gz` unter **Rettungssysteme** → „Rettungssystem hochladen“ auswählen.
 
-Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn ein neuerer Agent bereitsteht.
+Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn ein neuerer Agent bereitsteht. Denselben Hinweis gibt es vor jeder Wiederherstellung, die das Rettungssystem braucht. Ein älterer Stick meldet es am Rechner selbst, bevor etwas überschrieben wird (Sticks ab 0.8.0+rc10).
 
 ### Erstellen von Hand
 

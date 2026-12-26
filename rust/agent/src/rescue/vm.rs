@@ -56,6 +56,7 @@ impl Session<'_> {
         if let Some(w) = firmware_warning(vm.generation, uefi()) {
             lines.extend([String::new(), w.into()]);
         }
+        lines.extend(super::outdated());
         lines.extend([String::new(), "ALLE DATEN auf den gewählten Datenträgern werden gelöscht!".into()]);
         ensure!(self.ui.confirm("Wiederherstellung starten", &lines), "vom Benutzer abgebrochen");
 

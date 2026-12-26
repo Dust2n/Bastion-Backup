@@ -175,7 +175,14 @@ const answers = {
   "settings/web-certificate": {},
   "server-update": { version: "9.9.9", obstacle: null, running: false },
   "server-backup": { passphrase_set: false, time: "02:00", last: null },
-  "rescue-status": { linux_iso: true, can_build: true },
+  "rescue-status": {
+    linux_iso: true,
+    can_build: true,
+    built: { agent: "0.8.0+rc10" },
+    agent_win: "0.8.0+rc10",
+    linux_built: { agent: "0.8.0+rc9" },
+    agent_linux: "0.8.0+rc10",
+  },
 };
 const event = {
   id: 42,
@@ -935,6 +942,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         "/api/snapshots/s1/download?vol=%2F&path=a+b.txt",
       );
       await next.click();
+      // Dateien schreibt der Agent, dafür zählt das Rettungssystem nicht
+      assert.equal(await p.getByText("ist nicht aktuell").count(), 0);
       await click("Wiederherstellung starten");
       await said("Wiederherstellung eingereiht");
       sent("POST snapshots/s1/restore", {
@@ -948,6 +957,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.locator("dialog").getByText("Ganzes System").click();
       await next.click();
       await next.click();
+      await p.getByText("Version 0.8.0+rc9, aktuell ist 0.8.0+rc10").waitFor();
+      if (process.env.BILD) await p.screenshot({ path: process.env.BILD });
       await click("Wiederherstellung starten");
       await p.locator("output", { hasText: "ABCD-1234" }).waitFor();
       sent("POST snapshots/s1/restore-image", {
