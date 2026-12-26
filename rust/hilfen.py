@@ -25,10 +25,10 @@ def start(name, *cmd, **env):
     return x
 
 
-def stop(x, sig=signal.SIGTERM):
+def stop(x, sig=signal.SIGTERM, wait=20):
     x.send_signal(sig)
     running.remove(x)
-    return x.wait(20)
+    return x.wait(wait)
 
 
 def start_server(program=server, *more):

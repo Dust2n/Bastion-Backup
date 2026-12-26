@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useQuick } from "./app";
+import { DiskSetup, StoreDisks, type Setup } from "./Disks";
 import { kinds, number, share, size, used, warnAt, type Volume } from "./model";
 import {
   Actions,
@@ -68,7 +69,7 @@ function useStoreActions() {
         open({
           name: "confirm",
           title: "Speicherziel entfernen",
-          text: `${v.name} aus Bastion Backup entfernen? Dateien unter ${v.path} bleiben erhalten.`,
+          text: `${v.name} aus Bastion Backup entfernen? Die Dateien ${v.kind === "disk" ? "auf den Festplatten" : "unter " + v.path} bleiben erhalten.`,
           label: "Entfernen",
           danger: true,
           run: () => act.removeStore(v),
@@ -155,7 +156,7 @@ export function StoreDetails({ id }: { id: number }) {
       <Facts
         rows={[
           ["Typ", kinds[v.kind] ?? v.kind],
-          ["Pfad", v.path],
+          v.kind !== "disk" && ["Pfad", v.path],
           [
             "Frei",
             used(v) === null ? "–" : size(v.free) + " von " + size(v.total),
@@ -165,11 +166,13 @@ export function StoreDetails({ id }: { id: number }) {
           !!v.is_default && ["Verwendung", "Standard für neue Aufträge"],
         ]}
       />
+      {server && <StoreDisks store={v} />}
     </Modal>
   );
 }
 const types = [
-  ["local", "Lokal", "Festplatte oder Ordner"],
+  ...(server ? [["disk", "Festplatten", "Eingebaute Platten einrichten"]] : []),
+  ["local", "Ordner", "Bereits eingehängt"],
   ["smb", "SMB/CIFS", "Windows-Freigabe"],
   ["nfs", "NFS", "Netzwerkfreigabe"],
 ];
@@ -177,27 +180,32 @@ export function StoreDialog({ store }: { store?: Volume }) {
   const { act } = useApp();
   const [kind, pick] = useState(store?.kind ?? "local"),
     [path, write] = useState(store?.path ?? ""),
-    [browsing, browse] = useState(false);
+    [browsing, browse] = useState(false),
+    [setup, prepare] = useState<Setup>();
+  const disk = kind === "disk" && !store;
   return (
     <Modal
       title={store ? store.name + " bearbeiten" : "Speicherziel hinzufügen"}
     >
       <Form
-        label={store ? "Speichern" : "Hinzufügen"}
+        label={store ? "Speichern" : disk ? "Einrichten" : "Hinzufügen"}
+        off={disk && !setup}
         submit={(f) =>
-          act.saveStore({
-            id: store?.id,
-            name: f.name,
-            kind,
-            path: path.trim(),
-            username: f.username ?? "",
-            password: f.password ?? "",
-            warn: Number(f.warn) || 85,
-          })
+          disk
+            ? act.setupDisks(f.name, setup!)
+            : act.saveStore({
+                id: store?.id,
+                name: f.name,
+                kind,
+                path: path.trim(),
+                username: f.username ?? "",
+                password: f.password ?? "",
+                warn: Number(f.warn) || 85,
+              })
         }
       >
         {!store && (
-          <div className="grid three">
+          <div className={server ? "grid" : "grid three"}>
             {types.map(([key, name, hint]) => (
               <Choice
                 key={key}
@@ -221,33 +229,36 @@ export function StoreDialog({ store }: { store?: Volume }) {
             placeholder="NAS 01"
           />
         </Field>
-        <Field
-          label={kind === "local" ? "Pfad auf dem Server" : "Netzwerkpfad"}
-          hint={
-            store && server
-              ? "Der Pfad lässt sich nachträglich nicht ändern."
-              : undefined
-          }
-        >
-          <span className="join">
-            <input
-              name="path"
-              required
-              disabled={!!store && server}
-              value={path}
-              onChange={(e) => write(e.target.value)}
-              placeholder={
-                { local: "/mnt/backup", smb: "\\\\nas01\\backup" }[kind] ??
-                "nas01:/volume1/backup"
-              }
-            />
-            {server && !store && kind === "local" && (
-              <button type="button" onClick={() => browse(!browsing)}>
-                Durchsuchen
-              </button>
-            )}
-          </span>
-        </Field>
+        {disk && <DiskSetup change={prepare} />}
+        {kind !== "disk" && (
+          <Field
+            label={kind === "local" ? "Pfad auf dem Server" : "Netzwerkpfad"}
+            hint={
+              store && server
+                ? "Der Pfad lässt sich nachträglich nicht ändern."
+                : undefined
+            }
+          >
+            <span className="join">
+              <input
+                name="path"
+                required
+                disabled={!!store && server}
+                value={path}
+                onChange={(e) => write(e.target.value)}
+                placeholder={
+                  { local: "/mnt/backup", smb: "\\\\nas01\\backup" }[kind] ??
+                  "nas01:/volume1/backup"
+                }
+              />
+              {server && !store && kind === "local" && (
+                <button type="button" onClick={() => browse(!browsing)}>
+                  Durchsuchen
+                </button>
+              )}
+            </span>
+          </Field>
+        )}
         {browsing && kind === "local" && <Folders path={path} pick={write} />}
         {kind === "smb" && (!store || server) && (
           <div className="grid">

@@ -20,6 +20,7 @@ export type Dialog =
   | { name: "connection"; agent: Agent }
   | { name: "remove"; agent: Agent }
   | { name: "store"; store?: Volume }
+  | { name: "replace"; store: Volume }
   | { name: "move"; store: Volume }
   | { name: "limit"; job: Job }
   | { name: "user" }

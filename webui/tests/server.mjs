@@ -104,6 +104,32 @@ const answers = {
     snapshots: 3,
     name: "Ziel " + id,
   })),
+  disks: {
+    disks: [
+      ["sda", "system", 256e9],
+      ["sdb", "free", 4e12],
+      ["sdc", "free", 4e12],
+      ["sdd", "data", 8e12],
+    ].map(([name, state, size], i) => ({
+      name,
+      state,
+      size,
+      model: "Modell " + name,
+      serial: "S" + i,
+      kind: "HDD",
+      storages: i ? [] : [1],
+      raid: null,
+      smart: {
+        state: "ok",
+        sectors: 0,
+        worn: null,
+        temperature: 33,
+        hours: 12345,
+      },
+    })),
+    raids: {},
+    keep: [{ id: "uuid-1", label: "alt", fs: "ext4", disks: ["sdd"] }],
+  },
   // `next` als Zeitstempel und als Text, je nach Stand des Servers
   plans: [
     { plan, agents: 4, guests: 0, next: old + 9000 },
@@ -704,6 +730,38 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         username: "",
         password: "",
       });
+      // Zwei gleiche leere Platten: Spiegelung ist vorgewählt
+      await click("Speicherziel hinzufügen");
+      await p.locator("dialog").getByText("Eingebaute Platten").click();
+      await p.locator("dialog [name=name]").fill("RAID");
+      await p.getByText("Spiegelung (RAID 1) · Empfohlen").waitFor();
+      assert.equal(await p.getByText("Modell sda").count(), 0);
+      await p.getByLabel("Dateisystem").selectOption("xfs");
+      await p.getByLabel("Alle Daten auf sdb, sdc löschen").check();
+      await click("Einrichten");
+      await said("Speicherziel angelegt");
+      sent("POST disks", {
+        name: "RAID",
+        level: "raid1",
+        fs: "xfs",
+        disks: [
+          { name: "sdb", serial: "S1", size: 4e12 },
+          { name: "sdc", serial: "S2", size: 4e12 },
+        ],
+      });
+      await click("Speicherziel hinzufügen");
+      await p.locator("dialog").getByText("Eingebaute Platten").click();
+      await p.locator("dialog [name=name]").fill("Alt");
+      await p.locator("dialog").getByText("Daten behalten").click();
+      await click("Einrichten");
+      await said("Speicherziel angelegt");
+      sent("POST disks", { name: "Alt", keep: "uuid-1" });
+      await p
+        .locator("main")
+        .getByRole("button", { name: "Ziel 1", exact: true })
+        .click();
+      await p.locator("dialog").getByText("12.345").waitFor();
+      await p.keyboard.press("Escape");
       await click("Speicherziel hinzufügen");
       await p.locator("dialog").getByText("SMB/CIFS").click();
       await p.locator("dialog [name=name]").fill("NAS");

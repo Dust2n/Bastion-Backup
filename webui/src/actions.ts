@@ -7,7 +7,9 @@ import {
   nextRun,
   planRow,
 } from "./demo";
+import type { Setup } from "./Disks";
 import {
+  type DiskList,
   date,
   now,
   roles,
@@ -569,6 +571,17 @@ export function createActions(
         });
       return "Verschieben gestartet";
     },
+    disks: () => request<DiskList>("disks"),
+    setupDisks: (name: string, s: Setup) =>
+      send("Speicherziel angelegt", "disks", "POST", { name, ...s }, 600000),
+    replaceDisk: (v: Volume, disk: object) =>
+      send(
+        "Ersatzplatte aufgenommen",
+        "storages/" + v.id + "/disk",
+        "POST",
+        disk,
+        seconds,
+      ),
     async browse(path: string) {
       return request<{
         path: string;

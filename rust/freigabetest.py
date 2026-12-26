@@ -13,7 +13,7 @@ import sys
 nas, user, secret = sys.argv[4:7]
 sys.argv[4:] = []
 
-import glob, os, subprocess, time
+import glob, hashlib, os, subprocess, time
 
 from hilfen import *
 
@@ -21,8 +21,9 @@ port(18504)
 
 
 def mounts():
+    own = "/run/bastion-server/" + hashlib.sha256(p.DATA.encode()).hexdigest()[:12] + "/"
     with open("/proc/mounts") as f:
-        return [l.split() for l in f if " /run/bastion-server/" in l]
+        return [l.split() for l in f if own in l]
 
 
 def main():

@@ -112,6 +112,74 @@ pub fn replace(c: &mut Command) -> Result<()> {
     std::process::exit(code.unwrap_or(1))
 }
 
+/// Kennungen aller Geräte am PCI- und USB-Bus wie `VEN_8086&DEV_15F3`, dazu
+/// ob es eine Netzwerkkarte ist. Bei USB weiß das ohne Treiber niemand.
+fn devices() -> Vec<(String, bool)> {
+    let mut out = vec![];
+    for bus in ["PCI", "USB"] {
+        let Ok(all) = registry::machine(&format!(r"SYSTEM\CurrentControlSet\Enum\{bus}")) else { continue };
+        for name in all.keys() {
+            let id = name.split('&').take(2).collect::<Vec<_>>().join("&").to_uppercase();
+            let one = all.open(&name).ok();
+            let card = one.is_some_and(|d| {
+                d.keys().iter().filter_map(|n| d.open(n).ok()?.bytes("CompatibleIDs")).any(|c| utf16(&c).contains("CC_02"))
+            });
+            out.push((id, card));
+        }
+    }
+    out
+}
+
+/// Sagt, welcher Treiber fehlt.
+pub fn missing_card() -> String {
+    let ids: Vec<_> = devices().into_iter().filter(|d| d.1).map(|d| d.0).collect();
+    if ids.is_empty() { String::new() } else { format!(". Kennung: {}", ids.join(", ")) }
+}
+
+/// Ohne Netzwerkkarte helfen oft die Treiber des Windows auf der Platte.
+pub fn network_drivers(rep: &Report) {
+    if !in_rescue() {
+        return;
+    }
+    let ids: Vec<_> = devices().into_iter().map(|d| d.0).collect();
+    for l in win::letters().into_iter().filter(|l| *l != 'X') {
+        let store = format!(r"{l}:\Windows\System32\DriverStore\FileRepository");
+        for dir in fs::read_dir(store).into_iter().flatten().flatten() {
+            for f in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                let p = f.path();
+                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf")) || !fs::read(&p).is_ok_and(|b| for_card(&b, &ids)) {
+                    continue;
+                }
+                say!(rep, "Netzwerktreiber aus dem Windows auf {l}: {}", p.display());
+                if let Err(e) = run("drvload.exe", &[&p.to_string_lossy()]) {
+                    say!(rep, "Treiber nicht geladen: {e:#}");
+                }
+            }
+        }
+        for _ in 0..10 {
+            if !super::cards().is_empty() {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+}
+
+fn utf16(b: &[u8]) -> String {
+    String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
+}
+
+/// Ist das ein Netzwerktreiber für eines dieser Geräte?
+fn for_card(inf: &[u8], ids: &[String]) -> bool {
+    let text = match inf {
+        [0xff, 0xfe, rest @ ..] => utf16(rest),
+        _ => String::from_utf8_lossy(inf).into_owned(),
+    };
+    let text = text.to_uppercase();
+    let class = text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "CLASS");
+    class.is_some_and(|(_, v)| v.split(';').next().is_some_and(|v| v.trim() == "NET")) && ids.iter().any(|id| text.contains(&**id))
+}
+
 /// Netz und Treiber richtet `wpeinit` vor dem Start ein. Buchstaben bekommen
 /// aber nicht immer alle Laufwerke, zum Beispiel beim Start über Ventoy.
 /// Startpartition und Wiederherstellung bleiben ohne.
@@ -628,6 +696,17 @@ mod tests {
         assert!(entries(&[]).is_empty());
         let data = |kind: &[u8]| Entry { number: 1, offset: 0, kind: kind.into(), id: vec![] }.holds_data();
         assert!(data(&[7]) && !data(&[0x27]) && !data(&[0xef]) && !data(&MSR));
+    }
+
+    #[test]
+    fn card_drivers() {
+        let inf = "[Version]\r\nClass     = Net ; Karten\r\n[Intel]\r\n%x% = E, PCI\\VEN_8086&DEV_15f3&REV_03\r\n";
+        let ids = ["VEN_8086&DEV_15F3".to_owned()];
+        assert!(for_card(inf.as_bytes(), &ids));
+        let wide: Vec<u8> = [0xff, 0xfe].into_iter().chain(inf.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert!(for_card(&wide, &ids));
+        assert!(!for_card(inf.replace("Net", "NetService").as_bytes(), &ids));
+        assert!(!for_card(inf.as_bytes(), &["VEN_10EC&DEV_8125".to_owned()]) && !for_card(inf.as_bytes(), &[]));
     }
 
     #[test]

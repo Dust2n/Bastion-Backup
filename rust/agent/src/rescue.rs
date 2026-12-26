@@ -752,6 +752,9 @@ fn session(ui: &Ui, log: &Log, auto: bool) -> Result<End> {
     let rep = Report::new(0, log.clone());
     say!(rep, "Bastion Rettungssystem {VERSION}");
     os::prepare();
+    if cards().is_empty() {
+        os::network_drivers(&rep);
+    }
     let found = os::find_ticket();
     let guest = found.as_ref().is_some_and(|t| t.image_vm);
     let auto = auto && found.is_some() || guest;

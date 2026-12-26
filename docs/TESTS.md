@@ -64,6 +64,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
 | 26.12.2026 | nach 0.8.0+rc11 | `freigabetest.py`: SMB- und NFS-Freigaben direkt als Speicherziel, auf Ubuntu 26.04 minimal ohne Internet und Ubuntu 24.04, beide ohne `cifs-utils` und `nfs-common`. SMB 3.1.1, NFS 4.2 und NFS 3: falsche Eingaben, sichern, prüfen, zurückspielen, NAS weg und wieder da, neues Passwort. Dazu ein echter Neustart des Servers | ✅ |
+| 26.12.2026 | nach 0.8.0+rc11 | Rettungssystem für Windows mit den Treibern von Microsoft gebaut und in einer VM gestartet. Ohne passenden Netzwerktreiber holt es ihn aus dem installierten Windows und bekommt eine Adresse | ✅ |
+| ⏳ | | Dasselbe auf einem echten PC, dessen Netzwerkkarte WinPE nicht kennt | ⏳ |
+| 26.12.2026 | nach 0.8.0+rc11 | `plattentest.py`: XFS und Btrfs einzeln und im RAID, mit Neustart, auf Ubuntu 24.04 und 26.04 | ✅ |
+| 26.12.2026 | nach 0.8.0+rc11 | `plattentest.py`: Festplatten im Server auf Ubuntu 24.04 und 26.04 minimal ohne `mdadm` und `smartctl`. Einzelne Platte, RAID 1, 5, 6 und 10, SMART-Werte, Platte fällt aus, Neustart ohne sie, Ersatzplatte, RAID mit Daten wieder aufnehmen. Systemplatte und vertauschte Platten abgelehnt | ✅ |
 | 26.12.2026 | nach 0.8.0+rc11 | Speicherziel in einem Ordner mit Backups eines anderen Bastion-Servers | ❌ Dessen Blöcke galten als schon gesichert, das Backup ließ sich nicht zurückspielen. Behoben: Bastion lehnt den Ordner ab, ✅ |
 | 26.12.2026 | nach 0.8.0+rc11 | Dienst beenden, während ein NAS eingefroren ist | ❌ Dauerte 90 Sekunden und endete gewaltsam. Behoben, danach 30 Sekunden ✅. Ein zweites NAS blieb dabei die ganze Zeit nutzbar |
 | 25.12.2026 | 0.8.0+rc7 | „Mit Befehl installieren“ auf einem Server, der noch mit einer Go-Version eingerichtet wurde | ❌ „Could not parse key pair“, das ältere Format des Schlüssels fehlte. Behoben, danach ✅ mit `servertest.py` |

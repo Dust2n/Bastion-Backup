@@ -109,7 +109,10 @@ pub fn network(ui: &Ui, rep: &Report) -> Result<()> {
     let ips = |c: &Nic| if c.v4().is_empty() { "keine Adresse".into() } else { c.v4().join(", ") };
     let rows: Vec<_> = cards.iter().map(|c| vec![c.name.clone(), c.mac.clone(), ips(c)]).collect();
     let picked = match rows.len() {
-        0 => bail!("Keine Netzwerkkarte gefunden. Wahrscheinlich fehlt ein Treiber (bei VMs z. B. Intel e1000 statt virtio wählen)"),
+        0 => bail!(
+            "Keine Netzwerkkarte gefunden. Wahrscheinlich fehlt ein Treiber (bei VMs z. B. Intel e1000 statt virtio wählen){}",
+            os::missing_card()
+        ),
         1 => Some(0),
         _ => ui.choose("Netzwerkkarte wählen", &[], &[("Name", 26), ("MAC", 17), ("Adresse", 22)], &rows),
     };

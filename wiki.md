@@ -216,13 +216,37 @@ Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Lis
 
 Unter **Speicher → Speicherziel hinzufügen**:
 
-- **Lokal:** Laufwerk oder Ordner des Servers.
+- **Festplatten:** Eingebaute Platten des Servers. Bastion erkennt sie, schlägt die passende Aufteilung vor, richtet sie ein und bindet sie nach jedem Start wieder ein.
+- **Ordner:** Laufwerk oder Ordner, der auf dem Server schon eingehängt ist.
 - **SMB/CIFS:** Freigabe eines NAS oder Windows-Servers, zum Beispiel `\\nas01\backup`, mit Benutzer und Passwort. Ein Domänenkonto als `FIRMA\sicherung` angeben. Der Server braucht mindestens SMB 2.1.
 - **NFS:** Freigabe eines NAS, zum Beispiel `nas01:/volume1/backup`. Auf dem NAS die IP-Adresse des Bastion-Servers freigeben und root das Schreiben erlauben (`no_root_squash`, bei Synology „Squash: Keine Zuordnung“).
 
+### Festplatten einrichten
+
+| Platten | Vorschlag | Ausfall |
+|---|---|---|
+| 1 | einzelne Platte | kein Schutz |
+| 2 | Spiegelung (RAID 1) | eine Platte |
+| 3 | RAID 5 | eine Platte |
+| ab 4 | RAID 6, wahlweise RAID 5 oder RAID 10 | zwei Platten |
+
+- Vorausgewählt sind leere, eingebaute Platten gleicher Größe. Die Platte mit dem Betriebssystem und alles, was gerade benutzt wird, steht nicht zur Wahl.
+- **Neu einrichten löscht die gewählten Platten.** Mit **Daten behalten** bindet Bastion eine Platte oder ein RAID mit vorhandenen Backups wieder ein, zum Beispiel nach einer Neuinstallation des Servers.
+- **Dateisystem:** ext4 ist empfohlen, weil es am einfachsten zu reparieren ist. Zur Wahl stehen auch XFS für sehr große Speicher und Btrfs mit eigenen Prüfsummen. Bastion prüft seine Backups bei jedem Dateisystem selbst. NTFS und exFAT gibt es hier nicht, sie eignen sich nicht als Speicher eines Linux-Servers.
+- Das RAID ist das normale von Linux. Die Platten lassen sich deshalb an jedem Linux-Rechner lesen.
+- Die Werkzeuge dafür (`mdadm`, `smartctl`, `mkfs.xfs`, `mkfs.btrfs`) liegen dem Paket bei. Internet ist nicht nötig.
+
+**SMART-Werte** stehen in den Einzelheiten des Speicherziels: Zustand, fehlerhafte Sektoren, Abnutzung, Temperatur, Betriebsstunden. Bastion liest sie stündlich und weckt schlafende Platten dafür nicht. Auffällige Platten und ein RAID mit fehlender Platte meldet Bastion auf der Übersicht, im Monitoring und per E-Mail.
+
+**Platte ausgefallen:** Backups und Wiederherstellungen laufen weiter. Neue Platte einbauen, in den Einzelheiten des Speicherziels **Platte ersetzen** wählen. Der Abgleich läuft im Hintergrund.
+
+Ein RAID schützt vor dem Ausfall einer Platte, nicht vor Diebstahl, Brand oder Ransomware. Es ersetzt kein zweites Speicherziel auf einem anderen Gerät.
+
+### Freigaben
+
 Freigaben verbindet Bastion selbst, auch nach einem Neustart. Zusätzliche Linux-Pakete sind nicht nötig. Das SMB-Passwort liegt verschlüsselt in der Datenbank, ändern lässt es sich über **Bearbeiten**. Ist das NAS nicht erreichbar, schlägt das Backup fehl, statt auf der Platte des Servers zu landen.
 
-In einem LXC-Container darf Bastion keine Freigaben verbinden. Dort die Freigabe vom Host als Ordner bereitstellen und **Lokal** wählen.
+In einem LXC-Container darf Bastion keine Freigaben verbinden. Dort die Freigabe vom Host als Ordner bereitstellen und **Ordner** wählen.
 
 Jeder Auftrag wählt sein Speicherziel. Gleiche Daten werden **je Speicherziel** nur einmal gespeichert.
 
@@ -395,7 +419,7 @@ Der Bau braucht Internet (einmal für das Windows ADK bzw. für die Debian-Paket
 
 1. **Verwaltung → Rettungssysteme** → „Build-Paket herunterladen“ (Windows oder Linux). Das Paket enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
 2. Auf einen PC mit Internet bringen. Er muss den Bastion-Server nicht erreichen. Entpacken und nach `LIESMICH.txt` bauen:
-   - Windows: `bauen.cmd` als Administrator. Fehlen Windows ADK oder WinPE-Add-on, lädt und installiert es sie von Microsoft. Treiber (z. B. VirtIO, RAID/NVMe) vorher in den Ordner `treiber` legen.
+   - Windows: `bauen.cmd` als Administrator. Fehlen Windows ADK oder WinPE-Add-on, lädt und installiert es sie von Microsoft. Ebenso die Treiber für gängige Netzwerkkarten von Intel und Realtek, USB-Netzwerkadapter und Intel VMD. Dazu kommen die Netzwerk- und Plattentreiber des PCs, auf dem gebaut wird. Weitere Treiber (z. B. RAID-Karten) vorher in den Ordner `treiber` legen.
    - Debian/Ubuntu: `sudo bash bauen.sh`
 3. Das Ergebnis `bastion-rescue-winpe-upload.zip` bzw. `bastion-rescue-linux-upload.tar.gz` unter **Rettungssysteme** → „Rettungssystem hochladen“ auswählen.
 
@@ -412,6 +436,7 @@ Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers
 | PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann unter **Rettungssysteme** einschalten | iPXE-Menü per proxyDHCP |
 
 - Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
+- Findet das Windows-Rettungssystem keine Netzwerkkarte, lädt es den Treiber aus dem Windows auf der Platte des Rechners. Fehlt er auch dort, zeigt es die Kennung der Karte an.
 - Neu bauen ist nur nötig für neue Treiber oder wenn sich Adresse oder Zertifikat des Servers ändern.
 - **Neu bauen:** Das WinPE entsteht auf einem Windows-PC, siehe [Erstellen auf einem anderen PC](#erstellen-auf-einem-anderen-pc-server-ohne-internet). Zusätzliche Treiber gehören dort in den Ordner `treiber`.
 - Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch. Nur ohne `WinPE-SecureStartup` lassen sich keine BitLocker-Laufwerke sichern.

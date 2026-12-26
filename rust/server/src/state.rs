@@ -61,6 +61,9 @@ pub struct Server {
     pub moving: Mutex<HashSet<i64>>,
     pub metrics: Mutex<VecDeque<serde_json::Value>>,
     stores: Mutex<HashMap<i64, Arc<Store>>>,
+    pub smart: crate::disks::Smart,
+    /// Was an den eigenen Festplatten nicht stimmt.
+    pub disk_problems: Mutex<Vec<String>>,
     silent: Silent,
     /// VMware-Hosts ohne Agent dazwischen.
     pub direct: Mutex<crate::vmware::Direct>,
@@ -230,6 +233,8 @@ impl Server {
             moving: Mutex::default(),
             metrics: Mutex::default(),
             stores: Mutex::default(),
+            smart: Default::default(),
+            disk_problems: Mutex::default(),
             silent: Silent::default(),
             direct: Mutex::default(),
             agent_store: Mutex::default(),
@@ -387,13 +392,18 @@ impl Server {
     /// Hängt den Speicherort ein, falls er eine Freigabe ist.
     fn connector(&self, x: &Storage) -> Result<impl FnOnce() -> Result<()> + Send + 'static> {
         let (dir, mut known) = (x.path.clone(), None);
-        if x.kind != "local" {
+        let disk = (x.kind == "disk").then(|| x.address.clone());
+        if ["smb", "nfs"].contains(&&*x.kind) {
             let secret: Option<Vec<u8>> = self.db.get("SELECT secret FROM storages WHERE id=?", [x.id])?.flatten();
             let password =
                 secret.filter(|b| !b.is_empty()).map_or(Ok(String::new()), |b| self.unseal(&b)).context("Passwort der Freigabe")?;
             known = Some((Share::parse(&x.kind, &x.address)?, Login { user: x.username.clone(), password }));
         }
-        Ok(move || known.map_or(Ok(()), |(share, login)| share.connect(&login, &dir)))
+        Ok(move || match (known, disk) {
+            (Some((share, login)), _) => share.connect(&login, &dir),
+            (_, Some(address)) => crate::share::once(&dir, || crate::disks::connect(&address, &dir)),
+            _ => Ok(()),
+        })
     }
 
     /// Öffnet einen Speicherort, jeden nur einmal.

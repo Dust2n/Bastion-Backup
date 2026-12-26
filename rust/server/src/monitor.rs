@@ -70,6 +70,7 @@ fn status(s: &Server) -> Result<Value> {
         }
         storages.push(row);
     }
+    problems.extend(crate::state::lock(&s.disk_problems).iter().cloned());
     let damaged = s.db.count("SELECT COUNT(*) FROM snapshots WHERE deleted=0 AND damaged=1", [])?;
     if damaged > 0 {
         problems.push(format!("{damaged} beschädigte Backups"));

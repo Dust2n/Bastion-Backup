@@ -119,6 +119,20 @@ pub fn stale(s: &App) -> Result<()> {
     s.mail(&format!("[Bastion] {}", subject.join(", ")), &format!("{body}{}\n", s.public_url()))
 }
 
+/// Neue Meldungen zu den Festplatten des Servers, jede nur einmal.
+pub fn disks(s: &Server, all: &[String]) -> Result<()> {
+    let known: Vec<String> = serde_json::from_str(&s.db.setting("disks_mailed", "[]")).unwrap_or_default();
+    if known == all {
+        return Ok(());
+    }
+    s.db.set_setting("disks_mailed", &serde_json::to_string(all)?)?;
+    let new: Vec<_> = all.iter().filter(|p| !known.contains(p)).map(|p| format!("- {p}")).collect();
+    if new.is_empty() || s.db.setting("notify_failure", "1") != "1" {
+        return Ok(());
+    }
+    s.mail("[Bastion] Festplatte im Backup-Server", &format!("{}\n\n{}\n", new.join("\n"), s.public_url()))
+}
+
 pub fn test(s: &App, _: &Req, _: &User) -> Reply {
     s.mail("[Bastion] Test", "Die E-Mail-Benachrichtigung funktioniert.").code(400)?;
     ok()

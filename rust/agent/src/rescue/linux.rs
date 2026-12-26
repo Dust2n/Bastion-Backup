@@ -106,6 +106,12 @@ pub fn replace(c: &mut Command) -> Result<()> {
     Err(c.exec().into())
 }
 
+/// Der Kernel bringt seine Treiber mit.
+pub fn network_drivers(_: &Report) {}
+pub fn missing_card() -> String {
+    String::new()
+}
+
 pub fn prepare() {
     keep_modes();
     let _ = run("udevadm", &["settle"]);

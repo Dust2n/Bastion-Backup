@@ -79,20 +79,7 @@ impl Share {
 
     /// Hängt die Freigabe in `dir` ein, wenn sie dort noch nicht hängt.
     pub fn connect(&self, login: &Login, dir: &Path) -> Result<()> {
-        // Zwei gleichzeitig würden sie doppelt einhängen. Jede Freigabe hat ihre
-        // eigene Sperre, sonst hielte ein stummes NAS auch die anderen auf.
-        let one = lock(&TRIES).entry(dir.to_owned()).or_default().clone();
-        let mut last = lock(&one);
-        if mounted(dir)? {
-            return Ok(());
-        }
-        // Ein NAS, das aus ist, hielte sonst jeden Abruf der Oberfläche auf
-        if let Some((_, text)) = last.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(20)) {
-            bail!("{text}");
-        }
-        let r = self.attach(login, dir);
-        *last = r.as_ref().err().map(|e| (Instant::now(), format!("{e:#}")));
-        r
+        once(dir, || self.attach(login, dir))
     }
 
     fn attach(&self, login: &Login, dir: &Path) -> Result<()> {
@@ -135,7 +122,7 @@ impl Share {
             Errno::ACCESS => "Das NAS lehnt ab. Den Pfad prüfen und in den NFS-Einstellungen die IP-Adresse des Servers freigeben",
             Errno::NOENT | Errno::NXIO => "Diese Freigabe gibt es auf dem NAS nicht",
             Errno::PERM => {
-                "Der Server darf keine Freigaben einhängen. Läuft er in einem Container, die Freigabe dort als Ordner bereitstellen und „Lokal“ wählen"
+                "Der Server darf keine Freigaben einhängen. Läuft er in einem Container, die Freigabe dort als Ordner bereitstellen und „Ordner“ wählen"
             }
             Errno::NODEV => "Dem Linux-Kern fehlt die Unterstützung dafür",
             Errno::OPNOTSUPP | Errno::PROTONOSUPPORT => {
@@ -161,6 +148,24 @@ fn smb_options(nas: SocketAddr, host: &str, name: &str, dir: &str, login: &Login
         o += &format!(",domain={}", safe(domain));
     }
     o + &format!(",user={},pass={},uid=0,gid=0,file_mode=0600,dir_mode=0700", safe(user), safe(&login.password))
+}
+
+/// Führt `attach` aus, wenn in `dir` noch nichts hängt.
+pub fn once(dir: &Path, attach: impl FnOnce() -> Result<()>) -> Result<()> {
+    // Zwei gleichzeitig würden sie doppelt einhängen. Jede Freigabe hat ihre
+    // eigene Sperre, sonst hielte ein stummes NAS auch die anderen auf.
+    let one = lock(&TRIES).entry(dir.to_owned()).or_default().clone();
+    let mut last = lock(&one);
+    if mounted(dir)? {
+        return Ok(());
+    }
+    // Ein NAS, das aus ist, hielte sonst jeden Abruf der Oberfläche auf
+    if let Some((_, text)) = last.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(20)) {
+        bail!("{text}");
+    }
+    let r = attach();
+    *last = r.as_ref().err().map(|e| (Instant::now(), format!("{e:#}")));
+    r
 }
 
 /// Hängt in `dir` etwas? Fragt nur den Kern, nicht das NAS.

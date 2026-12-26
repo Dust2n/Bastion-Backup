@@ -74,6 +74,7 @@ fn warnings(s: &Server) -> Result<Vec<String>> {
     if s.storages()?.iter().all(|x| x.kind == "local" && own.is_some() && s.volume(x.id).is_ok_and(|v| v.device == own)) {
         out.push("Alle Speicherziele liegen auf derselben Platte wie der Server. Fällt sie aus, sind Server und Backups zugleich verloren. Ein Speicherziel auf einer zweiten Platte oder einem NAS anlegen.".into());
     }
+    out.extend(lock(&s.disk_problems).iter().cloned());
     if ZonedDateTime::now().offset().seconds() == 0 && ZonedDateTime::now().strftime("%Z").to_string() == "UTC" {
         out.push("Die Uhr des Servers steht auf UTC. Zeitpläne laufen in Serverzeit, ein Backup um 22:00 startet in Deutschland also erst um 23:00 bzw. 24:00 Uhr. Zeitzone einstellen: sudo timedatectl set-timezone Europe/Berlin, danach den Dienst neu starten.".into());
     }
@@ -237,7 +238,7 @@ fn probe(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Blöcke eines anderen Servers hielte dieser für eigene und sicherte sie nicht.
-fn own_or_empty(s: &Server, dir: &Path) -> anyhow::Result<()> {
+pub fn own_or_empty(s: &Server, dir: &Path) -> anyhow::Result<()> {
     ensure!(
         !Store::foreign(dir, s.repo_key())?,
         "Hier liegen Backups eines anderen Bastion-Servers. Einen leeren Ordner angeben oder zuerst das Server-Backup dieses Servers zurückspielen"
@@ -331,6 +332,7 @@ pub fn storage_delete(s: &App, r: &Req, u: &User) -> Reply {
     s.forget_store(x.id)?;
     if x.kind != "local" {
         crate::share::disconnect(&x.path);
+        crate::disks::release(&x.address);
     }
     s.db.audit(&u.name, "storage_delete", &format!("{} (Dateien bleiben in {})", x.name, x.address));
     ok()

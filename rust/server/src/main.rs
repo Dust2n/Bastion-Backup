@@ -14,6 +14,7 @@ mod cron;
 mod db;
 mod deletion;
 mod directory;
+mod disks;
 mod events;
 mod explore;
 mod exports;
@@ -161,6 +162,8 @@ fn routes(s: App) -> Router {
         .route("/api/deletion-requests/{id}/reject", a(M::POST, Admin, deletion::reject))
         // Verwaltung
         .route("/api/storages", a(M::GET, Viewer, admin::storages).merge(a(M::POST, Admin, admin::storage_create)))
+        .route("/api/disks", a(M::GET, Admin, disks::list).merge(a(M::POST, Admin, disks::create)))
+        .route("/api/storages/{id}/disk", a(M::POST, Admin, disks::replace))
         .route("/api/storages/browse", a(M::GET, Admin, admin::storage_browse))
         .route("/api/storages/{id}", a(M::PUT, Admin, admin::storage_update).merge(a(M::DELETE, Admin, admin::storage_delete)))
         .route("/api/tokens", a(M::GET, Admin, admin::tokens).merge(a(M::POST, Admin, admin::token_create)))
@@ -305,6 +308,8 @@ async fn serve(o: Options) -> Result<()> {
         }
     });
 
+    let s1 = s.clone();
+    std::thread::spawn(move || disks::watch(&s1));
     let s1 = s.clone();
     let scheduler = std::thread::spawn(move || schedule::run(&s1));
     tasks::background(&s, "Neue Version", |s| service::after_update(s));
