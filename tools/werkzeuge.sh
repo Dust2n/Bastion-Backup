@@ -2,6 +2,7 @@
 # Baut mdadm, smartctl, mkfs.xfs und mkfs.btrfs für amd64 und arm64: tools/werkzeuge.sh ZIELORDNER
 # Braucht Zig (kommt mit cargo-zigbuild), curl und make.
 set -euo pipefail
+unset V # im Release-Ablauf die Version, in Makefiles aber etwas anderes
 hier=$(realpath -m "${1:?Zielordner fehlt}")
 rm -rf "$hier"
 mkdir -p "$hier"/{quellen,bau,amd64,arm64}
