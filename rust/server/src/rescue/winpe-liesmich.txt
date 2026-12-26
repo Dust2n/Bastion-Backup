@@ -7,8 +7,10 @@ Agent {AGENT}
 
 Dieser PC muss den Bastion-Server nicht erreichen.
 
-1. Optional: Treiber (z. B. VirtIO oder RAID/NVMe) als entpackte .inf-Ordner
-   in den Ordner "treiber" legen.
+1. Treiber für gängige Netzwerkkarten (Intel, Realtek, USB-Adapter) und
+   Intel VMD lädt "bauen.cmd" selbst von Microsoft. Dazu nimmt es die
+   Netzwerk- und Plattentreiber dieses PCs. Weitere bei Bedarf als entpackte
+   .inf-Ordner in den Ordner "treiber" legen.
 2. "bauen.cmd" mit Rechtsklick "Als Administrator ausführen".
    Das dauert etwa 10 bis 20 Minuten. Fehlen das Windows ADK oder das
    WinPE-Add-on, werden sie dabei von Microsoft geladen und installiert. Das

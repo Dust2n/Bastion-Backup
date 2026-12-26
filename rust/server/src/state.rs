@@ -4,6 +4,7 @@ use crate::auth::{Limiter, Principal};
 use crate::certificate::{Certificates, certified};
 use crate::db::{Db, now};
 use crate::events::Speeds;
+use crate::share::{Login, Share};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -15,7 +16,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{ErrorKind, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -60,6 +61,9 @@ pub struct Server {
     pub moving: Mutex<HashSet<i64>>,
     pub metrics: Mutex<VecDeque<serde_json::Value>>,
     stores: Mutex<HashMap<i64, Arc<Store>>>,
+    pub smart: crate::disks::Smart,
+    /// Was an den eigenen Festplatten nicht stimmt.
+    pub disk_problems: Mutex<Vec<String>>,
     silent: Silent,
     /// VMware-Hosts ohne Agent dazwischen.
     pub direct: Mutex<crate::vmware::Direct>,
@@ -78,7 +82,7 @@ struct Silent(Mutex<HashMap<PathBuf, Arc<AtomicBool>>>);
 impl Silent {
     /// Fragt nebenher und wartet höchstens `wait`. Solange eine Frage hängt,
     /// kommt für diesen Ordner keine zweite dazu.
-    fn ask<T: Send + 'static>(&self, dir: &Path, wait: Duration, f: impl FnOnce(&Path) -> io::Result<T> + Send + 'static) -> Result<T> {
+    fn ask<T: Send + 'static>(&self, dir: &Path, wait: Duration, f: impl FnOnce(&Path) -> Result<T> + Send + 'static) -> Result<T> {
         const SILENT: &str = "antwortet nicht. Ist das NAS eingeschaltet und erreichbar?";
         ensure!(lock(&self.0).get(dir).is_none_or(|back| back.load(SeqCst)), SILENT);
         let (back, path) = (Arc::new(AtomicBool::new(false)), dir.to_owned());
@@ -90,7 +94,7 @@ impl Silent {
             _ = tx.send(r);
         });
         match rx.recv_timeout(wait) {
-            Ok(r) => Ok(r?),
+            Ok(r) => r,
             Err(_) => {
                 lock(&self.0).insert(dir.to_owned(), back);
                 bail!(SILENT)
@@ -176,6 +180,9 @@ pub struct Storage {
     pub id: i64,
     pub name: String,
     pub kind: String,
+    /// Wie eingetragen: ein Ordner oder die Adresse einer Freigabe.
+    pub address: String,
+    /// Wo er auf diesem Server liegt.
     pub path: PathBuf,
     pub username: String,
     pub default: bool,
@@ -226,6 +233,8 @@ impl Server {
             moving: Mutex::default(),
             metrics: Mutex::default(),
             stores: Mutex::default(),
+            smart: Default::default(),
+            disk_problems: Mutex::default(),
             silent: Silent::default(),
             direct: Mutex::default(),
             agent_store: Mutex::default(),
@@ -355,12 +364,13 @@ impl Server {
     pub fn storages(&self) -> Result<Vec<Storage>> {
         let sql = "SELECT id,name,kind,path,COALESCE(username,''),is_default,created FROM storages ORDER BY id";
         Ok(self.db.rows(sql, [], |r| {
-            let path = PathBuf::from(r.get::<_, String>(3)?);
+            let (id, kind, address): (i64, String, String) = (r.get(0)?, r.get(2)?, r.get(3)?);
             Ok(Storage {
-                id: r.get(0)?,
+                path: if kind == "local" { PathBuf::from(&address) } else { self.share_dir(id) },
+                id,
                 name: r.get(1)?,
-                kind: r.get(2)?,
-                path,
+                kind,
+                address,
                 username: r.get(4)?,
                 default: r.get(5)?,
                 created: r.get(6)?,
@@ -372,19 +382,47 @@ impl Server {
         self.storages()?.into_iter().find(|s| s.id == id).with_context(|| format!("Speicherort {id} existiert nicht"))
     }
 
+    /// Ordner für eine Freigabe. Er liegt nicht bei den Daten des Servers,
+    /// damit niemand mit ihnen auch die Backups auf dem NAS löscht.
+    pub fn share_dir(&self, id: i64) -> PathBuf {
+        let own = crate::auth::sha(&self.dir.to_string_lossy());
+        Path::new("/run/bastion-server").join(&own[..12]).join(id.to_string())
+    }
+
+    /// Hängt den Speicherort ein, falls er eine Freigabe ist.
+    fn connector(&self, x: &Storage) -> Result<impl FnOnce() -> Result<()> + Send + 'static> {
+        let (dir, mut known) = (x.path.clone(), None);
+        let disk = (x.kind == "disk").then(|| x.address.clone());
+        if ["smb", "nfs"].contains(&&*x.kind) {
+            let secret: Option<Vec<u8>> = self.db.get("SELECT secret FROM storages WHERE id=?", [x.id])?.flatten();
+            let password =
+                secret.filter(|b| !b.is_empty()).map_or(Ok(String::new()), |b| self.unseal(&b)).context("Passwort der Freigabe")?;
+            known = Some((Share::parse(&x.kind, &x.address)?, Login { user: x.username.clone(), password }));
+        }
+        Ok(move || match (known, disk) {
+            (Some((share, login)), _) => share.connect(&login, &dir),
+            (_, Some(address)) => crate::share::once(&dir, || crate::disks::connect(&address, &dir)),
+            _ => Ok(()),
+        })
+    }
+
     /// Öffnet einen Speicherort, jeden nur einmal.
     pub fn store(&self, id: i64) -> Result<Arc<Store>> {
         let row = self.storage(id)?;
-        let there = store::look(&row.path);
-        self.opened(row, there.map_err(Into::into))
+        let there = self.connector(&row)?().and_then(|()| Ok(store::look(&row.path)?));
+        self.opened(row, there)
     }
 
     /// Für Anzeigen: Ein stummes NAS hält sie nicht auf. Ein Backup darf
     /// dagegen warten, wenn der Speicherort nur ausgelastet ist.
     pub fn volume(&self, id: i64) -> Result<Volume> {
         let row = self.storage(id)?;
-        let look = |p: &Path| Ok((store::look(p)?, Volume { space: disk_free(p), device: fs::metadata(p).ok().map(|m| m.dev()) }));
-        let (there, v) = self.silent.ask(&row.path, ANSWER, look).with_context(|| format!("{}: {}", row.name, row.path.display()))?;
+        let connect = self.connector(&row)?;
+        let look = |p: &Path| {
+            connect()?;
+            Ok((store::look(p)?, Volume { space: disk_free(p), device: fs::metadata(p).ok().map(|m| m.dev()) }))
+        };
+        let (there, v) = self.silent.ask(&row.path, ANSWER, look).with_context(|| format!("{}: {}", row.name, row.address))?;
         self.opened(row, Ok(there)).map(|_| v)
     }
 
@@ -392,21 +430,20 @@ impl Server {
     /// vor der Sperre, damit niemand anderes auf die Antwort wartet.
     fn opened(&self, row: Storage, there: Result<bool>) -> Result<Arc<Store>> {
         let id = row.id;
-        let there = there.with_context(|| format!("{}: {}", row.name, row.path.display()))?;
+        let there = there.with_context(|| format!("{}: {}", row.name, row.address))?;
         // Die Sperre gilt auch beim Öffnen: Zwei offene Speicher im selben
         // Ordner wüssten nichts voneinander.
         let mut stores = lock(&self.stores);
         if let Some(s) = stores.get(&id).filter(|_| there) {
             return Ok(s.clone());
         }
-        ensure!(row.kind != "smb", "{}: unter Linux die Freigabe per CIFS einhängen und als lokalen Pfad eintragen", row.name);
         // Ein Speicherort mit Sicherungen kann nicht leer sein. Dann ist die
         // Freigabe nicht eingehängt, und wir würden daneben neu anfangen.
         if !there && self.db.count("SELECT EXISTS (SELECT 1 FROM snapshots WHERE storage_id=? AND deleted=0)", [id])? > 0 {
             bail!(
                 "{}: unter {} liegen keine Bastion-Daten mehr. Ist das Laufwerk oder die Freigabe eingehängt? Sind die Daten verloren, die Backups dieses Speicherorts löschen, dann legt Bastion ihn neu an",
                 row.name,
-                row.path.display()
+                row.address
             );
         }
         let s = Arc::new(Store::open(&row.path, &self.repo_key).with_context(|| row.name)?);
@@ -496,12 +533,12 @@ mod tests {
         assert!(s.ask(nas, short, move |_| Ok(wait.recv().is_ok())).is_err());
         // Solange die Frage hängt: sofort ein Fehler, ohne eine zweite zu stellen
         let begun = Instant::now();
-        assert!(s.ask(nas, Duration::from_secs(9), |_| -> io::Result<()> { unreachable!() }).is_err());
+        assert!(s.ask(nas, Duration::from_secs(9), |_| -> Result<()> { unreachable!() }).is_err());
         assert!(begun.elapsed() < Duration::from_secs(5) && s.ask(other, Duration::from_secs(9), |_| Ok(7)).unwrap() == 7);
         go.send(()).unwrap();
         while s.ask(nas, Duration::from_secs(9), |_| Ok(8)).is_err() {
             std::thread::sleep(short);
         }
-        assert!(s.ask(nas, Duration::from_secs(9), |_| io::Result::<()>::Err(ErrorKind::HostUnreachable.into())).is_err());
+        assert!(s.ask(nas, Duration::from_secs(9), |_| -> Result<()> { bail!("weg") }).is_err());
     }
 }

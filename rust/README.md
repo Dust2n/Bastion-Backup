@@ -40,6 +40,7 @@ Fertig im Agent für Linux:
 - VMware: Hosts betreuen, ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM, und VMs wie Systemabbilder dort anlegen
 - Rettungssystem: mit Code, aus einer Exportdatei ohne Netz oder als laufendes System, auch auf kleinere Platten
 - Rettungssystem sichert den Rechner ohne Agent: auf Platte, Freigabe oder Server
+- Rettungssystem sichert auch Windows, mit BitLocker, und spielt es auf Rechner mit UEFI zurück
 
 Fertig im Agent für Windows:
 
@@ -83,6 +84,8 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `lasttest.py` | Antwortzeiten und Speicher des Servers mit vielen gespielten Geräten, einem halben Jahr Verlauf und allen Backups auf einmal |
 | `dauertest.py` | stundenlang sichern, zurückspielen, prüfen und aufräumen, mit harten Abstürzen |
 | `nastest.py` | NAS fällt mitten im Betrieb aus und kommt wieder |
+| `freigabetest.py` | SMB- und NFS-Freigaben, die der Server selbst einhängt |
+| `plattentest.py` | Festplatten einrichten, RAID mit Ausfall und Ersatz. Löscht die Testplatten |
 | `messen.py` | Zeit, Rechenzeit und Arbeitsspeicher von beiden |
 
 In `vergleich` liegen die Gegenstücke in Go.

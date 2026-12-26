@@ -2,9 +2,10 @@
 //! diesem Rechner. Ihr Format ist nicht offengelegt.
 
 use super::{Imported, has_windows, name_of, origin};
+use crate::foreign::{self, ESP, PsDisk, PsPart};
 use crate::report::{Outcome, Report};
 use crate::say;
-use crate::system::{self, ESP, PsDisk, PsPart, quiet};
+use crate::system::{self, quiet};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_windows::net::{self, Letter};
 use bastion_windows::{file, system as win};
@@ -454,7 +455,7 @@ pub(super) fn mount(a: &Archive, id: &str) -> Result<Imported> {
         }
         source.insert(format!("{}:", p.letter), format!("{at}:\\"));
     }
-    let mut machine = system::machine(&layout(&disks, &exact), &windows);
+    let mut machine = foreign::machine(&layout(&disks, &exact), &windows);
     machine.firmware = if disks.iter().any(|d| d.gpt) { "uefi" } else { "bios" }.into();
     for d in &mut machine.disks {
         d.system = !windows.is_empty() && d.partitions.iter().any(|p| p.volume == windows);

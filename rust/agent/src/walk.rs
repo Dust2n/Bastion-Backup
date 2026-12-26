@@ -4,4 +4,13 @@
 #[cfg_attr(unix, path = "walk/linux.rs")]
 mod os;
 
-pub use os::{Place, Walk};
+#[cfg(unix)]
+mod mft;
+#[cfg(unix)]
+mod ntfs;
+#[cfg(unix)]
+mod wof;
+
+#[cfg(unix)]
+use os::unicode;
+pub use os::{Place, walk};

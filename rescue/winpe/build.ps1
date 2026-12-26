@@ -7,6 +7,9 @@
   Es gelten die Lizenzbedingungen von Microsoft (https://learn.microsoft.com/windows-hardware/get-started/adk-install).
   Ausführen in einer PowerShell als Administrator.
 
+  Treiber für gängige Netzwerkkarten und Intel VMD kommen von Microsoft, dazu die Netzwerk- und
+  Plattentreiber dieses PCs. Weitere lassen sich mit -Drivers angeben.
+
   Ergebnis in -Out:
     winpe.wim                  für die Wiederherstellung im laufenden Betrieb und für PXE
     winpe-bcd, winpe-boot.sdi  Startdateien für PXE
@@ -46,6 +49,52 @@ function Install-Kit([string]$Name, [string]$Url, [string]$Feature) {
     $p = Start-Process $exe -ArgumentList '/quiet', '/norestart', '/ceip', 'off', '/features', "OptionId.$Feature" -Wait -PassThru
     Remove-Item $exe -Force -ErrorAction SilentlyContinue
     if ($p.ExitCode -notin 0, 3010) { throw "Installation von $Name fehlgeschlagen (Code $($p.ExitCode))" }
+}
+# From the Microsoft Update Catalog: name, SHA-256, address
+$standard = @(
+    'Intel I217 bis I219|b4d8f496796667bfedc2fe196485904b37cfa0b3242b259c13ffa1e65cfe7fcf|d/msdownload/update/driver/drvs/2026/10/ed9e2c55-ef69-4fd2-b58b-3d6a285e5e33_5a1c4f057b2fb26735579312e1cb773ded31cc9f.cab'
+    'Intel I219 ab 2023|17a1dac97b178fc315d45459c348976c340bb80ca0761c3e50fac24a05ba96dd|d/msdownload/update/driver/drvs/2026/10/421ed92b-dc28-432c-9c80-630e3fdee7f4_2e290f3596a939cae61ca8fff83108644d50060d.cab'
+    'Intel I225, I226 und Killer|7abdc0ebcf2b7c9b3809d0336e265dabc038c020b6d4a40d43ed8de1d1bff70f|c/msdownload/update/driver/drvs/2026/12/285abd66-6ec3-4f37-90d3-a47b89127382_e89f420c6713225bc8872336cfa31adf6681dce6.cab'
+    'Realtek 1 GBit|e6cb34f14ff3365036f2ad2e1d26bb03a986a00d41c868d3a78853230e7dbd6f|d/msdownload/update/driver/drvs/2026/01/16270d4d-ca9d-4fb6-a0f4-e4354f3f98bb_63e362b5d90631a42779ff2986cd9e92eb2dc96f.cab'
+    'Realtek 2,5 GBit|c00651e0cf58960227868d0857faf41fd85dabb508ccb132ccca8b6d39655c07|d/msdownload/update/driver/drvs/2026/12/de8bf1f3-64cb-42a4-8ad2-cbfc4f0cb3a4_dbebbfb1e45a106d91687d7947a1f7706afc8799.cab'
+    'Realtek 5 GBit|74f135f7b3e0bfc603b876908934eaa52e45c100fda321af7bfc83cdc2d792c0|d/msdownload/update/driver/drvs/2026/12/36c59ca8-9706-4414-8639-bba9339ffba8_2d748c9cc48d78bfe32a7382c6f80a25b1c78a1d.cab'
+    'Realtek USB 1 GBit|9f80157e554449fef8de9d6e7ed3573bc76551d14aa274f9cd540739099346ce|d/msdownload/update/driver/drvs/2026/06/22322636-c646-4ff2-aa3b-a8c9ead23edd_bcb8ca26676c360c54ec54eabfad70333ec4ac3e.cab'
+    'Realtek USB 2,5 GBit|af47e3793c3e153ee830ef6df1fcf191576e2cef8ade7814404194b7080b142e|c/msdownload/update/driver/drvs/2026/06/5b661289-325a-47a7-b458-8568e3b276f6_1c09510ef6e827fce7078fd008e76face168f940.cab'
+    'Intel VMD und RST (Platten)|f0f87084260d26feb912983d9c5a0dcf65facf85690d0248415caff7ad3565c7|c/msdownload/update/driver/drvs/2026/08/083ffa01-8fe0-446d-85bd-33113ca55354_9b3bc1cade7d9e2282c64478424ba5eb690ed7aa.cab'
+    'Intel VMD 11. Generation|913a94e9e292ea984f9150d093456ff8595e6cf4aea3943801a5f2801781e00d|c/msdownload/update/driver/drvs/2025/02/9ef121be-ce9e-452c-a6dc-6d20b15fb7a1_98f9769d22bff8ad475a7d1f790a7e1bc7fc784e.cab'
+)
+function Get-StandardDrivers([string]$Dir) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    $n = 0
+    foreach ($d in $standard) {
+        $name, $hash, $path = $d -split '\|'
+        $n++
+        $to = Join-Path $Dir "standard$n"
+        New-Item -ItemType Directory -Force $to | Out-Null
+        try {
+            Invoke-WebRequest -UseBasicParsing "https://catalog.s.download.windowsupdate.com/$path" -OutFile "$to.cab"
+            if ((Get-FileHash "$to.cab" -Algorithm SHA256).Hash -ne $hash) { throw 'Prüfsumme falsch' }
+            expand.exe -F:* "$to.cab" $to | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Entpacken fehlgeschlagen' }
+            Write-Host "  $name"
+        } catch {
+            Remove-Item $to -Recurse -Force
+            Write-Warning "Treiber $name fehlt ($_)"
+        }
+        Remove-Item "$to.cab" -Force -ErrorAction SilentlyContinue
+    }
+}
+# Network and storage drivers this PC did not get with Windows itself
+function Get-OwnDrivers([string]$Dir) {
+    $all = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue |
+        Where-Object { $_.DeviceClass -in 'NET', 'SCSIADAPTER', 'HDC' -and $_.InfName -like 'oem*.inf' -and $_.DeviceID -match '^(PCI|USB)\\' }
+    foreach ($d in $all | Sort-Object InfName -Unique) {
+        $to = Join-Path $Dir ($d.InfName -replace '\.inf$')
+        New-Item -ItemType Directory -Force $to | Out-Null
+        pnputil.exe /export-driver $d.InfName $to | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Host "  $($d.DeviceName)" } else { Write-Warning "Treiber $($d.DeviceName) ließ sich nicht übernehmen" }
+    }
 }
 # ADK 10.1.26100: runs on Windows 10, 11 and Server
 if (-not (Test-Path "$adk\Deployment Tools\DandISetEnv.bat")) {
@@ -87,6 +136,16 @@ try {
     if ($failed) {
         Write-Warning ("Optionale WinPE-Pakete nicht hinzugefügt: " + ($failed -join ', ') +
             ". Bastion funktioniert trotzdem, kann ohne WinPE-SecureStartup aber keine BitLocker-Laufwerke sichern. (Häufige Ursache: Ausführung in einer eingeschränkten Umgebung, die das Laden von Registry-Hives verhindert – Skript in einer normalen Administrator-PowerShell starten.)")
+    }
+    $collected = "$work\treiber"
+    New-Item -ItemType Directory -Force $collected | Out-Null
+    Write-Host "Treiber von Microsoft"
+    Get-StandardDrivers $collected
+    Write-Host "Treiber dieses PCs"
+    Get-OwnDrivers $collected
+    if (Get-ChildItem $collected -Recurse -Filter *.inf) {
+        dism /Image:"$mount" /Add-Driver /Driver:"$collected" /Recurse /Quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Nicht alle Treiber konnten hinzugefügt werden" }
     }
     if ($Drivers) {
         Write-Host "  Treiber aus $Drivers"

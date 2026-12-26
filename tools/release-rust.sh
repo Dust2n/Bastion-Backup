@@ -32,6 +32,11 @@ baue linux-amd64 x86_64-unknown-linux-gnu.$glibc server zigbuild & laeufe+=($!)
 baue linux-arm64 aarch64-unknown-linux-gnu.$glibc server zigbuild & laeufe+=($!)
 for l in "${laeufe[@]}"; do wait "$l"; done
 
+# mdadm, smartctl, mkfs.xfs und mkfs.btrfs für die Festplatten des Servers, als
+# einzelne Dateien ohne jede Bibliothek. Alle stehen unter der GPL, ihre Quellen liegen bei.
+tools/werkzeuge.sh dist/werkzeuge
+(cd dist/werkzeuge/quellen && tar cf "$out/bastion-$v-werkzeuge-quellen.tar" --sort=name --owner=0 --group=0 --mtime="@$SOURCE_DATE_EPOCH" *)
+
 for t in linux-amd64 linux-arm64 windows-amd64; do
   python3 -m zipfile -c "$out/bastion-$v-$t.zip" "dist/$t"/* README.md wiki.md
 done
@@ -44,6 +49,8 @@ for a in amd64 arm64; do
     install -Dm755 "dist/$t"/bastion-agent* -t "$app/agents/$t"
     install -Dm644 "dist/$t/VERSION" -t "$app/agents/$t"
   done
+  install -Dm755 "dist/werkzeuge/$a"/* -t "$app/tools"
+  install -m644 dist/werkzeuge/LIZENZEN.txt "$app/tools/"
   cp -r rescue "$app/"
   find "$app/rescue" -type f -exec chmod 644 {} +
   find "$app/rescue" -name '*.sh' -exec chmod 755 {} +
@@ -61,7 +68,7 @@ Architecture: $a
 Maintainer: Bastion Backup
 Installed-Size: $(du -sk --exclude=DEBIAN "$p" | cut -f1)
 Depends: libc6 (>= $glibc)
-Suggests: debootstrap, cpio, zstd, grub-pc-bin, grub-efi-amd64-bin, xorriso, mtools
+Suggests: debootstrap, cpio, zstd, grub-common, grub-pc-bin, xorriso, mtools
 Section: admin
 Priority: optional
 Homepage: https://github.com/Dust2n/Bastion-Backup
@@ -78,4 +85,4 @@ EOF
   chmod -R u=rwX,go=rX "$p"
   dpkg-deb -Zxz --root-owner-group --build "$p" "$out/bastion-server_${v}_$a.deb"
 done
-(cd "$out" && sha256sum -- *.deb *.zip > SHA256SUMS.txt)
+(cd "$out" && sha256sum -- *.deb *.zip *.tar > SHA256SUMS.txt)

@@ -4,6 +4,7 @@ pub mod bundle;
 pub mod chunker;
 pub mod layout;
 pub mod model;
+pub mod regf;
 pub mod store;
 pub mod winstream;
 

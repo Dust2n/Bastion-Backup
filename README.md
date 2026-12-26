@@ -242,7 +242,7 @@ Farbige Vollbild-Oberfläche, Bedienung mit Pfeiltasten, Enter und Esc:
 
 Voraussetzungen:
 - **WinPE:** [Windows ADK + WinPE-Add-on](https://learn.microsoft.com/windows-hardware/get-started/adk-install), beides installiert `build.ps1` bei Bedarf
-- **Linux:** ein Debian- oder Ubuntu-System mit `debootstrap`, `cpio` und `zstd`
+- **Linux:** ein Debian- oder Ubuntu-System mit `debootstrap`, `cpio`, `zstd`, `grub-common`, `grub-pc-bin`, `xorriso` und `mtools`. Dieses Medium sichert und spielt auch Windows (UEFI) zurück, [Übersicht](wiki.md#welches-medium)
 
 Die genauen Befehle mit Ihrer Server-Adresse und Ihrem Fingerabdruck zeigt die Seite „Rettungssysteme“ in der Weboberfläche.
 

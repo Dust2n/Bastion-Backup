@@ -121,6 +121,21 @@ impl Key {
         self.value(name).map(|(_, b)| b)
     }
 
+    /// Namen aller Unterschlüssel.
+    pub fn keys(&self) -> Vec<String> {
+        let mut out = vec![];
+        for i in 0.. {
+            let mut b = [0; 256]; // länger darf ein Name nicht sein
+            let mut n = b.len() as u32;
+            // SAFETY: `b` fasst `n` Zeichen
+            match unsafe { RegEnumKeyExW(self.h, i, b.as_mut_ptr(), &mut n, null(), null_mut(), null_mut(), null_mut()) } {
+                0 => out.push(text(&b[..n as usize])),
+                _ => break,
+            }
+        }
+        out
+    }
+
     /// Namen aller Werte.
     pub fn names(&self) -> Vec<String> {
         let mut out = vec![];

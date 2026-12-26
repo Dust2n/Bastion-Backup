@@ -1,5 +1,6 @@
 //! Liest einen Ordner mit allen Angaben, die Linux dazu kennt.
 
+use super::ntfs::{self, Entry};
 use crate::exclude::Excludes;
 use bastion_core::model::{Blob, Kind, Node};
 use rustix::fs::{FileType, Mode, OFlags, Stat, lgetxattr, lgetxattr_query, llistxattr, llistxattr_query, lstat};
@@ -10,22 +11,30 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// Wo der Inhalt eines Eintrags steht.
-pub struct Place(PathBuf);
+pub enum Place {
+    File(PathBuf),
+    /// Auf einem Volume von Windows.
+    Windows(Entry),
+}
 
 impl Place {
-    pub fn open(&self) -> io::Result<fs::File> {
+    pub fn open(&self) -> io::Result<Box<dyn io::Read>> {
+        let path = match self {
+            Self::File(p) => p,
+            Self::Windows(e) => return Ok(e.open()?),
+        };
         // NONBLOCK: Wird die Datei gerade durch eine Pipe ersetzt, nicht warten.
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NOATIME | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        Ok(rustix::fs::open(&self.0, flags, Mode::empty())?.into())
+        Ok(Box::new(fs::File::from(rustix::fs::open(path, flags, Mode::empty())?)))
     }
 }
 
-pub struct Walk<'a, F, E> {
-    pub skip: &'a Excludes,
+struct Walk<'a, F, E> {
+    skip: &'a Excludes,
     /// Bekommt jeden Eintrag, bei Dateien auch, wo ihr Inhalt steht.
     /// `false` bricht ab.
-    pub entry: F,
-    pub error: E,
+    entry: F,
+    error: E,
     links: HashMap<(u64, u64), String>,
 }
 
@@ -61,7 +70,7 @@ fn xattrs(p: &Path) -> BTreeMap<String, Blob> {
 
 /// Das Format kennt nur Unicode-Namen. Andere Bytes stehen als `%FF` im
 /// Namen, so bleiben auch zwei solche Dateien verschieden.
-fn unicode(name: &[u8]) -> String {
+pub fn unicode(name: &[u8]) -> String {
     let mut out = String::new();
     for c in name.utf8_chunks() {
         out += c.valid();
@@ -70,17 +79,22 @@ fn unicode(name: &[u8]) -> String {
     out
 }
 
-impl<'a, F, E> Walk<'a, F, E>
+/// Liest alles unter `root`, aber keine anderen Dateisysteme. `windows`: Es
+/// ist ein Volume von Windows.
+pub fn walk<F, E>(windows: bool, root: &Path, skip: &Excludes, entry: F, error: E) -> io::Result<()>
 where
     F: FnMut(Node, Option<Place>) -> bool,
     E: FnMut(&str, io::Error),
 {
-    pub fn new(skip: &'a Excludes, entry: F, error: E) -> Self {
-        Self { skip, entry, error, links: HashMap::new() }
-    }
+    if windows { ntfs::walk(root, skip, entry, error) } else { Walk { skip, entry, error, links: HashMap::new() }.run(root) }
+}
 
-    /// Liest alles unter `root`, aber keine anderen Dateisysteme.
-    pub fn run(mut self, root: &Path) -> io::Result<()> {
+impl<F, E> Walk<'_, F, E>
+where
+    F: FnMut(Node, Option<Place>) -> bool,
+    E: FnMut(&str, io::Error),
+{
+    fn run(mut self, root: &Path) -> io::Result<()> {
         let st = lstat(root)?;
         let mut n = node(String::new(), &st);
         n.kind = Kind::Dir;
@@ -144,7 +158,7 @@ where
                     }
                     n.size = st.st_size;
                     n.sparse = st.st_size >= 64 << 10 && st.st_blocks * 512 < st.st_size;
-                    content = Some(Place(p.to_owned()));
+                    content = Some(Place::File(p.to_owned()));
                 }
             }
             FileType::Symlink => {

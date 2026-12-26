@@ -136,7 +136,7 @@ sudo apt install ./bastion-server_<Version>_amd64.deb
 - Bei der Installation werden die Agents nach `<data>/agents` kopiert, der Dienst gestartet und die Zugangsdaten für die erste Anmeldung angezeigt.
 - Nach einer Änderung in `/etc/default/bastion-server`: `sudo systemctl restart bastion-server`. Beim Wechsel des Datenverzeichnisses den alten Inhalt mitnehmen.
 - War der Server vorher mit `-install-service` eingerichtet, hat `/etc/systemd/system/bastion-server.service` Vorrang; die Installation weist darauf hin, wie man auf die Paket-Unit umstellt.
-- Für das Linux-Rettungssystem zusätzlich `debootstrap cpio zstd` (ISO: `grub-pc-bin grub-efi-amd64-bin xorriso mtools`) installieren.
+- Für das Linux-Rettungssystem zusätzlich `debootstrap cpio zstd` (ISO: `grub-common grub-pc-bin xorriso mtools`) installieren.
 - `sudo apt remove bastion-server` beendet den Dienst; das Datenverzeichnis bleibt auch bei `purge` erhalten.
 
 Danach:
@@ -216,7 +216,37 @@ Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Lis
 
 Unter **Speicher → Speicherziel hinzufügen**:
 
-- **Lokal:** Laufwerk oder Ordner des Servers. Dazu gehören auch eingehängte NFS- und CIFS-Freigaben.
+- **Festplatten:** Eingebaute Platten des Servers. Bastion erkennt sie, schlägt die passende Aufteilung vor, richtet sie ein und bindet sie nach jedem Start wieder ein.
+- **Ordner:** Laufwerk oder Ordner, der auf dem Server schon eingehängt ist.
+- **SMB/CIFS:** Freigabe eines NAS oder Windows-Servers, zum Beispiel `\\nas01\backup`, mit Benutzer und Passwort. Ein Domänenkonto als `FIRMA\sicherung` angeben. Der Server braucht mindestens SMB 2.1.
+- **NFS:** Freigabe eines NAS, zum Beispiel `nas01:/volume1/backup`. Auf dem NAS die IP-Adresse des Bastion-Servers freigeben und root das Schreiben erlauben (`no_root_squash`, bei Synology „Squash: Keine Zuordnung“).
+
+### Festplatten einrichten
+
+| Platten | Vorschlag | Ausfall |
+|---|---|---|
+| 1 | einzelne Platte | kein Schutz |
+| 2 | Spiegelung (RAID 1) | eine Platte |
+| 3 | RAID 5 | eine Platte |
+| ab 4 | RAID 6, wahlweise RAID 5 oder RAID 10 | zwei Platten |
+
+- Vorausgewählt sind leere, eingebaute Platten gleicher Größe. Die Platte mit dem Betriebssystem und alles, was gerade benutzt wird, steht nicht zur Wahl.
+- **Neu einrichten löscht die gewählten Platten.** Mit **Daten behalten** bindet Bastion eine Platte oder ein RAID mit vorhandenen Backups wieder ein, zum Beispiel nach einer Neuinstallation des Servers.
+- **Dateisystem:** ext4 ist empfohlen, weil es am einfachsten zu reparieren ist. Zur Wahl stehen auch XFS für sehr große Speicher und Btrfs mit eigenen Prüfsummen. Bastion prüft seine Backups bei jedem Dateisystem selbst. NTFS und exFAT gibt es hier nicht, sie eignen sich nicht als Speicher eines Linux-Servers.
+- Das RAID ist das normale von Linux. Die Platten lassen sich deshalb an jedem Linux-Rechner lesen.
+- Die Werkzeuge dafür (`mdadm`, `smartctl`, `mkfs.xfs`, `mkfs.btrfs`) liegen dem Paket bei. Internet ist nicht nötig.
+
+**SMART-Werte** stehen in den Einzelheiten des Speicherziels: Zustand, fehlerhafte Sektoren, Abnutzung, Temperatur, Betriebsstunden. Bastion liest sie stündlich und weckt schlafende Platten dafür nicht. Auffällige Platten und ein RAID mit fehlender Platte meldet Bastion auf der Übersicht, im Monitoring und per E-Mail.
+
+**Platte ausgefallen:** Backups und Wiederherstellungen laufen weiter. Neue Platte einbauen, in den Einzelheiten des Speicherziels **Platte ersetzen** wählen. Der Abgleich läuft im Hintergrund.
+
+Ein RAID schützt vor dem Ausfall einer Platte, nicht vor Diebstahl, Brand oder Ransomware. Es ersetzt kein zweites Speicherziel auf einem anderen Gerät.
+
+### Freigaben
+
+Freigaben verbindet Bastion selbst, auch nach einem Neustart. Zusätzliche Linux-Pakete sind nicht nötig. Das SMB-Passwort liegt verschlüsselt in der Datenbank, ändern lässt es sich über **Bearbeiten**. Ist das NAS nicht erreichbar, schlägt das Backup fehl, statt auf der Platte des Servers zu landen.
+
+In einem LXC-Container darf Bastion keine Freigaben verbinden. Dort die Freigabe vom Host als Ordner bereitstellen und **Ordner** wählen.
 
 Jeder Auftrag wählt sein Speicherziel. Gleiche Daten werden **je Speicherziel** nur einmal gespeichert.
 
@@ -383,13 +413,27 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 
 ## 9. Rettungssystem (WinPE / Linux / PXE)
 
+### Welches Medium?
+
+**Meist reicht das Linux-Medium.** Es sichert und spielt Linux und Windows zurück, bringt die Treiber für gängige Netzwerkkarten und Platten mit und startet auch mit Secure Boot. Zum Bauen genügt ein Debian- oder Ubuntu-Rechner.
+
+| | Linux-Medium | Windows-Medium (WinPE) |
+|---|---|---|
+| Linux sichern und wiederherstellen | ja | nein |
+| Windows mit UEFI | ja | ja |
+| Windows im alten BIOS-Modus | nur sichern | ja |
+| Laufwerke mit ReFS oder Datendeduplizierung | nein | ja |
+| BitLocker-Laufwerke sichern | ja, mit Wiederherstellungsschlüssel | ja, mit Wiederherstellungsschlüssel |
+
+Das Linux-Medium spielt auch Backups zurück, die der Agent unter Windows gemacht hat.
+
 ### Erstellen auf einem anderen PC (Server ohne Internet)
 
 Der Bau braucht Internet (einmal für das Windows ADK bzw. für die Debian-Paketquellen), der Bastion-Server nicht:
 
 1. **Verwaltung → Rettungssysteme** → „Build-Paket herunterladen“ (Windows oder Linux). Das Paket enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
 2. Auf einen PC mit Internet bringen. Er muss den Bastion-Server nicht erreichen. Entpacken und nach `LIESMICH.txt` bauen:
-   - Windows: `bauen.cmd` als Administrator. Fehlen Windows ADK oder WinPE-Add-on, lädt und installiert es sie von Microsoft. Treiber (z. B. VirtIO, RAID/NVMe) vorher in den Ordner `treiber` legen.
+   - Windows: `bauen.cmd` als Administrator. Fehlen Windows ADK oder WinPE-Add-on, lädt und installiert es sie von Microsoft. Ebenso die Treiber für gängige Netzwerkkarten von Intel und Realtek, USB-Netzwerkadapter und Intel VMD. Dazu kommen die Netzwerk- und Plattentreiber des PCs, auf dem gebaut wird. Weitere Treiber (z. B. RAID-Karten) vorher in den Ordner `treiber` legen.
    - Debian/Ubuntu: `sudo bash bauen.sh`
 3. Das Ergebnis `bastion-rescue-winpe-upload.zip` bzw. `bastion-rescue-linux-upload.tar.gz` unter **Rettungssysteme** → „Rettungssystem hochladen“ auswählen.
 
@@ -406,6 +450,7 @@ Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers
 | PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann unter **Rettungssysteme** einschalten | iPXE-Menü per proxyDHCP |
 
 - Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
+- Findet das Windows-Rettungssystem keine Netzwerkkarte, lädt es den Treiber aus dem Windows auf der Platte des Rechners. Fehlt er auch dort, zeigt es die Kennung der Karte an.
 - Neu bauen ist nur nötig für neue Treiber oder wenn sich Adresse oder Zertifikat des Servers ändern.
 - **Neu bauen:** Das WinPE entsteht auf einem Windows-PC, siehe [Erstellen auf einem anderen PC](#erstellen-auf-einem-anderen-pc-server-ohne-internet). Zusätzliche Treiber gehören dort in den Ordner `treiber`.
 - Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch. Nur ohne `WinPE-SecureStartup` lassen sich keine BitLocker-Laufwerke sichern.
@@ -429,7 +474,7 @@ Vor dem Start: Zusammenfassung mit neuem Partitionsplan und rote Sicherheitsabfr
 
 ### Rechner ohne Agent sichern
 
-Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nichts, das System darauf bleibt unverändert. Windows braucht das WinPE-Medium, Linux das Linux-Medium.
+Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nichts, das System darauf bleibt unverändert. Das passende Medium zeigt [die Übersicht](#welches-medium).
 
 1. Rechner vom Rettungsmedium starten, „Diesen Rechner sichern“ wählen.
 2. Laufwerke wählen. Alle internen sind angekreuzt, die Leertaste wählt einzelne ab. Was zum Starten nötig ist, kommt immer mit.
@@ -764,7 +809,7 @@ Protokolle:
 - **Abweichende Hardware:** Treiber werden nicht in das wiederhergestellte Windows injiziert (kein „Universal Restore“).
 - **VSS:** Liegt auch nur eine Datenbank einer SQL-Server-Instanz teilweise auf einem Laufwerk, das nicht im Backup ist, macht SQL Server für alle nicht mit und das Backup warnt. Dann das Laufwerk mitsichern.
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
-- **EFS-Dateien** werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
+- **EFS-Dateien** und Dateien, die nur in der Cloud liegen (OneDrive), werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
 - **Speicherziele:** Ordner und eingehängte Freigaben; kein S3 / unveränderlicher Speicher.
 - **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).

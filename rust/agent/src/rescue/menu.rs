@@ -25,14 +25,6 @@ pub enum Choice {
     Leave,
 }
 
-fn system_name(os: &str) -> &str {
-    match os {
-        "windows" => "Windows",
-        "linux" => "Linux",
-        o => o,
-    }
-}
-
 // ---------- Netz ----------
 
 fn has_address() -> bool {
@@ -109,7 +101,10 @@ pub fn network(ui: &Ui, rep: &Report) -> Result<()> {
     let ips = |c: &Nic| if c.v4().is_empty() { "keine Adresse".into() } else { c.v4().join(", ") };
     let rows: Vec<_> = cards.iter().map(|c| vec![c.name.clone(), c.mac.clone(), ips(c)]).collect();
     let picked = match rows.len() {
-        0 => bail!("Keine Netzwerkkarte gefunden. Wahrscheinlich fehlt ein Treiber (bei VMs z. B. Intel e1000 statt virtio wählen)"),
+        0 => bail!(
+            "Keine Netzwerkkarte gefunden. Wahrscheinlich fehlt ein Treiber (bei VMs z. B. Intel e1000 statt virtio wählen){}",
+            os::missing_card()
+        ),
         1 => Some(0),
         _ => ui.choose("Netzwerkkarte wählen", &[], &[("Name", 26), ("MAC", 17), ("Adresse", 22)], &rows),
     };
@@ -331,8 +326,7 @@ fn from_file(ui: &Ui, files: &[super::Export], share: Option<save::Folder>) -> R
     let (snap, mut volume) = (std::mem::take(&mut file.snapshot), file.info.volume.clone());
     match &*snap.kind {
         "image" => {
-            let (os, name) = (system_name(&snap.os), &snap.hostname);
-            ensure!(snap.os == std::env::consts::OS, "{name} ist ein {os}-System. Dafür das Rettungssystem für {os} starten");
+            super::os::supports(&snap.os).with_context(|| snap.hostname.clone())?;
         }
         "vm" if volume.is_empty() => {
             let vms: Vec<_> = snap.volumes.iter().map(|v| (v.key.clone(), v.bytes)).collect();
@@ -408,15 +402,15 @@ fn from_login(ui: &Ui, rep: &Report) -> Result<Option<Order>> {
     let mut machines: Vec<Machine> = c.get_json::<Option<_>>("/api/agents", SHORT)?.unwrap_or_default();
     machines.retain(|m| m.last_backup > 0);
     ensure!(!machines.is_empty(), "keine Rechner mit Backups vorhanden");
-    let this = std::env::consts::OS;
+    let fits = |os: &str| super::os::supports(os).is_ok();
     loop {
         let rows: Vec<_> = machines.iter().map(|m| vec![m.hostname.clone(), m.os_version.clone(), day(m.last_backup)]).collect();
-        let lines = [format!("Image-Backups von {}-Rechnern und VMs aus VM-Backups.", system_name(this))];
+        let lines = [format!("Image-Backups von {} und VMs aus VM-Backups.", if cfg!(windows) { "Windows" } else { "Windows und Linux" })];
         let cols = [("Rechner", 20), ("System", 40), ("Letztes Backup", 16)];
         let Some(m) = ui.choose("Rechner wählen", &lines, &cols, &rows).map(|i| &machines[i]) else { return Ok(None) };
 
         let mut snaps: Vec<Row> = c.get_json::<Option<_>>(&format!("/api/snapshots?agent={}", m.id), SHORT)?.unwrap_or_default();
-        snaps.retain(|s| s.kind == "vm" || s.kind == "image" && m.os == this);
+        snaps.retain(|s| s.kind == "vm" || s.kind == "image" && fits(&m.os));
         if snaps.is_empty() {
             let lines = [
                 format!("{} hat kein Backup, das sich hier wiederherstellen lässt.", m.hostname),

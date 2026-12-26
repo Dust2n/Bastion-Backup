@@ -36,7 +36,7 @@ impl Place {
     }
 }
 
-pub struct Walk<'a, F, E> {
+struct Walk<'a, F, E> {
     skip: &'a Excludes,
     entry: F,
     error: E,
@@ -56,16 +56,20 @@ fn node(rel: String, i: &file::Info) -> Node {
     }
 }
 
-impl<'a, F, E> Walk<'a, F, E>
+pub fn walk<F, E>(_windows: bool, root: &Path, skip: &Excludes, entry: F, error: E) -> io::Result<()>
 where
     F: FnMut(Node, Option<Place>) -> bool,
     E: FnMut(&str, io::Error),
 {
-    pub fn new(skip: &'a Excludes, entry: F, error: E) -> Self {
-        Self { skip, entry, error, links: HashMap::new() }
-    }
+    Walk { skip, entry, error, links: HashMap::new() }.run(root)
+}
 
-    pub fn run(mut self, root: &Path) -> io::Result<()> {
+impl<F, E> Walk<'_, F, E>
+where
+    F: FnMut(Node, Option<Place>) -> bool,
+    E: FnMut(&str, io::Error),
+{
+    fn run(mut self, root: &Path) -> io::Result<()> {
         bastion_windows::system::enable_privileges();
         // Ohne Trennzeichen am Ende wäre es das Gerät statt der Wurzel
         let root = verbatim(root).join("");

@@ -1,9 +1,10 @@
-//! Findet im Linux-Rettungssystem das installierte Linux und mögliche Ziele.
+//! Findet im Linux-Rettungssystem das installierte System und mögliche Ziele.
+
+#[path = "ntfs.rs"]
+mod ntfs;
 
 use super::super::os::{Block, as_disk, blocks, format_target, tree};
-use super::super::ui::Ui;
 use super::{Blank, Folder, Offline, Place, Share};
-use crate::report::Report;
 use crate::system::{self, run};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::model::zones;
@@ -16,20 +17,35 @@ use std::path::{Path, PathBuf};
 const SOURCE: &str = "/run/bastion-source";
 const TARGET: &str = "/run/bastion-target";
 const PROBE: &str = "/run/bastion-probe";
+const WINDOWS: &str = "ntfs:";
 /// Diese Dateisysteme sichert der Agent auch im laufenden System.
 const SAVED: [&str; 6] = ["ext2", "ext3", "ext4", "xfs", "btrfs", "vfat"];
 
-/// Eingehängte Dateisysteme in der Reihenfolge, in der sie dazukamen, mit
-/// den Geräten, die solange gegen Schreiben gesperrt sind.
+struct Mount {
+    at: PathBuf,
+    dev: String,
+    /// Das Gerät ist solange gegen Schreiben gesperrt.
+    locked: bool,
+}
+
+/// Eingehängte Dateisysteme in der Reihenfolge, in der sie dazukamen.
 #[derive(Default)]
-struct Mounts(Vec<(PathBuf, Option<String>)>);
+struct Mounts(Vec<Mount>);
+
+impl Mount {
+    fn unlock(&self) {
+        if self.locked {
+            unlock_device(&self.dev);
+        }
+    }
+}
 
 impl Mounts {
     fn add(&mut self, what: &str, at: &Path, kind: &str, options: &str) -> Result<()> {
         fs::create_dir_all(at).or_else(|e| if at.is_dir() { Ok(()) } else { Err(e) })?;
         let kind = if kind.is_empty() { "auto" } else { kind };
         run("mount", &["-t", kind, "-o", options, "--", what, &at.to_string_lossy()])?;
-        self.0.push((at.into(), None));
+        self.0.push(Mount { at: at.into(), dev: what.into(), locked: false });
         Ok(())
     }
 
@@ -41,16 +57,21 @@ impl Mounts {
             unlock_device(dev);
             self.add(dev, at, kind, options)
         })?;
-        if let Some(m) = self.0.last_mut().filter(|_| locked) {
-            m.1 = Some(dev.into());
+        if let Some(m) = self.0.last_mut() {
+            m.locked = locked;
         }
         Ok(())
     }
 
+    /// Wo dieses Gerät eingehängt ist.
+    fn place_of(&self, dev: &str) -> Option<PathBuf> {
+        self.0.iter().find(|m| m.dev == dev).map(|m| m.at.clone())
+    }
+
     fn close(&mut self) -> Result<()> {
-        while let Some((d, dev)) = self.0.last() {
-            run("umount", &[&d.to_string_lossy()])?;
-            dev.iter().for_each(|d| unlock_device(d));
+        while let Some(m) = self.0.last() {
+            run("umount", &[&m.at.to_string_lossy()])?;
+            m.unlock();
             self.0.pop();
         }
         Ok(())
@@ -59,9 +80,10 @@ impl Mounts {
 
 impl Drop for Mounts {
     fn drop(&mut self) {
-        while let Some((d, dev)) = self.0.pop() {
-            let _ = run("umount", &[&d.to_string_lossy()]).or_else(|_| run("umount", &["-l", &d.to_string_lossy()]));
-            dev.iter().for_each(|d| unlock_device(d));
+        while let Some(m) = self.0.pop() {
+            let at = m.at.to_string_lossy();
+            let _ = run("umount", &[&at]).or_else(|_| run("umount", &["-l", &at]));
+            m.unlock();
         }
     }
 }
@@ -76,14 +98,12 @@ pub fn nothing() -> &'static str {
     match () {
         () if has("crypto_LUKS") => "die Festplatte ist verschlüsselt (LUKS). Das kann das Rettungssystem nicht sichern",
         () if has("linux_raid_member") => "das System liegt auf einem Software-RAID. Das kann das Rettungssystem nicht sichern",
-        () if has("BitLocker") || has("ntfs") => "kein installiertes Linux gefunden. Für Windows das Windows-Rettungssystem starten",
-        () => "kein installiertes Linux gefunden",
+        () if has("BitLocker") => "die Festplatte ist mit BitLocker verschlüsselt und nicht entsperrt",
+        () => "kein installiertes System gefunden",
     }
 }
 
-pub fn unlock(_: &Ui, _: &Report) -> Result<()> {
-    Ok(())
-}
+pub use ntfs::{lock, unlock};
 
 // ---------- System ----------
 
@@ -98,7 +118,8 @@ fn read_only(kind: &str) -> &'static str {
     if kind == "xfs" { "ro,nouuid" } else { "ro" }
 }
 
-/// Ort eines Systems: Gerät und bei btrfs der Unterordner dahinter.
+/// Ort eines Systems: Gerät und bei btrfs der Unterordner dahinter, bei
+/// Windows `ntfs:` davor.
 pub fn systems() -> Result<Vec<(String, String)>> {
     let _ = run("vgchange", &["-ay"]);
     let mut out = vec![];
@@ -111,6 +132,9 @@ pub fn systems() -> Result<Vec<(String, String)>> {
         if let Some((sub, name)) = subs.iter().find_map(|s| Some((s, release_name(&Path::new(PROBE).join(s))?))) {
             out.push((if sub.is_empty() { b.path.clone() } else { format!("{}|{sub}", b.path) }, name));
         }
+    }
+    for b in tree()?.iter().filter(|d| d.tran != "usb").flat_map(Block::all).filter(|b| b.fstype == "ntfs") {
+        out.extend(ntfs::windows_on(b).map(|name| (format!("{WINDOWS}{}", b.path), name)));
     }
     Ok(out)
 }
@@ -147,6 +171,9 @@ fn device(what: &str) -> Option<PathBuf> {
 }
 
 pub fn open(at: &str) -> Result<Offline> {
+    if let Some(dev) = at.strip_prefix(WINDOWS) {
+        return ntfs::open(dev);
+    }
     let (dev, sub) = at.split_once('|').unwrap_or((at, ""));
     let root = Path::new(SOURCE);
     let mut m = Mounts::default();
@@ -209,7 +236,11 @@ pub fn places(src: &Offline) -> Result<Vec<Place>> {
     let mut out: Vec<Place> = vec![];
     for d in tree()? {
         for b in d.all().into_iter().filter(|b| FORMATS.contains(&&*b.fstype) && b.bytes() >= super::GIB) {
-            let here = parts().find(|p| !p.uuid.is_empty() && p.uuid == b.uuid && !p.volume.is_empty());
+            // Ein Volume von Windows erkennt man daran, wo es eingehängt ist
+            let at = src.mounts.downcast_ref::<Mounts>().and_then(|m| m.place_of(&b.path));
+            let key = src.paths.iter().find(|(_, d)| at.as_ref().is_some_and(|a| a == Path::new(d))).map(|(k, _)| k);
+            let mine = |p: &&bastion_core::layout::Partition| Some(&p.volume) == key || !p.uuid.is_empty() && p.uuid == b.uuid;
+            let here = parts().find(|p| !p.volume.is_empty() && mine(p));
             if here.is_some_and(|p| p.role == "system") || out.iter().any(|p| p.at == b.path) {
                 continue;
             }
@@ -257,9 +288,9 @@ pub fn release(src: &mut Offline, key: &str) -> Result<()> {
     let Some(dir) = src.paths.remove(key) else { return Ok(()) };
     run("umount", &[&dir])?;
     if let Some(m) = src.mounts.downcast_mut::<Mounts>()
-        && let Some(i) = m.0.iter().position(|(d, _)| *d == Path::new(&dir))
+        && let Some(i) = m.0.iter().position(|m| m.at == Path::new(&dir))
     {
-        m.0.remove(i).1.iter().for_each(|d| unlock_device(d));
+        m.0.remove(i).unlock();
     }
     Ok(())
 }

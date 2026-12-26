@@ -79,12 +79,73 @@ export type Volume = {
   free: number;
   kind: string;
   path: string;
+  username?: string;
   snapshots: number;
   plans?: number;
   unplanned?: number;
   error?: string;
   warn?: number;
 };
+export type Disk = {
+  name: string;
+  model: string;
+  serial: string;
+  size: number;
+  kind: string;
+  usb?: boolean;
+  state: "free" | "data" | "used" | "system" | "storage";
+  storages: number[];
+  raid?: string | null;
+  smart?: {
+    state: "ok" | "warn" | "bad";
+    sectors: number;
+    worn?: number | null;
+    temperature?: number | null;
+    hours?: number | null;
+  } | null;
+};
+export type DiskList = {
+  disks: Disk[];
+  raids: Record<
+    string,
+    { level: string; missing: number; action: string; percent?: number | null }
+  >;
+  keep: { id: string; label: string; fs: string; disks: string[] }[];
+};
+// Leere, gesunde, eingebaute Platten gleicher Art und Größe, die zusammen am
+// meisten Platz ergeben
+export function suggest(all: Disk[]) {
+  const free = all.filter(
+    (d) => d.state === "free" && !d.usb && d.smart?.state !== "bad",
+  );
+  const groups = free.map((a) =>
+    free.filter(
+      (b) => b.kind === a.kind && b.size >= a.size && b.size < a.size * 1.05,
+    ),
+  );
+  const worth = (g: Disk[]) => layouts(g)[0]?.usable ?? 0;
+  return groups.reduce<Disk[]>((a, b) => (worth(b) > worth(a) ? b : a), []);
+}
+// Mögliche Aufteilungen, die beste zuerst
+export function layouts(disks: Disk[]) {
+  const n = disks.length,
+    least = Math.min(...disks.map((d) => d.size));
+  const one = "eine Platte darf ausfallen",
+    two = "zwei Platten dürfen ausfallen";
+  const all = [
+    n === 1 && ["single", "Einzelne Platte", 1, "ohne Schutz bei Ausfall"],
+    n >= 4 && ["raid6", "RAID 6", n - 2, two],
+    n === 2 && ["raid1", "Spiegelung (RAID 1)", 1, one],
+    n >= 3 && ["raid5", "RAID 5", n - 1, one],
+    n >= 4 && n % 2 === 0 && ["raid10", "RAID 10", n / 2, one + ", schneller"],
+  ].filter(Boolean) as [string, string, number, string][];
+  return all.map(([level, name, parts, safety]) => ({
+    level,
+    name,
+    safety,
+    usable: least * parts,
+  }));
+}
 export type Snapshot = {
   id: string;
   agent_id: string;
@@ -451,6 +512,7 @@ export const kinds: Record<string, string> = {
   files: "Dateien",
   vm: "VM",
   local: "Lokal",
+  disk: "Festplatten",
   smb: "SMB/CIFS",
   nfs: "NFS",
 };

@@ -64,13 +64,17 @@ def main():
         begun = time.time()
         s.backup(near)
         p.step(f"Lokales Backup läuft trotzdem, nach {time.time() - begun:.1f} s fertig")
-        assert stop(srv) is not None
-    except subprocess.TimeoutExpired:
-        p.step("Der Server wartet beim Beenden auf das NAS")
-        srv.kill()
-        srv.wait()
+        # Nach 30 Sekunden gibt er auf. Liegt der letzte Zugriff noch im Kern, bleibt
+        # der Rest des Prozesses, bis das NAS wieder da ist
+        try:
+            stop(srv, wait=45)
+            p.step("Server beendet, obwohl das NAS fehlt")
+        except subprocess.TimeoutExpired:
+            p.step("Der Server wartet beim Beenden auf das NAS")
+            srv.kill()
     finally:
         subprocess.run(on, shell=True, check=True)
+    srv.wait(120)
     start_server()
     s = p.Server()
     s.login(password)

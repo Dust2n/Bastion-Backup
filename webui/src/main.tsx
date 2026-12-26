@@ -47,6 +47,7 @@ import { roles, type Data } from "./model";
 import Manual from "./Manual";
 import Plans, { PlanDetails, planTabs } from "./Plans";
 import RestoreWizard from "./Restore";
+import { ReplaceDialog } from "./Disks";
 import Storage, { MoveDialog, StoreDetails, StoreDialog } from "./Storage";
 import Systems, {
   AssignDialog,
@@ -486,6 +487,8 @@ function Window({
       return <ImportDialog />;
     case "volume":
       return <StoreDetails id={x.id} />;
+    case "replace":
+      return <ReplaceDialog store={x.store} />;
     case "plan":
       return <JobWizard row={x.row} agents={x.agents} />;
     case "assign":

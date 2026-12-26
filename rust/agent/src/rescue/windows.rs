@@ -2,9 +2,10 @@
 
 use super::Disk;
 use super::ui::Server;
+use crate::foreign::{PsDisk, PsPart};
 use crate::report::Report;
 use crate::say;
-use crate::system::{PsDisk, PsPart, hostname, run};
+use crate::system::{hostname, run};
 use anyhow::{Context, Result, ensure};
 use bastion_core::layout::{self, Machine, Planned};
 use bastion_core::model::Snapshot;
@@ -110,6 +111,74 @@ pub fn executable(_: &Path) -> Result<()> {
 pub fn replace(c: &mut Command) -> Result<()> {
     let code = c.status()?.code();
     std::process::exit(code.unwrap_or(1))
+}
+
+/// Kennungen aller Geräte am PCI- und USB-Bus wie `VEN_8086&DEV_15F3`, dazu
+/// ob es eine Netzwerkkarte ist. Bei USB weiß das ohne Treiber niemand.
+fn devices() -> Vec<(String, bool)> {
+    let mut out = vec![];
+    for bus in ["PCI", "USB"] {
+        let Ok(all) = registry::machine(&format!(r"SYSTEM\CurrentControlSet\Enum\{bus}")) else { continue };
+        for name in all.keys() {
+            let id = name.split('&').take(2).collect::<Vec<_>>().join("&").to_uppercase();
+            let one = all.open(&name).ok();
+            let card = one.is_some_and(|d| {
+                d.keys().iter().filter_map(|n| d.open(n).ok()?.bytes("CompatibleIDs")).any(|c| utf16(&c).contains("CC_02"))
+            });
+            out.push((id, card));
+        }
+    }
+    out
+}
+
+/// Sagt, welcher Treiber fehlt.
+pub fn missing_card() -> String {
+    let ids: Vec<_> = devices().into_iter().filter(|d| d.1).map(|d| d.0).collect();
+    if ids.is_empty() { String::new() } else { format!(". Kennung: {}", ids.join(", ")) }
+}
+
+/// Ohne Netzwerkkarte helfen oft die Treiber des Windows auf der Platte.
+pub fn network_drivers(rep: &Report) {
+    if !in_rescue() {
+        return;
+    }
+    let ids: Vec<_> = devices().into_iter().map(|d| d.0).collect();
+    for l in win::letters().into_iter().filter(|l| *l != 'X') {
+        let store = format!(r"{l}:\Windows\System32\DriverStore\FileRepository");
+        for dir in fs::read_dir(store).into_iter().flatten().flatten() {
+            for f in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                let p = f.path();
+                if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf")) || !fs::read(&p).is_ok_and(|b| for_card(&b, &ids)) {
+                    continue;
+                }
+                say!(rep, "Netzwerktreiber aus dem Windows auf {l}: {}", p.display());
+                if let Err(e) = run("drvload.exe", &[&p.to_string_lossy()]) {
+                    say!(rep, "Treiber nicht geladen: {e:#}");
+                }
+            }
+        }
+        for _ in 0..10 {
+            if !super::cards().is_empty() {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+}
+
+fn utf16(b: &[u8]) -> String {
+    String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
+}
+
+/// Ist das ein Netzwerktreiber für eines dieser Geräte?
+fn for_card(inf: &[u8], ids: &[String]) -> bool {
+    let text = match inf {
+        [0xff, 0xfe, rest @ ..] => utf16(rest),
+        _ => String::from_utf8_lossy(inf).into_owned(),
+    };
+    let text = text.to_uppercase();
+    let class = text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "CLASS");
+    class.is_some_and(|(_, v)| v.split(';').next().is_some_and(|v| v.trim() == "NET")) && ids.iter().any(|id| text.contains(&**id))
 }
 
 /// Netz und Treiber richtet `wpeinit` vor dem Start ein. Buchstaben bekommen
@@ -378,8 +447,16 @@ fn label_arg(label: &str) -> String {
     if l.is_empty() { l } else { format!(" label=\"{l}\"") }
 }
 
+pub use crate::system::write_private;
+
+/// Kann dieses Rettungssystem das zurückspielen? Vor dem Löschen gefragt.
+pub fn supports(os: &str) -> Result<()> {
+    ensure!(os == "windows", "das ist ein Linux-System. Dafür das Linux-Rettungssystem starten");
+    Ok(())
+}
+
 /// Teilt die Platten auf. Die erste trägt das System.
-pub fn partition(jobs: &[Job]) -> Result<Mounts> {
+pub fn partition(jobs: &[Job], _: &str) -> Result<Mounts> {
     let mut m = Mounts { dirs: HashMap::new(), letters: vec![], system: None, boot: None };
     for (i, j) in jobs.iter().enumerate() {
         m.format(j, i == 0).with_context(|| format!("Datenträger {}", j.disk.number))?;
@@ -486,6 +563,7 @@ pub fn make_bootable(job: &Job, m: &mut Mounts, rep: &Report, _: &Snapshot, _: &
         }
         _ => {}
     }
+    let _ = super::forget_failed_boots(format!("{system}:\\Windows\\{}", super::BOOT_LOG).as_ref());
     if let Err(e) = keep_letters(m) {
         // Meist nennt Windows sein eigenes Laufwerk auch so wieder C:
         say!(
@@ -525,7 +603,7 @@ fn keep_letters(m: &Mounts) -> Result<()> {
 
 /// Treiber für die virtuelle Hardware der neuen VM: Sie müssen schon beim
 /// Start von Windows laufen.
-pub fn prepare_guest(kind: &str, m: &Mounts) -> Result<()> {
+pub fn prepare_guest(kind: &str, m: &Mounts, _: &layout::Disk) -> Result<()> {
     let names: &[&str] = if ["proxmox", "vmware"].contains(&kind) { &["storahci"] } else { &["vmbus", "storvsc"] };
     let config = m.config()?;
     let hive = registry::load(&config)?;
@@ -628,6 +706,17 @@ mod tests {
         assert!(entries(&[]).is_empty());
         let data = |kind: &[u8]| Entry { number: 1, offset: 0, kind: kind.into(), id: vec![] }.holds_data();
         assert!(data(&[7]) && !data(&[0x27]) && !data(&[0xef]) && !data(&MSR));
+    }
+
+    #[test]
+    fn card_drivers() {
+        let inf = "[Version]\r\nClass     = Net ; Karten\r\n[Intel]\r\n%x% = E, PCI\\VEN_8086&DEV_15f3&REV_03\r\n";
+        let ids = ["VEN_8086&DEV_15F3".to_owned()];
+        assert!(for_card(inf.as_bytes(), &ids));
+        let wide: Vec<u8> = [0xff, 0xfe].into_iter().chain(inf.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert!(for_card(&wide, &ids));
+        assert!(!for_card(inf.replace("Net", "NetService").as_bytes(), &ids));
+        assert!(!for_card(inf.as_bytes(), &["VEN_10EC&DEV_8125".to_owned()]) && !for_card(inf.as_bytes(), &[]));
     }
 
     #[test]

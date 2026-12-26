@@ -14,6 +14,7 @@ mod cron;
 mod db;
 mod deletion;
 mod directory;
+mod disks;
 mod events;
 mod explore;
 mod exports;
@@ -38,6 +39,7 @@ mod schedule;
 mod serverbackup;
 mod serverupdate;
 mod service;
+mod share;
 mod snapshots;
 mod ssh;
 mod state;
@@ -160,6 +162,8 @@ fn routes(s: App) -> Router {
         .route("/api/deletion-requests/{id}/reject", a(M::POST, Admin, deletion::reject))
         // Verwaltung
         .route("/api/storages", a(M::GET, Viewer, admin::storages).merge(a(M::POST, Admin, admin::storage_create)))
+        .route("/api/disks", a(M::GET, Admin, disks::list).merge(a(M::POST, Admin, disks::create)))
+        .route("/api/storages/{id}/disk", a(M::POST, Admin, disks::replace))
         .route("/api/storages/browse", a(M::GET, Admin, admin::storage_browse))
         .route("/api/storages/{id}", a(M::PUT, Admin, admin::storage_update).merge(a(M::DELETE, Admin, admin::storage_delete)))
         .route("/api/tokens", a(M::GET, Admin, admin::tokens).merge(a(M::POST, Admin, admin::token_create)))
@@ -305,6 +309,8 @@ async fn serve(o: Options) -> Result<()> {
     });
 
     let s1 = s.clone();
+    std::thread::spawn(move || disks::watch(&s1));
+    let s1 = s.clone();
     let scheduler = std::thread::spawn(move || schedule::run(&s1));
     tasks::background(&s, "Neue Version", |s| service::after_update(s));
     tasks::background(&s, "VMware-Hosts", vmware::start);
@@ -341,12 +347,15 @@ async fn serve(o: Options) -> Result<()> {
     while let Some(r) = servers.join_next().await {
         r??;
     }
-    // erst wenn niemand mehr schreibt
-    tokio::task::spawn_blocking(move || {
+    // Erst wenn niemand mehr schreibt. Ein stummes NAS hält das Ende nicht auf
+    let close = tokio::task::spawn_blocking(move || {
         let _ = scheduler.join();
         s.close_stores();
-    })
-    .await?;
+    });
+    match tokio::time::timeout(Duration::from_secs(30), close).await {
+        Ok(r) => r?,
+        Err(_) => log!("Ein Speicherort antwortet nicht, der Server beendet sich trotzdem"),
+    }
     early
 }
 
@@ -362,7 +371,9 @@ fn main() {
         }
         let o = options()?;
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-        rt.block_on(serve(o))
+        let r = rt.block_on(serve(o));
+        rt.shutdown_background();
+        r
     };
     if let Err(e) = run() {
         log!("Fehler: {e:#}");

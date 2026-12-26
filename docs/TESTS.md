@@ -50,6 +50,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium mit Windows 11 Pro 24H2 (UEFI): ganzes Windows vom Medium aus auf den Server gesichert (98.557 Dateien, 13,5 GiB, 2 Minuten) und auf eine leere Platte zurückgespielt (2 Minuten) | ✅ startet beim ersten Mal, `chkdsk` ohne Befund, `bcdedit` lesbar, 26.077 verglichene Einträge gleich: Inhalt, Zeiten, Rechte, Datenströme, Links, von Windows komprimierte Dateien. Vorher behoben: 33 kleine Dateien gingen beim ersten Start verloren; nach hartem Ausschalten der Quelle zeigte der erste Start eine Fehlerseite |
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium, Windows 11 mit BitLocker (TPM): falscher Schlüssel abgelehnt, mit dem richtigen auf eine dabei formatierte Platte gesichert, Datei geprüft und ohne Server zurückgespielt | ✅ startet, `chkdsk` ohne Befund, Dateien gleich |
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium, Ubuntu 24.04 im BIOS-Modus: Backup des Agents zurückgespielt, vom Medium aus gesichert (17 Sekunden) und wieder zurückgespielt | ✅ startet, alle Dienste laufen, Paketdateien unverändert |
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium startet mit eingeschaltetem Secure Boot (Microsoft-Schlüssel), mit UEFI ohne Secure Boot und im BIOS-Modus | ✅ |
 | 25.12.2026 | 0.8.0+rc3 (Medium) | Windows 11 Pro und Windows Server 2025, unbeaufsichtigt installiert, je 2 GiB Testdaten: ohne Passwort auf eine dabei formatierte USB-Platte gesichert, auf eine leere NVMe-Platte zurückgespielt | ✅ beide starten, alle 3095 Einträge gleich (Inhalt, Zeiten, Rechte). Eine Datei, die auch Windows nicht lesen konnte, wurde gemeldet |
 | 24.12.2026 | 0.8.0+rc2 | Linux, `rettungstest.py` vollständig (12 Minuten). Darin: sichern auf eine dabei formatierte Platte, auf eine Freigabe ohne Passwort und auf den Server; alle drei Backups zurückgespielt und gestartet; Inhalt gleich; gesicherte Platten unverändert | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Linux, `rettungstest.py` erneut vollständig, mit dem Agent für ESXi | ✅ |
@@ -63,6 +67,13 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 26.12.2026 | nach 0.8.0+rc11 | `freigabetest.py`: SMB- und NFS-Freigaben direkt als Speicherziel, auf Ubuntu 26.04 minimal ohne Internet und Ubuntu 24.04, beide ohne `cifs-utils` und `nfs-common`. SMB 3.1.1, NFS 4.2 und NFS 3: falsche Eingaben, sichern, prüfen, zurückspielen, NAS weg und wieder da, neues Passwort. Dazu ein echter Neustart des Servers | ✅ |
+| 26.12.2026 | nach 0.8.0+rc11 | Rettungssystem für Windows mit den Treibern von Microsoft gebaut und in einer VM gestartet. Ohne passenden Netzwerktreiber holt es ihn aus dem installierten Windows und bekommt eine Adresse | ✅ |
+| ⏳ | | Dasselbe auf einem echten PC, dessen Netzwerkkarte WinPE nicht kennt | ⏳ |
+| 26.12.2026 | nach 0.8.0+rc11 | `plattentest.py`: XFS und Btrfs einzeln und im RAID, mit Neustart, auf Ubuntu 24.04 und 26.04 | ✅ |
+| 26.12.2026 | nach 0.8.0+rc11 | `plattentest.py`: Festplatten im Server auf Ubuntu 24.04 und 26.04 minimal ohne `mdadm` und `smartctl`. Einzelne Platte, RAID 1, 5, 6 und 10, SMART-Werte, Platte fällt aus, Neustart ohne sie, Ersatzplatte, RAID mit Daten wieder aufnehmen. Systemplatte und vertauschte Platten abgelehnt | ✅ |
+| 26.12.2026 | nach 0.8.0+rc11 | Speicherziel in einem Ordner mit Backups eines anderen Bastion-Servers | ❌ Dessen Blöcke galten als schon gesichert, das Backup ließ sich nicht zurückspielen. Behoben: Bastion lehnt den Ordner ab, ✅ |
+| 26.12.2026 | nach 0.8.0+rc11 | Dienst beenden, während ein NAS eingefroren ist | ❌ Dauerte 90 Sekunden und endete gewaltsam. Behoben, danach 30 Sekunden ✅. Ein zweites NAS blieb dabei die ganze Zeit nutzbar |
 | 25.12.2026 | 0.8.0+rc7 | „Mit Befehl installieren“ auf einem Server, der noch mit einer Go-Version eingerichtet wurde | ❌ „Could not parse key pair“, das ältere Format des Schlüssels fehlte. Behoben, danach ✅ mit `servertest.py` |
 | 25.12.2026 | 0.8.0+rc8 (Vorstand) | Server-Update über die Weboberfläche, Ubuntu 24.04: fünf falsche Pakete abgelehnt, neue Version startet nicht und beschädigt die Datenbank, danach ein gutes Update (13 Sekunden) | ❌ Nach dem Rückweg überschrieb das nächste Update eigene Einstellungen in `/etc/default`. Behoben, danach ✅ mit `updatetest.py` |
 | 26.12.2026 | 0.8.0+rc9 (Vorstand) | Oberfläche: Übersicht mit Auslastung und Bare Metal, „Zu erledigen“ in der Verwaltung, Hardware und belegter Platz eines Systems, Fenster rollen; 17 Tests mit Beispieldaten, 26 mit nachgebildetem Server, `servertest.py` | ✅ |
@@ -107,6 +118,8 @@ Hier stehen die Ergebnisse im Einzelnen:
 ## Noch nicht geprüft
 
 - BitLocker auf echter Hardware
+- Windows mit dem Linux-Rettungssystem auf echter Hardware sichern und zurückspielen
+- Windows Server mit dem Linux-Rettungssystem
 - Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
