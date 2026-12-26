@@ -39,7 +39,7 @@ import {
   type App as Context,
   type Dialog,
 } from "./app";
-import Backups, { backupTabs, SnapshotDetails } from "./Backups";
+import Backups, { SnapshotDetails } from "./Backups";
 import Dashboard from "./Dashboard";
 import { systemFilters } from "./inventory";
 import JobWizard from "./JobWizard";
@@ -81,22 +81,23 @@ const icons = [
 const tabs: Record<string, string[]> = {
   Systeme: Object.keys(systemFilters),
   Aufträge: planTabs,
-  Backups: backupTabs,
   Aktivitäten: activityTabs,
   Verwaltung: adminTabs,
 };
 // Adressen aus früheren Fassungen, zum Beispiel aus Lesezeichen
 const moved: Record<string, string> = {
+  "Backups/Backup-Stände": "Backups",
+  "Backups/Wiederherstellungen": "Aktivitäten/Verlauf",
   "Sicherungen/Laufend": "Aktivitäten/Laufend",
   "Sicherungen/Verlauf": "Aktivitäten/Verlauf",
-  "Sicherungen/Wiederherstellung": "Backups/Backup-Stände",
-  "Sicherungen/Berichte": "Backups/Wiederherstellungen",
+  "Sicherungen/Wiederherstellung": "Backups",
+  "Sicherungen/Berichte": "Aktivitäten/Verlauf",
   Sicherungen: "Aufträge",
   "Sicherungen/Aufträge": "Aufträge/Liste",
   "Sicherungen/Zeitplan": "Aufträge/Zeitplan",
   Wiederherstellung: "Backups",
-  "Wiederherstellung/Sicherungsstände": "Backups/Backup-Stände",
-  "Wiederherstellung/Durchgeführt": "Backups/Wiederherstellungen",
+  "Wiederherstellung/Sicherungsstände": "Backups",
+  "Wiederherstellung/Durchgeführt": "Aktivitäten/Verlauf",
   "Systeme/Sicherung überfällig": "Systeme/Backup überfällig",
 };
 type Place = { page: string; tab: string; job?: number };
@@ -413,7 +414,7 @@ function App() {
           ) : page === "Aufträge" ? (
             <Plans tab={tab || planTabs[0]} />
           ) : page === "Backups" ? (
-            <Backups tab={tab || backupTabs[0]} />
+            <Backups />
           ) : page === "Speicher" ? (
             <Storage />
           ) : page === "Verwaltung" ? (

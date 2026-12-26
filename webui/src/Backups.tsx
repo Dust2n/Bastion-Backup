@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Download,
   FileDown,
   History,
   Lock,
@@ -8,15 +7,13 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { server } from "./api";
 import { useApp, useQuick } from "./app";
-import { csv, date, kinds, now, size, title, type Snapshot } from "./model";
+import { date, kinds, now, size, type Snapshot } from "./model";
 import { Verified } from "./Restore";
-import { Actions, Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
+import { Actions, Facts, List, Menu, Modal, Note, Two } from "./ui";
 
-export const backupTabs = ["Backup-Stände", "Wiederherstellungen"];
-export default function Backups({ tab }: { tab: string }) {
-  const { go, open, can } = useApp();
+export default function Backups() {
+  const { open, can } = useApp();
   return (
     <section className="panel list">
       <Actions>
@@ -36,12 +33,7 @@ export default function Backups({ tab }: { tab: string }) {
           )}
         </>
       </Actions>
-      <Tabs tabs={backupTabs} tab={tab} go={(t) => go("Backups", t)} />
-      {tab === "Wiederherstellungen" ? (
-        <Done key={tab} />
-      ) : (
-        <Snapshots key="Backup-Stände" />
-      )}
+      <Snapshots />
     </section>
   );
 }
@@ -188,63 +180,5 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
         ]}
       />
     </Modal>
-  );
-}
-function Done() {
-  const { d } = useApp();
-  const list = d.restores ?? [];
-  const save = () =>
-    csv("wiederherstellungen.csv", [
-      ["Zeit", "Art", "Quelle", "Ziel", "Backup-Stand", "Benutzer", "Ergebnis"],
-      ...list.map((r) => [
-        new Date(r.time * 1000).toISOString(),
-        title(r),
-        r.source,
-        r.target_host,
-        r.snapshot_time ? new Date(r.snapshot_time * 1000).toISOString() : "",
-        r.user,
-        r.message,
-      ]),
-    ]);
-  return (
-    <List
-      heads={["Zeitpunkt", "Art", "Quelle", "Ziel", "Ergebnis"]}
-      find={(q) =>
-        list.filter((r) =>
-          [r.source, r.target_host, r.user, r.message, title(r)]
-            .join(" ")
-            .toLowerCase()
-            .includes(q),
-        )
-      }
-      empty="Noch keine Wiederherstellung durchgeführt."
-      tools={
-        server ? (
-          <a className="button end" href="/api/restores.csv" download>
-            <Download /> CSV exportieren
-          </a>
-        ) : (
-          <button className="end" disabled={!list.length} onClick={save}>
-            <Download /> CSV exportieren
-          </button>
-        )
-      }
-      row={(r) => (
-        <tr key={r.id}>
-          <td>
-            <Two a={date(r.time)} b={r.user} />
-          </td>
-          <td>{title(r)}</td>
-          <td>
-            <Two
-              a={<b>{r.source}</b>}
-              b={r.snapshot_time ? "Stand " + date(r.snapshot_time) : ""}
-            />
-          </td>
-          <td>{r.target_host}</td>
-          <td>{r.message || "–"}</td>
-        </tr>
-      )}
-    />
   );
 }

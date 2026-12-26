@@ -393,7 +393,7 @@ Der Bau braucht Internet (Windows ADK bzw. Debian-Paketquellen), der Bastion-Ser
    - Debian/Ubuntu: `sudo bash bauen.sh`
 3. Das Ergebnis `bastion-rescue-winpe-upload.zip` bzw. `bastion-rescue-linux-upload.tar.gz` unter **Rettungssysteme** → „Rettungssystem hochladen“ auswählen.
 
-Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn ein neuerer Agent bereitsteht.
+Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn ein neuerer Agent bereitsteht. Denselben Hinweis gibt es vor jeder Wiederherstellung, die das Rettungssystem braucht. Ein älterer Stick meldet es am Rechner selbst, bevor etwas überschrieben wird (Sticks ab 0.8.0+rc10).
 
 ### Erstellen von Hand
 
@@ -462,8 +462,9 @@ Ablauf (auf dem Server, als eigener Vorgang):
    - Linux: `/etc/fstab`, Kernel `/boot/vmlinuz*`
 
 Ergebnis:
-- **Geprüft**, **Nicht geprüft** oder **Beschädigt** unter **Backups → Backup-Stände**, Einzelheiten nach einem Klick auf das Backup
+- **Geprüft**, **Nicht geprüft** oder **Beschädigt** unter **Backups**, Einzelheiten nach einem Klick auf das Backup
 - bei Fehlern E-Mail-Benachrichtigung (wie bei fehlgeschlagenen Backups)
+- Ist der Speicherort nicht erreichbar, scheitert nur die Prüfung. Das Backup behält sein letztes Ergebnis und kommt am nächsten Tag wieder dran.
 
 Starten:
 - von Hand: **Backups** → Menü des Backups → **Integrität prüfen**
@@ -527,9 +528,9 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 |---|---|
 | Übersicht | Cluster, Nodes und Bare-Metal-Systeme mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, CPU, Arbeitsspeicher und Netzwerk des Servers in der letzten Stunde |
 | Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
-| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen |
+| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen. Der Filter **Wiederherstellungen** zeigt, welches Backup wann wohin zurückgespielt wurde. Ein Klick darauf nennt Quelle und Ziel mit Hardware und Seriennummer, **CSV exportieren** legt die Liste ab |
 | Aufträge | Aufträge anlegen, ändern und starten, Zeitplan |
-| Backups | Backup-Stände, durchgeführte Wiederherstellungen, Tests, Acronis-Import |
+| Backups | Backup-Stände, Tests, Acronis-Import |
 | Speicher | Speicherziele, Belegung |
 | Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Rettungssysteme |
 | Handbuch | Dieses Handbuch mit Suche, zum Drucken oder Speichern als PDF |
@@ -601,8 +602,8 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `bandwidth_kbps` | 0 | Bandbreite je System in KB/s, 0 = unbegrenzt | Allgemein |
 | `backup_retries` | 1 | Automatische Backup-Wiederholungen, 0 bis 3 (0 = aus) | Allgemein |
 | `job_stall_minutes` | 30 | laufender Auftrag gilt als fehlgeschlagen, wenn sich der Rechner so lange nicht meldet; 0 = nie | Allgemein |
-| `keep_jobs_days` | 180 | abgeschlossene Aufträge samt Protokoll löschen; 0 = nie | Allgemein |
-| `keep_audit_days` | 730 | Audit-Protokoll löschen; 0 = nie | Allgemein |
+| `keep_jobs_days` | 180 | abgeschlossene Aufträge samt Protokoll löschen; 0 = nie. Wiederherstellungen bleiben so lange wie das Audit-Protokoll | Allgemein |
+| `keep_audit_days` | 730 | Audit-Protokoll und Protokoll der Wiederherstellungen löschen; 0 = nie | Allgemein |
 | `monitor_token` | leer | Token für `GET /api/monitor` (mindestens 16 Zeichen); leer = Endpunkt aus | Benachrichtigungen |
 | `skip_offline_days` | 30 | Zeitplan überspringt Rechner, die so lange offline sind (nur bei Ziel „alle“ oder Gruppe); 0 = nie | Allgemein |
 | `queue_expire_hours` | 24 | nicht abgeholtes geplantes Backup gilt danach als fehlgeschlagen, außer bei [Laptops](#laptops); 0 = nie | Allgemein |
@@ -725,7 +726,7 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 **Regelmäßig:**
 - **Verwaltung → Zu erledigen** und auf der **Übersicht** die Belegung der Speicherziele ansehen
 - Status des Server-Backups unter **Verwaltung → Updates und Wartung** ansehen
-- Beschädigte Backups suchen: **Backups → Backup-Stände**, Filter **Beschädigt**
+- Beschädigte Backups suchen: **Backups**, Filter **Beschädigt**
 - Notfall-Wiederherstellung des Servers einmal im Jahr testen
 
 ---

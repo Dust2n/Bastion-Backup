@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 use ui::{Progress, Server, Ui};
@@ -107,17 +108,32 @@ fn cards() -> Vec<Nic> {
     nics().into_iter().filter(|n| !n.mac.is_empty()).collect()
 }
 
-/// Fragt den Server nach der Uhrzeit. Liefert, ob er antwortet.
+static SERVER_VERSION: OnceLock<String> = OnceLock::new();
+
+/// Hinweis, wenn dieses Rettungssystem nicht zum Server passt.
+fn outdated() -> Vec<String> {
+    match SERVER_VERSION.get() {
+        Some(v) if !v.is_empty() && v != VERSION => {
+            vec![String::new(), format!("Dieses Rettungssystem ist nicht aktuell: Version {VERSION}, der Server hat {v}.")]
+        }
+        _ => vec![],
+    }
+}
+
+/// Fragt den Server nach der Uhrzeit und seiner Version. Liefert, ob er antwortet.
 fn sync_clock(s: &Server) -> bool {
     #[derive(Deserialize)]
     struct Time {
         now: i64,
         zones: Vec<Zone>,
+        #[serde(default)]
+        version: String,
     }
     let ask = |c: Client| c.get_json::<Time>("/api/rescue/time", Duration::from_secs(6));
     match Client::new(&s.url, &s.fingerprint, String::new()).and_then(ask) {
         Ok(t) => {
             clock::set(Some(t.now), t.zones);
+            _ = SERVER_VERSION.set(t.version);
             true
         }
         Err(e) => status(&e).is_some(),
@@ -469,6 +485,7 @@ impl Session<'_> {
             lines.extend([String::new(), "Neue Aufteilung:".into()]);
             lines.extend(drawing(&jobs[0].plan, target.size));
             let numbers: Vec<_> = jobs.iter().map(|j| j.disk.number.to_string()).collect();
+            lines.extend(outdated());
             lines.extend([String::new(), format!("ALLE DATEN auf Datenträger {} werden gelöscht!", numbers.join(" und "))]);
             ensure!(self.ui.confirm("Wiederherstellung starten", &lines), "vom Benutzer abgebrochen");
         }

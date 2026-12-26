@@ -59,6 +59,7 @@ def main():
     refused(401, nobody, "POST", "/api/agent/poll")
     refused(403, s, "POST", "/api/tokens", head={"X-Bastion": "0"})
     refused(501, s, "GET", "/api/gibt-es-nicht")
+    assert s.get("/api/rescue/time")["version"], "Rettungssystem erfährt die Version des Servers nicht"
     refused(403, s, "GET", "/dl/agents/..%2Fkeys/repo.key")
     refused(403, s, "GET", "/dl/agents/%2e%2e/keys/repo.key")
     assert b"/ext/main.js" in s.call("GET", "/", raw=True)
@@ -91,8 +92,21 @@ def main():
     s.restore(snap1, want1, "zurück1")
     s.restore(snap2, want2, "zurück2")
     job(s, "success", s.call("POST", f"/api/snapshots/{snap2}/verify")["job_id"])
-    assert len(s.get("/api/restores")) == 2
+    done = s.get("/api/restores")
+    assert len(done) == 2 and all(x["source"] and x["target_host"] and x["report"]["target"] for x in done), done
+    assert s.get(f"/api/jobs/{done[0]['job_id']}")["restore"]["id"] == done[0]["id"], "Vorgang ohne Quelle und Ziel"
     p.step("Zweite Sicherung überträgt nur Änderungen, beide kommen unverändert zurück, Prüfung bestanden")
+
+    # Fehlt der Speicherort, scheitert die Prüfung. Über das Backup sagt das nichts
+    os.rename(p.STORE, p.STORE + ".weg")
+    lost = job(s, "failed", s.call("POST", f"/api/snapshots/{snap2}/verify")["job_id"])
+    assert "Speicherort nicht verfügbar" in lost["message"], lost
+    s.call("POST", "/api/maintenance/scrub")
+    p.until("Speicherort vermisst", lambda: next((x for x in s.get("/api/audit") if x["action"] == "scrub" and "nicht erreichbar" in x["detail"]), None))
+    os.rename(p.STORE + ".weg", p.STORE)
+    row = next(x for x in s.get("/api/snapshots") if x["id"] == snap2)
+    assert row["verified"] and row["verify_ok"], row
+    p.step("Speicherort weg: Prüfung gescheitert, Backup nicht als fehlerhaft gekennzeichnet")
 
     # Ein gekipptes Byte: finden, kennzeichnen und mit der nächsten Sicherung heilen
     packs = [os.path.join(d, f) for d, _, fs in os.walk(p.STORE + "/packs") for f in fs if f.endswith(".pack")]
@@ -168,7 +182,7 @@ def main():
     note = p.until("Bereinigung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "gc"), None))
     assert note.startswith("1 Backups entfernt") and "Fehler" not in note, note
     s.call("POST", "/api/maintenance/scrub")
-    note = p.until("Integritätsprüfung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "scrub" and " 0 fehlerhaft" in x["detail"]), None))
+    note = p.until("Integritätsprüfung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "scrub" and x["detail"].endswith(" 0 fehlerhaft")), None))
     p.step(f"Gelöscht nach Freigabe durch zweite Person. {note}")
 
     # Sicherung aus dem Rettungssystem, hier nur gespielt

@@ -6,9 +6,10 @@ use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::{RESTORE_FILES, local};
 use crate::state::{Server, lock};
 use crate::tasks::Task;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::layout::{self, image_disks};
 use bastion_core::model::{ChunkReader, Id, nullable, read_tree};
+use bastion_core::store::{self, Store};
 use rusqlite::ToSql;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -111,6 +112,35 @@ pub fn restore_files(s: &App, r: &Req, u: &User) -> Reply {
 
 // ---------- Prüfen ----------
 
+/// Der Speicherort antwortet nicht. Über seine Backups sagt das nichts.
+#[derive(Debug, Clone, Copy)]
+pub struct Away;
+
+impl std::fmt::Display for Away {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Speicherort nicht verfügbar")
+    }
+}
+
+fn there(store: &Store) -> Result<()> {
+    let found = store::look(store.dir()).with_context(|| store.dir().display().to_string()).context(Away)?;
+    if found { Ok(()) } else { Err(anyhow!("unter {} liegen keine Bastion-Daten mehr", store.dir().display()).context(Away)) }
+}
+
+/// Prüft einen Block. Der äußere Fehler heißt `Away`, erst der innere sagt
+/// etwas über den Block. Er wird zweimal gelesen, falls das NAS nur kurz weg war.
+pub fn verify_block(store: &Store, id: &Id) -> Result<Result<()>> {
+    if store.verify(id).is_ok() {
+        return Ok(Ok(()));
+    }
+    there(store)?;
+    let again = store.verify(id);
+    if again.is_err() {
+        there(store)?;
+    }
+    Ok(again)
+}
+
 pub fn verify(s: &App, r: &Req, u: &User) -> Reply {
     let id = r.param("id");
     let job = start_verify(s, id, &u.name, "", "").code(404)?;
@@ -130,8 +160,9 @@ pub fn start_verify(s: &App, snapshot: &str, by: &str, source: &str, scope: &str
         // Immer nur eine: Sie liest sehr viele Daten
         let _one = lock(&s.verifying);
         let r = check(&s, t, &snapshot, &host);
-        // Ein Abbruch sagt nichts über die Sicherung
-        if t.check().is_ok() {
+        // Ein Abbruch oder ein stummes NAS sagt nichts über die Sicherung
+        let away = r.as_ref().is_err_and(|e| e.is::<Away>());
+        if !away && t.check().is_ok() {
             let msg = r.as_ref().map_or_else(|e| format!("{e:#}"), Clone::clone);
             s.db.exec("UPDATE snapshots SET verified=?,verify_ok=?,verify_msg=? WHERE id=?", (now(), r.is_ok(), msg, &snapshot))?;
         }
@@ -143,7 +174,7 @@ fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
     t.check()?;
     t.progress(0.0, 0, 0, &format!("Prüfe Backup von {host}"))?;
     let snap = s.snapshot(snapshot)?.context("Backup nicht gefunden")?;
-    let store = s.store(s.snapshot_storage(snapshot)?).context("Speicherort nicht verfügbar")?;
+    let store = s.store(s.snapshot_storage(snapshot)?).context(Away)?;
     t.log(&format!("Prüfe Backup {snapshot} von {host} ({}, {})", snap.kind, local(s.snapshot_time(snapshot)?, "%d.%m.%Y %H:%M")))?;
 
     // 1. Dateilisten lesbar?
@@ -159,6 +190,9 @@ fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
             }
             Ok(())
         });
+        if read.is_err() {
+            there(&store)?;
+        }
         read.with_context(|| format!("Verzeichnisbaum von {} nicht lesbar", v.key))?;
     }
     t.log(&format!("{} Datenblöcke zu prüfen", ids.len()))?;
@@ -167,7 +201,7 @@ fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
     let start = Instant::now();
     let (mut bad, mut first) = (0, String::new());
     for (n, id) in ids.iter().enumerate() {
-        if let Err(e) = store.verify(id) {
+        if let Err(e) = verify_block(&store, id)? {
             bad += 1;
             if bad == 1 {
                 first = format!("{e:#}");
@@ -244,5 +278,20 @@ mod tests {
         assert!(boot_check("windows", &files(&[HIVE, LOADER[0]])).unwrap_err().to_string().contains("ntoskrnl"));
         assert!(boot_check("linux", &files(&["etc/fstab", "vmlinuz-6.1"])).is_ok());
         assert!(boot_check("linux", &files(&["etc/fstab"])).is_err());
+    }
+
+    #[test]
+    fn missing_storage_is_no_damage() {
+        let dir = std::env::temp_dir().join(format!("bastion-verify-{}", std::process::id()));
+        let gone = dir.with_extension("weg");
+        let id = Store::open(&dir, &[7; 32]).unwrap().put(b"Inhalt").unwrap();
+        // Neu geöffnet, damit kein Pack mehr offen ist
+        let store = Store::open(&dir, &[7; 32]).unwrap();
+        std::fs::rename(&dir, &gone).unwrap();
+        assert!(verify_block(&store, &id).unwrap_err().is::<Away>());
+        std::fs::rename(&gone, &dir).unwrap();
+        assert!(verify_block(&store, &id).unwrap().is_ok());
+        assert!(verify_block(&store, &Id::of(b"nie gespeichert")).unwrap().is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

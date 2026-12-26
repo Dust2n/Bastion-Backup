@@ -16,9 +16,11 @@ import type { Volumes } from "./actions";
 import {
   date,
   number,
+  oldRescue,
   size,
   type Agent,
   type Entry,
+  type Rescue,
   type Snapshot,
   type Target,
 } from "./model";
@@ -89,6 +91,7 @@ export default function RestoreWizard({
       start: true,
     }),
     [targets, found] = useState<Target[]>(),
+    [rescue, media] = useState<Rescue>(),
     [sure, confirm] = useState(false),
     [code, show] = useState("");
   const source = d.agents.find((a) => a.id === id);
@@ -164,6 +167,21 @@ export default function RestoreWizard({
       closed = true;
     };
   }, [kind]);
+  const rescued = kind === "system" || (kind === "vm" && image);
+  useEffect(() => {
+    if (!rescued || rescue) return;
+    let closed = false;
+    act
+      .rescue()
+      .then((x) => !closed && media(x))
+      // Nur für den Hinweis. Ohne ihn geht die Wiederherstellung trotzdem
+      .catch(() => {});
+    return () => {
+      closed = true;
+    };
+  }, [rescued]);
+  const windows = source?.os === "windows";
+  const old = rescued && source && oldRescue(rescue, windows);
   function pickHost(t: Target) {
     const nets = t.target.switches ?? t.target.bridges ?? [];
     setVm((v) => ({
@@ -768,6 +786,13 @@ export default function RestoreWizard({
                   {chosen.verify_msg}
                 </Note>
               ) : null}
+              {old && (
+                <Note tone="warn">
+                  Das Rettungssystem für {windows ? "Windows" : "Linux"} ist
+                  nicht aktuell: Version {old.has}, aktuell ist {old.now}. Neu
+                  erstellen unter Verwaltung, Rettungssysteme.
+                </Note>
+              )}
               {destructive && (
                 <>
                   <Note tone="warn">{overwritten}</Note>

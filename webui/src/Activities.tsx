@@ -6,8 +6,10 @@ import {
   csv,
   date,
   duration,
+  gigabytes,
   isActive,
   machine,
+  model,
   now,
   number,
   planOf,
@@ -15,7 +17,9 @@ import {
   storeOf,
   title,
   type Data,
+  type Hardware,
   type Job,
+  type Restore,
 } from "./model";
 import {
   Bar,
@@ -157,21 +161,116 @@ function Current({ text }: { text: string }) {
     </p>
   );
 }
-// Der Server führt nur erfolgreiche Wiederherstellungen im Nachweis. Diese
-// stehen dort, fehlgeschlagene und abgebrochene bleiben im Verlauf sichtbar
-const recorded = (j: Job) =>
-  j.status === "success" &&
-  ["restore_files", "restore_image", "restore_vm", "test_vm"].includes(j.type);
+const kindsOf: Record<string, (j: Job) => boolean> = {
+  Backups: (j) => j.type === "backup",
+  Wiederherstellungen: (j) => j.type.startsWith("restore_"),
+  Prüfungen: (j) => ["verify", "test_vm"].includes(j.type),
+};
 // Kleine Sicherungen melden keinen Zwischenstand: Größe aus dem Ergebnis
 const bytesOf = (d: Data, j: Job) =>
   j.bytes || d.snapshots?.find((x) => x.id === j.snapshot_id)?.bytes;
+// Wohin auf dem Zielrechner
+const place = (r: Restore) =>
+  (r.report?.target ?? "").replace(/^.*PhysicalDrive(\d+)$/, "Datenträger $1");
+const route = (r?: Restore) =>
+  r
+    ? [
+        r.source + " → " + r.target_host,
+        r.type !== "restore_files" && model(r.report?.hardware),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+// Protokoll einer Wiederherstellung: Quelle und Ziel nebeneinander
+function Record({ r }: { r: Restore }) {
+  const { report = {}, source_info: from } = r;
+  const boot = report.first_boot;
+  const host = (h?: { name?: string; kind?: string }) =>
+    h?.name && [h.name, h.kind].filter(Boolean).join(" · ");
+  const machine = (h: Hardware = {}) => [
+    model(h),
+    h.serial,
+    h.cpu,
+    h.memory && number(gigabytes(h.memory), 0) + " GB",
+    h.disks
+      ?.map((x) => [x.model || x.name, x.size && size(x.size)])
+      .map((x) => x.filter(Boolean).join(", "))
+      .join(" · "),
+  ];
+  const source = [r.source, r.source_os, host(from?.host)].concat(
+    machine(from?.hardware) as string[],
+  );
+  const target = [
+    r.target_host,
+    r.type === "restore_files" ? report.environment : boot?.environment,
+    host(report.host),
+  ].concat(machine(report.hardware) as string[]);
+  const names = [
+    "System",
+    "Betriebssystem",
+    "Host",
+    "Modell",
+    "Seriennummer",
+    "Prozessor",
+    "Arbeitsspeicher",
+    "Datenträger",
+  ];
+  return (
+    <>
+      <h4>Quelle und Ziel</h4>
+      <table className="compare">
+        <thead>
+          <tr>
+            <td />
+            <th scope="col">Quelle</th>
+            <th scope="col">Ziel</th>
+          </tr>
+        </thead>
+        <tbody>
+          {names.map(
+            (name, i) =>
+              (source[i] || target[i]) && (
+                <tr key={name}>
+                  <th scope="row">{name}</th>
+                  <td>{source[i]}</td>
+                  <td>{target[i]}</td>
+                </tr>
+              ),
+          )}
+        </tbody>
+      </table>
+      <Facts
+        rows={[
+          !!r.snapshot_time && ["Backup-Stand", date(r.snapshot_time)],
+          ["Inhalt", report.items?.join(", ")],
+          ["Zielort", place(r)],
+          !!boot && [
+            "Erster Start",
+            date(boot.time) + (boot.guessed ? " (vermutet)" : ""),
+          ],
+        ]}
+      />
+      {from?.current && (
+        <p className="hint">
+          Die Hardware der Quelle ist der Stand bei der Wiederherstellung, das
+          Backup enthält dazu keine Angabe.
+        </p>
+      )}
+    </>
+  );
+}
 function Past() {
   const { d, open } = useApp();
   const { items } = useJobActions();
-  const [state, filter] = useState("");
+  const [state, filter] = useState(""),
+    [kind, sort] = useState("");
   const list = (d.history ?? []).filter(
-    (j) => !isActive(j) && !recorded(j) && (!state || j.status === state),
+    (j) =>
+      !isActive(j) &&
+      (!state || j.status === state) &&
+      (!kind || kindsOf[kind](j)),
   );
+  const records = new Map(d.restores?.map((r) => [r.job_id, r]));
   const save = () => {
     const sizes = new Map(d.snapshots?.map((x) => [x.id, x.bytes]));
     csv("verlauf.csv", [
@@ -184,17 +283,45 @@ function Past() {
         "Bytes",
         "Meldung",
         "Art",
+        "Quelle",
+        "Backup-Stand",
+        "Ziel",
+        "Ziel-Hardware",
+        "Ziel-Seriennummer",
+        "Quell-Hardware",
+        "Quell-Seriennummer",
+        "Inhalt",
+        "Erster Start",
+        "Benutzer",
       ],
-      ...list.map((j) => [
-        machine(j),
-        j.plan_name ?? "",
-        j.status,
-        j.started ? new Date(j.started * 1000).toISOString() : "",
-        j.started && j.finished ? j.finished - j.started : "",
-        j.bytes || (sizes.get(j.snapshot_id ?? "") ?? ""),
-        j.message ?? "",
-        title(j),
-      ]),
+      ...list.map((j) => {
+        const r = records.get(j.id);
+        const target = r?.report?.hardware;
+        const origin = r?.source_info?.hardware;
+        const boot = r?.report?.first_boot;
+        return [
+          machine(j),
+          j.plan_name ?? "",
+          j.status,
+          j.started ? new Date(j.started * 1000).toISOString() : "",
+          j.started && j.finished ? j.finished - j.started : "",
+          j.bytes || (sizes.get(j.snapshot_id ?? "") ?? ""),
+          j.message ?? "",
+          title(j),
+          r?.source ?? "",
+          r?.snapshot_time
+            ? new Date(r.snapshot_time * 1000).toISOString()
+            : "",
+          r ? [r.target_host, place(r)].filter(Boolean).join(" · ") : "",
+          model(target),
+          target?.serial ?? "",
+          model(origin),
+          origin?.serial ?? "",
+          r?.report?.items?.join(", ") ?? "",
+          boot ? new Date(boot.time * 1000).toISOString() : "",
+          j.created_by ?? "",
+        ];
+      }),
     ]);
   };
   return (
@@ -202,12 +329,25 @@ function Past() {
       heads={["System", "Vorgang", "Ergebnis", "Start", "Aktionen"]}
       find={(q) =>
         list.filter((j) =>
-          (machine(j) + " " + label(j)).toLowerCase().includes(q),
+          [machine(j), label(j), route(records.get(j.id))]
+            .join(" ")
+            .toLowerCase()
+            .includes(q),
         )
       }
       empty="Noch keine abgeschlossenen Vorgänge."
       tools={
         <>
+          <select
+            aria-label="Art"
+            value={kind}
+            onChange={(e) => sort(e.target.value)}
+          >
+            <option value="">Alle Vorgänge</option>
+            {Object.keys(kindsOf).map((k) => (
+              <option key={k}>{k}</option>
+            ))}
+          </select>
           <select
             aria-label="Status"
             value={state}
@@ -230,7 +370,9 @@ function Past() {
               {machine(j)}
             </button>
           </td>
-          <td>{label(j)}</td>
+          <td>
+            <Two a={label(j)} b={route(records.get(j.id))} />
+          </td>
           <td>
             <Status s={j.status} />
           </td>
@@ -276,6 +418,8 @@ export function JobDetails({ id }: { id: number }) {
   const store =
     j.type === "backup" && storeOf(d, planOf(d, j.plan_id)?.storage_id)?.name;
   const actions = items(j).filter((i) => !!i);
+  const record =
+    full?.restore ?? d.restores?.find((r) => r.job_id === id && !isActive(j));
   return (
     <Modal side title={title(j)}>
       <h3>{machine(j)}</h3>
@@ -327,6 +471,7 @@ export function JobDetails({ id }: { id: number }) {
           ))}
         </div>
       )}
+      {record && <Record r={record} />}
       <h4>Protokoll</h4>
       {error ? (
         <Note tone="bad">{error}</Note>

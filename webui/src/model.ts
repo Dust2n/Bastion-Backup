@@ -67,6 +67,7 @@ export type Job = {
   cancel?: boolean;
   log?: string;
   limit?: number;
+  restore?: Restore;
 };
 export type Volume = {
   volume_id?: string;
@@ -150,6 +151,36 @@ export type Restore = {
   snapshot_time: number;
   target_host: string;
   message: string;
+  source_os?: string;
+  report?: {
+    environment?: string;
+    target?: string;
+    items?: string[];
+    bytes?: number;
+    hardware?: Hardware;
+    host?: { name?: string; kind?: string };
+    first_boot?: {
+      time: number;
+      hostname?: string;
+      environment?: string;
+      hardware?: Hardware;
+      guessed?: boolean;
+    };
+  };
+  source_info?: {
+    hardware?: Hardware;
+    host?: { name?: string; kind?: string };
+    current?: boolean;
+  } | null;
+};
+export type Hardware = {
+  manufacturer?: string;
+  model?: string;
+  serial?: string;
+  cpu?: string;
+  memory?: number;
+  firmware?: string;
+  disks?: { name?: string; model?: string; serial?: string; size?: number }[];
 };
 export type Day = { day: string; ok: number; failed: number };
 export type Sample = {
@@ -191,6 +222,10 @@ export type Rescue = {
   linux: boolean;
   linux_iso: boolean;
   can_build: boolean;
+  built?: { agent?: string } | null;
+  linux_built?: { agent?: string } | null;
+  agent_win?: string;
+  agent_linux?: string;
 };
 export type Request = {
   id: number;
@@ -362,6 +397,46 @@ const titles: Record<string, string> = {
 };
 export const title = (j: { type: string; title?: string }) =>
   j.title || titles[j.type] || j.type;
+// Das Protokoll reicht weiter zurück als die Liste der Vorgänge
+export const withRestores = (history: Job[], restores: Restore[] = []) => {
+  const known = new Set(history.map((j) => j.id));
+  const older = restores
+    .filter((r) => !known.has(r.job_id))
+    .map((r): Job => ({
+      id: r.job_id,
+      hostname: r.target_host,
+      type: r.type,
+      status: "success",
+      percent: 100,
+      created: r.time,
+      created_by: r.user,
+      started: 0,
+      finished: 0,
+      message: r.message,
+      bytes: r.report?.bytes,
+    }));
+  return older.length
+    ? [...history, ...older].sort(
+        (a, b) => (b.created || b.started) - (a.created || a.started),
+      )
+    : history;
+};
+export const model = (h?: Hardware) =>
+  h?.model?.startsWith(h.manufacturer ?? "")
+    ? h.model
+    : [h?.manufacturer, h?.model].filter(Boolean).join(" ");
+// Das Rettungssystem auf dem Server, wenn es älter ist als der Agent dort.
+// Zu 0.8.0+rc9 ist 0.8.0 neuer, deshalb das z
+export function oldRescue(r: Rescue | undefined, windows: boolean) {
+  const has = (windows ? r?.built : r?.linux_built)?.agent;
+  const now = windows ? r?.agent_win : r?.agent_linux;
+  const key = (v: string) => (v.includes("+") ? v : v + "z");
+  return has &&
+    now &&
+    key(has).localeCompare(key(now), "en", { numeric: true }) < 0
+    ? { has, now }
+    : undefined;
+}
 export const machine = (j: Job) => j.snapshot_host || j.hostname;
 export const roles: Record<string, string> = {
   super: "Superadministrator",

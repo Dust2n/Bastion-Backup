@@ -5,7 +5,7 @@ use crate::db::now;
 use crate::jobs::BACKUP;
 use crate::machines::LAPTOPS;
 use crate::plans::Plan;
-use crate::snapshots::scheduled_verify;
+use crate::snapshots::{scheduled_verify, verify_block};
 use crate::state::{Server, human, lock};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::model::{Id, Snapshot};
@@ -15,7 +15,7 @@ use jiff::{SignedDuration, ToSpan, ZonedDateTime};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering::SeqCst;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, SystemTime};
 
 /// So lange wartet eine Wiederherstellung auf ihren Rechner.
@@ -194,13 +194,13 @@ fn expire(s: &Arc<Server>) -> Result<()> {
 }
 
 /// Löscht alte Aufträge und Protokolle. Ein Auftrag bleibt, solange es seine
-/// Sicherung gibt.
+/// Sicherung gibt oder er im Protokoll der Wiederherstellungen steht.
 fn prune_history(s: &Server) -> Result<()> {
     crate::machines::prune_vms(s)?;
     let days = s.db.setting_int("keep_jobs_days", 180);
     if days > 0 {
         let sql = "DELETE FROM jobs WHERE status IN ('success','failed','canceled') AND finished>0 AND finished<?
-            AND id NOT IN (SELECT job_id FROM snapshots)";
+            AND id NOT IN (SELECT job_id FROM snapshots) AND id NOT IN (SELECT job_id FROM restores)";
         s.db.exec(sql, [now() - days * 86400])?;
     }
     let days = s.db.setting_int("keep_audit_days", 730);
@@ -402,11 +402,12 @@ pub fn scrub(s: &Server, by: &str) -> Result<()> {
     };
     // Die Hälfte der Kerne bleibt für laufende Sicherungen
     let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8));
-    let (mut good, mut bad, mut hit, mut errors) = (0, 0, 0, vec![]);
+    let (mut good, mut bad, mut hit, mut away, mut errors) = (0, 0, 0, 0, vec![]);
     for st in s.storages()? {
         let store = match s.store(st.id) {
             Ok(store) => store,
             Err(e) => {
+                away += 1;
                 errors.push(format!("{e:#}"));
                 continue;
             }
@@ -416,22 +417,32 @@ pub fn scrub(s: &Server, by: &str) -> Result<()> {
             ids.push(c.id);
             Ok(())
         })?;
-        let broken = Mutex::new(vec![]);
-        let (store, found) = (&*store, &broken);
+        let (broken, silent) = (Mutex::new(vec![]), OnceLock::new());
+        let (store, found, gone, name) = (&*store, &broken, &silent, &st.name);
         std::thread::scope(|t| {
             for part in ids.chunks(ids.len().div_ceil(workers).max(1)) {
                 t.spawn(move || {
                     for id in part {
-                        if let Err(e) = store.verify(id) {
-                            // zwischen Auflisten und Prüfen von der Bereinigung gelöscht
-                            if !is_missing(&e) || store.has(id) {
-                                lock(found).push((*id, format!("{e:#}")));
-                            }
+                        if gone.get().is_some() {
+                            return;
+                        }
+                        match verify_block(store, id) {
+                            Ok(Ok(())) => {}
+                            // sonst zwischen Auflisten und Prüfen von der Bereinigung gelöscht
+                            Ok(Err(e)) if !is_missing(&e) || store.has(id) => lock(found).push((*id, format!("{e:#}"))),
+                            Ok(Err(_)) => {}
+                            Err(e) => _ = gone.set(format!("{name}: {e:#}")),
                         }
                     }
                 });
             }
         });
+        // Ist der Speicherort mittendrin verschwunden, wird nichts gekennzeichnet
+        if let Some(e) = silent.into_inner() {
+            away += 1;
+            errors.push(e);
+            continue;
+        }
         let broken = broken.into_inner().unwrap_or_default();
         bad += broken.len();
         good += ids.len() - broken.len();
@@ -453,6 +464,9 @@ pub fn scrub(s: &Server, by: &str) -> Result<()> {
         msg += &format!(
             " (in Quarantäne verschoben, {hit} Backups betroffen; die nächsten Backups der betroffenen Rechner lesen wieder alle Dateien und laden die Daten neu hoch)"
         );
+    }
+    if away > 0 {
+        msg += &format!(", {away} Speicherorte nicht erreichbar und nicht geprüft");
     }
     let result = json!({"time": now(), "ok": good, "bad": bad, "errors": errors, "message": msg});
     s.db.set_setting("scrub_result", &result.to_string())?;
