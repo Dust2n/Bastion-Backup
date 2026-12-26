@@ -62,7 +62,7 @@ const pages = [
   "Systeme",
   "Speicher",
   ...["Liste", "Zeitplan"].map((t) => "Aufträge/" + t),
-  ...["Backup-Stände", "Wiederherstellungen"].map((t) => "Backups/" + t),
+  "Backups",
   ...["Laufend", "Verlauf"].map((t) => "Aktivitäten/" + t),
   ...[
     "Allgemein",
@@ -213,16 +213,17 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     for (const [old, page, tab] of [
       ["Sicherungen/Laufend", "Aktivitäten", "Laufend"],
       ["Sicherungen/Verlauf", "Aktivitäten", "Verlauf"],
-      ["Sicherungen/Wiederherstellung", "Backups", "Backup-Stände"],
-      ["Sicherungen/Berichte", "Backups", "Wiederherstellungen"],
+      ["Sicherungen/Wiederherstellung", "Backups", ""],
+      ["Sicherungen/Berichte", "Aktivitäten", "Verlauf"],
       ["Sicherungen/Zeitplan", "Aufträge", "Zeitplan"],
-      ["Wiederherstellung", "Backups", "Backup-Stände"],
-      ["Wiederherstellung/Durchgeführt", "Backups", "Wiederherstellungen"],
-      ["Wiederherstellung/Sicherungsstände", "Backups", "Backup-Stände"],
+      ["Wiederherstellung", "Backups", ""],
+      ["Wiederherstellung/Durchgeführt", "Aktivitäten", "Verlauf"],
+      ["Wiederherstellung/Sicherungsstände", "Backups", ""],
     ]) {
       await p.evaluate((h) => (location.hash = h), old);
       await p.locator("nav [aria-current]", { hasText: page }).waitFor();
-      await p.getByRole("tab", { name: tab, selected: true }).waitFor();
+      if (tab)
+        await p.getByRole("tab", { name: tab, selected: true }).waitFor();
     }
   });
   flow("Auslastung", "", async ({ p }) => {
@@ -511,12 +512,27 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     const file = await readFile(await (await wait).path(), "utf8");
     assert.match(file, /^\ufeff"System";"Auftrag";"Status"/);
     assert.ok(!file.includes('"success"') && file.includes('"failed"'));
-    await click("Backups");
-    await p.getByRole("tab", { name: "Wiederherstellungen" }).click();
-    await p.getByText("14 Dateien wiederhergestellt").waitFor();
+    // Protokoll einer Wiederherstellung mit Quelle, Ziel und Hardware
+    await p.getByLabel("Status").selectOption("");
+    await p
+      .getByLabel("Art", { exact: true })
+      .selectOption({ label: "Wiederherstellungen" });
+    await p.getByText("SRV-004 → SRV-004 · Dell Inc. PowerEdge R750").waitFor();
     const report = p.waitForEvent("download");
     await click("CSV exportieren");
-    assert.equal((await report).suggestedFilename(), "wiederherstellungen.csv");
+    const text = await readFile(await (await report).path(), "utf8");
+    assert.match(
+      text,
+      /"SRV-004";.*"SRV-004 · Datenträger 0";"Dell Inc. PowerEdge R750";"DEMO-0002";"Dell Inc. PowerEdge R750";"DEMO-0001";"C:";"2/,
+    );
+    await click("SRV-004");
+    for (const text of [
+      "DEMO-0001",
+      "DEMO-0002",
+      "Datenträger 0",
+      "Erster Start",
+    ])
+      await p.locator("dialog").getByText(text, { exact: true }).waitFor();
   });
   flow("Dateien", "Backups", async ({ p, click, said }) => {
     await click("Wiederherstellen");

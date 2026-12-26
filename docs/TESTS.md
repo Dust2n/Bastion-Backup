@@ -25,7 +25,8 @@ Was nachweislich funktioniert, womit es geprüft wurde und was noch offen ist.
 | 24.12.2026 | 0.8.0+rc2 | zweiter Büro-PC, gleiches Modell, anderes Gerät | Dieses Backup vom Server zurückgespielt, 40,7 GiB in 8:18 Minuten | ✅ |
 | 24.12.2026 | 0.8.0+rc2 | derselbe zweite PC | Zurückgespieltes Windows startet, Anmeldung klappt, Geräte-Manager ohne Warnungen | ✅ |
 | 25.12.2026 | 0.8.0+rc8 | Büro-PC, gleiches Modell, Windows 11 Pro 26H2, NVMe, 82 GB belegt | Agent mit dem Befehl aus „Mit Befehl installieren“ von Hand installiert, verbindet sich | ✅ |
-| 25.12.2026 | 0.8.0+rc8 | derselbe | Ganzes System im laufenden Betrieb auf ein NAS gesichert, anwendungskonsistent, 63,4 GiB in 18 Minuten, davon 19,8 GiB neu übertragen | ✅ Zurückspielen noch offen |
+| 25.12.2026 | 0.8.0+rc8 | derselbe | Ganzes System im laufenden Betrieb auf ein NAS gesichert, anwendungskonsistent, 63,4 GiB in 18 Minuten, davon 19,8 GiB neu übertragen | ✅ |
+| 26.12.2026 | 0.8.0+rc9 (Server) | derselbe | Dieses Backup über die Weboberfläche auf denselben PC zurückgespielt, 63,4 GiB, 11:46 Minuten für das Abbild, 15 Minuten mit Neustarts. Windows startet, der Agent meldet sich ohne Eingriff wieder | ✅ |
 
 ## Quer zwischen den Hosts
 
@@ -65,6 +66,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 25.12.2026 | 0.8.0+rc7 | „Mit Befehl installieren“ auf einem Server, der noch mit einer Go-Version eingerichtet wurde | ❌ „Could not parse key pair“, das ältere Format des Schlüssels fehlte. Behoben, danach ✅ mit `servertest.py` |
 | 25.12.2026 | 0.8.0+rc8 (Vorstand) | Server-Update über die Weboberfläche, Ubuntu 24.04: fünf falsche Pakete abgelehnt, neue Version startet nicht und beschädigt die Datenbank, danach ein gutes Update (13 Sekunden) | ❌ Nach dem Rückweg überschrieb das nächste Update eigene Einstellungen in `/etc/default`. Behoben, danach ✅ mit `updatetest.py` |
 | 26.12.2026 | 0.8.0+rc9 (Vorstand) | Oberfläche: Übersicht mit Auslastung und Bare Metal, „Zu erledigen“ in der Verwaltung, Hardware und belegter Platz eines Systems, Fenster rollen; 17 Tests mit Beispieldaten, 26 mit nachgebildetem Server, `servertest.py` | ✅ |
+| 26.12.2026 | 0.8.0+rc8 → rc9 | Server-Update über die Weboberfläche auf dem Testserver, vom Nutzer selbst hochgeladen und installiert, nach 27 Sekunden wieder erreichbar | ✅ |
+| 26.12.2026 | nach 0.8.0+rc9 | Speicherort während der Prüfung nicht da: Prüfung scheitert, das Backup gilt nicht als fehlerhaft und kein Datenblock als beschädigt. Verlauf zeigt Wiederherstellungen mit Quelle, Ziel und Hardware (`servertest.py`, Einzeltests, Tests der Oberfläche) | ✅ |
 | 25.12.2026 | nach 0.8.0+rc6 | `sqltest.ps1`, alle Laufwerke im selben Moment eingefroren: zwei Datenbanken unter Last, bei einer liegt das Protokoll auf einem zweiten Laufwerk | ✅ zwei Backups anwendungskonsistent, alle Transaktionen vollständig, Datenbanken fehlerfrei |
 | 25.12.2026 | nach 0.8.0+rc6 | Dasselbe, SQL Server bleibt mitten im Schreiben stehen | ✅ warnt nach 10 Minuten. Beide Datenbanken starten aus dem Backup, jede bestätigte Transaktion ist da |
 | 25.12.2026 | nach 0.8.0+rc6 | `windowstest.ps1` und ein ganzes System (Windows Server 2025 mit SQL Server, 80,5 GiB) in eine Datei gesichert | ✅ alle Einträge gleich, Datei geprüft, kein Snapshot bleibt zurück |

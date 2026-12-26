@@ -1,7 +1,13 @@
 import { normalizeInventory } from "./inventory";
 import { useEffect, useRef, useState } from "react";
 import { demo } from "./demo";
-import { isActive, type Data, type Extra, type Job } from "./model";
+import {
+  isActive,
+  withRestores,
+  type Data,
+  type Extra,
+  type Job,
+} from "./model";
 export const server = import.meta.env.VITE_DATA_MODE === "server";
 export class ApiError extends Error {
   constructor(
@@ -134,20 +140,16 @@ async function extras(page: string, role: string): Promise<Extra> {
     return { history: await request<Job[]>("jobs?limit=300") };
   if (page === "Aktivitäten") {
     // Kleine Sicherungen melden ihre Größe nur im Sicherungsstand
-    const [history, snapshots] = await Promise.all([
+    const [history, snapshots, restores] = await Promise.all([
       request<Job[]>("jobs?limit=1000"),
-      request<Extra["snapshots"]>("snapshots"),
-    ]);
-    return { history, snapshots };
-  }
-  if (page === "Aufträge") return { zone: (await stats()).zone };
-  if (page === "Backups") {
-    const [snapshots, restores] = await Promise.all([
       request<Extra["snapshots"]>("snapshots"),
       request<Extra["restores"]>("restores"),
     ]);
-    return { snapshots, restores };
+    return { history: withRestores(history, restores), snapshots, restores };
   }
+  if (page === "Aufträge") return { zone: (await stats()).zone };
+  if (page === "Backups")
+    return { snapshots: await request<Extra["snapshots"]>("snapshots") };
   if (page === "Verwaltung" && admin) {
     const [
       requests,

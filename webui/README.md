@@ -31,8 +31,8 @@ Achtung: Alle Aktionen wirken dort sofort, auch das Löschen von Sicherungen.
 | Übersicht | Cluster und Nodes mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, Auslastung des Servers |
 | Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter für Bare Metal, Offline, überfälliges Backup und Updates, Dreipunktmenü, Details, Mehrfachauswahl, System hinzufügen |
 | Aufträge | Aufträge mit Assistent, Zeitplan |
-| Backups | Backup-Stände mit Assistent, durchgeführte Wiederherstellungen |
-| Aktivitäten | Laufend mit Fortschritt und Restzeit, Verlauf, abbrechen und wiederholen |
+| Backups | Backup-Stände mit Assistent |
+| Aktivitäten | Laufend mit Fortschritt und Restzeit, Verlauf mit Quelle, Ziel und Hardware der Wiederherstellungen, abbrechen und wiederholen |
 | Speicher | Ziele anlegen, bearbeiten, prüfen, entfernen, Backups verschieben |
 | Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
 | Handbuch | Inhalt aus `wiki.md` und `docs`, Suche, Drucken |

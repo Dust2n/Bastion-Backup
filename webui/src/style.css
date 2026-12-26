@@ -878,6 +878,33 @@ tbody tr:last-child td {
 tbody tr:hover {
   background: var(--hover);
 }
+/* Quelle und Ziel nebeneinander */
+.compare {
+  table-layout: fixed;
+  margin-bottom: 1rem;
+}
+.compare :is(th, td) {
+  position: static;
+  height: auto;
+  padding: 0.5rem 0.5rem 0.5rem 0;
+  background: none;
+  box-shadow: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.compare :is(thead, tbody tr:last-child) :is(th, td) {
+  border-block: 0;
+}
+.compare tbody tr:is(:first-child, :last-child) :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+.compare tr > :first-child {
+  width: 9rem;
+}
+.compare tbody tr:hover {
+  background: none;
+}
 td button {
   color: var(--text);
   font-weight: 500;

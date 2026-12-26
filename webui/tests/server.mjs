@@ -444,14 +444,33 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Verlauf und Nachweis",
     "viewer",
     async ({ p, page }) => {
-      // Erfolgreiche Wiederherstellungen stehen nur im Nachweis, andere im Verlauf
+      // Alle abgeschlossenen Vorgänge stehen im Verlauf, auch wenn der
+      // Vorgang selbst schon gelöscht ist und nur das Protokoll blieb
       await page("Aktivitäten/Verlauf");
       await p.getByRole("cell", { name: "kaputt", exact: true }).waitFor();
-      assert.equal(await p.getByText("geklappt").count(), 0);
       // Der Titel vom Server geht vor dem Namen der Vorgangsart
       await p.getByText("3 Dateien nach kaputt zurückspielen").waitFor();
-      await page("Backups/Wiederherstellungen");
-      await p.getByText("geklappt").first().waitFor();
+      assert.equal(
+        await p.getByRole("cell", { name: "geklappt", exact: true }).count(),
+        1,
+      );
+      await p.getByText("geklappt → geklappt").waitFor();
+      await p.getByText("alt → neu · Beispiel Tower 1").waitFor();
+      await p.getByRole("button", { name: "neu", exact: true }).click();
+      const dialog = p.locator("dialog");
+      for (const text of [
+        "SN-ALT",
+        "SN-NEU",
+        "20 GB",
+        "Datenträger 0",
+        "Hyper-V-VM",
+      ])
+        await dialog.getByText(text).first().waitFor();
+      assert.match(
+        await dialog.innerText(),
+        /Die Hardware der Quelle ist der Stand bei/,
+      );
+      if (process.env.BILD) await p.screenshot({ path: process.env.BILD });
     },
     {
       jobs: [
@@ -477,6 +496,51 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           snapshot_time: recent,
           target_host: "geklappt",
           message: "ok",
+        },
+        {
+          id: 2,
+          job_id: 3,
+          time: recent,
+          type: "restore_image",
+          user: "Prüfer",
+          source: "alt",
+          source_os: "Windows 11 Pro 26H2 (26300)",
+          snapshot_time: recent,
+          target_host: "neu",
+          message: "ok",
+          report: {
+            software: "Bastion-Rettungssystem",
+            environment: "Windows PE 26100.1",
+            target: "\\\\.\\PhysicalDrive0",
+            items: ["C:"],
+            bytes: 68072199145,
+            hardware: {
+              manufacturer: "Beispiel",
+              model: "Tower 1",
+              serial: "SN-NEU",
+              cpu: "Intel(R) Core(TM) i5-9500T CPU @ 2.20GHz",
+              memory: 21474836480,
+              disks: [
+                {
+                  name: "\\\\.\\PhysicalDrive0",
+                  model: "Beispiel NVMe 512GB",
+                  serial: "0000_0001.",
+                  size: 512110190592,
+                },
+              ],
+            },
+            first_boot: { time: recent, environment: "Windows 11 Pro" },
+          },
+          source_info: {
+            name: "alt",
+            current: true,
+            host: { name: "wirt", kind: "Hyper-V-VM" },
+            hardware: {
+              model: "Tower 1",
+              serial: "SN-ALT",
+              memory: 21474836480,
+            },
+          },
         },
       ],
     },

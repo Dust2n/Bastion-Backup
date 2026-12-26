@@ -12,6 +12,8 @@ import {
   type Sample,
   type Snapshot,
   type Target,
+  withRestores,
+  type Restore,
 } from "./model";
 
 const plots = {
@@ -335,12 +337,56 @@ export function demo(): Data {
       message: "Wartet auf den Agent",
     },
   ];
+  const restores = [
+    ["restore_files", "SRV-FS01", "SRV-FS01", "14 Dateien wiederhergestellt"],
+    ["restore_vm", "SRV-DC01", "HV-CL01-02", "VM SRV-DC01-test angelegt"],
+    ["restore_image", "SRV-004", "SRV-004", "System wiederhergestellt"],
+    ["restore_files", "SRV-DB01", "SRV-009", "3 Dateien wiederhergestellt"],
+  ].map(([type, source, target_host, message], i): Restore => {
+    const time = t - 86400 * (1 + i * 6);
+    const server = (serial: string) => ({
+      manufacturer: "Dell Inc.",
+      model: "PowerEdge R750",
+      serial,
+      cpu: "Intel Xeon Silver 4314",
+      memory: 64 * 1024 ** 3,
+    });
+    return {
+      id: 40 - i,
+      job_id: 8000 - i,
+      time,
+      type,
+      user: i % 2 ? "beispiel" : "Admin",
+      source,
+      source_os: "Windows Server 2025",
+      snapshot_time: time - 86400,
+      target_host,
+      message,
+      report:
+        type === "restore_image"
+          ? {
+              target: "\\\\.\\PhysicalDrive0",
+              items: ["C:"],
+              hardware: {
+                ...server("DEMO-0002"),
+                disks: [{ model: "Beispiel NVMe", size: 960e9 }],
+              },
+              first_boot: {
+                time: time + 400,
+                environment: "Windows Server 2025",
+              },
+            }
+          : {},
+      source_info:
+        type === "restore_image" ? { hardware: server("DEMO-0001") } : null,
+    };
+  });
   return {
     agents: displayAgents,
     stores,
     plans,
     snapshots,
-    history,
+    history: withRestores(history, restores),
     user: {
       name: "Admin",
       role: "super",
@@ -378,22 +424,7 @@ export function demo(): Data {
       failed: [0, 2, 1, 0, 5, 1, 0, 3, 0, 1][i % 10],
     })),
     zone: "MEZ",
-    restores: [
-      ["restore_files", "SRV-FS01", "SRV-FS01", "14 Dateien wiederhergestellt"],
-      ["restore_vm", "SRV-DC01", "HV-CL01-02", "VM SRV-DC01-test angelegt"],
-      ["restore_image", "SRV-004", "SRV-004", "System wiederhergestellt"],
-      ["restore_files", "SRV-DB01", "SRV-009", "Zielordner nicht beschreibbar"],
-    ].map(([type, source, target_host, message], i) => ({
-      id: 40 - i,
-      job_id: 8000 - i,
-      time: t - 86400 * (1 + i * 6),
-      type,
-      user: i % 2 ? "beispiel" : "Admin",
-      source,
-      snapshot_time: t - 86400 * (2 + i * 6),
-      target_host,
-      message,
-    })),
+    restores,
     jobs,
     users: [
       ["Admin", "super", ""],
