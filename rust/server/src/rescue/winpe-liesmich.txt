@@ -5,18 +5,21 @@ Für den Bastion-Server {SERVER}
 Zertifikat (SHA-256) {FINGERPRINT}
 Agent {AGENT}
 
-Dieser PC braucht Internet nur für die Installation des Windows ADK. Er muss
-den Bastion-Server nicht erreichen.
+Dieser PC muss den Bastion-Server nicht erreichen.
 
-1. Windows ADK und das WinPE-Add-on installieren:
-   https://learn.microsoft.com/windows-hardware/get-started/adk-install
-2. Optional: Treiber (z. B. VirtIO oder RAID/NVMe) als entpackte .inf-Ordner
+1. Optional: Treiber (z. B. VirtIO oder RAID/NVMe) als entpackte .inf-Ordner
    in den Ordner "treiber" legen.
-3. "bauen.cmd" mit Rechtsklick "Als Administrator ausführen".
-   Das dauert etwa 10 bis 20 Minuten.
-4. Die Datei "bastion-rescue-winpe-upload.zip" auf den Rechner mit Zugriff
+2. "bauen.cmd" mit Rechtsklick "Als Administrator ausführen".
+   Das dauert etwa 10 bis 20 Minuten. Fehlen das Windows ADK oder das
+   WinPE-Add-on, werden sie dabei von Microsoft geladen und installiert. Das
+   braucht einmal Internet. Es gelten die Lizenzbedingungen von Microsoft:
+   https://learn.microsoft.com/windows-hardware/get-started/adk-install
+3. Die Datei "bastion-rescue-winpe-upload.zip" auf den Rechner mit Zugriff
    auf die Bastion-Weboberfläche bringen (z. B. per USB-Stick) und unter
    Verwaltung → Rettungssysteme → "Rettungssystem hochladen" auswählen.
+
+Ein erneuter Bau nach einem Update von Bastion ist nicht nötig: Erreicht das
+Rettungssystem beim Start den Server, holt es sich die aktuelle Fassung.
 
 Die ZIP-Datei gehört nur zu diesem Bastion-Server. Ein anderer Server lehnt
 sie ab.

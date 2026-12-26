@@ -3,7 +3,8 @@
   Erstellt die Bastion-Wiederherstellungsumgebung (WinPE).
 
 .DESCRIPTION
-  Voraussetzung: Windows ADK und das WinPE-Add-on (https://learn.microsoft.com/windows-hardware/get-started/adk-install).
+  Fehlen das Windows ADK oder das WinPE-Add-on, lädt das Skript sie bei Microsoft herunter und installiert sie.
+  Es gelten die Lizenzbedingungen von Microsoft (https://learn.microsoft.com/windows-hardware/get-started/adk-install).
   Ausführen in einer PowerShell als Administrator.
 
   Ergebnis in -Out:
@@ -28,6 +29,31 @@ $ErrorActionPreference = 'Stop'
 $adk = "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit"
 $peRoot = "$adk\Windows Preinstallation Environment"
 $pe = "$peRoot\amd64"
+
+# Downloads a Microsoft installer and runs it without questions
+function Install-Kit([string]$Name, [string]$Url, [string]$Feature) {
+    Write-Host "Installiere $Name (Download von Microsoft, dauert einige Minuten)"
+    $exe = Join-Path $env:TEMP "bastion-$Feature.exe"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    try { Invoke-WebRequest -UseBasicParsing $Url -OutFile $exe }
+    catch { throw "$Name lässt sich nicht herunterladen. Dieser PC braucht dafür Internet. ($_)" }
+    $sig = Get-AuthenticodeSignature $exe
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        Remove-Item $exe -Force
+        throw "$Name ist nicht gültig von Microsoft signiert"
+    }
+    $p = Start-Process $exe -ArgumentList '/quiet', '/norestart', '/ceip', 'off', '/features', "OptionId.$Feature" -Wait -PassThru
+    Remove-Item $exe -Force -ErrorAction SilentlyContinue
+    if ($p.ExitCode -notin 0, 3010) { throw "Installation von $Name fehlgeschlagen (Code $($p.ExitCode))" }
+}
+# ADK 10.1.26100: runs on Windows 10, 11 and Server
+if (-not (Test-Path "$adk\Deployment Tools\DandISetEnv.bat")) {
+    Install-Kit 'Windows ADK' 'https://go.microsoft.com/fwlink/?linkid=2289980' 'DeploymentTools'
+}
+if (-not (Test-Path "$pe\en-us\winpe.wim")) {
+    Install-Kit 'WinPE-Add-on' 'https://go.microsoft.com/fwlink/?linkid=2289981' 'WindowsPreinstallationEnvironment'
+}
 if (-not (Test-Path "$pe\en-us\winpe.wim")) { throw "WinPE-Add-on des Windows ADK nicht gefunden ($pe)" }
 if (-not (Test-Path $Agent)) { throw "Agent-Programm nicht gefunden: $Agent" }
 
@@ -67,6 +93,8 @@ try {
         dism /Image:"$mount" /Add-Driver /Driver:"$Drivers" /Recurse /ForceUnsigned /Quiet | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Warning "Treiber konnten nicht hinzugefügt werden" }
     }
+    # Room for a newer agent from the server
+    dism /Image:"$mount" /Set-ScratchSpace:512 /Quiet | Out-Null
     dism /Image:"$mount" /Set-InputLocale:$Keyboard /Quiet | Out-Null
     if ($LASTEXITCODE -ne 0) { Write-Warning "Tastaturlayout nicht im Abbild gesetzt; startnet.cmd setzt es beim Start (wpeutil SetKeyboardLayout)" }
 

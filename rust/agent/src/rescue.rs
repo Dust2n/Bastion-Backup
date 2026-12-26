@@ -25,11 +25,13 @@ use bastion_core::model::{Id, Snapshot, Zone, nullable};
 use bastion_core::{bundle, human};
 use crossbeam_channel::bounded;
 use os::{Job, Mounts};
+use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
@@ -138,6 +140,59 @@ fn sync_clock(s: &Server) -> bool {
         }
         Err(e) => status(&e).is_some(),
     }
+}
+
+/// Steht in der Umgebung der neuen Fassung, damit sie nicht noch einmal sucht.
+const RENEWED: &str = "BASTION_RESCUE_RENEWED";
+
+/// Holt die Fassung, die der Server bereitstellt, und startet damit neu. So
+/// bleibt ein einmal geschriebener USB-Stick aktuell. Klappt es nicht, geht es
+/// mit der vorhandenen weiter.
+fn renew(ui: &Ui, rep: &Report, s: &Server) {
+    // Ohne Fingerabdruck wäre nicht sicher, woher das Programm kommt
+    let known = !s.url.is_empty() && !s.fingerprint.is_empty();
+    if !known || !os::in_rescue() || std::env::var_os(RENEWED).is_some() {
+        return;
+    }
+    if let Err(e) = fetch_newer(ui, rep, s) {
+        say!(rep, "Rettungssystem bleibt bei {VERSION}: {e:#}");
+    }
+}
+
+fn fetch_newer(ui: &Ui, rep: &Report, s: &Server) -> Result<()> {
+    let c = Client::new(&s.url, &s.fingerprint, String::new())?;
+    let get = |name: &str, time| c.send(Method::GET, &format!("/dl/agents/{}/{name}", os::PLATFORM), None, Duration::from_secs(time));
+    let ask = || Ok(get("VERSION", 5)?.text()?.trim().to_owned());
+    let p = ui.progress("Verbinde mit dem Server");
+    p.set(0.0, &["Suche nach einer neueren Fassung des Rettungssystems"]);
+    // Direkt nach dem Start ist das Netz manchmal noch nicht ganz bereit
+    let mut n = 0;
+    let version = loop {
+        match ask() {
+            Err(e) if n < 3 && status(&e).is_none() => n += 1,
+            r => break r?,
+        }
+        sleep(Duration::from_secs(2));
+    };
+    drop(p);
+    if version == VERSION || version.is_empty() {
+        return Ok(());
+    }
+    say!(rep, "Hole das Rettungssystem {version} vom Server");
+    let p = ui.progress("Rettungssystem wird aktualisiert");
+    p.set(0.0, &[&format!("{VERSION} → {version}")]);
+    let own = std::env::current_exe()?;
+    let new = own.with_file_name(format!("neu-{}", os::PROGRAM));
+    let mut f = File::create(&new)?;
+    get(os::PROGRAM, 300)?.copy_to(&mut f)?;
+    f.sync_all()?;
+    drop(f);
+    drop(p);
+    os::executable(&new)?;
+    let out = Command::new(&new).arg("version").output()?;
+    ensure!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(&version), "die neue Fassung startet nicht");
+    ui.close();
+    os::replace(Command::new(&new).args(std::env::args_os().skip(1)).env(RENEWED, "1"))
 }
 
 /// Gibt der Server die Zeit vor?
@@ -706,7 +761,11 @@ fn session(ui: &Ui, log: &Log, auto: bool) -> Result<End> {
             if auto {
                 menu::saved_network(ui, &rep, &t.network);
             }
-            menu::connect(ui, &rep, t)?
+            let order = menu::connect(ui, &rep, t)?;
+            if order.is_some() {
+                renew(ui, &rep, &ui.server());
+            }
+            order
         }
         None => match menu::choose(ui, &rep) {
             menu::Choice::Order(o) => Some(*o),

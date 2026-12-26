@@ -9,10 +9,12 @@ function medium(kind, title, r) {
   const built = win ? r.built : r.linux_built;
   const agent = win ? r.agent_win : r.agent_linux;
   const other = (image || iso) && built?.agent && agent && built.agent !== agent;
-  const old = other && !newer(built.agent, agent);
+  // Ab dieser Fassung holt es sich beim Start die aktuelle vom Server
+  const renews = built?.agent && !newer('0.8.0+rc11', built.agent);
+  const old = other && !renews && !newer(built.agent, agent);
   const rows = [['Boot-ISO', iso ? 'Vorhanden' : 'Fehlt'], [win ? 'WinPE-Image für PXE' : 'Kernel und Initramfs für PXE', image ? 'Vorhanden' : 'Fehlt']];
   if (built?.time) rows.push(['Erstellt', when(built.time) + (built.source === 'upload' ? ', hochgeladen' : '')]);
-  if (built?.agent) rows.push(['Agent', built.agent + (old ? ` (aktuell: ${agent})` : other ? ` (neuer als der Server: ${agent})` : '')]);
+  if (built?.agent) rows.push(['Agent', built.agent + (old ? ` (aktuell: ${agent})` : other && !newer(built.agent, agent) ? `, holt beim Start ${agent}` : other ? ` (neuer als der Server: ${agent})` : '')]);
   if (built?.drivers) rows.push(['Treiber', 'Zusatztreiber enthalten']);
   return h('section', { class: 'block' },
     h('h3', {}, title, old ? state('warn', 'Agent veraltet') : image && iso ? state('ok', 'Bereit') : image || iso ? state('warn', 'Unvollständig') : state('off', 'Nicht eingerichtet')),
@@ -55,7 +57,7 @@ function upload(reload) {
   }), { left: true }),
   fold('So entsteht das Archiv', h('ol', {},
     h('li', {}, 'Build-Paket herunterladen und auf einem anderen PC entpacken. Er braucht keine Verbindung zum Backup-Server.'),
-    h('li', {}, 'Windows: mit installiertem ADK und WinPE-Add-on ', h('code', {}, 'bauen.cmd'), ' als Administrator ausführen. Linux: unter Debian oder Ubuntu mit Internetzugang ', h('code', {}, 'sudo bash bauen.sh'), ' ausführen.'),
+    h('li', {}, 'Windows: ', h('code', {}, 'bauen.cmd'), ' als Administrator ausführen. Linux: unter Debian oder Ubuntu mit Internetzugang ', h('code', {}, 'sudo bash bauen.sh'), ' ausführen.'),
     h('li', {}, 'Das erzeugte Archiv hier hochladen. Der Server nimmt nur Archive aus seinem eigenen Build-Paket an.'))));
 }
 
