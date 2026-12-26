@@ -425,15 +425,16 @@ export const model = (h?: Hardware) =>
   h?.model?.startsWith(h.manufacturer ?? "")
     ? h.model
     : [h?.manufacturer, h?.model].filter(Boolean).join(" ");
-// Das Rettungssystem auf dem Server, wenn es älter ist als der Agent dort.
+// Das Rettungssystem auf dem Server, wenn es älter ist als der Agent dort und
+// sich beim Start nicht selbst aktualisiert.
 // Zu 0.8.0+rc9 ist 0.8.0 neuer, deshalb das z
 export function oldRescue(r: Rescue | undefined, windows: boolean) {
   const has = (windows ? r?.built : r?.linux_built)?.agent;
   const now = windows ? r?.agent_win : r?.agent_linux;
   const key = (v: string) => (v.includes("+") ? v : v + "z");
-  return has &&
-    now &&
-    key(has).localeCompare(key(now), "en", { numeric: true }) < 0
+  const older = (a: string, b: string) =>
+    key(a).localeCompare(key(b), "en", { numeric: true }) < 0;
+  return has && now && older(has, now) && older(has, "0.8.0+rc11")
     ? { has, now }
     : undefined;
 }

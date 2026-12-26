@@ -2,7 +2,7 @@
 //! oder mit einem Code aus der Weboberfläche. Dazu das Einrichten des Netzes.
 
 use super::ui::{Server, Ui, addresses};
-use super::{Net, Order, Source, Ticket, cards, os, save};
+use super::{Net, Order, Source, Ticket, cards, os, renew, save};
 use crate::client::Client;
 use crate::report::Report;
 use crate::system::Nic;
@@ -221,6 +221,9 @@ pub fn choose(ui: &Ui, rep: &Report) -> Choice {
             show_error(ui, network(ui, rep));
         }
     }
+    if has_address() {
+        renew(ui, rep, &ui.server());
+    }
     loop {
         let found =
             if files.is_empty() { "Exportdatei von einer USB-Platte" } else { &*format!("{} Exportdatei(en) gefunden", files.len()) };
@@ -246,7 +249,10 @@ pub fn choose(ui: &Ui, rep: &Report) -> Choice {
             Some(2) => from_code(ui, rep),
             Some(3) => save::exports(ui, rep).and_then(|f| f.map_or(Ok(None), |(share, files)| from_file(ui, &files, Some(share)))),
             Some(4) => save::start(ui, rep).map(|()| None),
-            Some(5) => network(ui, rep).map(|()| None),
+            Some(5) => network(ui, rep).map(|()| {
+                renew(ui, rep, &ui.server());
+                None
+            }),
             Some(6) => {
                 change_server(ui);
                 Ok(None)

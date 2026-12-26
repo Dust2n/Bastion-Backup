@@ -20,6 +20,7 @@ use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Mutex;
 use std::thread;
 
@@ -96,6 +97,19 @@ pub fn configured() -> Server {
     };
     let s = all.into_iter().flatten().find_map(read).unwrap_or_default();
     Server::new(&s.url, &s.fingerprint)
+}
+
+pub const PLATFORM: &str = "windows-amd64";
+pub const PROGRAM: &str = "bastion-agent.exe";
+
+pub fn executable(_: &Path) -> Result<()> {
+    Ok(())
+}
+
+/// Macht mit `c` anstelle dieses Programms weiter.
+pub fn replace(c: &mut Command) -> Result<()> {
+    let code = c.status()?.code();
+    std::process::exit(code.unwrap_or(1))
 }
 
 /// Netz und Treiber richtet `wpeinit` vor dem Start ein. Buchstaben bekommen
@@ -482,7 +496,7 @@ pub fn make_bootable(job: &Job, m: &mut Mounts, rep: &Report, _: &Snapshot, _: &
     Ok(())
 }
 
-fn in_rescue() -> bool {
+pub fn in_rescue() -> bool {
     registry::machine("SYSTEM\\CurrentControlSet\\Control\\MiniNT").is_ok()
 }
 

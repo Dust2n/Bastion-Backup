@@ -50,7 +50,10 @@ def content(*dirs):
             f" {find} -type f -print0 | xargs -0 sha256sum) | LC_ALL=C sort | sha256sum")
 
 
-SYSTEM = content("/usr", "/home", "/opt", "/var/lib/dpkg")
+# Agent mit einer anderen Version, optional. Den Klon aktualisiert der Server
+# dann von sich aus, deshalb zählt /opt nicht mit.
+NEWER = os.environ.get("BASTION_NEWER")
+SYSTEM = content("/usr", "/home", "/var/lib/dpkg", *([] if NEWER else ["/opt"]))
 DATA = content("/srv", "/daten2")
 
 
@@ -233,6 +236,12 @@ def main():
     p.until("Gastagent", lambda: answers(source), 60)
     before = ids()
     build_medium()
+    if NEWER:
+        # Neuere Fassung auf dem Server: Das Rettungssystem holt sie sich beim Start
+        os.makedirs(p.DATA + "/agents/linux-amd64")
+        shutil.copy(NEWER, p.DATA + "/agents/linux-amd64/bastion-agent")
+        with open(p.DATA + "/agents/linux-amd64/VERSION", "w") as f:
+            f.write(p.sh(NEWER, "version").split()[-1])
     start_server()
     password = p.first_password()
     s = p.setup(password)
@@ -315,7 +324,8 @@ def main():
         m.see("ALLE DATEN")
         assert os.stat(target).st_blocks == 0, "vor der Bestätigung geschrieben"
         # Zum Prüfen dieses Hinweises Server und Agent verschieden benennen (BASTION_VERSION)
-        versions = [p.sh(x, "version").split()[-1] for x in (server, go_agent)]
+        versions = [p.sh(x, "version").split()[-1] for x in (server, NEWER or go_agent)]
+        assert versions[1] in m.screen(), (versions, m.screen())
         assert m.outdated == (versions[0] != versions[1]), versions
         m.keys("JA\r")
         m.done()

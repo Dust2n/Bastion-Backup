@@ -19,7 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write, stdin, stdout};
 use std::net::Ipv4Addr;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -87,6 +88,22 @@ pub fn set_keyboard(english: bool) -> bool {
 pub fn configured() -> Server {
     let s: Server = fs::read(CONFIG).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     Server::new(&s.url, &s.fingerprint)
+}
+
+pub const PLATFORM: &str = if cfg!(target_arch = "aarch64") { "linux-arm64" } else { "linux-amd64" };
+pub const PROGRAM: &str = "bastion-agent";
+
+pub fn in_rescue() -> bool {
+    Path::new(CONFIG).exists()
+}
+
+pub fn executable(p: &Path) -> Result<()> {
+    Ok(fs::set_permissions(p, fs::Permissions::from_mode(0o755))?)
+}
+
+/// Macht mit `c` anstelle dieses Programms weiter.
+pub fn replace(c: &mut Command) -> Result<()> {
+    Err(c.exec().into())
 }
 
 pub fn prepare() {

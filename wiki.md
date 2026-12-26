@@ -385,15 +385,17 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 
 ### Erstellen auf einem anderen PC (Server ohne Internet)
 
-Der Bau braucht Internet (Windows ADK bzw. Debian-Paketquellen), der Bastion-Server nicht:
+Der Bau braucht Internet (einmal für das Windows ADK bzw. für die Debian-Paketquellen), der Bastion-Server nicht:
 
 1. **Verwaltung → Rettungssysteme** → „Build-Paket herunterladen“ (Windows oder Linux). Das Paket enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
 2. Auf einen PC mit Internet bringen. Er muss den Bastion-Server nicht erreichen. Entpacken und nach `LIESMICH.txt` bauen:
-   - Windows (ADK + WinPE-Add-on): `bauen.cmd` als Administrator. Treiber (z. B. VirtIO, RAID/NVMe) vorher in den Ordner `treiber` legen.
+   - Windows: `bauen.cmd` als Administrator. Fehlen Windows ADK oder WinPE-Add-on, lädt und installiert es sie von Microsoft. Treiber (z. B. VirtIO, RAID/NVMe) vorher in den Ordner `treiber` legen.
    - Debian/Ubuntu: `sudo bash bauen.sh`
 3. Das Ergebnis `bastion-rescue-winpe-upload.zip` bzw. `bastion-rescue-linux-upload.tar.gz` unter **Rettungssysteme** → „Rettungssystem hochladen“ auswählen.
 
-Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn ein neuerer Agent bereitsteht. Denselben Hinweis gibt es vor jeder Wiederherstellung, die das Rettungssystem braucht. Ein älterer Stick meldet es am Rechner selbst, bevor etwas überschrieben wird (Sticks ab 0.8.0+rc10).
+Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn es veraltet ist. Denselben Hinweis gibt es vor jeder Wiederherstellung, die das Rettungssystem braucht.
+
+**Aktualisierung:** Ein Rettungssystem ab 0.8.0+rc11 holt sich beim Start die aktuelle Fassung vom Server und muss nach Updates nicht neu gebaut werden, auch nicht auf einem USB-Stick. Es nimmt sie nur an, wenn der Server das hinterlegte Zertifikat zeigt. Ohne Verbindung läuft es mit der eigenen Fassung weiter. Passt diese nicht zum Server, steht das am Rechner, bevor etwas überschrieben wird.
 
 ### Erstellen von Hand
 
@@ -403,8 +405,8 @@ Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers
 | Linux | `sudo rescue/linux/build.sh --server … --fingerprint … --agent dist/linux-amd64/bastion-agent --out <data>/rescue` | Kernel, initrd, ISO |
 | PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann unter **Rettungssysteme** einschalten | iPXE-Menü per proxyDHCP |
 
-- WinPE braucht Windows ADK + WinPE-Add-on. Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
-- **Nach jedem Agent-Update das WinPE neu bauen**, damit Rettungsprogramm und Agent zusammenpassen.
+- Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
+- Neu bauen ist nur nötig für neue Treiber oder wenn sich Adresse oder Zertifikat des Servers ändern.
 - **Neu bauen:** Das WinPE entsteht auf einem Windows-PC, siehe [Erstellen auf einem anderen PC](#erstellen-auf-einem-anderen-pc-server-ohne-internet). Zusätzliche Treiber gehören dort in den Ordner `treiber`.
 - Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch. Nur ohne `WinPE-SecureStartup` lassen sich keine BitLocker-Laufwerke sichern.
 
