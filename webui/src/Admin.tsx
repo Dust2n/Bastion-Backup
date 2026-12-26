@@ -1391,8 +1391,8 @@ function Maintenance() {
       <Block title="Rettungsmedien">
         <Facts
           rows={[
-            ["Windows", medium(r?.winpe_iso, "bastion-rescue-winpe.iso")],
-            ["Linux", medium(r?.linux_iso, "bastion-rescue-linux.iso")],
+            ["Nur Windows", medium(r?.winpe_iso, "bastion-rescue-winpe.iso")],
+            ["Windows und Linux", medium(r?.linux_iso, "bastion-rescue-linux.iso")],
           ]}
         />
         <div className="actions left">

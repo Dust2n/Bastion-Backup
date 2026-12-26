@@ -6,6 +6,9 @@
 #[cfg_attr(unix, path = "save/linux.rs")]
 mod os;
 
+#[cfg(unix)]
+pub use os::lock;
+
 use super::menu::{SHORT, day, login, network, show_error};
 use super::ui::{OFF, ON, Ui};
 use super::{Disk, Export, cards, exports_in, gauges, span};
@@ -62,6 +65,7 @@ impl Offline {
     fn describe(&self, p: &Params) -> Result<Snapshot> {
         Ok(Snapshot {
             hostname: self.hostname.clone(),
+            os: self.machine.os.clone(),
             os_version: self.version.clone(),
             layout: Some(serde_json::to_value(&self.machine)?),
             warnings: self.warnings.clone(),
@@ -474,7 +478,7 @@ fn to_server(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {
     let hint = "Anmelden mit einem Bastion-Benutzer (Rolle Administrator oder Backup-Operator).";
     let Some((server, c)) = login(ui, hint, true)? else { return Ok(false) };
     let mut known: Vec<Known> = c.get_json::<Option<_>>("/api/agents", SHORT)?.unwrap_or_default();
-    known.retain(|k| k.removed == 0 && k.os == std::env::consts::OS && k.hostname.eq_ignore_ascii_case(&src.hostname));
+    known.retain(|k| k.removed == 0 && k.os == src.machine.os && k.hostname.eq_ignore_ascii_case(&src.hostname));
     let mut agent = String::new();
     if !known.is_empty() {
         let last = |k: &Known| if k.last_backup > 0 { day(k.last_backup) } else { "–".into() };
@@ -495,7 +499,7 @@ fn to_server(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {
         params: Params,
     }
     let macs: Vec<_> = cards().into_iter().map(|c| c.mac).collect();
-    let body = json!({"agent_id": agent, "hostname": src.hostname, "os": std::env::consts::OS, "os_version": src.version, "arch": arch(),
+    let body = json!({"agent_id": agent, "hostname": src.hostname, "os": src.machine.os, "os_version": src.version, "arch": arch(),
         "macs": macs, "layout": src.machine});
     let begun: Option<Begun> = c.post("/api/rescue/backup", &body, SHORT).map_err(|e| match status(&e) {
         Some(404 | 405 | 501) => anyhow!("Dieser Bastion-Server ist zu alt dafür. Bitte zuerst den Server aktualisieren"),

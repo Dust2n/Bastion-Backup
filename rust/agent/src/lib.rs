@@ -8,6 +8,7 @@ mod clock;
 mod config;
 pub mod direct;
 mod exclude;
+mod foreign;
 mod hardware;
 #[cfg(windows)]
 mod hyperv;

@@ -12,7 +12,7 @@ use bastion_core::human;
 use bastion_core::model::{Id, Info, Snapshot};
 use crossbeam_channel::bounded;
 use std::fs::{self, File, OpenOptions};
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -25,9 +25,35 @@ struct Bundle {
     done: Mutex<Option<Out>>,
 }
 
+/// Schreibt regelmäßig alles auf die Platte. Sonst liegen viele GB im
+/// Arbeitsspeicher, und das Backup steht am Ende minutenlang bei 99 %.
+#[derive(Debug)]
+struct Steady {
+    file: File,
+    open: usize,
+}
+
+const SYNC: usize = 256 << 20;
+
+impl Write for Steady {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let n = self.file.write(b)?;
+        self.open += n;
+        if self.open >= SYNC {
+            self.open = 0;
+            self.file.sync_data()?;
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Auf USB-Platten schreibt Windows jeden Aufruf sofort weg. Kleine Stücke
 /// bremsen dort auf wenige MB/s.
-type Out = BufWriter<File>;
+type Out = BufWriter<Steady>;
 const BUFFER: usize = 16 << 20;
 
 impl Bundle {
@@ -86,11 +112,11 @@ pub fn write(to: &Path, pass: &str, info: &Info, f: impl FnOnce(Arc<dyn Store>) 
     ensure!(!file.exists(), "{} gibt es schon", file.display());
     let part = unfinished(&file);
     let new = private(OpenOptions::new().write(true).create_new(true)).open(&part).with_context(|| part.display().to_string())?;
-    let r = Writer::new(BufWriter::with_capacity(BUFFER, new), pass, info).and_then(|w| {
+    let r = Writer::new(BufWriter::with_capacity(BUFFER, Steady { file: new, open: 0 }), pass, info).and_then(|w| {
         let b = Arc::new(Bundle { w: RwLock::new(Some(w)), done: Mutex::default() });
         let out = f(b.clone())?;
         let end = lock(&b.done).take().context("Exportdatei nicht abgeschlossen")?;
-        end.into_inner()?.sync_all().context("Exportdatei schreiben")?;
+        end.into_inner()?.file.sync_all().context("Exportdatei schreiben")?;
         fs::rename(&part, &file)?;
         Ok(out)
     });

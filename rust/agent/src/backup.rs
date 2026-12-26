@@ -11,7 +11,7 @@ use crate::report::{Outcome, Report};
 use crate::say;
 use crate::system::{self, Snaps, Source};
 use crate::upload::Uploader;
-use crate::walk::{Place, Walk};
+use crate::walk::{Place, walk};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::chunker::{self, Chunker};
 use bastion_core::model::{Blob, ChunkReader, Id, Kind, Node, Snapshot, Volume, nullable, read_tree};
@@ -120,10 +120,10 @@ fn unchanged(old: &Node, n: &Node) -> bool {
     key(old) == key(n) && (old.inline.is_some() || !old.chunks.is_empty() || old.stream_size == 0)
 }
 
-fn known(store: &dyn Store, old: &Volume) -> Result<Known> {
+fn known(store: &dyn Store, old: &Volume, windows: bool) -> Result<Known> {
     let mut known = Known::new();
     read_tree(ChunkReader::new(&old.tree, |id| store.get(id)), |mut n| {
-        if n.kind == Kind::File || cfg!(windows) && n.kind == Kind::Dir {
+        if n.kind == Kind::File || windows && n.kind == Kind::Dir {
             let path = std::mem::take(&mut n.path);
             n.xattrs.clear();
             n.file_id = String::new();
@@ -139,6 +139,8 @@ struct Run<'a> {
     rep: &'a Report,
     p: &'a Params,
     up: &'a Uploader,
+    /// Das gesicherte System ist ein Windows.
+    windows: bool,
     /// Das System auf den Quellen läuft nicht: `import` oder `offline`.
     idle: Option<&'static str>,
     snaps: Option<&'a Snaps>,
@@ -151,7 +153,7 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn excludes(&self, src: &Source) -> Excludes {
-        let mut e = Excludes::default();
+        let mut e = Excludes::new(self.windows);
         self.p.excludes.iter().for_each(|x| e.add(&src.path, x));
         for x in &self.p.exclude_paths {
             if e.add_below(&src.path, x) {
@@ -159,7 +161,7 @@ impl Run<'_> {
             }
         }
         if self.p.kind == "image" {
-            exclude::SYSTEM.iter().for_each(|x| e.add("", x));
+            exclude::system(self.windows).iter().for_each(|x| e.add("", x));
         }
         e
     }
@@ -175,13 +177,13 @@ impl Run<'_> {
             size: src.size,
             used: src.used,
             snapshot: "none".into(),
-            win_stream: cfg!(windows),
+            win_stream: self.windows,
             ..Volume::default()
         };
         let mut snap = None;
         if let Some(how) = self.idle {
             // Da ändert sich nichts
-            vol.root = if cfg!(windows) { format!("{}\\", src.key) } else { src.key.clone() };
+            vol.root = if self.windows { format!("{}\\", src.key) } else { src.key.clone() };
             vol.snapshot = how.into();
         } else if let Some(snaps) = self.snaps {
             let (mount, rel) = system::volume_of(&src.path);
@@ -198,7 +200,7 @@ impl Run<'_> {
         }
         let root = snap.as_ref().map_or_else(|| PathBuf::from(&src.path), |(s, rel)| s.root.join(rel));
         let skip = self.excludes(src);
-        let known = match old.map(|v| known(self.store, v)) {
+        let known = match old.map(|v| known(self.store, v, self.windows)) {
             None => Known::new(),
             Some(Ok(k)) => {
                 say!(rep, "Inkrementell: {} bekannte Dateien aus dem letzten Backup", k.len());
@@ -240,10 +242,11 @@ impl Run<'_> {
                 });
             }
             drop(todo);
+            let windows = self.windows;
             let walk = s.spawn(move || {
                 let entry = |mut node: Node, place: Option<Place>| {
                     let Some(place) = place else { return order.send(Ordered::Ready(node)).is_ok() };
-                    if let Some(old) = known.get(&node.path).filter(|o| unchanged(o, &node) && !exclude::always_read(&node.path)) {
+                    if let Some(old) = known.get(&node.path).filter(|o| unchanged(o, &node) && !exclude::always_read(windows, &node.path)) {
                         up.mark_known(&old.chunks);
                         (node.chunks, node.inline, node.stream_size) = (old.chunks.clone(), old.inline.clone(), old.stream_size);
                         return order.send(Ordered::Ready(node)).is_ok();
@@ -251,7 +254,7 @@ impl Run<'_> {
                     let (done, wait) = bounded(1);
                     order.send(Ordered::Wait(wait)).is_ok() && jobs.send(Job { node, place, done }).is_ok()
                 };
-                Walk::new(skip, entry, |p: &str, e: io::Error| problem(p, &e)).run(root)
+                walk(windows, root, skip, entry, |p: &str, e: io::Error| problem(p, &e))
             });
             // Bei einem Fehler endet die Schleife. `ordered` fällt dann weg,
             // und der Durchlauf hört von selbst auf.
@@ -393,8 +396,20 @@ pub fn save(
     let (files, bytes, new) = thread::scope(|s| -> Result<_> {
         let up = Uploader::start(s, store.clone(), &rep.cancel, p.bandwidth_kbps);
         rep.update(|p| p.set(0, 0, total));
-        let mut run =
-            Run { store: &*store, rep, p, up: &up, idle, snaps: snaps.as_ref(), total, files: 0, bytes: 0, named: AtomicI64::new(0) };
+        let windows = snap.os == "windows";
+        let mut run = Run {
+            store: &*store,
+            rep,
+            p,
+            windows,
+            up: &up,
+            idle,
+            snaps: snaps.as_ref(),
+            total,
+            files: 0,
+            bytes: 0,
+            named: AtomicI64::new(0),
+        };
         let read = sources.iter().try_for_each(|src| {
             let old = old.iter().flat_map(|o| &o.volumes).find(|v| v.key == src.key);
             snap.volumes.push(run.volume(src, old, &mut snap.warnings).with_context(|| src.key.clone())?);

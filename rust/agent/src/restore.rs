@@ -6,6 +6,9 @@ mod os;
 
 pub use os::Target;
 
+#[cfg(unix)]
+mod ntfs;
+
 use crate::upload::{Cancel, lock};
 use anyhow::{Context, Result, anyhow, ensure};
 use bastion_core::model::{ChunkReader, Id, Kind, Node, Volume, read_tree};
@@ -13,6 +16,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
+use std::path::Path;
 use std::sync::Mutex;
 use std::thread;
 
@@ -38,6 +42,16 @@ pub enum Existing {
     Keep,
     /// Die Datei aus der Sicherung bekommt einen anderen Namen.
     Rename,
+}
+
+/// Ziel für ein ganzes Volume im Rettungssystem.
+pub fn whole(root: &Path, os: &str, fs: &str) -> Result<Box<dyn Sink>> {
+    #[cfg(unix)]
+    if os == "windows" {
+        return Ok(Box::new(ntfs::Ntfs::new(root, fs.eq_ignore_ascii_case("ntfs"))));
+    }
+    let _ = (os, fs);
+    Ok(Box::new(Target::new(root, Rights::Full, Existing::Replace)?))
 }
 
 impl From<&str> for Existing {

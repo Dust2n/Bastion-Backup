@@ -15,8 +15,8 @@ mod vm;
 use crate::client::{Client, Store, status};
 use crate::hardware::{self, HardwareDisk};
 use crate::report::{Log, Outcome, Report};
-use crate::restore::{self, Existing, Rights, Target};
-use crate::system::{Nic, nics, uefi, write_private};
+use crate::restore;
+use crate::system::{Nic, nics, uefi};
 use crate::{VERSION, clock, say};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::bundle::Reader;
@@ -30,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{self, File};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -316,6 +317,22 @@ impl<'a> Meter<'a> {
     }
 }
 
+/// Hier merkt sich Windows misslungene Starts. Lief der gesicherte Rechner beim
+/// Ausschalten noch, käme sonst statt Windows eine Fehlerseite.
+const BOOT_LOG: &str = "bootstat.dat";
+
+fn forget_failed_boots(file: &Path) -> std::io::Result<()> {
+    let mut f = File::options().read(true).write(true).open(file)?;
+    let mut b = [0; 0x31];
+    f.read_exact(&mut b)?;
+    (b[0x0a], b[0x0b]) = (1, 1); // letzter Start und letztes Ausschalten in Ordnung
+    if b[0] == 200 {
+        b[0x30] = 0; // Versuche seit dem letzten gelungenen Start
+    }
+    f.rewind()?;
+    f.write_all(&b)
+}
+
 fn step(rep: &Report, view: &Progress, percent: f64, text: &str) {
     rep.log(text);
     view.set(percent, &[text]);
@@ -502,12 +519,12 @@ impl Session<'_> {
         if snap.kind == "vm" {
             return self.vm();
         }
-        ensure!(snap.os == std::env::consts::OS, "{} ist ein {}-System, dafür das passende Rettungssystem starten", snap.hostname, snap.os);
+        os::supports(&snap.os).with_context(|| snap.hostname.clone())?;
         let machine = layout::machine(snap)?.context("das Backup enthält kein Datenträger-Layout (kein Image-Backup)")?;
         let sizes = layout::volume_sizes(snap);
         let (src, more) = system_and_more(&machine)?;
         let (mut src, more) = (src.with_sizes(&sizes), more.iter().map(|d| d.with_sizes(&sizes)).collect::<Vec<_>>());
-        if cfg!(windows) {
+        if snap.os == "windows" {
             adapt(&mut src, uefi());
         }
         let mut free = self.disks()?;
@@ -548,7 +565,7 @@ impl Session<'_> {
         jobs.iter().for_each(|j| self.wrote(j.disk));
         let numbers: Vec<_> = jobs.iter().map(|j| j.disk.number.to_string()).collect();
         step(rep, &view, 2.0, &format!("Partitioniere Datenträger {}", numbers.join(" und ")));
-        let mut mounts = os::partition(&jobs).context("Partitionieren")?;
+        let mut mounts = os::partition(&jobs, &snap.os).context("Partitionieren")?;
         self.volumes(&mounts, &view)?;
         step(rep, &view, 97.0, "Mache das System startfähig");
         os::make_bootable(&jobs[0], &mut mounts, rep, snap, &machine).context("Bootloader")?;
@@ -560,7 +577,7 @@ impl Session<'_> {
     fn guest(&mut self) -> Result<()> {
         let (order, rep) = (self.order, self.rep);
         let snap = &order.snap;
-        ensure!(snap.os == std::env::consts::OS, "Rettungsmedium passt nicht zum Image");
+        os::supports(&snap.os)?;
         let machine = layout::machine(snap)?.context("Partitionslayout fehlt")?;
         let src = layout::image_disks(snap)?;
         ensure!((machine.firmware == "uefi") == uefi(), "falsche VM-Generation");
@@ -577,11 +594,11 @@ impl Session<'_> {
         let view = self.ui.progress(&format!("Image als {name}-VM"));
         jobs.iter().for_each(|j| self.wrote(j.disk));
         step(rep, &view, 2.0, "Erstelle Partitionen auf den neuen virtuellen Festplatten");
-        let mut mounts = os::partition(&jobs)?;
+        let mut mounts = os::partition(&jobs, &snap.os)?;
         self.volumes(&mounts, &view)?;
         step(rep, &view, 97.0, &format!("Bereite {name}-Treiber und Bootloader vor"));
         self.new_identity(&mounts, &src[0])?;
-        os::prepare_guest(kind, &mounts)?;
+        os::prepare_guest(kind, &mounts, &src[0])?;
         os::make_bootable(&jobs[0], &mut mounts, rep, snap, &machine)?;
         self.mark_restored(&mounts, &src[0]);
         mounts.flush()
@@ -602,8 +619,8 @@ impl Session<'_> {
                 continue;
             };
             meter.step(done, &format!("Stelle {} wieder her ({})", v.key, human(v.bytes)));
-            let mut target = Target::new(dir, Rights::Full, Existing::Replace)?;
-            let st = restore::volume(&get, v, &mut target, &[], &rep.cancel, &mut |st| {
+            let mut target = restore::whole(dir, &order.snap.os, &v.fs)?;
+            let st = restore::volume(&get, v, &mut *target, &[], &rep.cancel, &mut |st| {
                 meter.show(&format!("{} · {} Dateien", v.key, st.files), files + st.files, done + st.bytes);
             })
             .with_context(|| v.key.clone())?;
@@ -640,7 +657,7 @@ impl Session<'_> {
             ensure!(!id.agent_id.is_empty() && !id.secret.is_empty(), "Antwort ohne Kennung");
             cfg["agent_id"] = json!(id.agent_id);
             cfg["secret"] = json!(id.secret);
-            write_private(&file, &serde_json::to_vec_pretty(&cfg)?)?;
+            os::write_private(&file, &serde_json::to_vec_pretty(&cfg)?)?;
             Ok(id.agent_id)
         };
         match change() {
@@ -662,7 +679,7 @@ impl Session<'_> {
         }
         let now = clock::now().timestamp().as_second();
         let note = json!({"job_id": self.order.ticket.job_id, "snapshot_id": self.order.snap.id, "time": now});
-        if let Err(e) = write_private(&dir.join("restored.json"), note.to_string().as_bytes()) {
+        if let Err(e) = os::write_private(&dir.join("restored.json"), note.to_string().as_bytes()) {
             say!(self.rep, "Hinweis für den Agent nicht geschrieben: {e:#}");
         }
     }

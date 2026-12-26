@@ -184,7 +184,7 @@ fn number<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     })
 }
 
-fn sys(name: &str, what: &str) -> i64 {
+pub fn sys(name: &str, what: &str) -> i64 {
     fs::read_to_string(format!("/sys/class/block/{name}/{what}")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
 }
 
@@ -467,6 +467,7 @@ pub fn mkfs(dev: &str, fs_type: &str, uuid: &str, label: &str) -> Result<()> {
         "btrfs" => (vec!["-f", "-q"], ["-U", uuid], "-L"),
         "vfat" => (vec!["-F", "32"], ["-i", &short], "-n"),
         "swap" => (vec![], ["-U", uuid], "-L"),
+        "ntfs" => (vec!["-Q", "-q", "-F"], ["", ""], "-L"),
         _ => bail!("Dateisystem {fs_type} wird nicht unterstützt"),
     };
     if !uuid.is_empty() {

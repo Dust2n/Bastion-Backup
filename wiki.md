@@ -136,7 +136,7 @@ sudo apt install ./bastion-server_<Version>_amd64.deb
 - Bei der Installation werden die Agents nach `<data>/agents` kopiert, der Dienst gestartet und die Zugangsdaten für die erste Anmeldung angezeigt.
 - Nach einer Änderung in `/etc/default/bastion-server`: `sudo systemctl restart bastion-server`. Beim Wechsel des Datenverzeichnisses den alten Inhalt mitnehmen.
 - War der Server vorher mit `-install-service` eingerichtet, hat `/etc/systemd/system/bastion-server.service` Vorrang; die Installation weist darauf hin, wie man auf die Paket-Unit umstellt.
-- Für das Linux-Rettungssystem zusätzlich `debootstrap cpio zstd` (ISO: `grub-pc-bin grub-efi-amd64-bin xorriso mtools`) installieren.
+- Für das Linux-Rettungssystem zusätzlich `debootstrap cpio zstd` (ISO: `grub-common grub-pc-bin xorriso mtools`) installieren.
 - `sudo apt remove bastion-server` beendet den Dienst; das Datenverzeichnis bleibt auch bei `purge` erhalten.
 
 Danach:
@@ -413,6 +413,20 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 
 ## 9. Rettungssystem (WinPE / Linux / PXE)
 
+### Welches Medium?
+
+**Meist reicht das Linux-Medium.** Es sichert und spielt Linux und Windows zurück, bringt die Treiber für gängige Netzwerkkarten und Platten mit und startet auch mit Secure Boot. Zum Bauen genügt ein Debian- oder Ubuntu-Rechner.
+
+| | Linux-Medium | Windows-Medium (WinPE) |
+|---|---|---|
+| Linux sichern und wiederherstellen | ja | nein |
+| Windows mit UEFI | ja | ja |
+| Windows im alten BIOS-Modus | nur sichern | ja |
+| Laufwerke mit ReFS oder Datendeduplizierung | nein | ja |
+| BitLocker-Laufwerke sichern | ja, mit Wiederherstellungsschlüssel | ja, mit Wiederherstellungsschlüssel |
+
+Das Linux-Medium spielt auch Backups zurück, die der Agent unter Windows gemacht hat.
+
 ### Erstellen auf einem anderen PC (Server ohne Internet)
 
 Der Bau braucht Internet (einmal für das Windows ADK bzw. für die Debian-Paketquellen), der Bastion-Server nicht:
@@ -460,7 +474,7 @@ Vor dem Start: Zusammenfassung mit neuem Partitionsplan und rote Sicherheitsabfr
 
 ### Rechner ohne Agent sichern
 
-Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nichts, das System darauf bleibt unverändert. Windows braucht das WinPE-Medium, Linux das Linux-Medium.
+Das Rettungssystem sichert den Rechner, auf dem es läuft. Installiert wird nichts, das System darauf bleibt unverändert. Das passende Medium zeigt [die Übersicht](#welches-medium).
 
 1. Rechner vom Rettungsmedium starten, „Diesen Rechner sichern“ wählen.
 2. Laufwerke wählen. Alle internen sind angekreuzt, die Leertaste wählt einzelne ab. Was zum Starten nötig ist, kommt immer mit.
@@ -795,7 +809,7 @@ Protokolle:
 - **Abweichende Hardware:** Treiber werden nicht in das wiederhergestellte Windows injiziert (kein „Universal Restore“).
 - **VSS:** Liegt auch nur eine Datenbank einer SQL-Server-Instanz teilweise auf einem Laufwerk, das nicht im Backup ist, macht SQL Server für alle nicht mit und das Backup warnt. Dann das Laufwerk mitsichern.
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
-- **EFS-Dateien** werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
+- **EFS-Dateien** und Dateien, die nur in der Cloud liegen (OneDrive), werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
 - **Speicherziele:** Ordner und eingehängte Freigaben; kein S3 / unveränderlicher Speicher.
 - **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).

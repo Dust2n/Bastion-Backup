@@ -2,9 +2,10 @@
 
 use super::Disk;
 use super::ui::Server;
+use crate::foreign::{PsDisk, PsPart};
 use crate::report::Report;
 use crate::say;
-use crate::system::{PsDisk, PsPart, hostname, run};
+use crate::system::{hostname, run};
 use anyhow::{Context, Result, ensure};
 use bastion_core::layout::{self, Machine, Planned};
 use bastion_core::model::Snapshot;
@@ -446,8 +447,16 @@ fn label_arg(label: &str) -> String {
     if l.is_empty() { l } else { format!(" label=\"{l}\"") }
 }
 
+pub use crate::system::write_private;
+
+/// Kann dieses Rettungssystem das zurückspielen? Vor dem Löschen gefragt.
+pub fn supports(os: &str) -> Result<()> {
+    ensure!(os == "windows", "das ist ein Linux-System. Dafür das Linux-Rettungssystem starten");
+    Ok(())
+}
+
 /// Teilt die Platten auf. Die erste trägt das System.
-pub fn partition(jobs: &[Job]) -> Result<Mounts> {
+pub fn partition(jobs: &[Job], _: &str) -> Result<Mounts> {
     let mut m = Mounts { dirs: HashMap::new(), letters: vec![], system: None, boot: None };
     for (i, j) in jobs.iter().enumerate() {
         m.format(j, i == 0).with_context(|| format!("Datenträger {}", j.disk.number))?;
@@ -554,6 +563,7 @@ pub fn make_bootable(job: &Job, m: &mut Mounts, rep: &Report, _: &Snapshot, _: &
         }
         _ => {}
     }
+    let _ = super::forget_failed_boots(format!("{system}:\\Windows\\{}", super::BOOT_LOG).as_ref());
     if let Err(e) = keep_letters(m) {
         // Meist nennt Windows sein eigenes Laufwerk auch so wieder C:
         say!(
@@ -593,7 +603,7 @@ fn keep_letters(m: &Mounts) -> Result<()> {
 
 /// Treiber für die virtuelle Hardware der neuen VM: Sie müssen schon beim
 /// Start von Windows laufen.
-pub fn prepare_guest(kind: &str, m: &Mounts) -> Result<()> {
+pub fn prepare_guest(kind: &str, m: &Mounts, _: &layout::Disk) -> Result<()> {
     let names: &[&str] = if ["proxmox", "vmware"].contains(&kind) { &["storahci"] } else { &["vmbus", "storvsc"] };
     let config = m.config()?;
     let hive = registry::load(&config)?;

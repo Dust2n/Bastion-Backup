@@ -3,7 +3,7 @@
 # im RAM, auch per PXE bootbar) und optional eine ISO für USB-Sticks.
 #
 # Voraussetzungen (Debian/Ubuntu): debootstrap cpio zstd
-# Für die ISO zusätzlich: grub-pc-bin grub-efi-amd64-bin xorriso mtools
+# Für die ISO zusätzlich: grub-common grub-pc-bin xorriso mtools
 #
 # Beispiel:
 #   sudo ./build.sh --server https://backup01:8443 --fingerprint 7cca21... \
@@ -25,7 +25,12 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" = 0 ] || { echo "Bitte als root ausführen"; exit 1; }
 [ -n "$AGENT" ] && [ -f "$AGENT" ] || { echo "--agent fehlt"; exit 1; }
-for t in debootstrap cpio zstd; do command -v $t >/dev/null || { echo "$t fehlt (apt install $t)"; exit 1; }; done
+TOOLS="debootstrap cpio zstd"
+if [ "$ISO" = 1 ]; then
+  TOOLS="$TOOLS grub-mkimage xorriso mformat"
+  [ -f /usr/lib/grub/i386-pc/boot_hybrid.img ] || { echo "GRUB für BIOS fehlt (apt install grub-pc-bin)"; exit 1; }
+fi
+for t in $TOOLS; do command -v $t >/dev/null || { echo "$t fehlt. Siehe Voraussetzungen oben in dieser Datei"; exit 1; }; done
 
 WORK=$(mktemp -d /tmp/bastion-rescue.XXXX)
 ROOT="$WORK/root"
@@ -33,9 +38,17 @@ trap 'umount -l "$ROOT/proc" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 mkdir -p "$OUT"
 
 echo "== Basissystem ($SUITE)"
-debootstrap --variant=minbase \
-  --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,kbd,console-setup,cifs-utils,nfs-common \
+# firmware-…: Netzwerk- und Speicherkarten in Servern (Broadcom, QLogic, Intel, Realtek)
+debootstrap --variant=minbase --components=main,non-free-firmware \
+  --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,firmware-bnx2,firmware-bnx2x,firmware-realtek,firmware-qlogic,firmware-misc-nonfree,kbd,console-setup,cifs-utils,nfs-common,ntfs-3g,cryptsetup-bin \
   "$SUITE" "$ROOT" "$MIRROR"
+
+BOOT="$WORK/boot"
+if [ "$ISO" = 1 ]; then
+  echo "== Signierter Starter"
+  chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed grub-efi-amd64-signed shim-helpers-amd64-signed' 2>/dev/null
+  for d in "$ROOT"/tmp/*.deb; do dpkg-deb -x "$d" "$BOOT"; rm "$d"; done
+fi
 
 echo "== Bastion einrichten"
 install -D -m 755 "$AGENT" "$ROOT/opt/bastion/bastion-agent"
@@ -112,12 +125,14 @@ rm -rf "$ROOT/boot"/*
 echo "== Initramfs packen"
 (cd "$ROOT" && find . -xdev | cpio -o -H newc --quiet | zstd -T0 -15 -q) > "$OUT/linux-initrd.img"
 
-if [ "$ISO" = 1 ] && command -v grub-mkrescue >/dev/null; then
+if [ "$ISO" = 1 ]; then
   echo "== ISO"
-  ISOD="$WORK/iso"
-  mkdir -p "$ISOD/boot/grub"
+  ISOD="$WORK/iso" EFI="$WORK/efi.img"
+  mkdir -p "$ISOD/boot/grub" "$ISOD/EFI/BOOT" "$ISOD/.disk"
   cp "$OUT/linux-vmlinuz" "$ISOD/boot/vmlinuz"
   cp "$OUT/linux-initrd.img" "$ISOD/boot/initrd.img"
+  # Daran erkennt GRUB das Medium
+  echo "Bastion Rettungssystem" > "$ISOD/.disk/info"
   cat > "$ISOD/boot/grub/grub.cfg" <<EOF
 set timeout=5
 menuentry "Bastion Rettungssystem" {
@@ -125,7 +140,22 @@ menuentry "Bastion Rettungssystem" {
   initrd /boot/initrd.img
 }
 EOF
-  grub-mkrescue -o "$OUT/bastion-rescue-linux.iso" "$ISOD" >/dev/null 2>&1 || echo "ISO konnte nicht erstellt werden (grub-pc-bin, grub-efi-amd64-bin, xorriso, mtools installiert?)"
+  # UEFI, auch mit Secure Boot. Die Dateien stehen doppelt da: Als Partition
+  # für CD und USB-Stick, im Dateisystem für Ventoy
+  cp "$BOOT/usr/lib/shim/shimx64.efi.signed" "$ISOD/EFI/BOOT/BOOTX64.EFI"
+  cp "$BOOT/usr/lib/shim/mmx64.efi.signed" "$ISOD/EFI/BOOT/mmx64.efi"
+  cp "$BOOT/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$ISOD/EFI/BOOT/grubx64.efi"
+  truncate -s 8M "$EFI"
+  mformat -i "$EFI" -T 16384 -h 64 -s 32 ::
+  mcopy -s -i "$EFI" "$ISOD/EFI" ::
+  # Altes BIOS
+  grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$ISOD/boot/grub/bios.img" \
+    biosdisk iso9660 linux normal configfile search search_fs_file part_gpt part_msdos all_video test echo
+  xorriso -as mkisofs -quiet -R -J -V BASTION -o "$OUT/bastion-rescue-linux.iso" \
+    -b boot/grub/bios.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+    --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img -partition_offset 16 --mbr-force-bootable \
+    -append_partition 2 0xef "$EFI" -appended_part_as_gpt \
+    -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot "$ISOD"
 fi
 
 ls -lh "$OUT"/linux-vmlinuz "$OUT"/linux-initrd.img "$OUT"/bastion-rescue-linux.iso 2>/dev/null || true

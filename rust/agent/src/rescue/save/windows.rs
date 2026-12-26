@@ -3,10 +3,11 @@
 use super::super::os::{detail, disks_all, drives, format_target, layout_of, location, prepare};
 use super::super::ui::Ui;
 use super::{Blank, Folder, Offline, Place, Share};
+use crate::foreign::PsDisk;
 use crate::import::{foreign, has_windows};
 use crate::report::Report;
 use crate::say;
-use crate::system::{PsDisk, run};
+use crate::system::run;
 use anyhow::{Context, Result, ensure};
 use bastion_core::{human, model::Zone};
 use bastion_windows::file;

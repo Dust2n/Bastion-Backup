@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
+#[path = "winboot.rs"]
+pub mod winboot;
+
 const ROOT: &str = "/mnt/bastion-target";
 const CONFIG: &str = "/etc/bastion/rescue.json";
 
@@ -171,25 +174,35 @@ pub struct Block {
     #[serde(deserialize_with = "nullable")]
     pub path: String,
     #[serde(rename = "type", deserialize_with = "nullable")]
-    kind: String,
+    pub kind: String,
     #[serde(deserialize_with = "nullable")]
     pub fstype: String,
     #[serde(deserialize_with = "nullable")]
     pub uuid: String,
     #[serde(deserialize_with = "nullable")]
     pub label: String,
+    #[serde(deserialize_with = "nullable")]
+    pub parttype: String,
+    #[serde(deserialize_with = "nullable")]
+    pub partuuid: String,
+    #[serde(deserialize_with = "nullable")]
+    pub partflags: String,
+    #[serde(deserialize_with = "nullable")]
+    pub pttype: String,
+    #[serde(deserialize_with = "nullable")]
+    pub ptuuid: String,
     size: Value,
     #[serde(deserialize_with = "nullable")]
-    serial: String,
+    pub serial: String,
     #[serde(deserialize_with = "nullable")]
-    model: String,
+    pub model: String,
     #[serde(deserialize_with = "nullable")]
     pub tran: String,
     rm: Value,
     #[serde(deserialize_with = "nullable")]
     mountpoint: String,
     #[serde(deserialize_with = "nullable")]
-    children: Vec<Block>,
+    pub children: Vec<Block>,
 }
 
 impl Block {
@@ -251,7 +264,15 @@ fn lsblk(name: &str) -> Result<Vec<Block>> {
     struct Out {
         blockdevices: Vec<Block>,
     }
-    let out = run("lsblk", &["-J", "-b", "-o", &format!("{name},TYPE,FSTYPE,UUID,LABEL,SIZE,SERIAL,MODEL,TRAN,RM,MOUNTPOINT")])?;
+    let out = run(
+        "lsblk",
+        &[
+            "-J",
+            "-b",
+            "-o",
+            &format!("{name},TYPE,FSTYPE,UUID,LABEL,PARTTYPE,PARTUUID,PARTFLAGS,PTTYPE,PTUUID,SIZE,SERIAL,MODEL,TRAN,RM,MOUNTPOINT"),
+        ],
+    )?;
     Ok(serde_json::from_str::<Out>(&out).context("lsblk")?.blockdevices)
 }
 
@@ -318,6 +339,31 @@ fn disks_below(lsblk: &str) -> Vec<String> {
     fields.filter(|(_, t)| ["disk", "rom"].contains(&t.trim())).map(|(p, _)| p.into()).collect()
 }
 
+/// Schreibt in den Ordner des Agents im neuen System. Auf NTFS bekommt die
+/// Datei die Rechte der Konfiguration, die dort schon liegt.
+pub fn write_private(p: &Path, b: &[u8]) -> Result<()> {
+    const ACL: &str = "system.ntfs_acl";
+    let like = p.with_file_name("agent.json");
+    let mut acl = vec![0; 64 << 10];
+    let n = rustix::fs::getxattr(&like, ACL, &mut acl).unwrap_or(0);
+    crate::system::write_private(p, b)?;
+    if n > 0 {
+        rustix::fs::setxattr(p, ACL, &acl[..n], rustix::fs::XattrFlags::empty())?;
+    }
+    Ok(())
+}
+
+/// Kann dieses Rettungssystem das zurückspielen? Vor dem Löschen gefragt.
+pub fn supports(os: &str) -> Result<()> {
+    if os == "windows" {
+        ensure!(uefi(), "dieser Rechner startet im alten BIOS-Modus. Windows dafür mit dem Windows-Rettungssystem zurückspielen");
+        let has = |p: &str| ["/usr/sbin", "/usr/bin", "/sbin", "/bin"].iter().any(|d| Path::new(d).join(p).exists());
+        ensure!(has("mkfs.ntfs") && has("mount.ntfs-3g"), "dieses Rettungssystem ist zu alt für Windows. Bitte neu herunterladen");
+    }
+    ensure!(["linux", "windows"].contains(&os), "{os} wird nicht unterstützt");
+    Ok(())
+}
+
 // ---------- Partitionieren ----------
 
 fn part_path(disk: &str, n: usize) -> String {
@@ -325,7 +371,18 @@ fn part_path(disk: &str, n: usize) -> String {
     format!("{disk}{p}{n}")
 }
 
-fn part_type(p: &Partition, gpt: bool) -> &str {
+fn part_type(p: &Partition, gpt: bool, windows: bool) -> &str {
+    if windows {
+        return match (&*p.role, gpt) {
+            _ if gpt && p.typ.contains('-') => &p.typ,
+            ("esp", true) => "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+            ("msr", true) => "e3c9e316-0b5c-4db8-817d-f92df00215ae",
+            ("recovery", true) => "de94bba4-06d1-4d40-a16a-bfd50179d6ac",
+            (_, true) => "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+            ("recovery", false) => "27",
+            (_, false) => "7",
+        };
+    }
     if !p.typ.is_empty() && gpt == p.typ.contains('-') {
         return &p.typ;
     }
@@ -355,12 +412,15 @@ struct Volume<'a> {
     label: &'a str,
 }
 
-fn format<'a>(job: &'a Job) -> Result<Vec<Volume<'a>>> {
+fn format<'a>(job: &'a Job, windows: bool) -> Result<Vec<Volume<'a>>> {
+    super::save::lock(); // ein gesichertes Windows kann noch entsperrt sein
     let (gpt, dev) = (job.source.style == "gpt", &*job.disk.path);
     let (mut table, mut start) = (format!("label: {}\n", if gpt { "gpt" } else { "dos" }), 2048);
     for p in &job.plan {
         let boot = if !gpt && p.source.active { ", bootable" } else { "" };
-        table += &format!("start={start}, size={}, type={}{boot}\n", p.size / 512, part_type(p.source, gpt));
+        // Windows gibt der Wiederherstellungspartition sonst einen Buchstaben
+        let hidden = if windows && gpt && p.source.role == "recovery" { ", attrs=\"RequiredPartition GUID:63\"" } else { "" };
+        table += &format!("start={start}, size={}, type={}{boot}{hidden}\n", p.size / 512, part_type(p.source, gpt, windows));
         start += p.size / 512;
     }
     write_table(dev, &table, job.plan.len())?;
@@ -369,7 +429,7 @@ fn format<'a>(job: &'a Job) -> Result<Vec<Volume<'a>>> {
     for (i, p) in job.plan.iter().enumerate() {
         let (dev, part) = (part_path(dev, i + 1), p.source);
         match &*part.role {
-            "biosboot" => {}
+            "biosboot" | "msr" => {}
             "lvm" => {
                 run("pvcreate", &["-ff", "-y", &dev])?;
                 run("vgcreate", &["-y", &part.vg, &dev])?;
@@ -382,6 +442,15 @@ fn format<'a>(job: &'a Job) -> Result<Vec<Volume<'a>>> {
             }
             _ => out.push(Volume { dev, part, label: &part.label }),
         }
+    }
+    if windows {
+        for v in &out {
+            match &*v.part.role {
+                "esp" => mkfs(&v.dev, "vfat", "", "SYSTEM")?,
+                _ => mkfs(&v.dev, "ntfs", "", v.label)?,
+            }
+        }
+        return Ok(out);
     }
     for v in out.iter().filter(|v| !v.part.fs.is_empty()) {
         mkfs(&v.dev, &v.part.fs, &v.part.uuid, v.label)?;
@@ -437,6 +506,10 @@ pub struct Mounts {
     /// Volume in der Sicherung → Ordner
     pub dirs: HashMap<String, PathBuf>,
     order: Vec<PathBuf>,
+    /// Volume in der Sicherung → Gerät
+    devices: BTreeMap<String, String>,
+    /// EFI-Partition eines Windows.
+    boot: Option<PathBuf>,
 }
 
 impl Drop for Mounts {
@@ -446,7 +519,8 @@ impl Drop for Mounts {
 }
 
 /// Richtet die Platten ein und hängt alles ein, was in der Sicherung ist.
-pub fn partition(jobs: &[Job]) -> Result<Mounts> {
+pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
+    let windows = os == "windows";
     let fits = |j: &Job| j.source.style == "gpt" || j.plan.len() <= 4;
     ensure!(jobs.iter().all(fits), "MBR mit mehr als 4 Partitionen wird nicht unterstützt");
     release();
@@ -456,11 +530,29 @@ pub fn partition(jobs: &[Job]) -> Result<Mounts> {
         let _ = run("wipefs", &["-a", "-f", &j.disk.path]);
         let _ = run("partprobe", &[&j.disk.path]);
     }
-    let mut vols: Vec<_> = jobs.iter().map(format).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
+    let mut vols: Vec<_> = jobs.iter().map(|j| format(j, windows)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
+    let mut m = Mounts { dirs: HashMap::new(), order: vec![], devices: BTreeMap::new(), boot: None };
+    if windows {
+        for (i, v) in vols.iter().enumerate().filter(|(_, v)| !v.part.volume.is_empty() || v.part.role == "esp") {
+            let dir = Path::new(ROOT).join(i.to_string());
+            fs::create_dir_all(&dir)?;
+            let esp = v.part.role == "esp";
+            // Datenströme heißen dann wie unter Windows `datei:name`
+            let (kind, options) = if esp { ("vfat", "rw") } else { ("ntfs-3g", "rw,noatime,big_writes,streams_interface=windows") };
+            run("mount", &["-t", kind, "-o", options, &v.dev, &dir.to_string_lossy()])?;
+            m.order.push(dir.clone());
+            if esp {
+                m.boot.get_or_insert(dir);
+            } else {
+                m.devices.insert(v.part.volume.clone(), v.dev.clone());
+                m.dirs.insert(v.part.volume.clone(), dir);
+            }
+        }
+        return Ok(m);
+    }
     // `/` vor `/boot`, auch wenn sie auf verschiedenen Platten liegen
     vols.retain(|v| !v.part.volume.is_empty() && v.part.fs != "swap");
     vols.sort_by_key(|v| v.part.volume.len());
-    let mut m = Mounts { dirs: HashMap::new(), order: vec![] };
     for v in vols {
         let dir = Path::new(ROOT).join(v.part.volume.trim_start_matches('/'));
         fs::create_dir_all(&dir)?;
@@ -476,11 +568,17 @@ impl Mounts {
     pub fn flush(&self) -> Result<()> {
         self.dirs
             .iter()
+            .map(|(name, dir)| (&**name, dir))
+            .chain(self.boot.iter().map(|d| ("EFI-Partition", d)))
             .try_for_each(|(name, dir)| syncfs(File::open(dir)?).with_context(|| format!("{name} nicht vollständig geschrieben")))
     }
 
     /// Ordner mit der Konfiguration des Agents im neuen System.
-    pub fn agent_dir(&self, _: &layout::Disk) -> Option<PathBuf> {
+    pub fn agent_dir(&self, d: &layout::Disk) -> Option<PathBuf> {
+        if self.boot.is_some() {
+            let v = &d.partitions.iter().find(|p| p.role == "system")?.volume;
+            return Some(self.dirs.get(v)?.join("ProgramData/Bastion"));
+        }
         Some(self.dirs.get("/")?.join("etc/bastion"))
     }
 }
@@ -506,7 +604,10 @@ fn shim(efi: &str) -> Option<String> {
 }
 
 /// `job` ist die Platte mit dem System.
-pub fn make_bootable(job: &Job, m: &mut Mounts, _: &Report, snap: &Snapshot, machine: &Machine) -> Result<()> {
+pub fn make_bootable(job: &Job, m: &mut Mounts, rep: &Report, snap: &Snapshot, machine: &Machine) -> Result<()> {
+    if snap.os == "windows" {
+        return winboot::make_bootable(job, m, rep, snap);
+    }
     ensure!(m.dirs.contains_key("/"), "Root-Dateisystem nicht eingehängt");
     fix_fstab(machine, &m.dirs).context("/etc/fstab anpassen")?;
     for d in ["dev", "proc", "sys", "run"] {
@@ -546,7 +647,11 @@ pub fn make_bootable(job: &Job, m: &mut Mounts, _: &Report, snap: &Snapshot, mac
 }
 
 /// Treiber für die virtuelle Hardware der neuen VM.
-pub fn prepare_guest(kind: &str, _: &Mounts) -> Result<()> {
+pub fn prepare_guest(kind: &str, m: &Mounts, d: &layout::Disk) -> Result<()> {
+    if m.boot.is_some() {
+        let v = &d.partitions.iter().find(|p| p.role == "system").context("keine Systempartition im Plan")?.volume;
+        return winboot::prepare_guest(kind, m.dirs.get(v).context("Windows nicht eingehängt")?);
+    }
     ensure!(
         have(&["grub-install", "grub2-install"]).is_some() || uefi() && shim("/boot/efi").is_some(),
         "kein unterstützter Bootloader im Image"

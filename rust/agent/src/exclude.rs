@@ -3,8 +3,7 @@
 use std::borrow::Cow;
 
 /// Für eine Wiederherstellung nie nötig.
-#[cfg(unix)]
-pub const SYSTEM: [&str; 11] = [
+const LINUX: [&str; 11] = [
     "tmp/*",
     "var/tmp/*",
     "var/cache/apt/archives/*.deb",
@@ -18,8 +17,7 @@ pub const SYSTEM: [&str; 11] = [
     "run/bastion",
 ];
 
-#[cfg(windows)]
-pub const SYSTEM: [&str; 12] = [
+const WINDOWS: [&str; 12] = [
     "pagefile.sys",
     "hiberfil.sys",
     "swapfile.sys",
@@ -34,11 +32,15 @@ pub const SYSTEM: [&str; 12] = [
     "BastionRecovery",
 ];
 
+pub fn system(windows: bool) -> &'static [&'static str] {
+    if windows { &WINDOWS } else { &LINUX }
+}
+
 /// Windows schreibt Dateien der Registrierung, ohne ihre Zeiten zu ändern.
 /// Eine alte neben neuen Protokollen passt nicht zusammen, das System startet
 /// damit nicht. Sie werden deshalb immer gelesen.
-pub fn always_read(rel: &str) -> bool {
-    if !cfg!(windows) {
+pub fn always_read(windows: bool, rel: &str) -> bool {
+    if !windows {
         return false;
     }
     let rel = rel.to_lowercase();
@@ -49,45 +51,52 @@ pub fn always_read(rel: &str) -> bool {
 }
 
 /// Windows unterscheidet nicht zwischen Groß und klein.
-fn norm(s: &str) -> Cow<'_, str> {
-    if cfg!(windows) { s.replace('\\', "/").to_lowercase().into() } else { s.into() }
+fn norm(windows: bool, s: &str) -> Cow<'_, str> {
+    if windows { s.replace('\\', "/").to_lowercase().into() } else { s.into() }
 }
 
-#[derive(Default)]
-pub struct Excludes(Vec<String>);
+pub struct Excludes {
+    windows: bool,
+    all: Vec<String>,
+}
 
 impl Excludes {
+    /// `windows`: Das zu lesende System ist ein Windows.
+    pub fn new(windows: bool) -> Self {
+        Self { windows, all: vec![] }
+    }
+
     /// Ein vollständiger Pfad gilt nur innerhalb von `root`, alles andere
     /// ist schon relativ dazu.
     pub fn add(&mut self, root: &str, pattern: &str) {
-        let p = below(root, pattern).filter(|r| !r.is_empty()).unwrap_or_else(|| norm(pattern).replace('\\', "/"));
+        let p = self.below(root, pattern).filter(|r| !r.is_empty()).unwrap_or_else(|| norm(self.windows, pattern).replace('\\', "/"));
         let p = p.trim_matches('/');
         if !p.is_empty() {
-            self.0.push(p.into());
+            self.all.push(p.into());
         }
     }
 
     /// Lässt den Inhalt eines Ordners weg, der Ordner selbst bleibt.
     /// `false`: Er liegt nicht in `root`.
     pub fn add_below(&mut self, root: &str, path: &str) -> bool {
-        let Some(r) = below(root, path) else { return false };
-        self.0.push(if r.is_empty() { "*".into() } else { format!("{r}/*") });
+        let Some(r) = self.below(root, path) else { return false };
+        self.all.push(if r.is_empty() { "*".into() } else { format!("{r}/*") });
         true
     }
 
     pub fn matches(&self, rel: &str) -> bool {
-        let rel = &*norm(rel);
-        self.0.iter().any(|p| {
+        let rel = &*norm(self.windows, rel);
+        self.all.iter().any(|p| {
             // `Temp/*` meint auch alles in den Ordnern darunter
             p == rel || p.strip_suffix('*').is_some_and(|d| d.ends_with('/') && rel.starts_with(d)) || glob(p.as_bytes(), rel.as_bytes())
         })
     }
-}
 
-fn below(root: &str, path: &str) -> Option<String> {
-    let (root, path) = (norm(root), norm(path));
-    let r = path.trim_end_matches('/').strip_prefix(root.trim_end_matches('/'))?;
-    if r.is_empty() { Some(String::new()) } else { Some(r.strip_prefix('/')?.into()) }
+    fn below(&self, root: &str, path: &str) -> Option<String> {
+        let (root, path) = (norm(self.windows, root), norm(self.windows, path));
+        let r = path.trim_end_matches('/').strip_prefix(root.trim_end_matches('/'))?;
+        if r.is_empty() { Some(String::new()) } else { Some(r.strip_prefix('/')?.into()) }
+    }
 }
 
 /// `*` und `?` gelten innerhalb eines Namens, `[a-z]` für ein Zeichen.
@@ -132,7 +141,7 @@ mod tests {
     use super::*;
 
     fn hit(root: &str, pattern: &str, rel: &str) -> bool {
-        let mut e = Excludes::default();
+        let mut e = Excludes::new(cfg!(windows));
         e.add(root, pattern);
         e.matches(rel)
     }
@@ -161,7 +170,7 @@ mod tests {
 
     #[test]
     fn own_storage() {
-        let mut e = Excludes::default();
+        let mut e = Excludes::new(cfg!(windows));
         assert!(e.add_below("/", "/srv/speicher"));
         assert!(!e.add_below("/home", "/srv/speicher"));
         assert!(!e.add_below("/srv/spei", "/srv/speicher"));

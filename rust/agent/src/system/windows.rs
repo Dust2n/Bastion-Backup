@@ -2,12 +2,12 @@
 
 use super::{Nic, home, run};
 use crate::clock;
+use crate::foreign::{self, PsDisk};
 use crate::hyperv::HyperV;
 use crate::target::Hypervisor;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use bastion_core::layout::{Disk, Machine, Partition};
-use bastion_core::model::nullable;
+use bastion_core::layout::Machine;
 use bastion_windows::vss::Shadow;
 use bastion_windows::{net, registry, security, service, system as win};
 use serde::Deserialize;
@@ -198,42 +198,6 @@ fn error_text(stderr: &str) -> String {
 
 // ---------- Platten ----------
 
-/// Partition, wie sie das Speichermodul von Windows nennt.
-#[derive(Deserialize, Default, Clone)]
-#[serde(default, rename_all = "PascalCase")]
-pub struct PsPart {
-    pub number: i64,
-    pub offset: i64,
-    pub size: i64,
-    pub gpt_type: String,
-    pub mbr_type: i64,
-    pub active: bool,
-    pub letter: String,
-    #[serde(rename = "FS")]
-    pub fs: String,
-    pub label: String,
-    pub free: i64,
-    #[serde(rename = "VSize")]
-    pub vsize: i64,
-    /// Kennung der Partition (GPT), nur bei eingebundenen Platten.
-    pub guid: String,
-}
-
-#[derive(Deserialize, Default, Clone)]
-#[serde(default, rename_all = "PascalCase")]
-pub struct PsDisk {
-    pub number: i64,
-    pub size: i64,
-    pub style: String,
-    pub model: String,
-    pub serial: String,
-    pub system: bool,
-    /// Kennung der Platte (MBR), nur bei eingebundenen Platten.
-    pub signature: u32,
-    #[serde(deserialize_with = "nullable")]
-    pub partitions: Vec<PsPart>,
-}
-
 /// Eine Partition als Objekt. `$_` ist die Partition, `$v` ihr Volume.
 pub const PARTITION: &str = r#"[pscustomobject]@{
         Number = $_.PartitionNumber; Offset = $_.Offset; Size = $_.Size; GptType = "$($_.GptType)"; Guid = "$($_.Guid)";
@@ -258,56 +222,7 @@ ConvertTo-Json -InputObject $disks -Depth 6 -Compress"#
     );
     let disks: Vec<PsDisk> = powershell_json(&script).context("Datenträger-Layout")?;
     let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).to_uppercase();
-    Ok(Machine { firmware: if uefi() { "uefi" } else { "bios" }.into(), ..machine(&disks, &system) })
-}
-
-pub const ESP: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
-const MSR: &str = "e3c9e316-0b5c-4db8-817d-f92df00215ae";
-const RECOVERY: &str = "de94bba4-06d1-4d40-a16a-bfd50179d6ac";
-
-/// `system` ist das Laufwerk mit Windows.
-pub fn machine(disks: &[PsDisk], system: &str) -> Machine {
-    let partition = |d: &PsDisk, p: &PsPart| {
-        let gpt = p.gpt_type.trim_matches(['{', '}']).to_lowercase();
-        let mount = if p.letter.is_empty() { String::new() } else { format!("{}:", p.letter.to_uppercase()) };
-        let mbr = !d.style.eq_ignore_ascii_case("gpt");
-        let fs = p.fs.to_lowercase();
-        let role = match (&*gpt, p.mbr_type) {
-            (ESP, _) | (_, 0xef) => "esp",
-            (MSR, _) => "msr",
-            (RECOVERY, _) | (_, 0x27) => "recovery",
-            _ if mount.is_empty() && d.style.eq_ignore_ascii_case("mbr") && p.active => "boot", // „System-reserviert“
-            _ if mount.is_empty() => "other",
-            _ if mount == system => "system",
-            _ => "data",
-        };
-        let saved = ["system", "data"].contains(&role) && ["ntfs", "refs"].contains(&&*fs);
-        Partition {
-            number: p.number,
-            offset: p.offset,
-            size: p.size,
-            typ: if mbr { format!("0x{:02x}", p.mbr_type) } else { gpt.clone() },
-            role: role.into(),
-            fs,
-            label: p.label.clone(),
-            used: if p.vsize > 0 { p.vsize - p.free } else { 0 },
-            active: p.active,
-            volume: if saved { mount.clone() } else { String::new() },
-            mount,
-            ..Partition::default()
-        }
-    };
-    let disk = |d: &PsDisk| Disk {
-        number: d.number,
-        path: format!("\\\\.\\PhysicalDrive{}", d.number),
-        size: d.size,
-        style: d.style.to_lowercase(),
-        model: d.model.clone(),
-        serial: d.serial.clone(),
-        system: d.system,
-        partitions: d.partitions.iter().map(|p| partition(d, p)).collect(),
-    };
-    Machine { os: "windows".into(), disks: disks.iter().map(disk).collect(), ..Machine::default() }
+    Ok(Machine { firmware: if uefi() { "uefi" } else { "bios" }.into(), ..foreign::machine(&disks, &system) })
 }
 
 /// Eingefrorener Stand eines Volumes. Gilt, solange es `Snaps` gibt.
@@ -399,14 +314,8 @@ pub fn reboot(delay: i64, msg: &str) -> Result<()> {
     run("shutdown.exe", &["/r", "/f", "/t", &delay.max(0).to_string(), "/c", msg, "/d", "p:4:1"]).map(drop)
 }
 
-/// Name aus einer Registrierung: `Windows 11 Pro 23H2 (22631)`.
 pub fn version_of(k: &registry::Key) -> String {
-    let text = |n| k.text(n).unwrap_or_default();
-    let (mut name, build) = (text("ProductName"), text("CurrentBuild"));
-    if build.parse::<u32>().is_ok_and(|n| n >= 22000) {
-        name = name.replacen("Windows 10", "Windows 11", 1); // so nennt es Windows selbst nicht
-    }
-    format!("{name} {} ({build})", text("DisplayVersion")).split_whitespace().collect::<Vec<_>>().join(" ")
+    foreign::version(|n| k.text(n).unwrap_or_default())
 }
 
 pub fn os_version() -> String {

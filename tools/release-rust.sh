@@ -68,7 +68,7 @@ Architecture: $a
 Maintainer: Bastion Backup
 Installed-Size: $(du -sk --exclude=DEBIAN "$p" | cut -f1)
 Depends: libc6 (>= $glibc)
-Suggests: debootstrap, cpio, zstd, grub-pc-bin, grub-efi-amd64-bin, xorriso, mtools
+Suggests: debootstrap, cpio, zstd, grub-common, grub-pc-bin, xorriso, mtools
 Section: admin
 Priority: optional
 Homepage: https://github.com/Dust2n/Bastion-Backup

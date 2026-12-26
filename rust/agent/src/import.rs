@@ -7,16 +7,17 @@ pub mod acronis;
 use crate::backup::{self, Params};
 use crate::client::Store;
 use crate::clock;
+use crate::foreign::{self, Origin, PsDisk};
 use crate::report::{Outcome, Report};
 use crate::say;
-use crate::system::{self, PARTITION, PsDisk, PsPart, powershell, powershell_json, quote};
+use crate::system::{self, PARTITION, powershell, powershell_json, quote};
 use anyhow::{Context, Result, ensure};
+use bastion_core::human;
 use bastion_core::layout::Machine;
 use bastion_core::model::{Snapshot, nullable};
-use bastion_core::{guid, human};
 use bastion_windows::registry;
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,19 +46,6 @@ pub struct Imported {
     pub warnings: Vec<String>,
     time: Option<jiff::Timestamp>,
     _mount: Box<dyn std::any::Any>,
-}
-
-/// Was die Registrierung im Image über den Rechner sagt.
-#[derive(Default)]
-pub struct Origin {
-    pub hostname: String,
-    pub version: String,
-    /// So viele Minuten liegt die Ortszeit hinter UTC.
-    pub bias: Option<i32>,
-    /// Die Uhr im BIOS zeigt UTC.
-    pub utc: bool,
-    /// Laufwerksbuchstabe → Kennung der Partition
-    devices: BTreeMap<char, Vec<u8>>,
 }
 
 pub fn run(store: Arc<dyn Store>, rep: &Report, p: Job) -> Result<Outcome> {
@@ -189,26 +177,12 @@ fn attach(files: &[String]) -> Result<Imported> {
 
 /// Beschreibt Platten mit einem Windows, das nicht läuft. `system` ist hier
 /// sein Laufwerk.
-pub fn foreign(mut disks: Vec<PsDisk>, system: &str, what: &str) -> Imported {
+pub fn foreign(disks: Vec<PsDisk>, system: &str, what: &str) -> Imported {
     let (origin, mut warnings) = origin(system, what);
-    let (letters, more) = original_letters(&disks, &origin.devices, system);
-    warnings.extend(more);
-    let mut source = HashMap::new();
-    for d in &mut disks {
-        for p in &mut d.partitions {
-            let here = std::mem::take(&mut p.letter);
-            if let Some(l) = letters.get(&here) {
-                source.insert(format!("{l}:"), format!("{here}:\\"));
-                d.system |= here == system;
-                p.letter = l.to_string();
-            }
-        }
-    }
-    let windows = letters.get(system).map(|l| format!("{l}:")).unwrap_or_default();
-    let mut layout = system::machine(&disks, &windows);
-    let uefi = layout.disks.iter().flat_map(|d| &d.partitions).any(|p| p.role == "esp");
-    layout.firmware = if uefi { "uefi" } else { "bios" }.into();
-    Imported { layout, source, system: origin, warnings, time: None, _mount: Box::new(()) }
+    let f = foreign::describe(disks, &origin, system);
+    warnings.extend(f.warnings);
+    let source = f.source.into_iter().map(|(k, here)| (k, format!("{here}:\\"))).collect();
+    Imported { layout: f.layout, source, system: origin, warnings, time: None, _mount: Box::new(()) }
 }
 
 /// Liest die Registrierung aus `system:\Windows`.
@@ -250,12 +224,7 @@ fn read_registry(dir: &str) -> Result<Origin> {
     {
         let k = registry::load(&tmp.0.join("SYSTEM")).context("SYSTEM")?;
         if let Ok(m) = k.open("MountedDevices") {
-            for n in m.names() {
-                let letter = n.strip_prefix("\\DosDevices\\").and_then(|l| l.strip_suffix(':')).and_then(|l| l.parse::<char>().ok());
-                if let (Some(l), Some(b)) = (letter.filter(char::is_ascii_alphabetic), m.bytes(&n)) {
-                    o.devices.insert(l.to_ascii_uppercase(), b);
-                }
-            }
+            m.names().iter().filter_map(|n| Some((n, m.bytes(n)?))).for_each(|(n, b)| o.device(n, b));
         }
         let set = k.open("Select").ok().and_then(|s| s.number("Current")).filter(|n| *n > 0).unwrap_or(1);
         let zone = k.open(&format!("ControlSet{set:03}\\Control\\TimeZoneInformation")).ok();
@@ -271,107 +240,4 @@ fn read_registry(dir: &str) -> Result<Origin> {
         o.version = system::version_of(&v);
     }
     Ok(o)
-}
-
-// ---------- Laufwerksbuchstaben ----------
-
-/// Woran Windows eine Partition wiedererkennt.
-#[derive(Debug, PartialEq)]
-enum Device {
-    Mbr { signature: u32, offset: i64 },
-    Gpt(String),
-}
-
-impl Device {
-    fn parse(b: &[u8]) -> Option<Self> {
-        if let Some(g) = b.strip_prefix(b"DMIO:ID:").filter(|g| g.len() == 16) {
-            return Some(Self::Gpt(guid(g, true)));
-        }
-        let (signature, offset) = b.split_at_checked(4)?;
-        Some(Self::Mbr { signature: u32::from_le_bytes(signature.try_into().ok()?), offset: i64::from_le_bytes(offset.try_into().ok()?) })
-    }
-
-    fn is(&self, d: &PsDisk, p: &PsPart) -> bool {
-        match self {
-            Self::Gpt(g) => *g == p.guid.trim_matches(['{', '}', ' ']).to_lowercase(),
-            Self::Mbr { signature, offset } => d.signature != 0 && *signature == d.signature && *offset == p.offset,
-        }
-    }
-}
-
-/// Buchstaben, die die Volumes auf ihrem Rechner hatten, nach dem hiesigen.
-/// Kennt die Registrierung eines nicht, bekommt es den nächsten freien. Das
-/// mit Windows wird dann `C:`.
-fn original_letters(disks: &[PsDisk], devices: &BTreeMap<char, Vec<u8>>, system: &str) -> (HashMap<String, char>, Vec<String>) {
-    let parts: Vec<_> = disks.iter().flat_map(|d| d.partitions.iter().map(move |p| (d, p))).filter(|(_, p)| !p.letter.is_empty()).collect();
-    let mut known: HashMap<String, char> = HashMap::new();
-    for (l, b) in devices {
-        let Some(dev) = Device::parse(b) else { continue };
-        if let Some((_, p)) = parts.iter().find(|(d, p)| dev.is(d, p) && !known.contains_key(&p.letter)) {
-            known.insert(p.letter.clone(), *l);
-        }
-    }
-    let mut warnings = vec![];
-    // Die Buchstaben von Platten, die hier fehlen, bleiben ihnen
-    let mut taken: HashSet<char> = devices.keys().copied().collect();
-    if !system.is_empty() && !known.contains_key(system) {
-        if known.values().any(|l| *l == 'C') {
-            warnings.push("Laufwerksbuchstaben aus dem Image widersprüchlich, neu vergeben (Windows-Volume = C:)".into());
-            known.clear();
-            taken.clear();
-        }
-        known.insert(system.into(), 'C');
-        taken.insert('C');
-    }
-    let silent = !warnings.is_empty();
-    for (_, p) in parts {
-        if known.contains_key(&p.letter) {
-            continue;
-        }
-        let Some(l) = ('D'..='Z').find(|l| !taken.contains(l)) else { break };
-        known.insert(p.letter.clone(), l);
-        taken.insert(l);
-        if !silent {
-            warnings.push(format!("Volume {:?} hatte im Image keinen Laufwerksbuchstaben, gesichert als {l}:", p.label));
-        }
-    }
-    (known, warnings)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn part(letter: &str, offset: i64, guid: &str) -> PsPart {
-        PsPart { letter: letter.into(), offset, guid: guid.into(), label: letter.into(), ..PsPart::default() }
-    }
-
-    fn mbr(signature: u32, offset: i64) -> Vec<u8> {
-        [&signature.to_le_bytes()[..], &offset.to_le_bytes()].concat()
-    }
-
-    fn letters(disks: &[PsDisk], devices: &[(char, Vec<u8>)], system: &str) -> (Vec<(String, char)>, usize) {
-        let (l, w) = original_letters(disks, &devices.iter().cloned().collect(), system);
-        let mut l: Vec<_> = l.into_iter().collect();
-        l.sort();
-        (l, w.len())
-    }
-
-    #[test]
-    fn drive_letters() {
-        let id: Vec<u8> = b"DMIO:ID:".iter().copied().chain((0..16).map(|i| i * 0x11)).collect();
-        assert_eq!(Device::parse(&id), Some(Device::Gpt("33221100-5544-7766-8899-aabbccddeeff".into())));
-        assert_eq!(Device::parse(&[1, 2, 3]), None);
-        let disks = [
-            PsDisk { signature: 7, partitions: vec![part("X", 100, ""), part("Y", 200, "")], ..PsDisk::default() },
-            PsDisk { partitions: vec![part("Z", 0, "{33221100-5544-7766-8899-AABBCCDDEEFF}")], ..PsDisk::default() },
-        ];
-        let known = [('C', mbr(7, 100)), ('E', mbr(7, 200)), ('F', id)];
-        let own = |a: &[(&str, char)]| a.iter().map(|(a, b)| ((*a).to_owned(), *b)).collect::<Vec<_>>();
-        assert_eq!(letters(&disks, &known, "X"), (own(&[("X", 'C'), ("Y", 'E'), ("Z", 'F')]), 0));
-        // Unbekannte Volumes, D: gehört einer Platte, die fehlt
-        assert_eq!(letters(&disks, &[('D', mbr(9, 1))], "X"), (own(&[("X", 'C'), ("Y", 'E'), ("Z", 'F')]), 2));
-        // Ein anderes Volume will C: sein
-        assert_eq!(letters(&disks, &[('C', mbr(7, 200))], "X"), (own(&[("X", 'C'), ("Y", 'D'), ("Z", 'E')]), 1));
-    }
 }

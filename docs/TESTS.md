@@ -50,6 +50,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium mit Windows 11 Pro 24H2 (UEFI): ganzes Windows vom Medium aus auf den Server gesichert (98.557 Dateien, 13,5 GiB, 2 Minuten) und auf eine leere Platte zurückgespielt (2 Minuten) | ✅ startet beim ersten Mal, `chkdsk` ohne Befund, `bcdedit` lesbar, 26.077 verglichene Einträge gleich: Inhalt, Zeiten, Rechte, Datenströme, Links, von Windows komprimierte Dateien. Vorher behoben: 33 kleine Dateien gingen beim ersten Start verloren; nach hartem Ausschalten der Quelle zeigte der erste Start eine Fehlerseite |
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium, Windows 11 mit BitLocker (TPM): falscher Schlüssel abgelehnt, mit dem richtigen auf eine dabei formatierte Platte gesichert, Datei geprüft und ohne Server zurückgespielt | ✅ startet, `chkdsk` ohne Befund, Dateien gleich |
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium, Ubuntu 24.04 im BIOS-Modus: Backup des Agents zurückgespielt, vom Medium aus gesichert (17 Sekunden) und wieder zurückgespielt | ✅ startet, alle Dienste laufen, Paketdateien unverändert |
+| 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium startet mit eingeschaltetem Secure Boot (Microsoft-Schlüssel), mit UEFI ohne Secure Boot und im BIOS-Modus | ✅ |
 | 25.12.2026 | 0.8.0+rc3 (Medium) | Windows 11 Pro und Windows Server 2025, unbeaufsichtigt installiert, je 2 GiB Testdaten: ohne Passwort auf eine dabei formatierte USB-Platte gesichert, auf eine leere NVMe-Platte zurückgespielt | ✅ beide starten, alle 3095 Einträge gleich (Inhalt, Zeiten, Rechte). Eine Datei, die auch Windows nicht lesen konnte, wurde gemeldet |
 | 24.12.2026 | 0.8.0+rc2 | Linux, `rettungstest.py` vollständig (12 Minuten). Darin: sichern auf eine dabei formatierte Platte, auf eine Freigabe ohne Passwort und auf den Server; alle drei Backups zurückgespielt und gestartet; Inhalt gleich; gesicherte Platten unverändert | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | Linux, `rettungstest.py` erneut vollständig, mit dem Agent für ESXi | ✅ |
@@ -114,6 +118,8 @@ Hier stehen die Ergebnisse im Einzelnen:
 ## Noch nicht geprüft
 
 - BitLocker auf echter Hardware
+- Windows mit dem Linux-Rettungssystem auf echter Hardware sichern und zurückspielen
+- Windows Server mit dem Linux-Rettungssystem
 - Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
