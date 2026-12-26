@@ -110,13 +110,13 @@ fn cards() -> Vec<Nic> {
 
 static SERVER_VERSION: OnceLock<String> = OnceLock::new();
 
-/// Hinweis, wenn dieses Rettungssystem nicht zum Server passt.
-fn outdated() -> Vec<String> {
-    match SERVER_VERSION.get() {
-        Some(v) if !v.is_empty() && v != VERSION => {
-            vec![String::new(), format!("Dieses Rettungssystem ist nicht aktuell: Version {VERSION}, der Server hat {v}.")]
-        }
-        _ => vec![],
+/// Hinweis, wenn dieses Rettungssystem nicht zum Server passt. Ein eigenes
+/// Fenster, weil auf kleinen Bildschirmen sonst die Löschwarnung herausfiele.
+fn warn_outdated(ui: &Ui) {
+    if let Some(v) = SERVER_VERSION.get().filter(|v| !v.is_empty() && *v != VERSION) {
+        let lines =
+            ["Dieses Rettungssystem ist nicht aktuell.".to_owned(), format!("Rettungssystem: {VERSION}"), format!("Server:         {v}")];
+        ui.message("Hinweis", &lines, false, None);
     }
 }
 
@@ -485,8 +485,8 @@ impl Session<'_> {
             lines.extend([String::new(), "Neue Aufteilung:".into()]);
             lines.extend(drawing(&jobs[0].plan, target.size));
             let numbers: Vec<_> = jobs.iter().map(|j| j.disk.number.to_string()).collect();
-            lines.extend(outdated());
             lines.extend([String::new(), format!("ALLE DATEN auf Datenträger {} werden gelöscht!", numbers.join(" und "))]);
+            warn_outdated(self.ui);
             ensure!(self.ui.confirm("Wiederherstellung starten", &lines), "vom Benutzer abgebrochen");
         }
         let view = self.ui.progress(&format!("Wiederherstellung von {}", snap.hostname));

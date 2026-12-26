@@ -102,7 +102,7 @@ class Machine:
                           "-drive", f"if=pflash,format=raw,file={self.dir}/vars.fd"]
         for i, (path, serial) in enumerate(disks):
             self.args += ["-drive", f"if=none,id=d{i},file={path},format=raw,discard=unmap", "-device", f"scsi-hd,bus=s.0,drive=d{i},serial={serial}"]
-        self.raw, self.x = b"", None
+        self.raw, self.x, self.outdated = b"", None, False
 
     def boot(self, *more):
         """Startet mit einer seriellen Konsole."""
@@ -130,6 +130,9 @@ class Machine:
     def see(self, text, seconds=60):
         def there():
             assert self.x.poll() is None, f"{self.name}: Rechner aus\n{self.screen()}"
+            if "nicht aktuell" in self.screen() and not self.outdated:
+                self.outdated = True
+                self.keys("\r")
             return text in self.screen()
         try:
             p.until(text, there, seconds)
@@ -311,6 +314,9 @@ def main():
         m.keys(down["4 GiB"])
         m.see("ALLE DATEN")
         assert os.stat(target).st_blocks == 0, "vor der Bestätigung geschrieben"
+        # Zum Prüfen dieses Hinweises Server und Agent verschieden benennen (BASTION_VERSION)
+        versions = [p.sh(x, "version").split()[-1] for x in (server, go_agent)]
+        assert m.outdated == (versions[0] != versions[1]), versions
         m.keys("JA\r")
         m.done()
         j = job(s, "success", r["job_id"], 10)
