@@ -574,7 +574,9 @@ def main():
             m.see("Bastion Rettungssystem", 200)
             choose(m)
             m.see("Zieldatenträger wählen")
-            m.keys("\r")
+            # Linux meldet die Platten nicht immer in derselben Reihenfolge
+            rows = [l for l in m.screen().splitlines() if "QEMU HARDDISK" in l]
+            m.keys("\x1b[B" * next(i for i, l in enumerate(rows) if "ZIEL" in l) + "\r")
             m.see("Weitere Platte: ")
             assert "ZWEITE" in m.screen() and "ZIEL" not in m.screen(), m.screen()
             m.keys("\r" if data else "\x1b")
