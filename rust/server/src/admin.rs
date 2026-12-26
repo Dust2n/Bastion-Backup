@@ -8,11 +8,13 @@ use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::ONLINE;
 use crate::machines::LAPTOPS;
 use crate::schedule::{clock, scrub};
+use crate::share::{Login, Share};
 use crate::state::{Server, disk_free, hostname, lock};
 use crate::tasks::background;
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use bastion_core::store::Store;
 use jiff::{ToSpan, ZonedDateTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -69,7 +71,7 @@ fn warnings(s: &Server) -> Result<Vec<String>> {
         out.push(format!("Die „Adresse für Agenten“ ist nicht eingetragen. Die Rechner verbinden sich deshalb mit dem Rechnernamen \"{}\", den sie oft nicht auflösen können. Unter Verwaltung → Allgemein mit IP-Adresse oder DNS-Namen eintragen.", hostname()));
     }
     let own = device(&s.dir);
-    if s.storages()?.iter().all(|x| x.kind != "smb" && own.is_some() && s.volume(x.id).is_ok_and(|v| v.device == own)) {
+    if s.storages()?.iter().all(|x| x.kind == "local" && own.is_some() && s.volume(x.id).is_ok_and(|v| v.device == own)) {
         out.push("Alle Speicherziele liegen auf derselben Platte wie der Server. Fällt sie aus, sind Server und Backups zugleich verloren. Ein Speicherziel auf einer zweiten Platte oder einem NAS anlegen.".into());
     }
     if ZonedDateTime::now().offset().seconds() == 0 && ZonedDateTime::now().strftime("%Z").to_string() == "UTC" {
@@ -171,7 +173,7 @@ pub fn storages(s: &App, _: &Req, _: &User) -> Reply {
     for x in s.storages()? {
         let stats = parsed(&s.db.setting(&format!("storage_stats:{}", x.id), "{}"));
         let count = |filter: &str| s.db.count(&format!("SELECT COUNT(*) FROM snapshots WHERE storage_id=? AND deleted=0 {filter}"), [x.id]);
-        let mut row = json!({"id": x.id, "name": x.name, "kind": x.kind, "path": x.path, "username": x.username, "is_default": x.default,
+        let mut row = json!({"id": x.id, "name": x.name, "kind": x.kind, "path": x.address, "username": x.username, "is_default": x.default,
             "created": x.created, "free": 0, "total": 0, "used": stats["bytes"].as_i64().unwrap_or(0), "chunks": stats["chunks"].as_i64().unwrap_or(0),
             "snapshots": count("")?, "unplanned": count("AND (plan_id=0 OR plan_id NOT IN (SELECT id FROM plans))")?, "online": false,
             "logical": s.db.count("SELECT COALESCE(SUM(bytes),0) FROM snapshots WHERE storage_id=? AND deleted=0", [x.id])?,
@@ -196,6 +198,8 @@ pub fn storage_create(s: &App, r: &Req, u: &User) -> Reply {
         name: String,
         kind: String,
         path: String,
+        username: String,
+        password: String,
     }
     let q: New = r.json()?;
     let (name, path) = (q.name.trim(), q.path.trim());
@@ -203,7 +207,7 @@ pub fn storage_create(s: &App, r: &Req, u: &User) -> Reply {
         return fail(400, "Name und Pfad angeben");
     }
     if q.kind != "local" {
-        return fail(400, "Unter Linux die Freigabe per CIFS einhängen und als lokalen Pfad eintragen");
+        return share_create(s, u, name, &q.kind, path, &Login { user: q.username.trim().into(), password: q.password });
     }
     if !path.starts_with('/') {
         return fail(400, "Bitte einen absoluten Pfad angeben, z. B. /srv/backups");
@@ -213,13 +217,8 @@ pub fn storage_create(s: &App, r: &Req, u: &User) -> Reply {
     if s.storages()?.iter().any(|x| real(&x.path) == real(Path::new(path))) {
         return fail(409, "Dieser Pfad ist bereits ein Speicherort");
     }
-    let probe = || {
-        fs::create_dir_all(path)?;
-        let p = Path::new(path).join(".bastion-probe");
-        fs::write(&p, "ok")?;
-        fs::remove_file(p)
-    };
-    probe().context("Ordner nicht beschreibbar").code(400)?;
+    fs::create_dir_all(path).and_then(|()| probe(Path::new(path))).context("Ordner nicht beschreibbar").code(400)?;
+    own_or_empty(s, Path::new(path)).code(409)?;
     let id =
         s.db.insert("INSERT INTO storages(name,kind,path,username,is_default,created) VALUES(?,'local',?,'',0,?)", (name, path, now()))?;
     if let Err(e) = s.store(id) {
@@ -230,16 +229,80 @@ pub fn storage_create(s: &App, r: &Req, u: &User) -> Reply {
     json(&json!({"id": id}))
 }
 
+/// Darf der Server dort schreiben?
+fn probe(dir: &Path) -> std::io::Result<()> {
+    let p = dir.join(".bastion-probe");
+    fs::write(&p, "ok")?;
+    fs::remove_file(p)
+}
+
+/// Blöcke eines anderen Servers hielte dieser für eigene und sicherte sie nicht.
+fn own_or_empty(s: &Server, dir: &Path) -> anyhow::Result<()> {
+    ensure!(
+        !Store::foreign(dir, s.repo_key())?,
+        "Hier liegen Backups eines anderen Bastion-Servers. Einen leeren Ordner angeben oder zuerst das Server-Backup dieses Servers zurückspielen"
+    );
+    Ok(())
+}
+
+/// Hängt eine Freigabe zur Probe ein, bevor sie eingetragen wird.
+fn try_share(s: &Server, share: &Share, login: &Login) -> anyhow::Result<()> {
+    let dir = s.share_dir(0).with_file_name(format!("probe-{}", crate::auth::agent_id()?));
+    let r = share.connect(login, &dir).and_then(|()| {
+        probe(&dir).context(
+            "Der Server darf auf die Freigabe nicht schreiben. Auf dem NAS Schreibrechte geben, bei NFS auch für root (no_root_squash)",
+        )?;
+        own_or_empty(s, &dir)
+    });
+    crate::share::disconnect(&dir);
+    r
+}
+
+fn share_create(s: &App, u: &User, name: &str, kind: &str, address: &str, login: &Login) -> Reply {
+    if !["smb", "nfs"].contains(&kind) {
+        return fail(400, "unbekannte Art von Speicherort");
+    }
+    let share = Share::parse(kind, address).code(400)?;
+    let address = share.address();
+    if s.storages()?
+        .iter()
+        .any(|x| x.kind == kind && if kind == "smb" { x.address.eq_ignore_ascii_case(&address) } else { x.address == address })
+    {
+        return fail(409, "Diese Freigabe ist bereits ein Speicherort");
+    }
+    try_share(s, &share, login).code(400)?;
+    let secret = if login.password.is_empty() { None } else { Some(s.seal(&login.password)?) };
+    let sql = "INSERT INTO storages(name,kind,path,username,secret,is_default,created) VALUES(?,?,?,?,?,0,?)";
+    let id = s.db.insert(sql, (name, kind, &address, &login.user, secret, now()))?;
+    if let Err(e) = s.store(id) {
+        s.db.exec("DELETE FROM storages WHERE id=?", [id])?;
+        crate::share::disconnect(&s.share_dir(id));
+        return Err(e).code(400);
+    }
+    s.db.audit(&u.name, "storage_create", &format!("{name} {address}"));
+    json(&json!({"id": id}))
+}
+
 pub fn storage_update(s: &App, r: &Req, u: &User) -> Reply {
     #[derive(Deserialize)]
     struct Change {
         name: Option<String>,
         #[serde(default)]
         is_default: bool,
+        username: Option<String>,
+        #[serde(default)]
+        password: String,
     }
     let q: Change = r.json()?;
     let id = r.id();
-    s.storage(id).code(404)?;
+    let x = s.storage(id).code(404)?;
+    // Neue Zugangsdaten gelten erst, wenn die Freigabe sie annimmt
+    if x.kind == "smb" && !q.password.is_empty() {
+        let login = Login { user: q.username.unwrap_or(x.username).trim().into(), password: q.password };
+        try_share(s, &Share::parse(&x.kind, &x.address)?, &login).code(400)?;
+        s.db.exec("UPDATE storages SET username=?,secret=? WHERE id=?", (&login.user, s.seal(&login.password)?, id))?;
+        crate::share::disconnect(&x.path);
+    }
     if let Some(name) = q.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         s.db.exec("UPDATE storages SET name=? WHERE id=?", (name, id))?;
     }
@@ -266,7 +329,10 @@ pub fn storage_delete(s: &App, r: &Req, u: &User) -> Reply {
     }
     s.db.exec("DELETE FROM storages WHERE id=?", [x.id])?;
     s.forget_store(x.id)?;
-    s.db.audit(&u.name, "storage_delete", &format!("{} (Dateien bleiben in {})", x.name, x.path.display()));
+    if x.kind != "local" {
+        crate::share::disconnect(&x.path);
+    }
+    s.db.audit(&u.name, "storage_delete", &format!("{} (Dateien bleiben in {})", x.name, x.address));
     ok()
 }
 

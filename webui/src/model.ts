@@ -79,6 +79,7 @@ export type Volume = {
   free: number;
   kind: string;
   path: string;
+  username?: string;
   snapshots: number;
   plans?: number;
   unplanned?: number;

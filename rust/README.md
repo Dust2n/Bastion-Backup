@@ -83,6 +83,7 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `lasttest.py` | Antwortzeiten und Speicher des Servers mit vielen gespielten Geräten, einem halben Jahr Verlauf und allen Backups auf einmal |
 | `dauertest.py` | stundenlang sichern, zurückspielen, prüfen und aufräumen, mit harten Abstürzen |
 | `nastest.py` | NAS fällt mitten im Betrieb aus und kommt wieder |
+| `freigabetest.py` | SMB- und NFS-Freigaben, die der Server selbst einhängt |
 | `messen.py` | Zeit, Rechenzeit und Arbeitsspeicher von beiden |
 
 In `vergleich` liegen die Gegenstücke in Go.

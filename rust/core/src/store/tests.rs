@@ -265,3 +265,23 @@ fn cache_is_used_once() {
     fs::write(c.cache_file(), "BIC1kaputt-----").unwrap();
     assert_eq!(d.open(4096).stats().unwrap(), want);
 }
+
+#[test]
+fn foreign_store() {
+    let other = [8; 32];
+    let d = Dir::new();
+    assert!(!Store::foreign(&d.0, &KEY).unwrap(), "leerer Ordner");
+    let s = d.open(1 << 20);
+    let ids = put(&s, 0..5);
+    drop(s);
+    assert!(!Store::foreign(&d.0, &KEY).unwrap());
+    assert!(Store::foreign(&d.0, &other).unwrap(), "Pack ohne Verzeichnis");
+    // Die Frage hat das Pack nicht angefasst
+    let s = d.open(1 << 20);
+    assert!(ids.iter().all(|id| s.get(id).is_ok()));
+
+    let d = Dir::new();
+    loose(&d.open(1 << 20), b"alt");
+    assert!(!Store::foreign(&d.0, &KEY).unwrap());
+    assert!(Store::foreign(&d.0, &other).unwrap(), "altes Format");
+}

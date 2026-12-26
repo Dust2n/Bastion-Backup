@@ -704,6 +704,21 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         username: "",
         password: "",
       });
+      await click("Speicherziel hinzufügen");
+      await p.locator("dialog").getByText("SMB/CIFS").click();
+      await p.locator("dialog [name=name]").fill("NAS");
+      await p.locator("dialog [name=path]").fill("\\\\nas01\\backup");
+      await p.locator("dialog [name=username]").fill("sicherung");
+      await p.locator("dialog [name=password]").fill("geheim");
+      await click("Hinzufügen");
+      await said("Speicherziel angelegt");
+      sent("POST storages", {
+        name: "NAS",
+        kind: "smb",
+        path: "\\\\nas01\\backup",
+        username: "sicherung",
+        password: "geheim",
+      });
       await menu("Ziel 2", "Als Standard festlegen");
       await said("Standard geändert");
       sent("PUT storages/2", { is_default: true });

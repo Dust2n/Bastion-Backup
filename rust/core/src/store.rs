@@ -341,6 +341,62 @@ impl Store {
         Ok(s)
     }
 
+    /// Liegen unter `dir` Blöcke, die dieser Schlüssel nicht öffnet? Sie
+    /// gälten sonst als schon gesichert und kämen nie zurück. Ändert nichts,
+    /// denn `open` schnitte fremde Packs womöglich ab.
+    pub fn foreign(dir: &Path, secret: &[u8; 32]) -> Result<bool> {
+        let s = Self {
+            dir: dir.to_owned(),
+            key: key(secret),
+            pack_size: 0,
+            state: RwLock::new(State { idx: HashMap::new(), packs: vec![], open: None, loose: true }),
+        };
+        // Ein paar Stichproben, einzelne davon können beschädigt sein
+        let (mut good, mut bad) = (0, 0);
+        for (sub, first) in [("packs", true), ("chunks", false)] {
+            if !dir.join(sub).is_dir() {
+                continue;
+            }
+            for e in fs::read_dir(dir.join(sub))? {
+                if good + bad >= 16 {
+                    break;
+                }
+                if !e.as_ref().is_ok_and(|e| e.path().is_dir()) {
+                    continue;
+                }
+                let mut one = None;
+                files(&e?.path(), &mut |f| {
+                    if one.is_none() {
+                        one = if first { s.first_blob(&f.path()) } else { s.loose_blob(f) };
+                    }
+                    Ok(())
+                })?;
+                match one {
+                    Some(true) => good += 1,
+                    Some(false) => bad += 1,
+                    None => {}
+                }
+            }
+        }
+        Ok(bad > good)
+    }
+
+    /// Lässt sich der erste Block eines Packs öffnen?
+    fn first_blob(&self, p: &Path) -> Option<bool> {
+        let (f, mut head) = (File::open(p).ok()?, [0; 4 + REC]);
+        read_at(&f, &mut head, 0).ok()?;
+        let mut h = Fields(head.strip_prefix(PACK)?);
+        let (id, len) = (h.take().map(Id)?, h.u32()? as usize);
+        let mut b = vec![0; Some(len).filter(|n| (MIN_BLOB..=MAX_BLOB).contains(n))?];
+        read_at(&f, &mut b, head.len() as u64).ok()?;
+        Some(self.unseal(&id, b).is_ok())
+    }
+
+    fn loose_blob(&self, f: &fs::DirEntry) -> Option<bool> {
+        let id = f.file_name().to_str()?.parse().ok()?;
+        Some(self.unseal(&id, fs::read(f.path()).ok()?).is_ok())
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }

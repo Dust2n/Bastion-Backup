@@ -340,7 +340,7 @@ impl Server {
     /// Speicherorte wüchsen sonst mit jedem Lauf in sich selbst.
     fn own_data(&self) -> Result<Vec<String>> {
         let mut out = vec![self.path(&["cache"]).to_string_lossy().into_owned()];
-        out.extend(self.db.column::<String>("SELECT path FROM storages WHERE kind='local' AND path<>''", [])?);
+        out.extend(self.storages()?.iter().map(|x| x.path.to_string_lossy().into_owned()).filter(|p| !p.is_empty()));
         Ok(out)
     }
 

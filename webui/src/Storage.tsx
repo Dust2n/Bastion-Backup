@@ -204,10 +204,10 @@ export function StoreDialog({ store }: { store?: Volume }) {
                 on={kind === key}
                 title={name}
                 hint={hint}
-                off={
-                  server && key !== "local" && "Als lokalen Ordner einhängen"
-                }
-                pick={() => pick(key)}
+                pick={() => {
+                  pick(key);
+                  write("");
+                }}
               />
             ))}
           </div>
@@ -238,7 +238,7 @@ export function StoreDialog({ store }: { store?: Volume }) {
               onChange={(e) => write(e.target.value)}
               placeholder={
                 { local: "/mnt/backup", smb: "\\\\nas01\\backup" }[kind] ??
-                "nas02:/data"
+                "nas01:/volume1/backup"
               }
             />
             {server && !store && kind === "local" && (
@@ -249,16 +249,21 @@ export function StoreDialog({ store }: { store?: Volume }) {
           </span>
         </Field>
         {browsing && kind === "local" && <Folders path={path} pick={write} />}
-        {kind === "smb" && !store && (
+        {kind === "smb" && (!store || server) && (
           <div className="grid">
             <Field label="Benutzer">
-              <input name="username" autoComplete="off" />
+              <input
+                name="username"
+                autoComplete="off"
+                defaultValue={store?.username}
+              />
             </Field>
             <Field label="Passwort">
               <input
                 name="password"
                 type="password"
                 autoComplete="new-password"
+                placeholder={store && "Unverändert"}
               />
             </Field>
           </div>

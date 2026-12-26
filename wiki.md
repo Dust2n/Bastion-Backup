@@ -216,7 +216,13 @@ Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Lis
 
 Unter **Speicher → Speicherziel hinzufügen**:
 
-- **Lokal:** Laufwerk oder Ordner des Servers. Dazu gehören auch eingehängte NFS- und CIFS-Freigaben.
+- **Lokal:** Laufwerk oder Ordner des Servers.
+- **SMB/CIFS:** Freigabe eines NAS oder Windows-Servers, zum Beispiel `\\nas01\backup`, mit Benutzer und Passwort. Ein Domänenkonto als `FIRMA\sicherung` angeben. Der Server braucht mindestens SMB 2.1.
+- **NFS:** Freigabe eines NAS, zum Beispiel `nas01:/volume1/backup`. Auf dem NAS die IP-Adresse des Bastion-Servers freigeben und root das Schreiben erlauben (`no_root_squash`, bei Synology „Squash: Keine Zuordnung“).
+
+Freigaben verbindet Bastion selbst, auch nach einem Neustart. Zusätzliche Linux-Pakete sind nicht nötig. Das SMB-Passwort liegt verschlüsselt in der Datenbank, ändern lässt es sich über **Bearbeiten**. Ist das NAS nicht erreichbar, schlägt das Backup fehl, statt auf der Platte des Servers zu landen.
+
+In einem LXC-Container darf Bastion keine Freigaben verbinden. Dort die Freigabe vom Host als Ordner bereitstellen und **Lokal** wählen.
 
 Jeder Auftrag wählt sein Speicherziel. Gleiche Daten werden **je Speicherziel** nur einmal gespeichert.
 

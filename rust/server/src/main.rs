@@ -38,6 +38,7 @@ mod schedule;
 mod serverbackup;
 mod serverupdate;
 mod service;
+mod share;
 mod snapshots;
 mod ssh;
 mod state;
@@ -341,12 +342,15 @@ async fn serve(o: Options) -> Result<()> {
     while let Some(r) = servers.join_next().await {
         r??;
     }
-    // erst wenn niemand mehr schreibt
-    tokio::task::spawn_blocking(move || {
+    // Erst wenn niemand mehr schreibt. Ein stummes NAS hält das Ende nicht auf
+    let close = tokio::task::spawn_blocking(move || {
         let _ = scheduler.join();
         s.close_stores();
-    })
-    .await?;
+    });
+    match tokio::time::timeout(Duration::from_secs(30), close).await {
+        Ok(r) => r?,
+        Err(_) => log!("Ein Speicherort antwortet nicht, der Server beendet sich trotzdem"),
+    }
     early
 }
 
@@ -362,7 +366,9 @@ fn main() {
         }
         let o = options()?;
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-        rt.block_on(serve(o))
+        let r = rt.block_on(serve(o));
+        rt.shutdown_background();
+        r
     };
     if let Err(e) = run() {
         log!("Fehler: {e:#}");

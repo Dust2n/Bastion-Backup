@@ -43,7 +43,7 @@ russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs",
 rust-embed = "8.14.0"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
-rustix = { version = "1.1.7", features = ["fs", "process", "system", "termios"] }
+rustix = { version = "1.1.7", features = ["fs", "mount", "process", "system", "termios"] }
 scrypt = { version = "0.12.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
