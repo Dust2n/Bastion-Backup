@@ -239,6 +239,8 @@ struct Record {
     files: i64,
     bytes: i64,
     source: Option<Value>,
+    /// Im Backup steckt kein Agent, die VM braucht also keine Kennung.
+    agentless: bool,
 }
 
 struct Session<'a> {
@@ -642,13 +644,16 @@ impl Session<'_> {
     /// Gibt dem Agent in der neuen VM eine eigene Identität. Mit der alten
     /// träte er als der Rechner auf, der weiter läuft. Klappt es nicht, hat
     /// die VM keinen Agent, bis er dort neu eingerichtet wird.
-    fn new_identity(&self, mounts: &Mounts, d: &layout::Disk) -> Result<()> {
+    fn new_identity(&mut self, mounts: &Mounts, d: &layout::Disk) -> Result<()> {
         #[derive(Deserialize)]
         struct Identity {
             agent_id: String,
             secret: String,
         }
-        let Some(file) = mounts.agent_dir(d).map(|d| d.join("agent.json")).filter(|f| f.exists()) else { return Ok(()) };
+        let Some(file) = mounts.agent_dir(d).map(|d| d.join("agent.json")).filter(|f| f.exists()) else {
+            self.record.agentless = true;
+            return Ok(());
+        };
         let change = || -> Result<String> {
             let Source::Server(c) = &self.order.source else { bail!("kein Server") };
             let mut cfg: Value = serde_json::from_slice(&fs::read(&file)?)?;
@@ -694,6 +699,9 @@ impl Session<'_> {
         let target = x.disks.iter().map(|d| &*d.name).collect::<Vec<_>>().join(", ");
         let mut report = json!({"software": format!("Bastion-Rettungssystem {VERSION}"), "environment": hardware::environment(),
             "target": target, "items": x.items, "files": x.files, "bytes": x.bytes, "hardware": hw});
+        if x.agentless {
+            report["agentless"] = json!(true);
+        }
         if let Some(s) = &x.source {
             report["source"] = s.clone();
         }

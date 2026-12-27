@@ -204,6 +204,15 @@ def identities(s):
         elif intent == "replace":
             assert vm.poll() == 401 and orig.poll() is None, mode
 
+    # Ohne Kennung nur, wenn im Backup kein Agent steckt
+    for job, report in ((9101, {}), (9102, {"agentless": True})):
+        sql("INSERT INTO jobs(id,agent_id,plan_id,type,status,params,created,started,updated) VALUES(?,'host',0,'restore_vm','running',?,?,?,?)", job,
+            json.dumps({"snapshot_id": "snew", "recovery_switch": "netz", "restore_mode": "new", "name": "ohne"}), *[int(time.time())] * 3)
+        guest = host.ticket(job)
+        guest.call("POST", f"/api/agent/jobs/{job}/result", {"success": True, "report": report})
+        assert host.call("GET", f"/api/agent/jobs/{job}/guest")[1]["result"]["success"] == bool(report), job
+        host.result(job, bool(report))
+
     # Kopie auf anderer Hardware, während das Original läuft
     orig = Agent("doppelt")
     kopie = Agent.__new__(Agent)

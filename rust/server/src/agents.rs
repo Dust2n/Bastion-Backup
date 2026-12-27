@@ -296,6 +296,7 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
     if j.in_vm(p) {
         if j.typ == RESTORE_VM
             && res["success"] == true
+            && res["report"]["agentless"] != true
             && let Err(e) = check_identity(s, j.id)
         {
             (res["success"], res["message"]) = (json!(false), json!(format!("{e:#}")));
