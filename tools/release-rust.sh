@@ -7,41 +7,31 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 v=${1:?Version fehlt} out=$(realpath -m "${2:-out}")
 [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(\+[0-9A-Za-z.]+)?$ ]] || { echo "ungültige Version: $v" >&2; exit 1; }
-rm -rf dist "$out"
+rm -rf "$out"
 mkdir -p "$out"
-export BASTION_VERSION=$v SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
-# Ältestes Linux für den Server: glibc 2.28, also ab Debian 10, Ubuntu 20.04
-glibc=2.28 ziele=$(realpath -m "${CARGO_TARGET_DIR:-rust/target}")
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
 
-baue() { # Plattform, Ziel, Teil, Befehl
-  local ziel=${2%%.2*} datei=bastion-$3
-  [[ $1 = windows-* ]] && datei+=.exe
-  mkdir -p "dist/$1"
-  # eigener Ordner je Programm, sonst warten die Läufe aufeinander
-  local t=$ziele/paket/$1-$3
-  (cd rust && CARGO_TARGET_DIR=$t CARGO_ZIGBUILD_CACHE_DIR=$t/zigbuild cargo "$4" --locked --release --target "$2" -p "bastion-$3")
-  cp "$t/$ziel/release/$datei" "dist/$1/"
-  echo "$v" > "dist/$1/VERSION"
-}
-# Der Agent läuft ohne jede Bibliothek, auch im Rettungssystem
-laeufe=()
-(cd rust && rustup show active-toolchain >/dev/null) # lädt den Compiler, bevor alle gleichzeitig danach greifen
-baue linux-amd64 x86_64-unknown-linux-musl agent zigbuild & laeufe+=($!)
-baue windows-amd64 x86_64-pc-windows-gnu agent build & laeufe+=($!)
-baue linux-amd64 x86_64-unknown-linux-gnu.$glibc server zigbuild & laeufe+=($!)
-for l in "${laeufe[@]}"; do wait "$l"; done
+# In der CI bauen mehrere Rechner die Programme, FERTIG=1 packt sie dann nur noch
+if [ -z "${FERTIG:-}" ]; then
+  rm -rf dist
+  (cd rust && rustup show active-toolchain >/dev/null) # lädt den Compiler, bevor alle gleichzeitig danach greifen
+  laeufe=()
+  for p in "linux-amd64 agent" "windows-amd64 agent" "linux-amd64 server"; do
+    tools/programm.sh "$v" $p & laeufe+=($!)
+  done
+  for l in "${laeufe[@]}"; do wait "$l"; done
+  tools/werkzeuge.sh dist/werkzeuge
+fi
+chmod 755 dist/*/bastion-* dist/werkzeuge/amd64/*
 
 # Rettungssystem für Windows und Linux
-(sudo bash rescue/linux/build.sh --agent dist/linux-amd64/bastion-agent --out dist/medium > dist/medium.log 2>&1 || { tail -40 dist/medium.log; exit 1; }) &
-medium=$!
+sudo bash rescue/linux/build.sh --agent dist/linux-amd64/bastion-agent --out dist/medium ${BASIS:+--basis "$BASIS"} > dist/medium.log 2>&1 ||
+  { tail -40 dist/medium.log; exit 1; }
+cat dist/medium/medium.json
 
 # mdadm, smartctl, mkfs.xfs und mkfs.btrfs für die Festplatten des Servers, als
 # einzelne Dateien ohne jede Bibliothek. Alle stehen unter der GPL, ihre Quellen liegen bei.
-tools/werkzeuge.sh dist/werkzeuge
 (cd dist/werkzeuge/quellen && tar cf "$out/bastion-$v-werkzeuge-quellen.tar" --sort=name --owner=0 --group=0 --mtime="@$SOURCE_DATE_EPOCH" *)
-
-wait "$medium"
-cat dist/medium/medium.json
 
 for t in linux-amd64 windows-amd64; do
   python3 -m zipfile -c "$out/bastion-$v-$t.zip" "dist/$t"/* README.md wiki.md
@@ -74,7 +64,7 @@ Version: $v
 Architecture: $a
 Maintainer: Bastion Backup
 Installed-Size: $(du -sk --exclude=DEBIAN "$p" | cut -f1)
-Depends: libc6 (>= $glibc)
+Depends: libc6 (>= 2.28)
 Section: admin
 Priority: optional
 Homepage: https://github.com/Dust2n/Bastion-Backup
