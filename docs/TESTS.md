@@ -82,6 +82,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 27.12.2026 | 0.8.0+rc15 | Server auf echter Hardware (Ubuntu 26.04, zwei HDDs, eine SSD): Update von rc14 mit vorhandenen Backups. In einem getrennten Testserver: SMART-Werte und Auslastung der Platten, Backup und Wiederherstellung von 3 GB, iSCSI übers Netz mit Anmeldung und nach Neustart, `pausetest.py` | ✅ Inhalt jedes Mal gleich |
 | 27.12.2026 | nach 0.8.0+rc14 | `iscsitest.py`: iSCSI-Laufwerk als Speicherziel, das NAS spielt der Linux-Kern. Mit und ohne Anmeldung, falsches Passwort, einrichten, sichern, zurückspielen, Neustart des Servers, NAS 20 Sekunden weg mitten im Backup, Speicherziel entfernen und mit Daten wieder einbinden | ✅ ❌ Laufwerke mit großer bevorzugter Blockgröße ließen sich zuerst nicht aufteilen, behoben. Ein echtes NAS fehlt noch |
 | 27.12.2026 | nach 0.8.0+rc14 | `pausetest.py`: Backup, Wiederherstellung, Prüfung und Umzug angehalten, gebremst und fortgesetzt | ✅ Inhalt gleich |
 | 27.12.2026 | nach 0.8.0+rc14 | `netztest.py`: Agent an ein echtes Windows mit selbst erstelltem WinRM-Zertifikat verteilt, nur Port 5986 offen. Ohne die neue Option abgelehnt, mit ihr installiert und wieder entfernt | ✅ |
