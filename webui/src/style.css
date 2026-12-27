@@ -799,9 +799,19 @@ h2 small {
   box-shadow: none;
   font-weight: 600;
 }
-.areas > :is(.card, .scroll) {
-  align-self: start;
-  max-height: 100%;
+.area {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  min-width: 0;
+  min-height: 0;
+}
+.area > * {
+  flex: none;
+}
+.area > :is(.card, .scroll) {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 /* Schaltflächen und Felder */

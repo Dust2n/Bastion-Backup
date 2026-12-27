@@ -1290,6 +1290,27 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
+    "Freigaben mit nur einem Administrator",
+    "super",
+    async ({ p, page }) => {
+      await page("Verwaltung/Freigaben");
+      // Der Hinweis steht über der Liste, nicht daneben
+      const note = await p.getByText("nur ein").boundingBox();
+      const list = await p.locator("main .card").boundingBox();
+      assert.ok(note.height < 80 && list.y > note.y && list.width > 700);
+      if (process.env.BILDER)
+        for (const tab of await p.getByRole("tab").allTextContents()) {
+          await page("Verwaltung/" + tab);
+          await p.waitForTimeout(400);
+          await p.screenshot({ path: `/tmp/v-${tab.replace(/\W/g, "")}.png` });
+        }
+    },
+    {
+      me: { delete_approval: true },
+      users: [{ id: 1, name: "Prüfer", role: "super", created: old }],
+    },
+  );
+  flow(
     "Freigaben, Löschschutz und Active Directory",
     "super",
     async ({ p, click, menu, said, page, sent, writes }) => {

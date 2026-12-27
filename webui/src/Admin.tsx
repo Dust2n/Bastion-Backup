@@ -64,7 +64,7 @@ export default function Admin({ tab }: { tab: string }) {
         tab={Page ? tab : tabs[0]}
         go={(t) => go("Verwaltung", t)}
       />
-      {Page ? <Page key={tab} /> : <General />}
+      <div className="area">{Page ? <Page key={tab} /> : <General />}</div>
     </section>
   );
 }
