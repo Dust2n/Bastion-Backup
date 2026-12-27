@@ -18,10 +18,11 @@ on:
 permissions:
   contents: read
 
-# Ein neuer Stand eines Pull Requests beendet die Prüfung des vorigen
+# Ein neuer Stand eines Pull Requests beendet die Prüfung des vorigen, ein
+# Release die desselben Stands auf main: Es prüft alles selbst.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # Ohne Debug-Angaben ist der Zwischenspeicher nur ein Bruchteil so groß
@@ -47,7 +48,9 @@ jobs:
           key: &rust-name rust-${{ hashFiles('rust/rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}
           # Nach einem Update den letzten Stand nehmen, dann baut nur das Geänderte neu
           restore-keys: rust-${{ hashFiles('rust/rust-toolchain.toml') }}-
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm musl-tools
+      - run: tools/pakete-holen.sh gcc-mingw-w64-x86-64 nasm musl-tools
+        working-directory: .
+        timeout-minutes: 5
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --target x86_64-pc-windows-gnu -p bastion-agent -p bastion-windows -- -D warnings
@@ -117,13 +120,15 @@ jobs:
       - name: Build im Server passt zum Quellcode
         run: diff -r webui/dist-server internal/server/web
 
-  deb:
+  version:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
       last: ${{ steps.version.outputs.last }}
+      bauen: ${{ steps.version.outputs.bauen }}
+      woche: ${{ steps.version.outputs.woche }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -132,6 +137,7 @@ jobs:
         id: version
         env:
           INPUT: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           release=true
           case $GITHUB_REF in
@@ -150,44 +156,118 @@ jobs:
             tag=$(git rev-parse -q --verify "refs/tags/v$v^{commit}" || true)
             [ -z "$tag" ] || [ "$tag" = "$(git rev-parse HEAD)" ] || { echo "::error::v$v gibt es schon"; exit 1; }
           fi
+          # Ein veröffentlichter Entwurf legt den Tag an und startet die CI noch
+          # einmal. Seine Pakete sind da schon gebaut und geprüft.
+          bauen=true
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            n=$(gh release view "v$v" --json assets -q '.assets | length' 2>/dev/null || echo 0)
+            [ "$n" = 0 ] || { bauen=false; echo "::notice::v$v hat schon Pakete"; }
+          fi
+          echo "bauen=$bauen" >> "$GITHUB_OUTPUT"
+          echo "woche=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "last=$last" >> "$GITHUB_OUTPUT"
           echo "Version $v" >> "$GITHUB_STEP_SUMMARY"
+
+  # Jedes Programm auf einem eigenen Rechner
+  programm:
+    needs: version
+    if: needs.version.outputs.bauen == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        teil: [linux-amd64 agent, windows-amd64 agent, linux-amd64 server]
+    steps:
+      - uses: actions/checkout@v7
       - name: Werkzeuge
+        timeout-minutes: 5
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm cmake \
-            debootstrap debian-archive-keyring cpio zstd grub-common grub-pc-bin xorriso mtools
+          tools/pakete-holen.sh gcc-mingw-w64-x86-64 nasm cmake
           python3 -m venv "$RUNNER_TEMP/zig"
           # Nicht neuer: Ab Zig 0.16 gibt dessen C-Bibliothek Speicher nicht zurück, der Agent wächst mit jedem Backup
           "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.15.2 cargo-zigbuild==0.25.1
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
-      # Veröffentlichte Pakete entstehen immer ganz neu, ohne Zwischenspeicher
+      # Veröffentlichte Programme entstehen immer ganz neu, ohne Zwischenspeicher
       - uses: actions/cache/restore@v6
         id: cache
-        if: steps.version.outputs.release != 'true'
+        if: needs.version.outputs.release != 'true'
         with:
           path: &paket-pfad |
             ~/.cargo/registry
             rust/target
-          key: &paket-name paket-${{ hashFiles('rust/rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: paket-${{ hashFiles('rust/rust-toolchain.toml') }}-
-      - name: Pakete bauen
+          key: &paket-name paket-${{ matrix.teil }}-${{ hashFiles('rust/rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: paket-${{ matrix.teil }}-${{ hashFiles('rust/rust-toolchain.toml') }}-
+      - name: Programm bauen
         env:
-          V: ${{ steps.version.outputs.version }}
-          # Zwischenstände nur halb so gründlich optimieren, dafür schneller
-          CARGO_PROFILE_RELEASE_LTO: ${{ steps.version.outputs.release == 'true' && 'fat' || 'off' }}
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ steps.version.outputs.release == 'true' && '1' || '16' }}
-        run: tools/release-rust.sh "$V"
+          V: ${{ needs.version.outputs.version }}
+          TEIL: ${{ matrix.teil }}
+        run: |
+          tools/programm.sh "$V" $TEIL
+          echo "NAME=teil-${TEIL/ /-}" >> "$GITHUB_ENV"
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && steps.version.outputs.release != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && needs.version.outputs.release != 'true'
         with:
           path: *paket-pfad
           key: *paket-name
-      - name: lintian (nur Hinweise)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  deb:
+    needs: [version, programm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: teil-*
+          merge-multiple: true
+          path: dist
+      - name: Werkzeuge
+        timeout-minutes: 5
+        run: tools/pakete-holen.sh lintian debootstrap debian-archive-keyring cpio zstd grub-common grub-pc-bin xorriso mtools
+      # Beides ändert sich selten. Nur `main` schreibt diese Speicher.
+      - uses: actions/cache/restore@v6
+        id: platten
+        with:
+          path: dist/werkzeuge
+          key: platten-${{ hashFiles('tools/werkzeuge.sh') }}
+      # Jede Woche neu, damit Updates von Debian hineinkommen
+      - uses: actions/cache/restore@v6
+        id: basis
+        with:
+          path: basis.tar.zst
+          key: basis-${{ needs.version.outputs.woche }}-${{ hashFiles('rescue/linux/build.sh') }}
+      - name: Werkzeuge für Festplatten bauen
+        if: steps.platten.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq lintian >/dev/null
-          lintian --no-tag-display-limit out/*_amd64.deb || true
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.15.2
+          PATH=$RUNNER_TEMP/zig/bin:$PATH tools/werkzeuge.sh dist/werkzeuge
+      - name: Pakete bauen
+        env:
+          V: ${{ needs.version.outputs.version }}
+          FERTIG: 1
+          BASIS: basis.tar.zst
+        run: tools/release-rust.sh "$V"
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.platten.outputs.cache-hit != 'true'
+        with:
+          path: dist/werkzeuge
+          key: ${{ steps.platten.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.basis.outputs.cache-hit != 'true'
+        with:
+          path: basis.tar.zst
+          key: ${{ steps.basis.outputs.cache-primary-key }}
+      - name: lintian (nur Hinweise)
+        run: lintian --no-tag-display-limit out/*_amd64.deb || true
       - name: Installieren, Dienst prüfen, entfernen
         run: |
           sudo apt-get install -y ./out/*_amd64.deb
@@ -203,7 +283,7 @@ jobs:
       - name: Pakete aufheben
         uses: actions/upload-artifact@v7
         with:
-          name: bastion-${{ steps.version.outputs.version }}
+          name: bastion-${{ needs.version.outputs.version }}
           path: out/
           retention-days: 14
           if-no-files-found: error
@@ -211,7 +291,7 @@ jobs:
   # Letztes Release installieren, sichern, auf den neuen Stand aktualisieren,
   # zurückspielen, exportieren, Server verlieren und wieder aufbauen
   praxistest:
-    needs: deb
+    needs: [version, deb]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -220,36 +300,36 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: bastion-${{ needs.deb.outputs.version }}
+          name: bastion-${{ needs.version.outputs.version }}
           path: out
-      - run: gh release download "v${{ needs.deb.outputs.last }}" -p '*_amd64.deb' -D alt
+      - run: gh release download "v${{ needs.version.outputs.last }}" -p '*_amd64.deb' -D alt
       - run: sudo tools/praxistest.py out/*_amd64.deb alt/*_amd64.deb
 
   # Server über die Weboberfläche aktualisieren, auch mit einem Paket, das nicht startet
   updatetest:
-    needs: deb
+    needs: [version, deb]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: bastion-${{ needs.deb.outputs.version }}
+          name: bastion-${{ needs.version.outputs.version }}
           path: out
       - run: sudo rust/updatetest.py out/*_amd64.deb
 
   # Veröffentlicht genau die Dateien, die der Job deb gebaut und installiert hat
   release:
-    needs: [rust, rust-windows, audit, webui, deb, praxistest, updatetest]
-    if: needs.deb.outputs.release == 'true'
+    needs: [version, rust, rust-windows, audit, webui, deb, praxistest, updatetest]
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      V: ${{ needs.deb.outputs.version }}
-      LAST: v${{ needs.deb.outputs.last }}
+      V: ${{ needs.version.outputs.version }}
+      LAST: v${{ needs.version.outputs.last }}
       DRAFT: ${{ inputs.draft }}
     steps:
       - uses: actions/checkout@v7
@@ -257,20 +337,14 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          name: bastion-${{ needs.deb.outputs.version }}
+          name: bastion-${{ needs.version.outputs.version }}
           path: out
       - name: Veröffentlichen
         run: |
           (cd out && sha256sum -c SHA256SUMS.txt)
           # Auf GitHub von Hand angelegtes Release: Text behalten, Dateien ergänzen.
           # Vorhandene Dateien ersetzt der Befehl nicht, er bricht dann ab.
-          if n=$(gh release view "v$V" --json assets -q '.assets | length' 2>/dev/null); then
-            # Ein veröffentlichter Entwurf legt den Tag an und startet die CI noch
-            # einmal. Seine Pakete hat er schon.
-            if [ "$GITHUB_REF_TYPE" = tag ] && [ "$n" -gt 0 ]; then
-              echo "::notice::v$V hat schon Pakete"
-              exit
-            fi
+          if gh release view "v$V" >/dev/null 2>&1; then
             gh release upload "v$V" out/*
             exit
           fi

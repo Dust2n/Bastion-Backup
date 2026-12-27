@@ -8,13 +8,16 @@
 #
 # Beispiel:
 #   sudo ./build.sh --agent ../../dist/linux-amd64/bastion-agent --out ./out
+#
+# --basis DATEI hebt das Debian-System auf und nimmt es beim nächsten Mal wieder.
 set -euo pipefail
 
-AGENT="" OUT="./out" SUITE="bookworm" MIRROR="http://deb.debian.org/debian"
+AGENT="" BASIS="" OUT="./out" SUITE="bookworm" MIRROR="http://deb.debian.org/debian"
 while [ $# -gt 0 ]; do
   case "$1" in
     --agent) AGENT="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
+    --basis) BASIS="$2"; shift 2 ;;
     --suite) SUITE="$2"; shift 2 ;;
     --mirror) MIRROR="$2"; shift 2 ;;
     *) echo "unbekannte Option $1"; exit 2 ;;
@@ -31,22 +34,32 @@ for t in debootstrap cpio zstd grub-mkimage xorriso mformat; do command -v $t >/
 WORK=$(mktemp -d /tmp/bastion-rescue.XXXX)
 ROOT="$WORK/root"
 trap 'umount -l "$ROOT/proc" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+BOOT="$WORK/boot"
 mkdir -p "$OUT"
 
-echo "== Basissystem ($SUITE)"
-# firmware-…: Netzwerk- und Speicherkarten in Servern (Broadcom, QLogic, Intel, Realtek)
-debootstrap --variant=minbase --keyring="$KEYS" --components=main,non-free-firmware \
-  --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,firmware-bnx2,firmware-bnx2x,firmware-realtek,firmware-qlogic,firmware-misc-nonfree,kbd,console-setup,cifs-utils,nfs-common,ntfs-3g,cryptsetup-bin \
-  "$SUITE" "$ROOT" "$MIRROR"
+if [ -f "$BASIS" ]; then
+  echo "== Aufgehobenes Basissystem"
+  tar --zstd -C "$WORK" -xpf "$BASIS"
+else
+  echo "== Basissystem ($SUITE)"
+  # firmware-…: Netzwerk- und Speicherkarten in Servern (Broadcom, QLogic, Intel, Realtek)
+  debootstrap --variant=minbase --keyring="$KEYS" --components=main,non-free-firmware \
+    --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,firmware-bnx2,firmware-bnx2x,firmware-realtek,firmware-qlogic,firmware-misc-nonfree,kbd,console-setup,cifs-utils,nfs-common,ntfs-3g,cryptsetup-bin \
+    "$SUITE" "$ROOT" "$MIRROR"
 
-BOOT="$WORK/boot"
-echo "== Signierter Starter"
-chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed grub-efi-amd64-signed shim-helpers-amd64-signed' 2>/dev/null
-for d in "$ROOT"/tmp/*.deb; do
-  dpkg-deb -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' "$d" >> "$WORK/pakete"
-  dpkg-deb -x "$d" "$BOOT"
-  rm "$d"
-done
+  echo "== Signierter Starter"
+  chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed grub-efi-amd64-signed shim-helpers-amd64-signed' 2>/dev/null
+  for d in "$ROOT"/tmp/*.deb; do
+    dpkg-deb -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' "$d" >> "$WORK/pakete"
+    dpkg-deb -x "$d" "$BOOT"
+    rm "$d"
+  done
+  rm -rf "$ROOT"/var/cache/apt/* "$ROOT"/var/lib/apt/lists/*
+  if [ -n "$BASIS" ]; then
+    tar --zstd -C "$WORK" --one-file-system -cpf "$BASIS.neu" root boot pakete
+    mv "$BASIS.neu" "$BASIS"
+  fi
+fi
 
 echo "== Bastion einrichten"
 install -D -m 755 "$AGENT" "$ROOT/opt/bastion/bastion-agent"
