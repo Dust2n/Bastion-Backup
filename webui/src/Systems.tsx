@@ -110,11 +110,10 @@ export function systemActions(
 export default function Systems({ filter }: { filter: string }) {
   const app = useApp();
   const { d, go, open, can } = app;
-  const [platform, choose] = useState(""),
-    [expansion, toggle] = useState<Record<string, boolean>>({}),
+  const [expansion, toggle] = useState<Record<string, boolean>>({}),
     [selected, select] = useState<string[]>([]);
   // Auf- und Zugeklapptes gehört zur jeweiligen Ansicht
-  useEffect(() => toggle({}), [filter, platform]);
+  useEffect(() => toggle({}), [filter]);
   const chosen = d.agents.filter((a) => selected.includes(a.id));
   const pickable = can("operator");
   type Group = ReturnType<typeof groupSystems>[number];
@@ -136,26 +135,14 @@ export default function Systems({ filter }: { filter: string }) {
       {chosen.length > 0 && <Bulk list={chosen} clear={() => select([])} />}
       <List<Group>
         onReset={() => toggle({})}
-        find={(q) => groupSystems(d.agents, q, platform, only)}
+        find={(q) => groupSystems(d.agents, q, only)}
         empty={
-          filter || platform
+          filter
             ? "Kein System passt zu dieser Auswahl."
             : "Noch keine Systeme vorhanden."
         }
         tools={
           <>
-            <select
-              aria-label="Plattform"
-              value={platform}
-              onChange={(e) => choose(e.target.value)}
-            >
-              <option value="">Alle Plattformen</option>
-              {[...new Set(d.agents.map(platformName))]
-                .filter((s) => s !== "–")
-                .map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-            </select>
             <div className="filters" role="group" aria-label="Schnellfilter">
               <button aria-pressed={!filter} onClick={() => go("Systeme")}>
                 Alle

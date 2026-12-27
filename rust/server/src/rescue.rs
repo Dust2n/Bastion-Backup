@@ -43,8 +43,8 @@ const WINPE_ISO: &str = "bastion-rescue-winpe.iso";
 const WINPE_BUILT: &str = "rescue_built";
 
 const LINUX_ISO: &str = "bastion-rescue-linux.iso";
-const KERNEL: &str = "linux-vmlinuz";
-const INITRD: &str = "linux-initrd.img";
+pub const KERNEL: &str = "linux-vmlinuz";
+pub const INITRD: &str = "linux-initrd.img";
 /// Steht im Startmenü der ISO dort, wo Adresse und Fingerabdruck hingehören.
 const PLACEHOLDER: &str = "@BASTION@";
 
@@ -59,7 +59,7 @@ struct Medium {
 }
 
 /// Ordner neben dem Programm.
-fn supplied(sub: &str) -> Result<PathBuf> {
+pub fn supplied(sub: &str) -> Result<PathBuf> {
     Ok(std::env::current_exe()?.parent().context("Programm ohne Ordner")?.join("rescue").join(sub))
 }
 
@@ -93,12 +93,18 @@ fn linux_iso(s: &Server, r: &Req) -> Reply {
     piece(r, &iso, None, (at, new), Some(&versioned(LINUX_ISO, &m.agent)))
 }
 
-/// Das Startmenü in derselben Länge.
-fn config(old: &str, server: &str, fingerprint: &str) -> Result<Vec<u8>> {
+/// Was das Rettungssystem beim Start über seinen Server erfährt.
+pub fn arguments(server: &str, fingerprint: &str) -> Result<String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || ":/.-_[]".contains(c);
     ensure!(server.chars().all(plain), "Die Adresse {server} enthält Zeichen, die das Rettungssystem nicht versteht");
+    Ok(format!("bastion.server={server} bastion.fp={fingerprint}"))
+}
+
+/// Das Startmenü in derselben Länge.
+fn config(old: &str, server: &str, fingerprint: &str) -> Result<Vec<u8>> {
+    let args = arguments(server, fingerprint)?;
     ensure!(old.contains(PLACEHOLDER), "Startmenü des Rettungssystems nicht erkannt");
-    let mut new = old.trim_end().replace(PLACEHOLDER, &format!("bastion.server={server} bastion.fp={fingerprint}")).into_bytes();
+    let mut new = old.trim_end().replace(PLACEHOLDER, &args).into_bytes();
     ensure!(new.len() <= old.len(), "Adresse zu lang");
     new.resize(old.len(), b'\n');
     Ok(new)
@@ -132,11 +138,6 @@ fn has(s: &Server, dir: &str, names: &[&str]) -> bool {
     names.iter().all(|n| s.path(&[dir, n]).exists())
 }
 
-/// Ist das Rettungssystem vollständig genug für den Start über das Netz?
-pub fn winpe_ready(s: &Server) -> bool {
-    has(s, "rescue", &["winpe.wim", "winpe-bcd", "winpe-boot.sdi"]) && has(s, "pxe", &["wimboot"])
-}
-
 pub fn linux_ready() -> bool {
     medium().is_some()
 }
@@ -158,8 +159,7 @@ pub fn status(s: &App, r: &Req, _: &User) -> Reply {
     let version = |p| agent_version(s, p).unwrap_or_default();
     let linux = medium().map(|(_, m)| json!({"time": m.built, "agent": m.agent}));
     json(&json!({"winpe": has(s, "rescue", &["winpe.wim"]), "winpe_iso": has(s, "rescue", &[WINPE_ISO]),
-        "linux": linux.is_some(), "linux_iso": linux.is_some(), "ipxe_efi": has(s, "pxe", &["ipxe.efi"]),
-        "ipxe_bios": has(s, "pxe", &["undionly.kpxe"]), "wimboot": has(s, "pxe", &["wimboot"]), "pxe_enabled": crate::pxe::enabled(s),
+        "linux": linux.is_some(), "linux_iso": linux.is_some(), "pxe": crate::pxe::status(s),
         "can_build": false, "built": winpe_built(s), "linux_built": linux, "drivers": s.path(&["rescue", "drivers"]).is_dir(),
         "data_dir": s.dir, "agent_win": version("windows-amd64"), "agent_linux": version("linux-amd64"), "server": s.public_url(), "linux_server": reachable(s, r),
         "fingerprint": s.fingerprint()}))

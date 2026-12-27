@@ -130,6 +130,7 @@ const answers = {
       },
     })),
     raids: {},
+    mounted: [{ path: "/mnt/daten", fs: "ext4", free: 1e12, disks: ["sdf"] }],
     keep: [{ id: "uuid-1", label: "alt", fs: "ext4", disks: ["sdd"] }],
   },
   // `next` als Zeitstempel und als Text, je nach Stand des Servers
@@ -214,6 +215,7 @@ const answers = {
     agent_win: "0.8.0+rc10",
     linux_built: { agent: "0.8.0+rc9" },
     agent_linux: "0.8.0+rc10",
+    pxe: { on: false, ip: null, errors: [] },
   },
 };
 const event = {
@@ -262,6 +264,15 @@ const flow = (name, role, run, change = {}) =>
             status: 409,
             contentType: "text/plain",
             body: "zert.fehlt weist sich nicht aus",
+          });
+        if (
+          path === "settings/test-directory" &&
+          !writes.some(([, body]) => body.ldap_fingerprints)
+        )
+          return route.fulfill({
+            status: 400,
+            contentType: "text/plain",
+            body: `dc1: Zertifikat nicht vertrauenswürdig, SHA-256-Fingerabdruck ${"ab".repeat(32)}`,
           });
         return route.fulfill({
           json: {
@@ -790,6 +801,21 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await click("Einrichten");
       await said("Speicherziel angelegt");
       sent("POST disks", { name: "Alt", keep: "uuid-1" });
+      // Schon eingehängte Platte: als Ordner, ohne etwas zu löschen
+      await click("Speicherziel hinzufügen");
+      await p.locator("dialog").getByText("Eingebaute Platten").click();
+      await p.locator("dialog [name=name]").fill("Daten");
+      await p.locator("dialog").getByText("/mnt/daten").click();
+      assert.equal(await p.getByText("Alle Daten auf").count(), 0);
+      await click("Hinzufügen");
+      await said("Speicherziel angelegt");
+      sent("POST storages", {
+        name: "Daten",
+        kind: "local",
+        path: "/mnt/daten",
+        username: "",
+        password: "",
+      });
       // iSCSI: verbinden, dann nur dieses Laufwerk einrichten
       const nas = { target: "iqn.2000-01.example:nas", address: "nas:3260" };
       await click("Speicherziel hinzufügen");
@@ -1290,6 +1316,48 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
+    "Löschen mit nur einem Administrator",
+    "super",
+    async ({ p, page, click, said, sent }) => {
+      await page("Backups");
+      await p
+        .locator("tbody tr")
+        .first()
+        .getByRole("button", { name: /^Aktionen/ })
+        .click();
+      await p.getByRole("menuitem", { name: "Löschen" }).click();
+      await click("Endgültig löschen");
+      await said("Backup gelöscht");
+      sent("DELETE snapshots/s1", {});
+      await page("Verwaltung/Freigaben");
+      await click("Löschschutz");
+      await p.getByText("sobald es einen zweiten Administrator gibt").waitFor();
+      await click("Abschalten");
+      await p.getByText("Freigabe ausgeschaltet").waitFor();
+      sent("PUT settings", { delete_approval: "0" });
+      await p.keyboard.press("Escape");
+      if (process.env.BILDER)
+        for (const tab of await p.getByRole("tab").allTextContents()) {
+          await page("Verwaltung/" + tab);
+          await p.waitForTimeout(400);
+          await p.screenshot({ path: `/tmp/v-${tab.replace(/\W/g, "")}.png` });
+        }
+    },
+    {
+      me: { delete_approval: false, approval_waits: true },
+      users: [{ id: 1, name: "Prüfer", role: "super", created: old }],
+    },
+  );
+  flow("Active Directory nur für Superadministratoren", "admin", async (t) => {
+    await t.page("Verwaltung/Benutzer");
+    const button = t.p.getByRole("button", { name: "Active Directory" });
+    assert.ok(await button.isDisabled());
+    assert.equal(
+      await button.getAttribute("title"),
+      "Nur für Superadministratoren",
+    );
+  });
+  flow(
     "Freigaben, Löschschutz und Active Directory",
     "super",
     async ({ p, click, menu, said, page, sent, writes }) => {
@@ -1347,6 +1415,11 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         await p.getByRole("menuitem", { name: "Entfernen" }).isDisabled(),
       );
       await p.keyboard.press("Escape");
+      await menu("lokal", "Rolle ändern");
+      await p.locator("dialog select").selectOption("admin");
+      await click("Ändern");
+      await said("Rolle geändert");
+      sent("PUT users/3", { role: "admin" });
       await click("Active Directory");
       await p.getByLabel("Gruppe der Administratoren").fill("Backup-Admins");
       await click("Speichern");
@@ -1355,11 +1428,20 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.getByLabel("Benutzername").fill("jdoe");
       await p.locator("dialog [name=password]").fill("geheim");
       await click("Testen");
+      const account = { name: "jdoe", password: "geheim" };
+      await p.getByText("ab".repeat(32)).waitFor();
+      sent("POST settings/test-directory", account);
+      // Die Frage liegt unter dem Formular und muss trotzdem zu sehen sein
+      const ask = await p
+        .getByRole("button", { name: "Zertifikat vertrauen" })
+        .boundingBox();
+      const frame = await p.locator("dialog").boundingBox();
+      assert.ok(ask.y + ask.height <= frame.y + frame.height, "sichtbar");
+      if (process.env.BILDER) await p.screenshot({ path: "/tmp/z-ad.png" });
+      await click("Zertifikat vertrauen");
       await p.getByText("jdoe@firma.example darf sich anmelden").waitFor();
-      sent("POST settings/test-directory", {
-        name: "jdoe",
-        password: "geheim",
-      });
+      sent("POST settings/test-directory", account);
+      sent("PUT settings", { ldap_fingerprints: "ab".repeat(32) });
       assert.deepEqual(writes, []);
     },
     {
@@ -1373,6 +1455,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           created: old,
           source: "ad",
         },
+        { id: 3, name: "lokal", role: "viewer", created: old, source: "" },
       ],
       settings: { ad_domain: "firma.example", ad_server: "dc1.firma.example" },
       "deletion-requests": [
@@ -1591,6 +1674,16 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.getByRole("button", { name: /Bare Metal/ }).click();
       await p.getByRole("button", { name: "pc1", exact: true }).waitFor();
       assert.equal(await p.locator("tr.system").count(), 2);
+      assert.deepEqual(await p.locator(".section").allInnerTexts(), [
+        "Bare Metal",
+      ]);
+      await p.getByRole("button", { name: "Alle", exact: true }).click();
+      await p.getByRole("button", { name: "vm1", exact: true }).waitFor();
+      assert.deepEqual(await p.locator(".section").allInnerTexts(), [
+        "Einzelne Nodes",
+        "Bare Metal",
+        "Weitere Systeme",
+      ]);
       await p.evaluate(() => (location.hash = "Übersicht"));
       await p.getByText("1 von 2 Systemen online").waitFor();
     },

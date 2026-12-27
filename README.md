@@ -235,7 +235,7 @@ Farbige Vollbild-Oberfläche, Bedienung mit Pfeiltasten, Enter und Esc:
 
 - **Windows und Linux:** liegt dem Server-Paket fertig bei. Unter **Verwaltung → Rettungssysteme** die ISO herunterladen und auf einen USB-Stick schreiben. Adresse und Zertifikat des Servers sind schon eingetragen, Internet ist nicht nötig. [Was es kann](wiki.md#welches-medium)
 - **Nur Windows (WinPE):** entsteht auf einem Windows-PC mit Internet aus dem Build-Paket derselben Seite, das Ergebnis lädt man dort hoch. [Ablauf](wiki.md#winpe-bauen)
-- **Netzwerkstart (PXE):** `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann auf derselben Seite einschalten
+- **Netzwerkstart (PXE):** auf derselben Seite einschalten, mehr ist nicht nötig. [Einzelheiten](wiki.md#netzwerkstart)
 
 Wer Bastion selbst baut, erzeugt das Medium mit [`rescue/linux/build.sh`](rescue/linux/build.sh) unter Debian oder Ubuntu.
 

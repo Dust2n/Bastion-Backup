@@ -115,6 +115,23 @@ def main():
     again = s.call("POST", "/api/disks", {"name": "NAS wieder", "keep": keep[0]["id"]})["id"]
     assert next(x for x in s.get("/api/storages") if x["id"] == again)["kind"] == "iscsi"
     s.call("DELETE", f"/api/storages/{again}")
+    # Von Hand eingehängt: wird angeboten und als Ordner verwendet
+    name = s.call("POST", "/api/iscsi/connect", {**chap, "user": USER, "password": KEY})["disks"][0]
+    at = root + "/platte"
+    os.mkdir(at)
+    p.sh("mount", f"/dev/{name}1", at)
+    try:
+        mine = lambda: [m for m in s.get("/api/disks")["mounted"] if m["path"] == at]
+        m = mine()
+        assert len(m) == 1 and m[0]["disks"] == [name] and m[0]["fs"] == "ext4" and m[0]["free"] > 9 << 30, m
+        refused(409, s, "POST", "/api/iscsi/disconnect", chap)
+        folder = s.call("POST", "/api/storages", {"name": "Platte", "kind": "local", "path": at})["id"]
+        assert mine() == []
+        s.call("DELETE", f"/api/storages/{folder}")
+    finally:
+        p.sh("umount", at)
+    s.call("POST", "/api/iscsi/disconnect", chap)
+    p.step("Eingehängte Platte angeboten und verwendet")
     stop(agent)
     assert stop(srv) == 0
     p.step("Getrennt, Anmeldung vergessen, Daten wiederverwendet. Fertig, alles bestanden")

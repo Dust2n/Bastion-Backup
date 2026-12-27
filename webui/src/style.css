@@ -799,9 +799,19 @@ h2 small {
   box-shadow: none;
   font-weight: 600;
 }
-.areas > :is(.card, .scroll) {
-  align-self: start;
-  max-height: 100%;
+.area {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  min-width: 0;
+  min-height: 0;
+}
+.area > * {
+  flex: none;
+}
+.area > :is(.card, .scroll) {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 /* Schaltflächen und Felder */
@@ -1158,7 +1168,6 @@ td:last-child > button[aria-haspopup]:hover {
 }
 .tools > .filters {
   align-self: center;
-  margin-left: auto;
 }
 .bulk {
   display: flex;
@@ -1278,6 +1287,11 @@ article > .note {
   border-color: transparent;
   background: var(--bad-tint);
   color: var(--bad);
+}
+.note code {
+  display: block;
+  margin-top: 0.4375rem;
+  overflow-wrap: anywhere;
 }
 .note:is(.warn, .bad) svg {
   color: inherit;

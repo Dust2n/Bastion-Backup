@@ -73,14 +73,14 @@ export function sectionOf(host: Agent): Section {
       name: host.cluster_name?.trim() || id,
       platform: platformName(host),
     };
-  return host.hypervisor || host.proxy
-    ? { rank: 1, name: "Einzelne Nodes" }
-    : { rank: 2, name: "Weitere Systeme" };
+  if (host.hypervisor || host.proxy) return { rank: 1, name: "Einzelne Nodes" };
+  return bareMetal(host)
+    ? { rank: 2, name: "Bare Metal" }
+    : { rank: 3, name: "Weitere Systeme" };
 }
 export function groupSystems(
   agents: Agent[],
   query: string,
-  platform: string,
   only?: (a: Agent) => boolean,
 ) {
   const guests = new Map<string, Agent[]>();
@@ -93,21 +93,18 @@ export function groupSystems(
   });
   const term = query.trim().toLowerCase();
   function matches(a: Agent) {
-    return (
-      (!platform || platformName(a) === platform) &&
-      [
-        a.hostname,
-        a.cluster_name,
-        a.group,
-        a.os,
-        a.os_version,
-        platformName(a),
-        ...(a.ips ?? []),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(term)
-    );
+    return [
+      a.hostname,
+      a.cluster_name,
+      a.group,
+      a.os,
+      a.os_version,
+      platformName(a),
+      ...(a.ips ?? []),
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(term);
   }
   const names = new Intl.Collator("de", { numeric: true });
   return roots

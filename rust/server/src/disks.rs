@@ -8,7 +8,7 @@ use crate::auth::User;
 use crate::db::now;
 use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::iscsi::Target;
-use crate::state::{Server, lock};
+use crate::state::{Server, disk_free, lock};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rustix::mount::{MountFlags, mount};
 use serde::Deserialize;
@@ -504,7 +504,7 @@ fn overview(s: &Server) -> Result<Value> {
     }
     let disks = scan()?;
     let smart = s.smart.of(&disks);
-    let (mut out, mut keep, mut raids) = (vec![], vec![], HashMap::<String, Value>::new());
+    let (mut out, mut keep, mut mounted, mut raids) = (vec![], vec![], vec![], HashMap::<String, Value>::new());
     for d in &disks {
         let (all, state) = (d.all(), d.state());
         let ids: Vec<_> = all.iter().filter_map(|n| on.get(&n.number)).flatten().collect();
@@ -529,6 +529,18 @@ fn overview(s: &Server) -> Result<Value> {
                 }
             }
         }
+        // Schon eingehängt, zum Beispiel über /etc/fstab: als Ordner verwendbar
+        for n in all.iter().filter(|n| state == "used" && MOUNTABLE.contains(&&*n.fs) && !on.contains_key(&n.number)) {
+            for path in n.mounts.iter().filter(|m| m.starts_with('/')) {
+                match mounted.iter_mut().find(|k: &&mut Value| k["path"] == **path) {
+                    Some(k) => k["disks"].as_array_mut().context("Liste")?.push(json!(d.name)),
+                    None => {
+                        let (free, _) = disk_free(Path::new(path)).unwrap_or_default();
+                        mounted.push(json!({"path": path, "fs": n.fs, "free": free, "disks": [d.name]}));
+                    }
+                }
+            }
+        }
         let kind = if d.bus == "iscsi" {
             "iSCSI"
         } else if d.bus == "nvme" || d.name.starts_with("nvme") {
@@ -542,7 +554,7 @@ fn overview(s: &Server) -> Result<Value> {
             "state": state, "content": content, "storages": ids, "raid": all.iter().find(|n| n.name.starts_with("md")).map(|n| &n.name),
             "smart": smart.get(&d.name), "target": crate::iscsi::target_of(&d.name).map(|t| t.json())}));
     }
-    Ok(json!({"disks": out, "raids": raids, "keep": keep}))
+    Ok(json!({"disks": out, "raids": raids, "keep": keep, "mounted": mounted}))
 }
 
 #[derive(Deserialize, Default)]

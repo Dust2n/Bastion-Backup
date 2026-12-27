@@ -732,6 +732,10 @@ export function createActions(
         change((d) => ({ user: { ...d.user, delete_approval: true } }));
         return "Freigabe eingeschaltet";
       }
+      if (server && get().user.approval_waits)
+        return send("Freigabe ausgeschaltet", "settings", "PUT", {
+          delete_approval: "0",
+        });
       if (server)
         return send("Abschalten beantragt", "deletion-requests", "POST", {
           approval_off: true,
@@ -923,6 +927,15 @@ export function createActions(
       }));
       note("user_create", v.name + " (" + v.role + ")");
       return "Benutzer angelegt";
+    },
+    async changeRole(u: User, role: string) {
+      if (server)
+        return send("Rolle geändert", "users/" + u.id, "PUT", { role });
+      change((d) => ({
+        users: d.users?.map((x) => (x.id === u.id ? { ...x, role } : x)),
+      }));
+      note("user_role", `${u.name}: ${roles[u.role]} → ${roles[role]}`);
+      return "Rolle geändert";
     },
     async removeUser(u: User) {
       if (server) return send("Benutzer entfernt", "users/" + u.id, "DELETE");

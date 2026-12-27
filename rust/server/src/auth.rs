@@ -402,7 +402,8 @@ pub fn logout(s: &App, r: &Req, (): &()) -> Reply {
 
 pub fn me(s: &App, _: &Req, u: &User) -> Reply {
     json(&json!({"name": u.name, "role": u.role, "version": crate::VERSION, "source": u.source,
-        "restore_queue_hours": crate::schedule::RESTORE_QUEUE_HOURS, "delete_approval": s.db.setting("delete_approval", "1") != "0"}))
+        "restore_queue_hours": crate::schedule::RESTORE_QUEUE_HOURS, "delete_approval": s.approval_needed(),
+        "approval_waits": s.approval_on() && !s.approval_needed()}))
 }
 
 pub fn password(s: &App, r: &Req, u: &User) -> Reply {

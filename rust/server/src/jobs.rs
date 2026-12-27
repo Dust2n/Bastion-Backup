@@ -25,6 +25,9 @@ pub const IMPORT: &str = "import_image";
 pub const ACRONIS_SCAN: &str = "acronis_scan";
 pub const VMWARE_ATTACH: &str = "vmware_attach";
 pub const VMWARE_DETACH: &str = "vmware_detach";
+/// Speicher bereinigen und ganz prüfen, beides macht der Server.
+pub const CLEAN: &str = "storage_clean";
+pub const SCRUB: &str = "storage_check";
 /// Art einer Sicherung: die VMs eines Hosts.
 pub const VM: &str = "vm";
 
@@ -32,8 +35,8 @@ pub const VM: &str = "vm";
 pub const ONLINE: i64 = 120;
 
 /// Vorgänge, die lange Daten übertragen. Nur dort lohnt es sich zu pausieren.
-const LONG: [&str; 10] =
-    [BACKUP, RESTORE_FILES, "restore_image", RESTORE_VM, TEST_VM, IMPORT, "storage_move", "export_file", "import_file", "verify"];
+const LONG: [&str; 11] =
+    [BACKUP, RESTORE_FILES, "restore_image", RESTORE_VM, TEST_VM, IMPORT, "storage_move", "export_file", "import_file", "verify", SCRUB];
 
 pub fn is_restore(typ: &str) -> bool {
     [RESTORE_FILES, "restore_image", RESTORE_VM, TEST_VM].contains(&typ)

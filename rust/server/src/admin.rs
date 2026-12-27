@@ -23,6 +23,7 @@ use std::fs;
 use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::sync::atomic::Ordering::SeqCst;
 
 fn parsed(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_default()
@@ -326,11 +327,15 @@ pub fn storage_delete(s: &App, r: &Req, u: &User) -> Reply {
     if x.default {
         return fail(400, "Der Standard-Speicherort kann nicht entfernt werden");
     }
-    let backups = s.db.count("SELECT COUNT(*) FROM snapshots WHERE storage_id=?", [x.id])?;
+    let backups = s.db.count("SELECT COUNT(*) FROM snapshots WHERE storage_id=? AND deleted=0", [x.id])?;
     let plans = s.db.count("SELECT COUNT(*) FROM plans WHERE storage_id=?", [x.id])?;
     if backups + plans > 0 {
-        return fail(409, format!("Speicherort wird noch von {plans} Plänen und {backups} Backups verwendet"));
+        let used =
+            [(plans, "Aufträge"), (backups, "Backups")].iter().filter(|x| x.0 > 0).map(|x| format!("{}: {}", x.1, x.0)).collect::<Vec<_>>();
+        return fail(409, format!("Das Speicherziel wird noch verwendet ({})", used.join(", ")));
     }
+    // Schon gelöschte warten sonst bis zur nächsten Bereinigung
+    crate::schedule::forget_deleted(s, x.id)?;
     s.db.exec("DELETE FROM storages WHERE id=?", [x.id])?;
     s.forget_store(x.id)?;
     if x.kind != "local" {
@@ -578,6 +583,9 @@ pub fn settings_save(s: &App, r: &Req, u: &User) -> Reply {
     if let Some(pw) = q.get("smtp_pass").filter(|p| !p.is_empty()) {
         s.db.set_setting("smtp_pass", &STANDARD.encode(s.seal(pw)?))?;
     }
+    if q.keys().any(|k| k.starts_with("pxe_")) {
+        crate::pxe::apply(s);
+    }
     s.db.audit(&u.name, "settings", &changed.join(", "));
     ok()
 }
@@ -617,6 +625,43 @@ pub fn user_create(s: &App, r: &Req, u: &User) -> Reply {
     ok()
 }
 
+/// Ändert die Rolle eines lokalen Kontos. Bei Active Directory bestimmt sie
+/// die Gruppe, und zwar bei jeder Anmeldung neu.
+pub fn user_role(s: &App, r: &Req, u: &User) -> Reply {
+    #[derive(Deserialize)]
+    struct New {
+        role: String,
+    }
+    let (id, q) = (r.id(), r.json::<New>()?);
+    if role_name(&q.role).is_none() {
+        return fail(400, "Unbekannte Rolle");
+    }
+    // So bleibt auch immer ein Superadministrator übrig
+    if id == u.id {
+        return fail(400, "Die eigene Rolle ändert ein anderer Superadministrator");
+    }
+    let row = s.db.row("SELECT name,role,source FROM users WHERE id=?", [id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    })?;
+    let Some((name, old, source)) = row else { return fail(404, "Benutzer nicht gefunden") };
+    if !source.is_empty() {
+        return fail(409, "Die Rolle dieses Kontos bestimmt seine Gruppe in Active Directory");
+    }
+    if old == q.role {
+        return ok();
+    }
+    let since = if allowed(&q.role, Right::Admin) && !allowed(&old, Right::Admin) { now() } else { 0 };
+    // Ein lokales Konto muss bleiben, falls kein Domänencontroller antwortet
+    let sql = "UPDATE users SET role=?1,admin_since=max(admin_since,?2) WHERE id=?3 AND role=?4
+        AND (role<>'super' OR (SELECT COUNT(*) FROM users WHERE role='super' AND source='')>1)";
+    if s.db.exec(sql, (&q.role, since, id, &old))? == 0 {
+        return fail(409, "Das letzte lokale Konto mit der Rolle Superadministrator muss bleiben");
+    }
+    s.db.exec("DELETE FROM sessions WHERE user_id=?", [id])?;
+    s.db.audit(&u.name, "user_role", &format!("{name}: {} → {}", role_name(&old).unwrap_or("?"), role_name(&q.role).unwrap_or("?")));
+    ok()
+}
+
 pub fn user_delete(s: &App, r: &Req, u: &User) -> Reply {
     let id = r.id();
     if id == u.id {
@@ -647,6 +692,9 @@ pub fn audit(s: &App, _: &Req, _: &User) -> Reply {
 // ---------- Wartung ----------
 
 pub fn run_clean(s: &App, _: &Req, u: &User) -> Reply {
+    if s.cleaning.load(SeqCst) {
+        return fail(409, "Die Bereinigung läuft schon");
+    }
     let by = u.name.clone();
     background(s, "Bereinigung", move |s| crate::schedule::clean(s, &by));
     json(&json!({"ok": "Bereinigung gestartet"}))

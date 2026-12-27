@@ -12,7 +12,7 @@ function medium(kind, title, r) {
   // Ab dieser Fassung holt es sich beim Start die aktuelle vom Server
   const renews = built?.agent && !newer('0.8.0+rc11', built.agent);
   const old = other && !renews && !newer(built.agent, agent);
-  const rows = [['Boot-ISO', iso ? 'Vorhanden' : 'Fehlt'], [win ? 'WinPE-Image für PXE' : 'Kernel und Initramfs für PXE', image ? 'Vorhanden' : 'Fehlt']];
+  const rows = [['Boot-ISO', iso ? 'Vorhanden' : 'Fehlt']];
   if (built?.time) rows.push(['Erstellt', when(built.time) + (built.source === 'upload' ? ', hochgeladen' : '')]);
   if (built?.agent) rows.push(['Agent', built.agent + (old ? ` (aktuell: ${agent})` : other && !newer(built.agent, agent) ? `, holt beim Start ${agent}` : other ? ` (neuer als der Server: ${agent})` : '')]);
   if (!win && iso) rows.push(['Server-Adresse', r.linux_server]);
@@ -63,19 +63,24 @@ function upload(reload) {
 }
 
 function pxe(r, settings, reload) {
-  const missing = [['ipxe_efi', 'ipxe.efi'], ['ipxe_bios', 'undionly.kpxe'], ['wimboot', 'wimboot']].filter(([k]) => !r[k]).map(([, f]) => f);
-  const dir = r.data_dir + (r.data_dir.includes('\\') ? '\\' : '/') + 'pxe';
-  const on = settings.pxe_enabled === '1';
-  return block('Netzwerkstart (PXE)',
-    h('p', {}, 'Rechner starten das Rettungssystem über das Netz. Der vorhandene DHCP-Server bleibt unverändert.'),
-    missing.length ? note(r.pxe_enabled ? 'warn' : '', `Im Ordner ${dir} fehlen: ${missing.join(', ')}. Das Skript rescue/pxe/fetch-ipxe.ps1 aus dem Quellcode lädt sie herunter.`) : null,
+  const { on, ip, errors } = r.pxe;
+  const loads = 'http://' + (ip || 'SERVER') + ':8080/pxe/boot.ipxe';
+  return h('section', { class: 'block' },
+    h('h3', {}, 'Netzwerkstart (PXE)', !on ? state('off', 'Aus') : errors.length ? state('bad', 'Gestört') : state('ok', 'Läuft auf ' + ip)),
+    h('p', {}, 'Rechner starten das Rettungssystem für Windows und Linux über das Netz, ohne USB-Stick.'),
+    errors.length ? note('bad', errors.map((e) => h('div', {}, e))) : null,
     form([
-      check(h('input', { type: 'checkbox', name: 'pxe_enabled', checked: on }), 'PXE-Dienste einschalten'),
-      check(h('input', { type: 'checkbox', name: 'pxe_dhcp', checked: settings.pxe_dhcp !== '0' }), 'PXE-Clients den Startserver nennen (proxyDHCP)'),
-      grid(field('IP-Adresse', h('input', { name: 'pxe_ip', value: settings.pxe_ip || '', placeholder: 'Automatisch' }), 'Adresse des Backup-Servers im Netz der Rechner.')),
+      check(h('input', { type: 'checkbox', name: 'pxe_enabled', checked: settings.pxe_enabled === '1' }), 'Netzwerkstart einschalten'),
+      h('small', {}, 'Rechner, die zuerst vom Netz starten, landen dann bei jedem Start im Rettungssystem.'),
+      fold('Erweitert',
+        grid(field('IP-Adresse', h('input', { name: 'pxe_ip', value: settings.pxe_ip || '', placeholder: 'Automatisch' }), 'Adresse des Backup-Servers im Netz der Rechner.')),
+        check(h('input', { type: 'checkbox', name: 'pxe_dhcp', checked: settings.pxe_dhcp !== '0' }), 'Rechnern den Startserver nennen (proxyDHCP)'),
+        h('p', {}, 'Der vorhandene DHCP-Server bleibt unverändert. Soll er den Startserver selbst nennen, proxyDHCP ausschalten und dort eintragen:'),
+        h('dl', {}, [['Option 66', ip || 'Adresse dieses Servers'], ['Option 67, UEFI', 'shimx64.efi'], ['Option 67, altes BIOS', 'undionly.kpxe'], ['Option 67, Benutzerklasse iPXE', loads]]
+          .map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))))),
     ], 'Speichern', async (v) => {
       await api('settings', 'PUT', { pxe_enabled: v.pxe_enabled ? '1' : '0', pxe_dhcp: v.pxe_dhcp ? '1' : '0', pxe_ip: v.pxe_ip.trim() });
-      toast('Gespeichert. Gilt nach dem Neustart des Bastion-Dienstes.');
+      toast('Gespeichert');
       reload();
     }, { left: true }));
 }
@@ -86,8 +91,8 @@ export async function rescuePage(el) {
     const out = r.data_dir + (r.data_dir.includes('\\') ? '\\' : '/') + 'rescue';
     el.replaceChildren(
       h('div', { class: 'media' }, medium('linux', 'Windows und Linux', r), medium('winpe', 'Nur Windows (WinPE)', r)),
-      upload(load),
       pxe(r, settings, load),
+      upload(load),
       block('WinPE ohne Build-Paket erstellen',
         r.can_build ? h('p', {}, (r.drivers ? 'Zusatztreiber werden eingebunden aus ' : 'Zusatztreiber für WinPE ablegen in '), h('code', {}, out + '\\drivers')) : null,
         fold('Befehl (Windows mit ADK)', copyBox(`.\\rescue\\winpe\\build.ps1 -Server ${r.server} -Fingerprint ${r.fingerprint} -Agent .\\dist\\windows-amd64\\bastion-agent.exe -Out "${out}"`))));

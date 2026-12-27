@@ -101,7 +101,6 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 | `repo\` | Standard-Speicherziel |
 | `agents\<os>-<arch>\` | Agent-Programme für Verteilung und Updates |
 | `rescue\` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, ISO, Linux-Kernel/initrd |
-| `pxe\` | iPXE und wimboot |
 | `snapshots\`, `cache\` | Kopien der Backup-Beschreibungen, Index für den Backup-Browser |
 | `server.log` | Server-Protokoll |
 | `initial-admin-password.txt` | Startpasswort des Benutzers `admin` |
@@ -239,6 +238,7 @@ Unter **Speicher → Speicherziel hinzufügen**:
 
 - Vorausgewählt sind leere, eingebaute Platten gleicher Größe. Die Platte mit dem Betriebssystem und alles, was gerade benutzt wird, steht nicht zur Wahl.
 - **Neu einrichten löscht die gewählten Platten.** Mit **Daten behalten** bindet Bastion eine Platte oder ein RAID mit vorhandenen Backups wieder ein, zum Beispiel nach einer Neuinstallation des Servers.
+- **Schon eingehängte Platten**, zum Beispiel aus `/etc/fstab`, stehen mit ihrem Ordner zur Wahl. Bastion verwendet sie so, wie sie sind, und löscht nichts.
 - **Dateisystem:** ext4 ist empfohlen, weil es am einfachsten zu reparieren ist. Zur Wahl stehen auch XFS für sehr große Speicher und Btrfs mit eigenen Prüfsummen. Bastion prüft seine Backups bei jedem Dateisystem selbst. NTFS und exFAT gibt es hier nicht, sie eignen sich nicht als Speicher eines Linux-Servers.
 - Das RAID ist das normale von Linux. Die Platten lassen sich deshalb an jedem Linux-Rechner lesen.
 - Die Werkzeuge dafür (`mdadm`, `smartctl`, `mkfs.xfs`, `mkfs.btrfs`) liegen dem Paket bei. Internet ist nicht nötig.
@@ -291,6 +291,8 @@ Inhalt eines Speicherziels:
 - Ein Pack beschreibt sich selbst. Fehlt sein Verzeichnis (`.idx`) oder wurde der Server beim Schreiben unterbrochen, liest er das Pack beim Start Satz für Satz, prüft jeden Chunk und schneidet einen unvollständigen Rest ab.
 
 **Umstieg von 0.3.2.** Es ist nichts zu tun: Vorhandene Einzeldateien werden weiter gelesen und zur Deduplizierung genutzt. Die tägliche Bereinigung übernimmt sie in Packs und löscht die Einzeldateien, jeweils erst nachdem die Kopie sicher auf der Platte liegt. Der zusätzliche Platzbedarf dabei liegt bei einem Pack. **Ein Zurück auf 0.3.2 ist danach nicht mehr möglich**, weil ältere Versionen Packs nicht lesen.
+
+**Bereinigung.** Sie läuft nachts und steht mit Ergebnis unter **Aktivitäten**, ebenso die Prüfung des gesamten Speichers. Von Hand: **Verwaltung → Updates und Wartung**. Daten, die jünger als sechs Stunden sind, bleiben bis zum nächsten Lauf liegen, weil sie zu einem laufenden Backup gehören könnten.
 
 **Bereinigung mit Packs.** Ein Pack ohne benötigten Chunk wird gelöscht. Ein Pack, das zu mehr als 30 % aus nicht mehr benötigten Chunks besteht, wird umgepackt. Einzelne nicht mehr benötigte Chunks in einem sonst gebrauchten Pack bleiben bis dahin liegen; der freigegebene Platz kann deshalb etwas später erscheinen als früher.
 
@@ -482,7 +484,16 @@ Ein Rettungssystem ab 0.8.0+rc11 holt sich beim Start die aktuelle Fassung vom S
 
 ### Netzwerkstart
 
-`rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe` lädt iPXE, danach unter **Rettungssysteme** einschalten. Rechner bekommen das Menü per proxyDHCP.
+Rechner starten das Linux-Rettungssystem ohne USB-Stick. Alles Nötige liegt dem Server bei, Internet braucht er dafür nicht.
+
+1. **Verwaltung → Rettungssysteme → Netzwerkstart einschalten** und speichern. Es gilt sofort. Die Seite zeigt, auf welcher Adresse er läuft, oder was ihn hindert, zum Beispiel ein belegter Port.
+2. Den Rechner vom Netz starten (Startmenü der Firmware, oft F12). Er landet ohne Rückfrage im Rettungssystem und kennt den Server schon.
+
+- **Achtung:** Rechner, die zuerst vom Netz starten, landen bei jedem Start im Rettungssystem, solange der Netzwerkstart an ist. Danach also wieder ausschalten oder in der Firmware die Festplatte nach vorn stellen.
+- Er geht mit UEFI, auch mit Secure Boot, und mit altem BIOS. Der Rechner braucht mindestens 2 GB Arbeitsspeicher.
+- Der vorhandene DHCP-Server bleibt unverändert: Bastion nennt den Rechnern nur den Startserver (proxyDHCP). Rechner und Server müssen dafür im selben Netz sein. Sonst im DHCP-Server die Optionen 66 und 67 eintragen, die Werte stehen unter „Erweitert“.
+- Hat der Server mehrere Netze, dort auch die richtige IP-Adresse angeben.
+- WinPE startet nicht über das Netz, nur von USB-Stick oder ISO.
 
 ### Bedienung
 Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf US).
@@ -626,26 +637,27 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 | Backup-Operator | sichern, prüfen, Dateien wiederherstellen |
 | Restore-Operator | Dateien, Systeme und VMs wiederherstellen, Backups prüfen und exportieren |
 | Administrator | alles außer den Punkten der nächsten Zeile |
-| Superadministrator | zusätzlich Administratoren anlegen und entfernen, Active Directory, Löschschutz, Abmeldezeit |
+| Superadministrator | zusätzlich Rollen ändern, Administratoren anlegen und entfernen, Active Directory, Löschschutz, Abmeldezeit |
 
 - Das erste Konto ist Superadministrator. Beim Update auf diese Version werden vorhandene Administratoren einmalig zu Superadministratoren. **Achtung:** Ältere Versionen kennen diese Rolle nicht. Vor einem Schritt zurück ein Server-Backup von vor dem Update bereithalten.
+- Eine Rolle nachträglich ändern: **Verwaltung → Benutzer → Aktionen → Rolle ändern**. Das Konto wird dabei abgemeldet. Die eigene Rolle ändert ein anderer Superadministrator, bei Konten aus Active Directory bestimmt sie die Gruppe.
 - Ein lokaler Superadministrator bleibt immer bestehen, damit die Anmeldung auch ohne Domäne klappt.
 - Ohne Eingabe endet die Sitzung nach 30 Minuten (`session_idle_minutes`). Die automatische Aktualisierung der Seite zählt nicht als Eingabe.
 
 ### Anmeldung mit Active Directory
 
-**Verwaltung › Benutzer › Active Directory:** Domäne, Domänencontroller und je Rolle eine Gruppe eintragen, speichern und mit einem Konto testen.
+**Verwaltung › Benutzer › Active Directory:** Domäne, Domänencontroller und je Rolle eine Gruppe eintragen, speichern und mit einem Konto testen. Das kann nur ein Superadministrator.
 
 - Anmelden geht mit `name`, `name@domäne` oder `DOMÄNE\name`. Ein lokales Konto gleichen Namens hat Vorrang.
 - Verschachtelte Gruppen zählen mit, die primäre Gruppe eines Kontos (meist „Domänen-Benutzer“) nicht. Wer in mehreren Gruppen ist, erhält die höchste Rolle.
-- Die Verbindung ist immer verschlüsselt: LDAPS (636), sonst StartTLS (389). Der Domänencontroller braucht dafür ein Zertifikat. Vertraut ihm der Server nicht, nennt die Testmeldung den Fingerabdruck. Diesen am Domänencontroller vergleichen und dann unter „Vertraute Zertifikate“ eintragen.
+- Die Verbindung ist immer verschlüsselt: LDAPS (636), sonst StartTLS (389). Der Domänencontroller braucht dafür ein Zertifikat. Vertraut ihm der Server nicht, nennt die Testmeldung den Fingerabdruck. Diesen am Domänencontroller vergleichen und dann auf **Zertifikat vertrauen** klicken.
 - Bastion speichert kein Domänenpasswort. Die Rolle wird bei jeder Anmeldung neu bestimmt. Eine Änderung im AD wirkt also erst bei der nächsten Anmeldung. Soll jemand sofort draußen sein, das Konto unter **Benutzer** entfernen.
 
 ### Löschschutz
 
 **Verwaltung › Freigaben › Löschschutz**
 
-- **Freigabe durch eine zweite Person** (eingeschaltet): Wer ein Backup von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Dafür sind zwei Administratorkonten nötig. Ein lokales Konto, das jünger ist als der Antrag, darf nicht genehmigen.
+- **Freigabe durch eine zweite Person** (eingeschaltet): Wer ein Backup von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Sie greift, sobald es zwei Administratoren gibt. Wer allein ist, löscht nach einer Rückfrage sofort. Ein lokales Konto darf nur genehmigen, wenn es schon vor dem Antrag Administrator war.
 - **Sperrfrist** (aus): Neue Backups lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Backups.
 - Aufbewahrungsregeln löschen ohne Freigabe.
 - Der Schutz gilt in Bastion. Wer Zugriff auf den Server selbst oder das Speicherziel hat, kann Dateien weiterhin löschen.

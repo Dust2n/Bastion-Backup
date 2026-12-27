@@ -82,6 +82,12 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 27.12.2026 | nach 0.8.0+rc15 | `servertest.py`: Rolle nachträglich ändern, ein beförderter Administrator kann ältere Löschanträge nicht genehmigen. Als einziger Administrator direkt löschen, Freigabe ab dem zweiten | ✅ |
+| 27.12.2026 | nach 0.8.0+rc15 | `servertest.py`: Speicherort mit gelöschten, noch nicht bereinigten Backups entfernen. Bereinigung und Prüfung des ganzen Speichers stehen mit Ergebnis bei den Aktivitäten | ✅ |
+| 27.12.2026 | nach 0.8.0+rc15 | `iscsitest.py`: eine von Hand eingehängte Platte wird angeboten und als Speicherziel verwendet, ohne sie zu löschen | ✅ |
+| 27.12.2026 | nach 0.8.0+rc15 | `pxetest.py`: Netzwerkstart ins Linux-Rettungssystem mit UEFI, mit Secure Boot und mit altem BIOS, je 2 GB Arbeitsspeicher. Die Adressen vergab ein fremder DHCP-Server. 20 bis 55 Sekunden bis zum Menü | ✅ |
+| 27.12.2026 | nach 0.8.0+rc15 | `pxetest.py`: Debian 13 (altes BIOS) und Windows 11 (Secure Boot) über den Netzwerkstart gesichert, auf eine leere Platte zurückgespielt und gestartet. Debian bis zur Anmeldung, Windows (eine Vorlage) bis zur Ersteinrichtung | ✅ |
+| 27.12.2026 | nach 0.8.0+rc15 | `vmtest.py`: Netzwerkstart ein- und umschalten ohne Neustart, ein belegter Port wird gemeldet, andere Dateien gibt der Server nicht heraus | ✅ |
 | 27.12.2026 | 0.8.0+rc15 | Server auf echter Hardware (Ubuntu 26.04, zwei HDDs, eine SSD): Update von rc14 mit vorhandenen Backups. In einem getrennten Testserver: SMART-Werte und Auslastung der Platten, Backup und Wiederherstellung von 3 GB, iSCSI übers Netz mit Anmeldung und nach Neustart, `pausetest.py` | ✅ Inhalt jedes Mal gleich |
 | 27.12.2026 | nach 0.8.0+rc14 | `iscsitest.py`: iSCSI-Laufwerk als Speicherziel, das NAS spielt der Linux-Kern. Mit und ohne Anmeldung, falsches Passwort, einrichten, sichern, zurückspielen, Neustart des Servers, NAS 20 Sekunden weg mitten im Backup, Speicherziel entfernen und mit Daten wieder einbinden | ✅ ❌ Laufwerke mit großer bevorzugter Blockgröße ließen sich zuerst nicht aufteilen, behoben. Ein echtes NAS fehlt noch |
 | 27.12.2026 | nach 0.8.0+rc14 | `pausetest.py`: Backup, Wiederherstellung, Prüfung und Umzug angehalten, gebremst und fortgesetzt | ✅ Inhalt gleich |

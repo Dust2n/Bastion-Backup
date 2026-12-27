@@ -32,6 +32,7 @@ pub struct Server {
     pub ip: IpAddr,
     /// Netzwerkstart mit `-pxe` eingeschaltet.
     pub pxe: bool,
+    pub pxe_services: crate::pxe::Services,
     pub db: Db,
     pub vault: [u8; 32],
     repo_key: [u8; 32],
@@ -209,6 +210,7 @@ impl Server {
             port,
             ip: Ipv4Addr::UNSPECIFIED.into(),
             pxe: false,
+            pxe_services: Default::default(),
             db,
             vault: load_key(&keys.join("vault.key"))?,
             repo_key,
