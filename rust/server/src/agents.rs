@@ -673,7 +673,10 @@ pub fn download(s: &App, r: &Req, p: &Principal) -> Reply {
     if !rel.starts_with("agents") && !rel.starts_with("rescue") {
         return fail(403, "nicht erlaubt");
     }
-    data_file(s, r, rel)
+    match rel.strip_prefix("rescue").ok().and_then(Path::to_str) {
+        Some(name) => crate::rescue::part(s, r, name),
+        None => data_file(s, r, rel),
+    }
 }
 
 /// Offen für alle: Bei der Installation gibt es noch keine Anmeldung.

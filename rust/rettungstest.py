@@ -5,8 +5,8 @@
 
 QUELLE ist die Nummer einer laufenden Linux-VM mit UEFI, QEMU-Gastagent und
 curl, ohne Bastion-Agent, aber mit Daten unter /srv und /daten2. VM ist eine
-ausgeschaltete VM mit einer Raw-Platte. In MEDIUM liegen die Dateien von rescue/linux/build.sh, der
-Test legt den AGENT selbst hinein. NETZ ist eine Bridge mit DHCP, ADRESSE die
+ausgeschaltete VM mit einer Raw-Platte. In MEDIUM liegen die Dateien von rescue/linux/build.sh,
+gebaut mit dem AGENT. NETZ ist eine Bridge mit DHCP, ADRESSE die
 des Hosts darin. Auf dem Host braucht es smbd, sein Port 445 muss frei sein. Mit
 nfs-kernel-server prüft er auch eine NFS-Freigabe. Alles, was der Test anlegt, entfernt er wieder.
 """
@@ -60,34 +60,21 @@ DATA = content("/srv", "/daten2")
 # ---------- Medium ----------
 
 def build_medium():
-    """Tauscht den Agent im fertigen Medium aus."""
-    out, extra = p.DATA + "/rescue", root + "/extra"
-    os.makedirs(out)
+    """Legt das Medium neben den Server. Für die Versuche hier läuft die Oberfläche auf der seriellen Konsole."""
+    os.makedirs(root + "/programm")
+    shutil.copy(server, root + "/programm/server")
+    shutil.copytree(medium, root + "/programm/rescue/linux")
+    extra = root + "/extra"
     os.makedirs(extra + "/opt/bastion")
     shutil.copy(go_agent, extra + "/opt/bastion/bastion-agent")
-    pack = "find . | cpio -o -H newc --quiet"
-    more = subprocess.run(pack, shell=True, cwd=extra, stdout=subprocess.PIPE, check=True).stdout
-    shutil.copy(medium + "/linux-vmlinuz", out)
-    old = open(medium + "/linux-initrd.img", "rb").read()
-    old += bytes(-len(old) % 512)
-    with open(out + "/linux-initrd.img", "wb") as f:
-        f.write(old + more)
-    iso = root + "/iso/boot"
-    os.makedirs(iso + "/grub")
-    shutil.copy(out + "/linux-vmlinuz", iso + "/vmlinuz")
-    os.link(out + "/linux-initrd.img", iso + "/initrd.img")
-    with open(iso + "/grub/grub.cfg", "w") as f:
-        f.write("linux /boot/vmlinuz quiet\ninitrd /boot/initrd.img\nboot\n")
-    p.sh("grub-mkrescue", "-o", out + "/bastion-rescue-linux.iso", root + "/iso")
-    shutil.rmtree(root + "/iso")
-    # Für die Versuche hier läuft die Oberfläche auf der seriellen Konsole
     init = subprocess.run(f"zstd -dcq {medium}/linux-initrd.img | cpio -i --quiet --to-stdout init", shell=True, stdout=subprocess.PIPE, check=True)
     with open(extra + "/init", "wb") as f:
         f.write(init.stdout.replace(b"tty1", b"ttyS0"))
     os.chmod(extra + "/init", 0o755)
-    more = subprocess.run(pack, shell=True, cwd=extra, stdout=subprocess.PIPE, check=True).stdout
+    more = subprocess.run("find . | cpio -o -H newc --quiet", shell=True, cwd=extra, stdout=subprocess.PIPE, check=True).stdout
+    old = open(medium + "/linux-initrd.img", "rb").read()
     with open(root + "/seriell.img", "wb") as f:
-        f.write(old + more)
+        f.write(old + bytes(-len(old) % 512) + more)
 
 
 class Machine:
@@ -242,7 +229,7 @@ def main():
         shutil.copy(NEWER, p.DATA + "/agents/linux-amd64/bastion-agent")
         with open(p.DATA + "/agents/linux-amd64/VERSION", "w") as f:
             f.write(p.sh(NEWER, "version").split()[-1])
-    start_server()
+    start_server(root + "/programm/server")
     password = p.first_password()
     s = p.setup(password)
     store = next(x["id"] for x in s.get("/api/storages") if x["path"] == p.STORE)
@@ -283,7 +270,7 @@ def main():
     def as_vm():
         o = {"agent_id": host["id"], "volume": "", "name": "bprobe-image", "storage": storage, "cpus": 2, "memory_mib": 2048, "recovery_switch": bridge,
              "network": bridge, "start": True, "restore_mode": "new"}
-        j = job(s, "success", s.call("POST", f"/api/snapshots/{image}/restore-vm", o)["job_id"], 300)
+        j = job(s, "success", s.call("POST", f"/api/snapshots/{image}/restore-vm", o)["job_id"], 600)
         id = next(i for i in ids() - before if conf(i)["name"] == "bprobe-image")
         copies.append(id)
         # Ein Systemabbild kennt die Einstellungen der VM nicht, auch nicht den Gastagenten

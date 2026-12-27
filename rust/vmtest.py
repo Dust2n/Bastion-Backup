@@ -404,25 +404,21 @@ def upload(s, body, want=200):
 def rescue_system(s):
     status = s.get("/api/rescue-status")
     assert not status["winpe"] and status["pxe_enabled"], status
-    refused(400, s, "GET", "/api/rescue/kit/linux")  # noch kein Agent bereitgestellt
+    refused(400, s, "GET", "/api/rescue/kit/winpe")  # noch kein Agent bereitgestellt
+    refused(400, s, "GET", "/api/rescue/kit/linux")  # liegt dem Server bei
     for platform, name in (("linux-amd64", "bastion-agent"), ("windows-amd64", "bastion-agent.exe")):
         folder = f"{p.DATA}/agents/{platform}"
         os.makedirs(folder, exist_ok=True)
         for n, text in ((name, "Programm"), ("VERSION", "9.9.9")):
             with open(f"{folder}/{n}", "w") as f:
                 f.write(text)
-    tar = tarfile.open(fileobj=io.BytesIO(s.call("GET", "/api/rescue/kit/linux", raw=True)))
-    base = "bastion-rescue-kit-linux/"
-    assert tar.getmember(base + "bauen.sh").mode == 0o755 and tar.extractfile(base + "bastion-agent").read() == b"Programm"
-    text = tar.extractfile(base + "bauen.sh").read().decode()
-    assert p.BASE in text and status["fingerprint"] in text and "{" + "SERVER}" not in text
     z = zipfile.ZipFile(io.BytesIO(s.call("GET", "/api/rescue/kit/winpe", raw=True)))
     text = z.read("bastion-rescue-kit-winpe/bauen.ps1")
     assert text.startswith(b"\xef\xbb\xbf") and b"\r\n" in text and status["fingerprint"].encode() in text
 
     big = b"\0" * (1 << 20)
     iso = big[:0x8001] + b"CD001" + big
-    note = {"kind": "linux", "server": p.BASE, "fingerprint": status["fingerprint"], "agent": "9.9.9", "built": "2026-12-20T10:00:00Z"}
+    note = {"kind": "winpe", "server": p.BASE, "fingerprint": status["fingerprint"], "agent": "9.9.9", "built": "2026-12-20T10:00:00Z"}
 
     def packed(files, note=note):
         out = io.BytesIO()
@@ -432,31 +428,60 @@ def rescue_system(s):
                 z.writestr("x/" + n, b)
         return out.getvalue()
 
-    kernel, initrd = big[:0x202] + b"HdrS" + big, b"\x1f\x8b" + big
-    good = {"linux-vmlinuz": kernel, "linux-initrd.img": initrd, "bastion-rescue-linux.iso": iso, "../../fremd": b"x"}
+    wim, sdi = b"MSWIM\0\0\0" + big, b"$SDI" + big
+    good = {"winpe.wim": wim, "winpe-boot.sdi": sdi, "bastion-rescue-winpe.iso": iso, "../../fremd": b"x"}
     assert "Build-Paket" in upload(s, b"kein Archiv", 400)
     assert "anderen Bastion-Server" in upload(s, packed(good, {**note, "fingerprint": "00"}), 400)
-    assert "linux-initrd.img fehlt" in upload(s, packed({"linux-vmlinuz": kernel}), 400)
-    assert "Format" in upload(s, packed({**good, "linux-vmlinuz": iso}), 400)
-    assert "unvollständig" in upload(s, packed({**good, "linux-initrd.img": initrd[:1000]}), 400)
-    assert not s.get("/api/rescue-status")["linux"], "abgelehnter Upload wurde übernommen"
+    assert "liegt dem Server bei" in upload(s, packed(good, {**note, "kind": "linux"}), 400)
+    assert "bastion-rescue-winpe.iso fehlt" in upload(s, packed({"winpe.wim": wim}), 400)
+    assert "Format" in upload(s, packed({**good, "winpe.wim": iso}), 400)
+    assert "unvollständig" in upload(s, packed({**good, "winpe.wim": wim[:1000]}), 400)
+    assert not s.get("/api/rescue-status")["winpe"], "abgelehnter Upload wurde übernommen"
     assert "bereitgestellt" in upload(s, packed(good))
-    assert s.call("GET", "/api/rescue/file/bastion-rescue-linux.iso", raw=True) == iso
-    part = s.call("GET", "/api/rescue/file/bastion-rescue-linux.iso", raw=True, head={"Range": "bytes=32769-"})
+    assert s.call("GET", "/api/rescue/file/bastion-rescue-winpe.iso", raw=True) == iso
+    part = s.call("GET", "/api/rescue/file/bastion-rescue-winpe.iso", raw=True, head={"Range": "bytes=32769-"})
     assert part == iso[32769:], "Fortsetzen ab einer Stelle"
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as t:
-        for n, b in {"bastion-rescue.json": json.dumps({**note, "server": "https://alt.firma.example"}).encode(), "linux-vmlinuz": kernel, "linux-initrd.img": initrd}.items():
+        for n, b in {"bastion-rescue.json": json.dumps({**note, "server": "https://alt.firma.example"}).encode(), "winpe.wim": wim, "bastion-rescue-winpe.iso": iso}.items():
             h = tarfile.TarInfo("y/" + n)
             h.size = len(b)
             t.addfile(h, io.BytesIO(b))
     text = upload(s, out.getvalue())
-    assert "Achtung" in text and "bastion-rescue-linux.iso entfernt" in text, text
+    assert "Achtung" in text and "winpe-boot.sdi entfernt" in text, text
     status = s.get("/api/rescue-status")
-    assert status["linux"] and not status["linux_iso"] and status["linux_built"]["agent"] == "9.9.9", status
+    assert status["winpe"] and status["built"]["agent"] == "9.9.9", status
     refused(404, s, "GET", "/api/rescue/file/winpe.wim")
     assert not os.listdir(p.DATA + "/cache") or not [x for x in os.listdir(p.DATA + "/cache") if x.startswith("rescue")]
-    p.step("Rettungssystem: Pakete zum Bauen, Prüfung beim Hochladen, Download")
+    p.step("Rettungssystem: Paket zum Bauen, Prüfung beim Hochladen, Download")
+
+    # Das Medium im Server-Paket: Beim Herunterladen kommen Adresse und Fingerabdruck hinein
+    assert status["linux"] and status["linux_iso"] and status["linux_built"] == {"time": 1798000000, "agent": "9.9.9"}, status
+    assert status["linux_server"] == p.BASE, status
+    whole = s.call("GET", "/api/rescue/file/bastion-rescue-linux.iso", raw=True)
+    menu = whole[5000:5400].decode()
+    assert menu.rstrip() == f"linux /boot/vmlinuz quiet bastion.server={p.BASE} bastion.fp={status['fingerprint']}", menu
+    assert whole[:5000] + whole[5400:] == MEDIUM[:5000] + MEDIUM[5400:], "Rest der ISO verändert"
+    for at in (1, 5000, 5123, 5400, 9000):
+        part = s.call("GET", "/api/rescue/file/bastion-rescue-linux.iso", raw=True, head={"Range": f"bytes={at}-"})
+        assert part == whole[at:], f"Fortsetzen ab {at}"
+    # Denselben Inhalt holen Agents, für neue VMs und für den eigenen Neustart
+    head = {"Authorization": "Bearer " + Agent("holt", os="linux").auth}
+    for name, want in (("bastion-rescue-linux.iso", whole), ("linux-vmlinuz", whole[6000:9000]), ("linux-initrd.img", whole[10_000:25_000])):
+        got = p.Server().call("GET", "/api/agent/download/rescue/" + name, raw=True, head=head)
+        assert got == want, name
+    p.step("Rettungssystem im Server-Paket: Adresse und Fingerabdruck eingetragen, sonst unverändert")
+
+
+MEDIUM = os.urandom(5000) + b"linux /boot/vmlinuz quiet @BASTION@".ljust(400) + os.urandom(20_000)
+
+
+def supplied_medium(folder):
+    os.makedirs(folder)
+    with open(folder + "/bastion-rescue-linux.iso", "wb") as f:
+        f.write(MEDIUM)
+    with open(folder + "/medium.json", "w") as f:
+        json.dump({"agent": "9.9.9", "built": 1798000000, "config": [5000, 400], "kernel": [6000, 3000], "initrd": [10_000, 15_000]}, f)
 
 
 def network_boot(s):
@@ -467,7 +492,9 @@ def network_boot(s):
     menu = urllib.request.urlopen("http://192.0.2.10:8080/pxe/boot.ipxe").read().decode()
     assert "item linux" in menu and "WinPE): nicht bereit" in menu and f"bastion.server={p.BASE}" in menu, menu
     assert urllib.request.urlopen("http://192.0.2.10:8080/pxe/ipxe.efi").read() == loader
-    for name in ("initial-admin-password.txt", "..%2Fbastion.db", "winpe.wim"):
+    for name, at, size in (("linux-vmlinuz", 6000, 3000), ("linux-initrd.img", 10_000, 15_000)):
+        assert urllib.request.urlopen("http://192.0.2.10:8080/pxe/" + name).read() == MEDIUM[at:at + size], name
+    for name in ("initial-admin-password.txt", "..%2Fbastion.db", "medium.json"):
         try:
             urllib.request.urlopen("http://192.0.2.10:8080/pxe/" + name)
             raise SystemExit("FEHLER: ausgeliefert: " + name)
@@ -502,7 +529,7 @@ def network_boot(s):
 # Hängt vom Zeitpunkt der Abfrage oder vom Programm ab
 CHANGING = {"online", "agent_online", "proxy_online", "version", "server_version", "uptime", "free", "time_now", "now"}
 PAGES = ["vm-targets", "snapshots", "snapshots/img", "snapshots/neu", "agents", "agents/gast", "agents/quelle", "agents/pve", "agents/gast/vms/id1",
-         "boot-tests?source=gast&vm=id1", "boot-tests/list", "acronis", "vmware", "restores", "identity-notices", "jobs?limit=300", "rescue-status"]
+         "boot-tests?source=gast&vm=id1", "boot-tests/list", "acronis", "vmware", "restores", "identity-notices", "jobs?limit=300"]
 
 
 def difference(a, b, where):
@@ -533,7 +560,8 @@ def main():
     # Die Skripte des Rettungssystems liegen neben dem Programm
     os.makedirs(root + "/programm")
     program = shutil.copy(server, root + "/programm/server")
-    os.symlink(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rescue"), root + "/programm/rescue")
+    supplied_medium(root + "/programm/rescue/linux")
+    os.symlink(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rescue/winpe"), root + "/programm/rescue/winpe")
     srv = start_server(program, "-pxe")
     password = p.first_password()
     s = p.setup(password)

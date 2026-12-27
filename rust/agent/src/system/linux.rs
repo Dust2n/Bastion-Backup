@@ -626,8 +626,7 @@ pub fn stage(job: i64, ticket: &Value, fetch: &dyn Fn(&str, &Path) -> Result<()>
         fs::create_dir_all(STAGE)?;
         fs::set_permissions(STAGE, PermissionsExt::from_mode(0o700))?;
         for (from, to) in RESCUE {
-            fetch(from, &Path::new(STAGE).join(to))
-                .context("Rettungssystem nicht verfügbar (auf dem Server mit rescue/linux/build.sh erstellen)")?;
+            fetch(from, &Path::new(STAGE).join(to)).context("Rettungssystem nicht verfügbar")?;
         }
         super::write_private(&Path::new(STAGE).join("ticket.json"), &serde_json::to_vec(ticket)?)?;
         let rel = first_ok(&[&["grub-mkrelpath", STAGE], &["grub2-mkrelpath", STAGE]]).context("GRUB nicht gefunden")?;

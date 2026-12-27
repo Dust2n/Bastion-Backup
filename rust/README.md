@@ -57,7 +57,7 @@ Fehlt noch:
 
 ## Pakete
 
-`tools/release-rust.sh 0.8.0` baut Debian-Pakete und Archive für amd64 und arm64. Namen, Ordner und Dienst sind dieselben wie bei Go: `apt install ./bastion-server_0.8.0_amd64.deb` stellt einen vorhandenen Server um. Die Agents aktualisiert man danach wie nach jedem Server-Update. Was der Bau braucht, steht oben im Skript.
+`tools/release-rust.sh 0.8.0` baut Debian-Pakete und Archive für amd64. Namen, Ordner und Dienst sind dieselben wie bei Go: `apt install ./bastion-server_0.8.0_amd64.deb` stellt einen vorhandenen Server um. Die Agents aktualisiert man danach wie nach jedem Server-Update. Was der Bau braucht, steht oben im Skript.
 
 ## Prüfen
 

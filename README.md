@@ -26,7 +26,6 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 
 <p>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Windows x64 Agent" src="https://img.shields.io/badge/Windows-x64%20Agent-087768?style=for-the-badge"></a>
 </p>
 
@@ -130,7 +129,7 @@ Die Pakete liegen danach in `out`, die einzelnen Programme in `dist/<os>-<arch>/
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
-**Debian/Ubuntu (Paket aus dem Release, amd64 oder arm64):**
+**Debian/Ubuntu (Paket aus dem Release):**
 
 ```bash
 sudo apt install ./bastion-server_<Version>_amd64.deb
@@ -232,21 +231,13 @@ Farbige Vollbild-Oberfläche, Bedienung mit Pfeiltasten, Enter und Esc:
 - **Während der Wiederherstellung:** Fortschrittsbalken mit Tempo und Restzeit, dazu ein Protokoll.
 - Ist die Eingabe umgeleitet (Skripte, serielle Konsole), arbeitet das Programm zeilenweise.
 
-## Rettungssysteme erstellen
+## Rettungssysteme
 
-| | Befehl | Ergebnis |
-|---|---|---|
-| Windows | `rescue\winpe\build.ps1 -Server … -Fingerprint … -Agent dist\windows-amd64\bastion-agent.exe -Out <data>\rescue` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, `bastion-rescue-winpe.iso` |
-| Linux | `sudo rescue/linux/build.sh --server … --fingerprint … --agent dist/linux-amd64/bastion-agent --out <data>/rescue` | `linux-vmlinuz`, `linux-initrd.img`, `bastion-rescue-linux.iso` |
-| PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann PXE in den Einstellungen aktivieren | iPXE-Menü über proxyDHCP |
+- **Windows und Linux:** liegt dem Server-Paket fertig bei. Unter **Verwaltung → Rettungssysteme** die ISO herunterladen und auf einen USB-Stick schreiben. Adresse und Zertifikat des Servers sind schon eingetragen, Internet ist nicht nötig. [Was es kann](wiki.md#welches-medium)
+- **Nur Windows (WinPE):** entsteht auf einem Windows-PC mit Internet aus dem Build-Paket derselben Seite, das Ergebnis lädt man dort hoch. [Ablauf](wiki.md#winpe-bauen)
+- **Netzwerkstart (PXE):** `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann auf derselben Seite einschalten
 
-Voraussetzungen:
-- **WinPE:** [Windows ADK + WinPE-Add-on](https://learn.microsoft.com/windows-hardware/get-started/adk-install), beides installiert `build.ps1` bei Bedarf
-- **Linux:** ein Debian- oder Ubuntu-System mit `debootstrap`, `cpio`, `zstd`, `grub-common`, `grub-pc-bin`, `xorriso` und `mtools`. Dieses Medium sichert und spielt auch Windows (UEFI) zurück, [Übersicht](wiki.md#welches-medium)
-
-Die genauen Befehle mit Ihrer Server-Adresse und Ihrem Fingerabdruck zeigt die Seite „Rettungssysteme“ in der Weboberfläche.
-
-**Server ohne Internet:** Auf der Seite „Rettungssysteme“ ein Build-Paket herunterladen. Damit baut ein beliebiger PC mit Internet das Rettungssystem, auch ohne Verbindung zum Server. Das Ergebnis lädt man dort wieder hoch. [Ablauf](wiki.md#9-rettungssystem-winpe--linux--pxe)
+Wer Bastion selbst baut, erzeugt das Medium mit [`rescue/linux/build.sh`](rescue/linux/build.sh) unter Debian oder Ubuntu.
 
 ## Sicherheit
 - **Agents:**

@@ -89,6 +89,8 @@ pub struct Req {
     query: Vec<(String, String)>,
     peer: SocketAddr,
     pub tls: bool,
+    /// Unter welchem Namen und Port der Server angesprochen wurde.
+    pub host: String,
 }
 
 /// Löst `%41` und `+` in einer Adresse auf.
@@ -173,7 +175,9 @@ pub async fn split(s: &App, req: Request) -> Result<(Req, Body), Fail> {
     let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map_or(([0, 0, 0, 0], 0).into(), |c| c.0);
     let tls = parts.extensions.get::<Tls>().is_some_and(|t| t.0);
     let path = parts.uri.path().to_owned();
-    Ok((Req { method: parts.method, path, headers: parts.headers, body: Bytes::new(), params, query, peer, tls }, body))
+    let host = parts.headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    let host = parts.uri.authority().map(|a| a.as_str()).or(host).unwrap_or("").to_owned();
+    Ok((Req { method: parts.method, path, headers: parts.headers, body: Bytes::new(), params, query, peer, tls, host }, body))
 }
 
 pub async fn read_body(req: &mut Req, body: Body, limit: usize) -> Result<(), Fail> {
@@ -216,6 +220,7 @@ impl Default for Req {
             query: vec![],
             peer: ([0, 0, 0, 0], 0).into(),
             tls: false,
+            host: String::new(),
         }
     }
 }
@@ -313,17 +318,29 @@ pub fn download(name: &str, size: Option<u64>, what: String, f: impl FnOnce(&mut
 /// Schickt eine Datei des Servers, auf Wunsch erst ab einer Stelle: So geht
 /// ein abgebrochener Download weiter.
 pub fn file(r: &Req, path: &Path, name: Option<&str>) -> Reply {
+    piece(r, path, None, (0, vec![]), name)
+}
+
+/// Wie `file`, aber nur das Stück mit diesem Anfang und dieser Länge, und ab
+/// einer Stelle darin mit anderem Inhalt.
+pub fn piece(r: &Req, path: &Path, part: Option<(u64, u64)>, (at, patch): (u64, Vec<u8>), name: Option<&str>) -> Reply {
     let Some(mut f) = File::open(path).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file())) else {
         return fail(404, "404 page not found");
     };
-    let size = f.metadata()?.len();
+    let (base, size) = part.unwrap_or((0, f.metadata()?.len()));
     let from = r.header("range").strip_prefix("bytes=").and_then(|v| v.strip_suffix('-')).and_then(|v| v.parse().ok());
     let from: Option<u64> = from.filter(|f| *f < size);
     let start = from.unwrap_or(0);
-    f.seek(SeekFrom::Start(start))?;
-    let left = size - start;
-    let mut a = stream(Some(left), path.display().to_string(), move |w| {
-        io::copy(&mut f.take(left), w)?;
+    let mut a = stream(Some(size - start), path.display().to_string(), move |w| {
+        let end = at + patch.len() as u64;
+        let mut copy = |from: u64, to: u64, w: &mut dyn Write| -> io::Result<()> {
+            f.seek(SeekFrom::Start(base + from))?;
+            io::copy(&mut Read::by_ref(&mut f).take(to.saturating_sub(from)), w)?;
+            Ok(())
+        };
+        copy(start, at, w)?;
+        w.write_all(&patch[(start.clamp(at, end) - at) as usize..])?;
+        copy(start.max(end), size, w)?;
         Ok(())
     });
     if let Some(n) = name {

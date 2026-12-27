@@ -6,7 +6,7 @@
 //! des Servers nicht prüfen.
 
 use crate::http::{App, Reply, Req, fail, file, public};
-use crate::rescue::{linux_ready, winpe_ready};
+use crate::rescue::{self, linux_ready, winpe_ready};
 use crate::state::Server;
 use anyhow::{Context, Result};
 use axum::Router;
@@ -111,7 +111,7 @@ fn receive<'a>(s: &Server, u: &UdpSocket, buf: &'a mut [u8]) -> Result<Option<(&
 fn fetch(s: &App, r: &Req, (): &()) -> Reply {
     match r.param("name") {
         "boot.ipxe" => Ok(menu(s, address(s)?).into_response()),
-        n if SYSTEMS.contains(&n) => file(r, &s.path(&["rescue", n]), None),
+        n if SYSTEMS.contains(&n) => rescue::part(s, r, n),
         n if LOADERS.contains(&n) => file(r, &s.path(&["pxe", n]), None),
         _ => fail(404, "404 page not found"),
     }
@@ -122,12 +122,12 @@ fn menu(s: &Server, ip: Ipv4Addr) -> String {
     let base = format!("http://{ip}:{HTTP}/pxe");
     let (server, fp) = (s.public_url(), s.fingerprint());
     let winpe = match winpe_ready(s) {
-        true => "item winpe  Windows wiederherstellen (WinPE)",
+        true => "item winpe  Nur Windows (WinPE)",
         false => "item --gap Windows (WinPE): nicht bereit, Rettungssystem auf dem Server neu bauen",
     };
-    let linux = match linux_ready(s) {
-        true => "item linux  Linux wiederherstellen",
-        false => "item --gap Linux: Rettungssystem fehlt auf dem Server",
+    let linux = match linux_ready() {
+        true => "item linux  Linux und Windows sichern oder wiederherstellen",
+        false => "item --gap Linux und Windows: Rettungssystem fehlt auf dem Server",
     };
     format!(
         "#!ipxe

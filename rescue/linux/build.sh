@@ -1,36 +1,32 @@
 #!/bin/bash
 # Erstellt das Bastion-Rettungssystem für Linux: Kernel + Initramfs (komplett
-# im RAM, auch per PXE bootbar) und optional eine ISO für USB-Sticks.
+# im RAM) und daraus eine ISO. Sie liegt dem Server-Paket bei. Adresse und
+# Zertifikat trägt der Server beim Herunterladen ein, wo medium.json es sagt.
 #
-# Voraussetzungen (Debian/Ubuntu): debootstrap cpio zstd
-# Für die ISO zusätzlich: grub-common grub-pc-bin xorriso mtools
+# Voraussetzungen (Debian/Ubuntu):
+#   debootstrap debian-archive-keyring cpio zstd grub-common grub-pc-bin xorriso mtools
 #
 # Beispiel:
-#   sudo ./build.sh --server https://backup01:8443 --fingerprint 7cca21... \
-#        --agent ../../dist/linux-amd64/bastion-agent --out /var/lib/bastion-server/rescue
+#   sudo ./build.sh --agent ../../dist/linux-amd64/bastion-agent --out ./out
 set -euo pipefail
 
-SERVER="" FP="" AGENT="" OUT="./out" SUITE="bookworm" MIRROR="http://deb.debian.org/debian" ISO=1
+AGENT="" OUT="./out" SUITE="bookworm" MIRROR="http://deb.debian.org/debian"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --server) SERVER="$2"; shift 2 ;;
-    --fingerprint) FP="$2"; shift 2 ;;
     --agent) AGENT="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     --suite) SUITE="$2"; shift 2 ;;
     --mirror) MIRROR="$2"; shift 2 ;;
-    --no-iso) ISO=0; shift ;;
     *) echo "unbekannte Option $1"; exit 2 ;;
   esac
 done
 [ "$(id -u)" = 0 ] || { echo "Bitte als root ausführen"; exit 1; }
 [ -n "$AGENT" ] && [ -f "$AGENT" ] || { echo "--agent fehlt"; exit 1; }
-TOOLS="debootstrap cpio zstd"
-if [ "$ISO" = 1 ]; then
-  TOOLS="$TOOLS grub-mkimage xorriso mformat"
-  [ -f /usr/lib/grub/i386-pc/boot_hybrid.img ] || { echo "GRUB für BIOS fehlt (apt install grub-pc-bin)"; exit 1; }
-fi
-for t in $TOOLS; do command -v $t >/dev/null || { echo "$t fehlt. Siehe Voraussetzungen oben in dieser Datei"; exit 1; }; done
+[ -f /usr/lib/grub/i386-pc/boot_hybrid.img ] || { echo "GRUB für BIOS fehlt (apt install grub-pc-bin)"; exit 1; }
+# Ohne diese Schlüssel prüft debootstrap die Herkunft der Pakete nicht
+KEYS=/usr/share/keyrings/debian-archive-keyring.gpg
+[ -f "$KEYS" ] || { echo "Schlüssel von Debian fehlen (apt install debian-archive-keyring)"; exit 1; }
+for t in debootstrap cpio zstd grub-mkimage xorriso mformat; do command -v $t >/dev/null || { echo "$t fehlt. Siehe Voraussetzungen oben in dieser Datei"; exit 1; }; done
 
 WORK=$(mktemp -d /tmp/bastion-rescue.XXXX)
 ROOT="$WORK/root"
@@ -39,23 +35,22 @@ mkdir -p "$OUT"
 
 echo "== Basissystem ($SUITE)"
 # firmware-…: Netzwerk- und Speicherkarten in Servern (Broadcom, QLogic, Intel, Realtek)
-debootstrap --variant=minbase --components=main,non-free-firmware \
+debootstrap --variant=minbase --keyring="$KEYS" --components=main,non-free-firmware \
   --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,firmware-bnx2,firmware-bnx2x,firmware-realtek,firmware-qlogic,firmware-misc-nonfree,kbd,console-setup,cifs-utils,nfs-common,ntfs-3g,cryptsetup-bin \
   "$SUITE" "$ROOT" "$MIRROR"
 
 BOOT="$WORK/boot"
-if [ "$ISO" = 1 ]; then
-  echo "== Signierter Starter"
-  chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed grub-efi-amd64-signed shim-helpers-amd64-signed' 2>/dev/null
-  for d in "$ROOT"/tmp/*.deb; do dpkg-deb -x "$d" "$BOOT"; rm "$d"; done
-fi
+echo "== Signierter Starter"
+chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed grub-efi-amd64-signed shim-helpers-amd64-signed' 2>/dev/null
+for d in "$ROOT"/tmp/*.deb; do
+  dpkg-deb -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' "$d" >> "$WORK/pakete"
+  dpkg-deb -x "$d" "$BOOT"
+  rm "$d"
+done
 
 echo "== Bastion einrichten"
 install -D -m 755 "$AGENT" "$ROOT/opt/bastion/bastion-agent"
 mkdir -p "$ROOT/etc/bastion"
-if [ -n "$SERVER" ]; then
-  printf '{"server":"%s","fingerprint":"%s"}\n' "$SERVER" "$FP" > "$ROOT/etc/bastion/rescue.json"
-fi
 echo "bastion-rescue" > "$ROOT/etc/hostname"
 # deutsches Tastaturlayout
 sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="de"/' "$ROOT/etc/default/keyboard" 2>/dev/null || true
@@ -114,6 +109,24 @@ done
 EOF
 chmod 755 "$ROOT/init"
 
+# Welche Pakete enthalten sind, unter welchen Lizenzen und wo ihre Quellen liegen
+ISOD="$WORK/iso" EFI="$WORK/efi.img"
+mkdir -p "$ISOD/boot/grub" "$ISOD/EFI/BOOT" "$ISOD/.disk" "$ISOD/lizenzen"
+dpkg-query --admindir="$ROOT/var/lib/dpkg" -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' >> "$WORK/pakete"
+{
+  echo "Dieses Medium enthält Pakete von Debian. Zu jedem stehen hier"
+  echo "Name, Version, Quellpaket und dessen Version. Die Quellen gibt es dauerhaft unter"
+  echo "https://snapshot.debian.org/package/QUELLPAKET/VERSION/"
+  echo
+  LC_ALL=C sort "$WORK/pakete"
+  echo
+  echo "Der Starter für altes BIOS stammt aus grub-pc-bin $(dpkg-query -W -f '${Version}' grub-pc-bin) von $(. /etc/os-release; echo "$PRETTY_NAME")."
+} > "$ISOD/lizenzen/PAKETE.txt"
+mkdir "$WORK/doc"
+for d in "$ROOT" "$BOOT"; do (cd "$d/usr/share/doc" && find . -name 'copyright*' ! -type d -exec cp --parents -L -t "$WORK/doc" {} + 2>/dev/null) || true; done
+cp -r "$ROOT/usr/share/common-licenses" "$WORK/doc/"
+tar -C "$WORK/doc" --sort=name --owner=0 --group=0 -czf "$ISOD/lizenzen/lizenzen.tar.gz" .
+
 echo "== Verkleinern"
 rm -rf "$ROOT"/usr/share/doc/* "$ROOT"/usr/share/man/* "$ROOT"/usr/share/info/* "$ROOT"/var/cache/apt/* "$ROOT"/var/lib/apt/lists/*
 find "$ROOT/usr/share/locale" -mindepth 1 -maxdepth 1 ! -name 'de*' ! -name 'en*' -exec rm -rf {} + 2>/dev/null || true
@@ -125,38 +138,52 @@ rm -rf "$ROOT/boot"/*
 echo "== Initramfs packen"
 (cd "$ROOT" && find . -xdev | cpio -o -H newc --quiet | zstd -T0 -15 -q) > "$OUT/linux-initrd.img"
 
-if [ "$ISO" = 1 ]; then
-  echo "== ISO"
-  ISOD="$WORK/iso" EFI="$WORK/efi.img"
-  mkdir -p "$ISOD/boot/grub" "$ISOD/EFI/BOOT" "$ISOD/.disk"
-  cp "$OUT/linux-vmlinuz" "$ISOD/boot/vmlinuz"
-  cp "$OUT/linux-initrd.img" "$ISOD/boot/initrd.img"
-  # Daran erkennt GRUB das Medium
-  echo "Bastion Rettungssystem" > "$ISOD/.disk/info"
-  cat > "$ISOD/boot/grub/grub.cfg" <<EOF
+echo "== ISO"
+ISO="$OUT/bastion-rescue-linux.iso"
+cp "$OUT/linux-vmlinuz" "$ISOD/boot/vmlinuz"
+cp "$OUT/linux-initrd.img" "$ISOD/boot/initrd.img"
+# Daran erkennt GRUB das Medium
+echo "Bastion Rettungssystem" > "$ISOD/.disk/info"
+# @BASTION@ ersetzt der Server, die Leerzeichen am Ende lassen ihm Platz dafür
+cat > "$WORK/grub.cfg" <<EOF
 set timeout=5
 menuentry "Bastion Rettungssystem" {
-  linux /boot/vmlinuz quiet
+  linux /boot/vmlinuz quiet @BASTION@
   initrd /boot/initrd.img
 }
 EOF
-  # UEFI, auch mit Secure Boot. Die Dateien stehen doppelt da: Als Partition
-  # für CD und USB-Stick, im Dateisystem für Ventoy
-  cp "$BOOT/usr/lib/shim/shimx64.efi.signed" "$ISOD/EFI/BOOT/BOOTX64.EFI"
-  cp "$BOOT/usr/lib/shim/mmx64.efi.signed" "$ISOD/EFI/BOOT/mmx64.efi"
-  cp "$BOOT/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$ISOD/EFI/BOOT/grubx64.efi"
-  truncate -s 8M "$EFI"
-  mformat -i "$EFI" -T 16384 -h 64 -s 32 ::
-  mcopy -s -i "$EFI" "$ISOD/EFI" ::
-  # Altes BIOS
-  grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$ISOD/boot/grub/bios.img" \
-    biosdisk iso9660 linux normal configfile search search_fs_file part_gpt part_msdos all_video test echo
-  xorriso -as mkisofs -quiet -R -J -V BASTION -o "$OUT/bastion-rescue-linux.iso" \
-    -b boot/grub/bios.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
-    --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img -partition_offset 16 --mbr-force-bootable \
-    -append_partition 2 0xef "$EFI" -appended_part_as_gpt \
-    -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot "$ISOD"
-fi
+printf '%-4096s' "$(cat "$WORK/grub.cfg")" > "$ISOD/boot/grub/grub.cfg"
+# UEFI, auch mit Secure Boot. Die Dateien stehen doppelt da: Als Partition
+# für CD und USB-Stick, im Dateisystem für Ventoy
+cp "$BOOT/usr/lib/shim/shimx64.efi.signed" "$ISOD/EFI/BOOT/BOOTX64.EFI"
+cp "$BOOT/usr/lib/shim/mmx64.efi.signed" "$ISOD/EFI/BOOT/mmx64.efi"
+cp "$BOOT/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$ISOD/EFI/BOOT/grubx64.efi"
+truncate -s 8M "$EFI"
+mformat -i "$EFI" -T 16384 -h 64 -s 32 ::
+mcopy -s -i "$EFI" "$ISOD/EFI" ::
+# Altes BIOS
+grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$ISOD/boot/grub/bios.img" \
+  biosdisk iso9660 linux normal configfile search search_fs_file part_gpt part_msdos all_video test echo
+xorriso -as mkisofs -quiet -R -J -V BASTION -o "$ISO" \
+  -b boot/grub/bios.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+  --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img -partition_offset 16 --mbr-force-bootable \
+  -append_partition 2 0xef "$EFI" -appended_part_as_gpt \
+  -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot "$ISOD"
 
-ls -lh "$OUT"/linux-vmlinuz "$OUT"/linux-initrd.img "$OUT"/bastion-rescue-linux.iso 2>/dev/null || true
+# Wo die Dateien in der ISO liegen, je Anfang und Länge
+stelle() {
+  local lage
+  lage=$(xorriso -indev "$ISO" -find "/$1" -exec report_lba 2>/dev/null | awk -F'[:,]' '/^File data lba/ {print $3 * 2048 ", " $5 + 0}')
+  cmp <(tail -c +$((${lage%,*} + 1)) "$ISO" | head -c "${lage#*, }") "$ISOD/$1" >&2 || return 1
+  echo "[$lage]"
+}
+version=$("$AGENT" version)
+config=$(stelle boot/grub/grub.cfg)
+kernel=$(stelle boot/vmlinuz)
+initrd=$(stelle boot/initrd.img)
+printf '{"agent":"%s","built":%s,"config":%s,"kernel":%s,"initrd":%s}\n' \
+  "$version" "$(date +%s)" "$config" "$kernel" "$initrd" > "$OUT/medium.json"
+
+ls -lh "$OUT"/linux-vmlinuz "$OUT"/linux-initrd.img "$OUT"/bastion-rescue-linux.iso
+cat "$OUT/medium.json"
 echo "Fertig. Hinweis: Das Rettungssystem läuft komplett im RAM und benötigt mindestens 2 GB Arbeitsspeicher."
