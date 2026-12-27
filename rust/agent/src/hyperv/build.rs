@@ -1,9 +1,9 @@
 //! Legt VMs auf Hyper-V an.
 
-use super::{HyperV, ask, ps};
+use super::{HyperV, RESERVE, ask, check_memory, memory, ps};
 use crate::report::Report;
 use crate::system::{private_dir, quote};
-use crate::target::{self, DiskWriter, Info, Options, Target};
+use crate::target::{self, DiskWriter, Info, Memory, Options, Target};
 use crate::upload::Cancel;
 use crate::vm::{Vm, VmDisk};
 use crate::{say, system};
@@ -17,8 +17,6 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-
-const RESERVE: i64 = 1 << 30;
 
 /// Legt die VM nach `$s` an.
 const CREATE: &str = r"
@@ -199,6 +197,10 @@ impl Target for HyperV {
         Self::inventory()
     }
 
+    fn memory(&self) -> Option<Memory> {
+        memory()
+    }
+
     fn create<'a>(&'a self, vm: Vm, mut opt: Options, rep: &'a Report) -> Result<Box<dyn target::Build + 'a>> {
         #[derive(Deserialize)]
         struct Here {
@@ -231,10 +233,12 @@ $missing = @({}, {}) | Where-Object {{ $_ -and $there -notcontains $_ }} | Selec
             ensure!(need > 0, "Plattengröße fehlt");
             let (_, free) = file::space(&base)?;
             ensure!(free as i64 >= need + RESERVE, "Speicher für Testplatten einschließlich 1 GiB Reserve fehlt");
-            ps(&format!(
-                "if (((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB) -lt {}) {{ throw 'Arbeitsspeicher für Test-VM einschließlich 1 GiB Reserve fehlt' }}",
-                vm.memory_startup + RESERVE
-            ))?;
+            check_memory(vm.memory_startup)?;
+        } else if !opt.recovery_switch.is_empty() {
+            check_memory(vm.memory_startup)?;
+        } else if opt.start {
+            // Die Daten kommen trotzdem zurück, die VM bleibt nur aus
+            check_memory(vm.memory_startup).unwrap_or_else(|e| say!(rep, "Warnung: {e:#}"));
         }
         let dir = base.join(&opt.name);
         fs::create_dir(&dir).with_context(|| format!("neuer VM-Ordner {}", dir.display()))?;
@@ -485,7 +489,17 @@ impl DiskWriter for Disk {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Storage, places};
     use super::*;
+
+    #[test]
+    fn one_folder_per_drive() {
+        let drives = || ["C:", "D:"].map(|n| Storage { name: n.into(), kind: "NTFS".into(), free: 7 }).into();
+        let names = |default: &str| places(default, drives()).into_iter().map(|d| (d.name, d.free)).collect::<Vec<_>>();
+        assert_eq!(names("d:\\VMs\\"), [("d:\\VMs".into(), 7), ("C:\\Hyper-V".into(), 7)]);
+        assert_eq!(names(r"\\nas\vm")[0], (r"\\nas\vm".into(), 0));
+        assert_eq!(names("").len(), 2);
+    }
 
     #[test]
     fn names() {

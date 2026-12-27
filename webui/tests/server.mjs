@@ -1316,6 +1316,74 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
+    "Speicher und Arbeitsspeicher der neuen VM",
+    "admin",
+    async ({ p, click, said, page, sent }) => {
+      await page("Backups");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog"),
+        next = dialog.getByRole("button", { name: "Weiter" }),
+        memory = p.getByLabel("Arbeitsspeicher (GB)");
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      // Vorgeschlagen wird nicht mehr, als der Host übrig hat
+      await dialog.getByText("Höchstens 3,5 von 8 GB").waitFor();
+      assert.equal(await memory.inputValue(), "3.5");
+      await memory.fill("4");
+      await dialog.getByText("Zu viel Arbeitsspeicher für hv.").waitFor();
+      assert.ok(await next.isDisabled());
+      await memory.fill("3");
+      await p.getByLabel("Speicher auf dem Host").selectOption("E:\\Hyper-V");
+      await dialog.getByText(/Auf E:\\Hyper-V sind nur 1 KB frei/).waitFor();
+      assert.ok(await next.isDisabled());
+      await p.getByLabel("Speicher auf dem Host").selectOption("D:\\Hyper-V");
+      await next.click();
+      await dialog.getByText("D:\\Hyper-V").waitFor();
+      await click("Wiederherstellung starten");
+      await said("Wiederherstellung eingereiht");
+      sent("POST snapshots/s1/restore-vm", {
+        agent_id: "9",
+        restore_mode: "test",
+        name: "linux1-restore",
+        network: "",
+        storage: "D:\\Hyper-V",
+        start: true,
+        recovery_switch: "LAN",
+        recovery_vlan: 0,
+        cpus: 4,
+        memory_mib: 3072,
+        volume: "",
+      });
+    },
+    {
+      "vm-targets": [
+        {
+          agent_id: "9",
+          hostname: "hv",
+          online: true,
+          target: {
+            kind: "hyperv",
+            image_vm: true,
+            switches: ["LAN"],
+            memory: 8 * 2 ** 30,
+            memory_max: 3.6 * 2 ** 30,
+            storages: [
+              { name: "C:\\VMs", type: "NTFS", free: 5e11 },
+              { name: "D:\\Hyper-V", type: "NTFS", free: 5e11 },
+              { name: "E:\\Hyper-V", type: "NTFS", free: 1e3 },
+            ],
+          },
+        },
+      ],
+    },
+  );
+  flow(
     "Löschen mit nur einem Administrator",
     "super",
     async ({ p, page, click, said, sent }) => {

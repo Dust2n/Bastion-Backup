@@ -15,6 +15,7 @@ use rustls::{ClientConfig, DigitallySignedStruct, Error, RootCertStore, Signatur
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
@@ -133,12 +134,14 @@ pub struct Client {
     base: String,
     auth: String,
     http: reqwest::blocking::Client,
+    /// Der Server nimmt mehrere Blöcke auf einmal an, ab 0.8.0+rc17.
+    bundles: Arc<AtomicBool>,
 }
 
 impl Client {
     pub fn new(server: &str, fingerprint: &str, auth: String) -> Result<Self> {
         let http = http(tls(&clean_fingerprint(fingerprint), None)?)?;
-        Ok(Self { base: server.trim_end_matches('/').into(), auth, http })
+        Ok(Self { base: server.trim_end_matches('/').into(), auth, http, bundles: Arc::default() })
     }
 
     pub fn send(&self, method: Method, path: &str, body: Option<(Body, &str)>, timeout: Duration) -> Result<Response> {
@@ -192,6 +195,10 @@ pub fn readable(e: reqwest::Error) -> anyhow::Error {
 pub trait Store: Send + Sync {
     fn missing(&self, ids: &[Id]) -> Result<Vec<Id>>;
     fn put(&self, id: Id, z: &[u8]) -> Result<()>;
+    /// Speichert mehrere verdichtete Blöcke, zusammen höchstens 16 MiB.
+    fn put_all(&self, blocks: &[(Id, Vec<u8>)]) -> Result<()> {
+        blocks.iter().try_for_each(|(id, z)| self.put(*id, z))
+    }
     fn get(&self, id: &Id) -> Result<Vec<u8>>;
     fn snapshot(&self, id: &str) -> Result<Snapshot>;
     fn finish(&self, s: &Snapshot) -> Result<()>;
@@ -203,13 +210,31 @@ impl Store for Client {
         struct Reply {
             #[serde(deserialize_with = "bastion_core::model::nullable")]
             missing: Vec<Id>,
+            #[serde(default)]
+            bundles: bool,
         }
         let r: Option<Reply> = self.post("/api/agent/chunks/missing", &serde_json::json!({"ids": ids}), LONG)?;
-        Ok(r.context("leere Antwort")?.missing)
+        let r = r.context("leere Antwort")?;
+        self.bundles.store(r.bundles, Relaxed);
+        Ok(r.missing)
     }
 
     fn put(&self, id: Id, z: &[u8]) -> Result<()> {
         self.send(Method::PUT, &format!("/api/agent/chunks/{id}"), Some((z.to_vec().into(), "application/zstd")), LONG).map(drop)
+    }
+
+    /// Einzeln verschickt, kostet jeder kleine Block einen Weg hin und zurück.
+    fn put_all(&self, blocks: &[(Id, Vec<u8>)]) -> Result<()> {
+        if blocks.len() < 2 || !self.bundles.load(Relaxed) {
+            return blocks.iter().try_for_each(|(id, z)| self.put(*id, z));
+        }
+        let mut b = Vec::with_capacity(blocks.iter().map(|(_, z)| z.len() + 36).sum());
+        for (id, z) in blocks {
+            b.extend_from_slice(&id.0);
+            b.extend_from_slice(&u32::try_from(z.len())?.to_le_bytes());
+            b.extend_from_slice(z);
+        }
+        self.send(Method::POST, "/api/agent/chunks/bundle", Some((b.into(), "application/octet-stream")), LONG).map(drop)
     }
 
     fn get(&self, id: &Id) -> Result<Vec<u8>> {

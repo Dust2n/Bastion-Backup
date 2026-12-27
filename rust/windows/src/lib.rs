@@ -11,12 +11,14 @@ pub mod service;
 pub mod system;
 pub mod vss;
 
-use std::ffi::OsStr;
+use std::ffi::{CStr, OsStr};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
+use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
@@ -57,4 +59,15 @@ fn code(r: u32) -> io::Result<()> {
 
 fn raw(f: &File) -> HANDLE {
     f.as_raw_handle()
+}
+
+/// Funktion aus einer Bibliothek, die in WinPE fehlt. Fest eingebunden würde
+/// der Agent im Rettungssystem gar nicht starten.
+fn library(dll: &str, name: &CStr) -> io::Result<unsafe extern "system" fn() -> isize> {
+    // SAFETY: Die Bibliothek bleibt bis zum Ende des Programms geladen
+    unsafe {
+        let lib = LoadLibraryExW(wide(dll).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        check((!lib.is_null()).into())?;
+        GetProcAddress(lib, name.as_ptr().cast()).ok_or_else(io::Error::last_os_error)
+    }
 }

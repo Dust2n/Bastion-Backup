@@ -4,13 +4,12 @@
 //! Daten auf die Platte und halten kurz an. Die Art der Sicherung ist
 //! „Kopie“: Die Protokollketten anderer Programme bleiben unberührt.
 
-use crate::{check, text_at, wide};
+use crate::{library, text_at, wide};
 use std::ffi::c_void;
 use std::io;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::SysFreeString;
 use windows_sys::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoInitializeSecurity};
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::core::GUID;
 
 type Hr = i32;
@@ -152,16 +151,6 @@ struct Properties {
     status: i32,
 }
 
-/// Funktion aus `vssapi.dll`. In WinPE fehlt sie.
-fn library(name: &std::ffi::CStr) -> io::Result<unsafe extern "system" fn() -> isize> {
-    // SAFETY: Die Bibliothek bleibt bis zum Ende des Programms geladen
-    unsafe {
-        let lib = LoadLibraryExW(wide("vssapi.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-        check((!lib.is_null()).into())?;
-        GetProcAddress(lib, name.as_ptr().cast()).ok_or_else(io::Error::last_os_error)
-    }
-}
-
 /// Kopie eines Volumes.
 pub struct Copy {
     /// `C:\`
@@ -250,8 +239,10 @@ impl Shadow {
         // SAFETY: Stellen und Angaben der Funktionen stehen so in vsbackup.h.
         // Kennungen (16 Byte) übergibt C++ auf x64 als Zeiger
         unsafe {
-            let create =
-                std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(library(c"CreateVssBackupComponentsInternal")?);
+            let create = std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(library(
+                "vssapi.dll",
+                c"CreateVssBackupComponentsInternal",
+            )?);
             // Beides darf schon eingestellt sein
             CoInitializeEx(null_mut(), COINIT_MULTITHREADED as u32);
             const PRIVACY: u32 = 6;
@@ -299,7 +290,7 @@ impl Shadow {
                 let mut x: Properties = std::mem::zeroed();
                 if call!(s.vss, at::GET_SNAPSHOT_PROPERTIES, &id => *const GUID, &mut x => *mut Properties) >= 0 {
                     copy.device = text_at(x.device);
-                    if let Ok(free) = library(c"VssFreeSnapshotPropertiesInternal") {
+                    if let Ok(free) = library("vssapi.dll", c"VssFreeSnapshotPropertiesInternal") {
                         let free: unsafe extern "system" fn(*mut Properties) = std::mem::transmute(free);
                         free(&mut x);
                     }

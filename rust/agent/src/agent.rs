@@ -212,6 +212,10 @@ impl Agent {
                 None => {}
             }
         }
+        // Ändert sich mit jeder VM, die startet
+        if let Some(m) = self.target().and_then(|t| t.memory()) {
+            v["vm_memory"] = json!(m);
+        }
         v
     }
 

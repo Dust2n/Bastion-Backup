@@ -128,6 +128,15 @@ def new_vms(s):
         refused(400, s, "POST", url, bad)
     s.call("POST", url, on_pve)
     assert pve.job("restore_vm")["params"]["storage"] == "thin"
+    # Speicher und Arbeitsspeicher, wie sie ein einzelner Host meldet
+    host = {**HYPERV, "cluster": "", "csvs": [], "storages": [{"name": "D:\\Hyper-V", "type": "NTFS", "free": 1 << 40}], "memory": 8 * GIB, "memory_max": 4 * GIB}
+    sql("UPDATE agents SET vm_target=? WHERE id='hv'", json.dumps(host))
+    assert "höchstens 4096 MiB" in refused(400, s, "POST", url, on_hv)
+    refused(400, s, "POST", url, {**on_hv, "memory_mib": 4096, "storage": "E:\\Hyper-V"})
+    s.call("POST", url, {**on_hv, "memory_mib": 4096, "storage": "D:\\Hyper-V"})
+    params = hv.job("restore_vm")["params"]
+    assert params["path"] == "D:\\Hyper-V" and "storage" not in params, params
+    sql("UPDATE agents SET vm_target=? WHERE id='hv'", json.dumps(HYPERV))
     id = s.call("POST", url, cluster)["job_id"]
     j = hv.job("restore_vm")
     assert j["id"] == id and j["params"]["name"] == "QUELLE-restore" and j["params"]["csv"] == "csv1", j
@@ -194,6 +203,15 @@ def identities(s):
             assert vm.poll() is None and orig.poll() == 401, "Übernahme ging nicht"
         elif intent == "replace":
             assert vm.poll() == 401 and orig.poll() is None, mode
+
+    # Ohne Kennung nur, wenn im Backup kein Agent steckt
+    for job, report in ((9101, {}), (9102, {"agentless": True})):
+        sql("INSERT INTO jobs(id,agent_id,plan_id,type,status,params,created,started,updated) VALUES(?,'host',0,'restore_vm','running',?,?,?,?)", job,
+            json.dumps({"snapshot_id": "snew", "recovery_switch": "netz", "restore_mode": "new", "name": "ohne"}), *[int(time.time())] * 3)
+        guest = host.ticket(job)
+        guest.call("POST", f"/api/agent/jobs/{job}/result", {"success": True, "report": report})
+        assert host.call("GET", f"/api/agent/jobs/{job}/guest")[1]["result"]["success"] == bool(report), job
+        host.result(job, bool(report))
 
     # Kopie auf anderer Hardware, während das Original läuft
     orig = Agent("doppelt")

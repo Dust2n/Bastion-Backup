@@ -1,8 +1,8 @@
 //! Angaben über den Rechner und das eigene Programm.
 
-use crate::{check, text, wide};
+use crate::{check, library, text, wide};
 use std::io;
-use std::mem::zeroed;
+use std::mem::{transmute, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::Once;
 use windows_sys::Wdk::Foundation::{NtClose, OBJECT_ATTRIBUTES};
@@ -12,6 +12,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDriveTypeW, GetLogicalDrives, GetVolumePathNamesForVolumeNameW,
     SetVolumeMountPointW,
 };
+use windows_sys::Win32::System::Performance::{PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_LARGE, PDH_HCOUNTER, PDH_HQUERY};
 use windows_sys::Win32::System::SystemInformation::*;
 use windows_sys::Win32::System::Threading::*;
 
@@ -74,6 +75,35 @@ pub fn uefi() -> bool {
     let mut t = FirmwareTypeUnknown;
     // SAFETY: schreibt nur in `t`
     unsafe { GetFirmwareType(&mut t) != 0 && t == FirmwareTypeUefi }
+}
+
+/// Arbeitsspeicher, den Hyper-V noch an VMs vergibt, in Byte. Es hält mehr
+/// für den Host zurück, als dieser braucht: Was Windows frei nennt, reicht nicht.
+pub fn hyperv_memory() -> Option<u64> {
+    type Open = unsafe extern "system" fn(*const u16, usize, *mut PDH_HQUERY) -> u32;
+    type Add = unsafe extern "system" fn(PDH_HQUERY, *const u16, usize, *mut PDH_HCOUNTER) -> u32;
+    type OnQuery = unsafe extern "system" fn(PDH_HQUERY) -> u32;
+    type Value = unsafe extern "system" fn(PDH_HCOUNTER, PDH_FMT, *mut u32, *mut PDH_FMT_COUNTERVALUE) -> u32;
+    let get = |name| library("pdh.dll", name).ok();
+    let name = wide(r"\Hyper-V Dynamic Memory Balancer(System Balancer)\Available Memory");
+    // SAFETY: Die Typen entsprechen den Funktionen. Die Abfrage wird immer
+    // geschlossen, `v` ist nur nach Erfolg gefüllt
+    unsafe {
+        let open: Open = transmute(get(c"PdhOpenQueryW")?);
+        let add: Add = transmute(get(c"PdhAddEnglishCounterW")?);
+        let collect: OnQuery = transmute(get(c"PdhCollectQueryData")?);
+        let value: Value = transmute(get(c"PdhGetFormattedCounterValue")?);
+        let close: OnQuery = transmute(get(c"PdhCloseQuery")?);
+        let (mut query, mut counter, mut v) = (zeroed(), zeroed(), zeroed::<PDH_FMT_COUNTERVALUE>());
+        if open(null(), 0, &mut query) != 0 {
+            return None;
+        }
+        let ok = add(query, name.as_ptr(), 0, &mut counter) == 0
+            && collect(query) == 0
+            && value(counter, PDH_FMT_LARGE, null_mut(), &mut v) == 0;
+        close(query);
+        ok.then(|| (v.Anonymous.largeValue.max(0) as u64) << 20)
+    }
 }
 
 /// Eingebauter Arbeitsspeicher in Byte.

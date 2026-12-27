@@ -43,6 +43,12 @@ export const Verified = ({ s }: { s: Snapshot }) =>
     <State tone="bad">Beschädigt</State>
   );
 
+const GB = 2 ** 30;
+/** So viel Arbeitsspeicher in GB kann eine neue VM bekommen. */
+function mostMemory(t?: Target) {
+  const max = t?.target.memory_max;
+  return max == null ? 1024 : Math.floor((max / GB) * 2) / 2;
+}
 export default function RestoreWizard({
   agent,
   snapshot,
@@ -114,6 +120,16 @@ export default function RestoreWizard({
   };
   const host = targets?.find((t) => t.agent_id === vm.agent);
   const image = chosen?.kind === "image";
+  const most = mostMemory(host);
+  const place = host?.target.storages?.find((s) => s.name === vm.storage);
+  // Proxmox-Speicher können verdichten, dort sagt die Größe nichts Sicheres
+  const needed =
+    guests?.find((g) => g.key === guest)?.bytes ?? chosen?.bytes ?? 0;
+  const tooBig =
+    !vm.csv &&
+    host?.target.kind !== "proxmox" &&
+    !!place?.free &&
+    needed > place.free;
   useEffect(() => {
     if (!source || (snapshot && id === first?.id)) return;
     let closed = false;
@@ -190,6 +206,7 @@ export default function RestoreWizard({
       network: "",
       storage: t.target.storages?.[0]?.name ?? "",
       csv: t.target.csvs?.[0]?.id ?? "",
+      memory: Math.min(v.memory, Math.max(2, mostMemory(t))),
       recovery: nets[0] ?? "",
       vlan: 0,
     }));
@@ -247,7 +264,13 @@ export default function RestoreWizard({
             ? "Bitte einen Namen angeben."
             : kind === "vm" && image && !vm.recovery
               ? "Der Host meldet kein Netzwerk für die Wiederherstellung."
-              : ""
+              : tooBig
+                ? `Auf ${place!.name} sind nur ${size(place!.free)} frei, das Backup braucht ${size(needed)}.`
+                : image && most < 2
+                  ? `Auf ${host.hostname} ist zu wenig Arbeitsspeicher frei. Bitte dort andere VMs beenden.`
+                  : image && vm.memory > most
+                    ? `Zu viel Arbeitsspeicher für ${host.hostname}.`
+                    : ""
         : "",
     destructive && !sure ? "Bitte die Überschreibung bestätigen." : "",
   ][step];
@@ -282,7 +305,7 @@ export default function RestoreWizard({
         name: vmName.trim(),
         network: vm.mode === "test" ? "" : vm.network,
         start: vm.start,
-        ...(host!.target.kind !== "hyperv" ? { storage: vm.storage } : {}),
+        ...(vm.storage && !vm.csv ? { storage: vm.storage } : {}),
         ...(vm.csv ? { cluster: host!.target.cluster, csv: vm.csv } : {}),
         ...(image
           ? {
@@ -624,7 +647,7 @@ export default function RestoreWizard({
                         />
                       </div>
                       <div className="grid">
-                        {!!host?.target.storages?.length && (
+                        {!!host?.target.storages?.length && !vm.csv && (
                           <Field label="Speicher auf dem Host">
                             <select
                               value={vm.storage}
@@ -634,7 +657,8 @@ export default function RestoreWizard({
                             >
                               {host.target.storages.map((s) => (
                                 <option key={s.name} value={s.name}>
-                                  {s.name} · {size(s.free)} frei
+                                  {s.name}
+                                  {s.free ? ` · ${size(s.free)} frei` : ""}
                                 </option>
                               ))}
                             </select>
@@ -722,11 +746,19 @@ export default function RestoreWizard({
                                 }
                               />
                             </Field>
-                            <Field label="Arbeitsspeicher (GB)">
+                            <Field
+                              label="Arbeitsspeicher (GB)"
+                              hint={
+                                most >= 2 &&
+                                !!host?.target.memory &&
+                                `Höchstens ${number(most, 1)} von ${number(host.target.memory / GB, 0)} GB`
+                              }
+                            >
                               <input
                                 type="number"
                                 min={2}
-                                max={1024}
+                                max={Math.max(2, most)}
+                                step={0.5}
                                 required
                                 value={vm.memory}
                                 onChange={(e) =>
@@ -778,6 +810,9 @@ export default function RestoreWizard({
                           : "Rechner mit Rettungsmedium"
                         : vmName + " auf " + host?.hostname,
                   ],
+                  kind === "vm" &&
+                    !!place &&
+                    !vm.csv && ["Speicher", place.name],
                 ]}
               />
               {chosen.verified && !chosen.verify_ok ? (

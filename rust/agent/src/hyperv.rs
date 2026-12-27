@@ -10,10 +10,11 @@ mod build;
 use crate::report::Report;
 use crate::say;
 use crate::system::{self, powershell, powershell_json, quote};
-use crate::target::{Csv, Info};
+use crate::target::{Csv, Info, Memory, Storage};
 use crate::upload::lock;
 use crate::vm::{Checkpoint, DiskReader, Host, Vm, VmDisk};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use bastion_core::human;
 use bastion_core::model::nullable;
 use bastion_windows::disk::Virtual;
 use serde::de::DeserializeOwned;
@@ -127,8 +128,10 @@ try {
   ConvertTo-Json -Depth 4 -Compress
 "#;
 
-const INVENTORY: &str = r"
+const INVENTORY: &str = r#"
 $r = @{switches=@(Get-VMSwitch | ForEach-Object { $_.Name }); path=(Get-VMHost).VirtualMachinePath}
+$r.drives = @(Get-Volume | Where-Object { $_.DriveLetter -and "$($_.DriveType)" -eq 'Fixed' -and "$($_.FileSystemType)" -in 'NTFS','ReFS' } |
+  Sort-Object DriveLetter | ForEach-Object { @{name="$($_.DriveLetter):"; type="$($_.FileSystemType)"; free=[long]$_.SizeRemaining} })
 if (Get-Service ClusSvc -ErrorAction SilentlyContinue) {
   try {
     Import-Module FailoverClusters
@@ -143,7 +146,7 @@ if (Get-Service ClusSvc -ErrorAction SilentlyContinue) {
   } catch { $r.cluster_error = $_.Exception.Message; $r.csvs=@() }
 }
 $r | ConvertTo-Json -Depth 4 -Compress
-";
+"#;
 
 /// Ein Prüfpunkt in Arbeit. Bleibt er nach einem Absturz übrig, entfernt ihn
 /// die nächste Sicherung: Sonst wüchse die Kette der Platten immer weiter.
@@ -188,6 +191,8 @@ impl HyperV {
             #[serde(deserialize_with = "nullable")]
             switches: Vec<String>,
             path: String,
+            #[serde(deserialize_with = "nullable")]
+            drives: Vec<Storage>,
             cluster: String,
             #[serde(deserialize_with = "nullable")]
             csvs: Vec<Csv>,
@@ -200,13 +205,54 @@ impl HyperV {
             image_boot_test: true,
             image_vm: true,
             switches: r.switches,
+            storages: places(&r.path, r.drives),
             path: r.path,
             cluster: r.cluster,
             csvs: r.csvs,
             cluster_error: r.cluster_error,
+            memory: memory(),
             ..Info::default()
         })
     }
+}
+
+const RESERVE: i64 = 1 << 30;
+
+fn memory() -> Option<Memory> {
+    // Etwas Luft, der Wert schwankt
+    let most = (bastion_windows::system::hyperv_memory()? as i64 - (128 << 20)).max(0);
+    Some(Memory { total: bastion_windows::system::memory() as i64, most })
+}
+
+/// Hyper-V startet eine VM nur, wenn ihr Arbeitsspeicher frei ist.
+fn check_memory(ram: i64) -> Result<()> {
+    let Some(Memory { total, most }) = memory() else { return Ok(()) };
+    ensure!(
+        ram <= most,
+        "zu wenig Arbeitsspeicher auf dem Hyper-V-Host: die VM braucht {}, möglich sind höchstens {} von {}. \
+         Arbeitsspeicher der VM verringern oder andere VMs auf dem Host stoppen",
+        human(ram),
+        human(most),
+        human(total)
+    );
+    Ok(())
+}
+
+/// Ordner für neue VMs, je Laufwerk einer. Der im Hyper-V-Manager
+/// eingestellte steht vorn.
+fn places(default: &str, drives: Vec<Storage>) -> Vec<Storage> {
+    let default = default.trim_end_matches('\\');
+    let own = |d: &Storage| default.get(..2).is_some_and(|x| x.eq_ignore_ascii_case(&d.name));
+    let mut all: Vec<_> = drives
+        .into_iter()
+        .map(|d| (own(&d), d))
+        .map(|(own, d)| Storage { name: if own { default.into() } else { d.name + "\\Hyper-V" }, ..d })
+        .collect();
+    all.sort_by_key(|d| d.name != default);
+    if !default.is_empty() && all.first().is_none_or(|d| d.name != default) {
+        all.insert(0, Storage { name: default.into(), ..Storage::default() }); // etwa eine Freigabe
+    }
+    all
 }
 
 impl Host for HyperV {

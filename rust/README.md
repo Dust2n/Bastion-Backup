@@ -86,6 +86,7 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `nastest.py` | NAS fällt mitten im Betrieb aus und kommt wieder |
 | `iscsitest.py` | iSCSI-Laufwerke als Speicherziel |
 | `pxetest.py` | Rechner über das Netz ins Rettungssystem starten (UEFI, Secure Boot, altes BIOS), sichern und zurückspielen |
+| `ladetest.py` | misst das Hochladen über ein Netz mit 1 Gbit/s, viele kleine und wenige große Dateien |
 | `pausetest.py` | Anhalten und Bandbreite laufender Aufträge |
 | `freigabetest.py` | SMB- und NFS-Freigaben, die der Server selbst einhängt |
 | `plattentest.py` | Festplatten einrichten, RAID mit Ausfall und Ersatz. Löscht die Testplatten |
