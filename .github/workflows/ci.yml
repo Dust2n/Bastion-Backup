@@ -163,6 +163,13 @@ jobs:
             n=$(gh release view "v$v" --json assets -q '.assets | length' 2>/dev/null || echo 0)
             [ "$n" = 0 ] || { bauen=false; echo "::notice::v$v hat schon Pakete"; }
           fi
+          # Ein Pull Request baut Pakete nur, wenn sich an deren Bau etwas ändert.
+          # Alle anderen Änderungen prüfen `main` und das Release als Paket.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            git diff --quiet HEAD^1 HEAD -- .github rescue tools packaging rust/Cargo.lock rust/rust-toolchain.toml rust/updatetest.py rust/server/src/db.rs; then
+            bauen=false
+            echo "::notice::Ohne Pakete, an deren Bau ändert sich nichts"
+          fi
           echo "bauen=$bauen" >> "$GITHUB_OUTPUT"
           echo "woche=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
           echo "version=$v" >> "$GITHUB_OUTPUT"

@@ -31,8 +31,9 @@ use std::time::{Duration, Instant};
 
 /// So oft meldet der Agent Platten und Hardware.
 const DETAILS_EVERY: Duration = Duration::from_secs(6 * 3600);
-/// So oft meldet ein Hypervisor seine VMs.
-const VMS_EVERY: Duration = Duration::from_secs(5 * 60);
+/// So oft meldet ein Hypervisor seine VMs. Dauert das Auflisten lange, fragt
+/// der Agent seltener und sieht dazwischen nur nach, ob sich etwas getan hat.
+const VMS_EVERY: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(5 * 60)];
 /// Laufende Aufträge, höchstens einer für diesen Rechner und je betreutem Host.
 static CURRENT: Mutex<Vec<(i64, Cancel)>> = Mutex::new(vec![]);
 
@@ -76,6 +77,8 @@ pub struct Agent {
     /// Der Hypervisor, auf dem er läuft.
     local: Option<Box<dyn Hypervisor>>,
     vms: Option<Instant>,
+    /// Was beim letzten Nachsehen lief, und wann es wieder so weit ist.
+    glance: Option<(String, Instant)>,
     restored: Option<(Value, Instant)>,
     /// Gesetzt, wenn er für einen VMware-Host fragt.
     remote: Option<(Remote, VMware)>,
@@ -114,6 +117,7 @@ impl Agent {
             details: None,
             local: system::hypervisor(),
             vms: None,
+            glance: None,
             restored: restored(),
             remote: None,
             about: String::new(),
@@ -134,6 +138,7 @@ impl Agent {
             details: None,
             local: None,
             vms: None,
+            glance: None,
             restored: None,
             about: String::new(),
             remotes: Remotes::default(),
@@ -199,8 +204,8 @@ impl Agent {
 
     fn info(&mut self) -> Value {
         let mut v = self.remote_info().unwrap_or_else(|| self.own_info());
-        if self.vms.is_none_or(|t| t.elapsed() > VMS_EVERY) {
-            self.vms = Some(Instant::now());
+        if self.vms.is_none_or(|t| t <= Instant::now()) || self.changed() {
+            let begun = Instant::now();
             match self.host().map(|h| h.list()) {
                 Some(Ok(vms)) => v["vms"] = json!(vms),
                 Some(Err(e)) => self.log.line(&format!("VMs des Hosts: {e:#}")),
@@ -211,12 +216,25 @@ impl Agent {
                 Some(Err(e)) => self.log.line(&format!("VM-Ziel: {e:#}")),
                 None => {}
             }
+            self.vms = Some(Instant::now() + (begun.elapsed() * 20).clamp(VMS_EVERY[0], VMS_EVERY[1]));
         }
         // Ändert sich mit jeder VM, die startet
         if let Some(m) = self.target().and_then(|t| t.memory()) {
             v["vm_memory"] = json!(m);
         }
         v
+    }
+
+    /// Kam seit der letzten Liste eine VM dazu, ist eine weg oder lief eine an?
+    fn changed(&mut self) -> bool {
+        if self.glance.as_ref().is_some_and(|(_, t)| *t > Instant::now()) {
+            return false;
+        }
+        let begun = Instant::now();
+        // Schlägt es fehl, kommt die Liste zu ihrer Zeit
+        let Some(Ok(now)) = self.host().and_then(|h| h.glance()) else { return false };
+        let next = Instant::now() + (begun.elapsed() * 20).clamp(VMS_EVERY[0], VMS_EVERY[1]);
+        self.glance.replace((now, next)).is_some_and(|(old, _)| Some(&old) != self.glance.as_ref().map(|g| &g.0))
     }
 
     fn own_info(&mut self) -> Value {

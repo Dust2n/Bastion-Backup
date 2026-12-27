@@ -49,6 +49,11 @@ fn ask<T: DeserializeOwned>(script: &str) -> Result<T> {
     powershell_json(&format!("{PRELUDE}{script}"))
 }
 
+const GLANCE: &str = r#"
+$all = Get-WmiObject -Namespace $ns -Query 'SELECT Name,ElementName,EnabledState FROM Msvm_ComputerSystem'
+ConvertTo-Json -InputObject "$($all | ForEach-Object { "$($_.Name) $($_.EnabledState) $($_.ElementName)" } | Sort-Object)" -Compress
+"#;
+
 /// Den Namen des Betriebssystems meldet der Gast über die Integrationsdienste.
 const LIST: &str = r#"
 $names = @{}
@@ -268,6 +273,10 @@ fn places(default: &str, drives: Vec<Storage>) -> Vec<Storage> {
 impl Host for HyperV {
     fn list(&self) -> Result<Vec<Vm>> {
         ask(LIST).context("VMs auflisten")
+    }
+
+    fn glance(&self) -> Option<Result<String>> {
+        Some(ask(GLANCE).context("VMs abfragen"))
     }
 
     fn checkpoint<'a>(&'a self, vm: &Vm, rep: &Report) -> Result<Box<dyn Checkpoint + 'a>> {

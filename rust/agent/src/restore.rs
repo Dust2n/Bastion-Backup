@@ -82,6 +82,9 @@ pub trait Content {
     fn write_all(&mut self, b: &[u8]) -> Result<()>;
 }
 
+/// Ein Eintrag, der nicht geschrieben wurde, und warum.
+pub type Failed = (String, anyhow::Error);
+
 /// Wohin ein Volume geschrieben wird: ein Ordner oder die Platten einer VM.
 pub trait Sink {
     /// `content` schreibt den Inhalt von `n`.
@@ -89,6 +92,10 @@ pub trait Sink {
     /// Ab jetzt kommen Nachzügler, für die der Baum schon vorbei ist.
     fn late(&mut self) {}
     fn finish(&mut self) {}
+    /// Was seit dem letzten Aufruf im Hintergrund schiefging.
+    fn failed(&mut self) -> Vec<Failed> {
+        vec![]
+    }
 }
 
 /// Datei im Ziel. Bei Platten einer VM bleiben Nullen als Löcher frei.
@@ -266,6 +273,7 @@ pub fn volume(get: Get, v: &Volume, t: &mut dyn Sink, sel: &[String], cancel: &C
             if let Err(e) = res {
                 st.fail(&n.path, &e);
             }
+            t.failed().iter().for_each(|(path, e)| st.fail(path, e));
             if n.kind == Kind::File {
                 st.files += 1;
                 st.bytes += n.size;
@@ -298,6 +306,7 @@ pub fn volume(get: Get, v: &Volume, t: &mut dyn Sink, sel: &[String], cancel: &C
         }
     }
     t.finish();
+    t.failed().iter().for_each(|(path, e)| st.fail(path, e));
     progress(&st);
     Ok(st)
 }

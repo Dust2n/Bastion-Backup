@@ -56,6 +56,12 @@ export function systemActions(
 ): (Item | false)[] {
   const admin = can("admin"),
     operator = can("operator");
+  const restore = can("files") && {
+    name: "Wiederherstellung starten",
+    icon: History,
+    run: () => open({ name: "restore", agent: a }),
+  };
+  if (a.gone) return [!!a.last_backup && restore];
   return [
     operator && {
       name: "Backup starten",
@@ -63,11 +69,7 @@ export function systemActions(
       off: !imageable(a) && "Von VMware-Hosts werden nur die VMs gesichert",
       run: () => open({ name: "backup", agents: [a] }),
     },
-    can("files") && {
-      name: "Wiederherstellung starten",
-      icon: History,
-      run: () => open({ name: "restore", agent: a }),
-    },
+    restore,
     admin && {
       name: "Backup-Auftrag zuweisen",
       icon: CalendarPlus,
@@ -113,6 +115,7 @@ export function systemActions(
 export default function Systems({ filter }: { filter: string }) {
   const app = useApp();
   const { d, go, open, can } = app;
+  const systems = [...d.agents, ...(d.deleted ?? [])];
   const [expansion, toggle] = useState<Record<string, boolean>>({}),
     [selected, select] = useState<string[]>([]);
   // Auf- und Zugeklapptes gehört zur jeweiligen Ansicht
@@ -139,7 +142,7 @@ export default function Systems({ filter }: { filter: string }) {
       {chosen.length > 0 && <Bulk list={chosen} clear={() => select([])} />}
       <List<Group>
         onReset={() => toggle({})}
-        find={(q) => groupSystems(d.agents, q, only)}
+        find={(q) => groupSystems(systems, q, only)}
         empty={
           filter
             ? "Kein System passt zu dieser Auswahl."
@@ -152,7 +155,7 @@ export default function Systems({ filter }: { filter: string }) {
                 Alle
               </button>
               {Object.entries(systemFilters).map(([name, matches]) => {
-                const n = d.agents.filter((a) => matches(d, a)).length;
+                const n = systems.filter((a) => matches(d, a)).length;
                 // Ohne Treffer gibt es nichts zu filtern
                 return (
                   (n > 0 || name === filter) && (
@@ -170,7 +173,9 @@ export default function Systems({ filter }: { filter: string }) {
           </>
         }
         heads={(page) => {
-          const ids = lines(page).map((a) => a.id);
+          const ids = lines(page)
+            .filter((a) => !a.gone)
+            .map((a) => a.id);
           return [
             pickable && (
               <input
@@ -195,7 +200,8 @@ export default function Systems({ filter }: { filter: string }) {
           ];
         }}
         row={(group, i, page) => {
-          const n = group.items.length;
+          const n = group.items.length,
+            there = group.items.filter((a) => !a.gone).length;
           const expanded = expansion[group.host.id] ?? group.auto;
           const { rank, name, platform: icon } = group.section;
           const before = page[i - 1]?.section;
@@ -232,7 +238,7 @@ export default function Systems({ filter }: { filter: string }) {
                 }}
               >
                 <td>
-                  {pickable && (
+                  {pickable && !a.gone && (
                     <input
                       type="checkbox"
                       aria-label={a.hostname}
@@ -270,7 +276,7 @@ export default function Systems({ filter }: { filter: string }) {
                         }
                       >
                         <ChevronRight />
-                        {n} {n === 1 ? "VM" : "VMs"}
+                        {there} {there === 1 ? "VM" : "VMs"}
                       </button>
                     )}
                     {a.update_available && (
@@ -410,15 +416,17 @@ function Notices({ list }: { list: Notice[] }) {
   );
 }
 const presence = (a: Agent) =>
-  a.vmState
-    ? (vmStates[a.vmState.toLowerCase()] ?? a.vmState)
-    : a.online
-      ? "Online"
-      : a.parentId
-        ? "Aus"
-        : a.away
-          ? "Zuletzt verbunden " + ago(a.last_seen!)
-          : "Offline";
+  a.gone
+    ? "Gelöscht"
+    : a.vmState
+      ? (vmStates[a.vmState.toLowerCase()] ?? a.vmState)
+      : a.online
+        ? "Online"
+        : a.parentId
+          ? "Aus"
+          : a.away
+            ? "Zuletzt verbunden " + ago(a.last_seen!)
+            : "Offline";
 // Der Normalfall braucht keinen Text, nur Abweichungen werden ausgeschrieben
 const Presence = ({ a }: { a: Agent }) => (
   <span
@@ -539,7 +547,9 @@ export function SystemDetails({ agent }: { agent: Agent }) {
     <Modal side title={a.hostname}>
       <div className="summary">
         {platformName(a) !== "–" && <Platform agent={a} />}
-        {a.vmState ? (
+        {a.gone ? (
+          <State tone="off">Gelöscht</State>
+        ) : a.vmState ? (
           <VmState a={a} />
         ) : a.away ? (
           <State tone="off">Nicht verbunden</State>
@@ -550,12 +560,12 @@ export function SystemDetails({ agent }: { agent: Agent }) {
         )}
         <Menu
           label={"Weitere Aktionen " + a.hostname}
-          items={systemActions(app, a).slice(2)}
+          items={a.gone ? [] : systemActions(app, a).slice(2)}
         />
       </div>
-      {can("files") && (
+      {can("files") && (!a.gone || !!a.last_backup) && (
         <div className="actions left">
-          {can("operator") && (
+          {can("operator") && !a.gone && (
             <button
               className="primary"
               disabled={!imageable(a)}
@@ -579,6 +589,7 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           ],
           ["IP-Adresse", a.ips?.join(", ")],
           !!host && ["Host", host.hostname],
+          !!a.gone && ["Gelöscht", date(a.gone)],
           !!a.cluster_name && ["Cluster", a.cluster_name],
           !!a.group && ["Gruppe", a.group],
         ]}

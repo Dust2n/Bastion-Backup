@@ -377,7 +377,8 @@ impl Restore<'_> {
             cpus: opt.cpus,
             memory_startup: opt.memory_mib << 20,
             generation: if uefi { 2 } else { 1 },
-            // Windows und sein Rettungssystem starten beide mit Secure Boot
+            // Dort kennt die Firmware beide Schlüssel von Microsoft, für Windows und
+            // für das Rettungssystem
             secure_boot: windows && uefi && kind == "proxmox",
             ..Vm::default()
         };
@@ -391,12 +392,11 @@ impl Restore<'_> {
             vm.disks.push(VmDisk { path, size: d.size, data: d.data_size(), controller, location: i as i64, ..VmDisk::default() });
         }
         rep.update(|p| p.message = "Bereite Rettungsmedium und VM vor".into());
-        let media = if windows { "winpe" } else { "linux" };
-        say!(rep, "Lade Rettungsmedium {media}");
+        say!(rep, "Lade das Rettungssystem");
         let mut iso = self
             .client
-            .send(reqwest::Method::GET, &format!("/api/agent/download/rescue/bastion-rescue-{media}.iso"), None, Duration::from_secs(3600))
-            .with_context(|| format!("Rettungs-ISO {media}"))?;
+            .send(reqwest::Method::GET, "/api/agent/download/rescue/bastion-rescue-linux.iso", None, Duration::from_secs(3600))
+            .context("Rettungssystem")?;
         let mut build = self.target.create(vm, opt.clone(), rep)?;
         let r = (|| {
             let record = self.guest(&mut *build, &mut iso, snap, &opt, kind)?;

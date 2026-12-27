@@ -5,7 +5,7 @@
 mod os;
 
 #[cfg(unix)]
-mod mft;
+pub mod mft;
 #[cfg(unix)]
 mod ntfs;
 #[cfg(unix)]

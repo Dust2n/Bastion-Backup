@@ -1,4 +1,4 @@
-import { normalizeInventory } from "./inventory";
+import { deletedVms, normalizeInventory } from "./inventory";
 import { useEffect, useRef, useState } from "react";
 import { demo } from "./demo";
 import {
@@ -268,6 +268,7 @@ export function useBastion(page: string) {
           metrics: metrics ? (metrics.samples ?? []) : (old?.metrics ?? []),
           last: last ?? old?.last ?? 0,
           agents: fresh ? normalizeInventory(agents ?? []) : old!.agents,
+          deleted: fresh ? deletedVms(agents ?? []) : old!.deleted,
           stores: whole ? (stores ?? []) : old!.stores,
           plans: whole ? (plans ?? []) : old!.plans,
         }));
