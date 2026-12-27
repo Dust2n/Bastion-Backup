@@ -3,6 +3,7 @@ export type Vm = {
   name: string;
   state: string;
   gone?: number;
+  os?: string;
   last_backup?: number;
   cpus?: number;
   memory?: number;
@@ -323,6 +324,11 @@ export type Notice = { id: string; hostname: string } & (
       time: number;
       hardware?: string;
       other: { hostname: string };
+    }
+  | {
+      kind: "sid";
+      sid: string;
+      systems: { id: string; hostname: string; hardware: string }[];
     }
   | { kind: "unsplit"; time: number; ips?: string[] | null }
   | { kind: "vmware_cert"; address: string; thumbprint: string }

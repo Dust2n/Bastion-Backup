@@ -56,6 +56,9 @@ pub struct Vm {
     pub source: String,
     #[serde(skip_serializing_if = "zero")]
     pub os_type: String,
+    /// Zum Anzeigen, etwa `Windows 11 Pro`.
+    #[serde(skip_serializing_if = "zero")]
+    pub os_name: String,
     #[serde(skip_serializing_if = "zero")]
     pub scsihw: String,
     #[serde(skip_serializing_if = "zero")]

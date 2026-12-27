@@ -229,6 +229,7 @@ impl Agent {
         if self.details.is_none_or(|t| t.elapsed() > DETAILS_EVERY) {
             self.details = Some(Instant::now());
             v["hardware"] = json!(hardware::collect());
+            v["sid"] = json!(system::sid().unwrap_or_default());
             match system::layout() {
                 Ok(m) => {
                     v["layout"] = json!(m);

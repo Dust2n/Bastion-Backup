@@ -370,6 +370,22 @@ function Notices({ list }: { list: Notice[] }) {
             als eigenes System geführt. {n.hardware}
           </>
         );
+      case "sid":
+        return (
+          <>
+            Dieselbe Windows-SID haben:
+            <ul>
+              {n.systems.map((s) => (
+                <li key={s.id}>
+                  <b>{s.hostname}</b>
+                  {s.hardware && ` (${s.hardware})`}
+                </li>
+              ))}
+            </ul>
+            Windows lehnt deshalb Anmeldungen zwischen ihnen ab, zum Beispiel an
+            Freigaben und über Remotedesktop.
+          </>
+        );
       case "unsplit":
         return (
           <>

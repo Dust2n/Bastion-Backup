@@ -488,6 +488,11 @@ pub fn reboot(delay: i64, msg: &str) -> Result<()> {
     run("shutdown", &["-r", &format!("+{}", (delay + 59) / 60), msg]).map(drop)
 }
 
+/// Gibt es nur unter Windows.
+pub fn sid() -> Option<String> {
+    None
+}
+
 pub fn os_version() -> String {
     fs::read_to_string("/etc/os-release").ok().and_then(|t| pretty_name(&t)).unwrap_or_else(|| "Linux".into())
 }

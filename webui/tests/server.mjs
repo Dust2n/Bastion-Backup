@@ -76,7 +76,14 @@ const answers = {
       version: "1.0.1",
       update_available: true,
       vms: [
-        { id: "a", name: "Guest 1", state: "Running", cpus: 4, memory: 8e9 },
+        {
+          id: "a",
+          name: "Guest 1",
+          os: "Windows 11 Pro",
+          state: "Running",
+          cpus: 4,
+          memory: 8e9,
+        },
         { id: "b", name: "Old VM", gone: 15 },
       ],
       hypervisor: true,
@@ -999,7 +1006,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       const row = p.locator("tr.system").filter({ hasText: "esx" });
       await row.getByText("Zertifikat nicht bestätigt").waitFor();
       const notes = p.locator(".notices .note");
-      assert.equal(await notes.count(), 4);
+      assert.equal(await notes.count(), 5);
+      await notes.getByText("kopie (Muster AG VM)").waitFor();
       await notes.getByText("AB:AB:AB").waitFor();
       await click("Zertifikat bestätigen");
       await said("VC ist verbunden");
@@ -1036,6 +1044,17 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           other: { hostname: "alt" },
         },
         { kind: "unsplit", id: "2", hostname: "linux1", time: old, ips: null },
+        {
+          kind: "sid",
+          id: "1",
+          hostname: "host",
+          sid: "S-1-5-21-1-2-3",
+          systems: ["host", "kopie"].map((n) => ({
+            id: n,
+            hostname: n,
+            hardware: "Muster AG VM",
+          })),
+        },
         {
           kind: "vmware_cert",
           id: "9",

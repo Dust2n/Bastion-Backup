@@ -49,13 +49,23 @@ fn ask<T: DeserializeOwned>(script: &str) -> Result<T> {
     powershell_json(&format!("{PRELUDE}{script}"))
 }
 
+/// Den Namen des Betriebssystems meldet der Gast über die Integrationsdienste.
 const LIST: &str = r#"
+$names = @{}
+Get-WmiObject -Namespace $ns -Class Msvm_KvpExchangeComponent -ErrorAction SilentlyContinue | ForEach-Object {
+  foreach ($x in $_.GuestIntrinsicExchangeItems) {
+    if ($x -match '<PROPERTY NAME="Name"[^>]*><VALUE>OSName</VALUE>') {
+      $names[$_.SystemName] = "$((([xml]$x).INSTANCE.PROPERTY | Where-Object NAME -eq 'Data').VALUE)"
+    }
+  }
+}
 $out = @(Get-VM | ForEach-Object {
   $vm = $_
   $fw = $null; $sec = $null
   if ($vm.Generation -eq 2) { $fw = Get-VMFirmware -VM $vm; $sec = Get-VMSecurity -VM $vm }
   [pscustomobject]@{
     id = $vm.Id.Guid; name = $vm.Name; state = "$($vm.State)"; generation = $vm.Generation
+    os_name = "$($names[$vm.Id.Guid])"
     version = "$($vm.Version)"; path = $vm.Path
     cpus = $vm.ProcessorCount; memory_startup = $vm.MemoryStartup; dynamic_memory = $vm.DynamicMemoryEnabled
     memory_minimum = $vm.MemoryMinimum; memory_maximum = $vm.MemoryMaximum
