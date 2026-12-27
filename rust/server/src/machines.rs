@@ -83,9 +83,11 @@ pub fn save_vms(s: &Server, agent: &str, vms: &[Value]) -> Result<()> {
         if id.is_empty() || id.len() > 200 {
             continue;
         }
+        // Eine ausgeschaltete VM nennt ihr Betriebssystem nicht: dann gilt das letzte
         tx.prepare_cached(
             "INSERT INTO vms(agent_id,id,name,state,data,seen,gone) VALUES(?,?,?,?,?,?,0)
-             ON CONFLICT(agent_id,id) DO UPDATE SET name=excluded.name,state=excluded.state,data=excluded.data,seen=excluded.seen,gone=0",
+             ON CONFLICT(agent_id,id) DO UPDATE SET name=excluded.name,state=excluded.state,
+             data=json_patch(json_object('os_name',json_extract(vms.data,'$.os_name')),excluded.data),seen=excluded.seen,gone=0",
         )?
         .execute((agent, id, text("name"), text("state"), vm.to_string(), t))?;
         seen.insert(id);
@@ -157,14 +159,28 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
     Ok(out)
 }
 
+fn mac(m: &str) -> String {
+    m.chars().filter(char::is_ascii_hexdigit).collect::<String>().to_uppercase()
+}
+
+/// Betriebssysteme der Agents in VMs, nach der Adresse ihrer Netzwerkkarten.
+fn guests(s: &Server) -> Result<HashMap<String, String>> {
+    let sql = "SELECT COALESCE(macs,'[]'),COALESCE(NULLIF(os_version,''),os) FROM agents
+        WHERE removed=0 AND imported=0 AND COALESCE(json_extract(NULLIF(hardware,''),'$.virtual'),'')<>''";
+    let all = s.db.rows(sql, [], |r| Ok((list(&r.get::<_, String>(0)?), r.get::<_, String>(1)?)))?;
+    Ok(all.into_iter().flat_map(|(macs, os)| macs.into_iter().map(move |m| (mac(&m), os.clone()))).collect())
+}
+
 /// VMs je Host, nach Namen geordnet. Gelöschte nur, wenn es Sicherungen gibt.
 fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
-    let mut backups = vm_backups(s, agent)?;
+    let (mut backups, guests) = (vm_backups(s, agent)?, guests(s)?);
     let sql = "SELECT agent_id,id,name,COALESCE(state,''),data,seen,gone FROM vms WHERE ?1='' OR agent_id=?1";
     let rows = s.db.rows(sql, [agent], |r| {
         let vm: Value = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default();
         let size: i64 = items(&vm, "disks").filter_map(|d| d["size"].as_i64()).sum();
-        Ok(json!({"agent_id": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
+        let os = items(&vm, "nics").find_map(|n| guests.get(&mac(n["mac"].as_str()?)));
+        let os = os.map_or(vm["os_name"].as_str().unwrap_or(""), |o| o);
+        Ok(json!({"os": os, "agent_id": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
             "state": r.get::<_, String>(3)?, "generation": vm["generation"], "cpus": vm["cpus"], "memory": vm["memory_startup"],
             "macs": items(&vm, "nics").filter_map(|n| n["mac"].as_str()).collect::<Vec<_>>(), "disks": items(&vm, "disks").count(), "disk_bytes": size, "seen": r.get::<_, i64>(5)?, "gone": r.get::<_, i64>(6)?}))
     })?;
@@ -438,8 +454,23 @@ pub fn delete(s: &App, r: &Req, u: &User) -> Reply {
     json(&reply)
 }
 
+/// Mehrere Windows mit derselben SID. Seit den Updates vom Herbst 2025 lehnen
+/// sie Anmeldungen untereinander ab. Lange verschwundene stören nicht mehr.
+fn same_sids(s: &Server) -> Result<Vec<Value>> {
+    let sql = "SELECT sid,id,hostname,COALESCE(hardware,'') FROM agents
+        WHERE sid<>'' AND removed=0 AND imported=0 AND last_seen>? ORDER BY sid,enrolled";
+    let all = s.db.rows(sql, [now() - 14 * 86400], |r| {
+        let hw = crate::restores::hardware_line(&serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default());
+        Ok((r.get::<_, String>(0)?, json!({"id": r.get::<_, String>(1)?, "hostname": r.get::<_, String>(2)?, "hardware": hw})))
+    })?;
+    let groups = all.chunk_by(|a, b| a.0 == b.0).filter(|g| g.len() > 1);
+    Ok(groups
+        .map(|g| json!({"kind": "sid", "id": g[0].1["id"], "hostname": g[0].1["hostname"], "sid": g[0].0, "systems": g.iter().map(|x| &x.1).collect::<Vec<_>>()}))
+        .collect())
+}
+
 /// Systeme, die einen Blick brauchen: neu installiert, als Kopie erkannt, mit
-/// der Kennung eines anderen unterwegs oder mit unbestätigtem Zertifikat.
+/// der Kennung oder SID eines anderen unterwegs oder mit unbestätigtem Zertifikat.
 pub fn notices(s: &App, _: &Req, _: &User) -> Reply {
     let sql = "SELECT a.id,a.hostname,p.id,p.hostname,p.last_seen,(SELECT COUNT(*) FROM snapshots WHERE agent_id=p.id AND deleted=0)
         FROM agents a JOIN agents p ON p.id=a.replaces WHERE a.removed=0 ORDER BY a.hostname";
@@ -454,6 +485,9 @@ pub fn notices(s: &App, _: &Req, _: &User) -> Reply {
         Ok(json!({"kind": "clone", "id": r.get::<_, String>(0)?, "hostname": r.get::<_, String>(1)?, "time": r.get::<_, i64>(2)?, "hardware": hw,
             "other": {"id": r.get::<_, String>(4)?, "hostname": r.get::<_, String>(5)?}}))
     })?);
+    let same = same_sids(s)?;
+    out.retain(|n| n["kind"] != "clone" || !same.iter().any(|x| items(x, "systems").any(|y| y["id"] == n["id"])));
+    out.extend(same);
     let sql = "SELECT id,hostname,clone_seen,COALESCE(clone_info,'') FROM agents WHERE removed=0 AND clone_seen>? ORDER BY hostname";
     out.extend(s.db.rows(sql, [now() - 86400], |r| {
         let info: Value = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();

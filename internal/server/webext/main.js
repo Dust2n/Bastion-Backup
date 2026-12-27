@@ -1,5 +1,5 @@
 // Hängt die Seiten aus diesem Ordner in die Weboberfläche ein: als weitere
-// Reiter, als Hinweis über der Systemliste und im Dialog „System hinzufügen“.
+// Reiter und im Dialog „System hinzufügen“.
 // Die Oberfläche selbst bleibt unverändert, ihr Aufbau ist der einzige
 // Berührungspunkt: section.panel.list > h2 + .tabs.
 import { h, api, icon } from './ui.js';
@@ -8,7 +8,6 @@ import { testsPage } from './tests.js';
 import { acronisPage } from './acronis.js';
 import { rolloutPage } from './rollout.js';
 import { rescuePage } from './rescue.js';
-import { notices } from './notices.js';
 
 const pages = {
   Wiederherstellung: { Tests: testsPage, 'Acronis-Import': acronisPage },
@@ -90,7 +89,6 @@ function sync() {
     syncTabs(section, page, active);
     if (active) mount(section, page, active); else unmount();
   } else unmount();
-  if (page === 'Systeme') notices(section);
 
   // Rettungsmedien stehen im eigenen Reiter und nicht ein zweites Mal hier.
   if (page === 'Verwaltung' && at.tab === 'Updates und Wartung') {

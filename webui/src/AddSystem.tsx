@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Copy, Network } from "lucide-react";
 import { ApiError, server } from "./api";
+import { vmwareState } from "./actions";
 import { useApp, useRun } from "./app";
 import type { Agent, VmwareHost } from "./model";
 import { Check, Field, Form, Modal, Note } from "./ui";
@@ -288,16 +289,31 @@ function Install({ index, back }: { index: number; back: () => void }) {
   );
 }
 function Vmware({ back }: { back: () => void }) {
-  const { act, go } = useApp();
+  const { act, go, open } = useApp();
   const { busy, error, run } = useRun();
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
+        // Der Host ist schon angelegt. Nach einem Fehler geht es deshalb dort
+        // weiter und nicht mit einem zweiten Versuch hier
+        let failed: VmwareHost | undefined;
         void run(
-          () => act.vmware(connection((k) => String(f.get(k) ?? ""))),
-          () => go("Systeme"),
+          async () => {
+            const row = await act.vmware(
+              connection((k) => String(f.get(k) ?? "")),
+            );
+            if (row.attach_status !== "failed") return vmwareState(row);
+            failed = row;
+          },
+          () =>
+            failed
+              ? open({
+                  name: "connection",
+                  agent: { id: failed.id, hostname: failed.name },
+                })
+              : go("Systeme"),
         );
       }}
     >
@@ -383,7 +399,11 @@ function VmwareFields({ row }: { row?: VmwareHost }) {
     </>
   );
 }
-export function ConnectionDialog({ agent }: { agent: Agent }) {
+export function ConnectionDialog({
+  agent,
+}: {
+  agent: Pick<Agent, "id" | "hostname">;
+}) {
   const { act } = useApp();
   const [row, load] = useState<VmwareHost>(),
     [error, fail] = useState("");

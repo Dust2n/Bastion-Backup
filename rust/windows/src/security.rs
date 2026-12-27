@@ -2,10 +2,11 @@
 
 use crate::{check, code, wide};
 use std::io;
-use std::mem::{size_of, size_of_val};
+use std::mem::{size_of, size_of_val, zeroed};
 use std::path::Path;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+use windows_sys::Win32::Security::Authentication::Identity::*;
 use windows_sys::Win32::Security::Authorization::*;
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
@@ -30,6 +31,41 @@ fn wanted() -> io::Result<Descriptor> {
     // SAFETY: Der Text endet mit null
     check(unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(RIGHTS).as_ptr(), SDDL_REVISION_1, &mut d, null_mut()) })?;
     Ok(Descriptor(d))
+}
+
+/// SID dieses Windows, sofern sie nur ihm gehört. Domänencontroller haben alle
+/// die SID ihrer Domäne.
+pub fn machine_sid() -> Option<String> {
+    // SAFETY: Windows legt beide Antworten an. Sie und der Zugang werden nach
+    // dem Lesen genau einmal freigegeben, die SIDs zeigen in die Antworten
+    unsafe {
+        let mut policy = zeroed();
+        if LsaOpenPolicy(null_mut(), &zeroed(), POLICY_VIEW_LOCAL_INFORMATION as u32, &mut policy) != 0 {
+            return None;
+        }
+        let ask = |what| {
+            let mut p = null_mut();
+            (LsaQueryInformationPolicy(policy, what, &mut p) == 0 && !p.is_null()).then_some(p)
+        };
+        let (own, domain) = (ask(PolicyAccountDomainInformation), ask(PolicyPrimaryDomainInformation));
+        let mut out = None;
+        if let (Some(own), Some(domain)) = (own, domain) {
+            let own = (*own.cast::<POLICY_ACCOUNT_DOMAIN_INFO>()).DomainSid;
+            let domain = (*domain.cast::<POLICY_PRIMARY_DOMAIN_INFO>()).Sid;
+            let mut s = null_mut();
+            let shared = !domain.is_null() && !own.is_null() && EqualSid(own, domain) != 0;
+            if !own.is_null() && !shared && ConvertSidToStringSidW(own, &mut s) != 0 {
+                let n = (0..).take_while(|i| *s.add(*i) != 0).count();
+                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(s, n)));
+                LocalFree(s.cast());
+            }
+        }
+        for p in [own, domain].into_iter().flatten() {
+            LsaFreeMemory(p);
+        }
+        LsaClose(policy);
+        out
+    }
 }
 
 /// Legt einen neuen Ordner mit diesen Rechten an.

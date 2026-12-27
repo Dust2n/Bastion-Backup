@@ -24,8 +24,11 @@ import {
   targetOf,
   title,
   type Agent,
+  type Data,
   type Detail,
+  type Notice,
 } from "./model";
+import { vmwareState } from "./actions";
 import { OperatingSystem } from "./OperatingSystem";
 import { Platform, PlatformLabel, platformName } from "./Platform";
 import {
@@ -132,6 +135,7 @@ export default function Systems({ filter }: { filter: string }) {
           </button>
         )}
       </Actions>
+      {!!d.notices?.length && can("admin") && <Notices list={d.notices} />}
       {chosen.length > 0 && <Bulk list={chosen} clear={() => select([])} />}
       <List<Group>
         onReset={() => toggle({})}
@@ -249,7 +253,13 @@ export default function Systems({ filter }: { filter: string }) {
                     <button onClick={() => open({ name: "system", agent: a })}>
                       {a.hostname}
                     </button>
-                    {!a.online && <small>{presence(a)}</small>}
+                    {!a.online && (
+                      <small>
+                        {unconfirmed(d, a)
+                          ? "Zertifikat nicht bestätigt"
+                          : presence(a)}
+                      </small>
+                    )}
                     {a === group.host && n > 0 && (
                       <button
                         className="expand"
@@ -291,6 +301,112 @@ export default function Systems({ filter }: { filter: string }) {
         }}
       />
     </section>
+  );
+}
+const unconfirmed = (d: Data, a: Agent) =>
+  d.notices?.some((n) => n.kind === "vmware_cert" && n.id === a.id);
+// Neu installiert, als Kopie erkannt oder mit unbestätigtem Zertifikat
+function Notices({ list }: { list: Notice[] }) {
+  const { act, open, notify } = useApp();
+  const { busy, error, run } = useRun();
+  const text = (n: Notice) => {
+    switch (n.kind) {
+      case "vmware_cert":
+        return (
+          <>
+            <b>{n.hostname}</b> ({n.address}) ist noch nicht verbunden. Bitte
+            diesen SHA-256-Fingerabdruck des Zertifikats bestätigen:
+            <code>{n.thumbprint.match(/../g)?.join(":").toUpperCase()}</code>
+            Zum Vergleich in der ESXi-Konsole:
+            <code>
+              openssl x509 -in /etc/vmware/ssl/rui.crt -noout -fingerprint
+              -sha256
+            </code>
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => {
+                let failed = false;
+                void run(
+                  async () => {
+                    const row = await act.trust(n.id, n.thumbprint);
+                    failed = row.attach_status === "failed";
+                    return failed ? undefined : vmwareState(row);
+                  },
+                  () => failed && open({ name: "connection", agent: n }),
+                );
+              }}
+            >
+              Zertifikat bestätigen
+            </button>
+          </>
+        );
+      case "replaces":
+        return (
+          <>
+            <b>{n.hostname}</b> wurde vermutlich neu installiert. Zum bisherigen
+            Eintrag gehören {number(n.other.snapshots)} Backups, zuletzt online:{" "}
+            {date(n.other.last_seen)}.
+            <button
+              className="button"
+              onClick={() =>
+                open({
+                  name: "confirm",
+                  title: "Verlauf übernehmen",
+                  text: `Backups, Aufträge und Gruppe des bisherigen Eintrags von ${n.other.hostname} gehen auf den neuen Agent über. Der bisherige Eintrag wird entfernt. Nur übernehmen, wenn es derselbe Rechner ist.`,
+                  label: "Übernehmen",
+                  run: () => act.merge(n.id),
+                })
+              }
+            >
+              Verlauf übernehmen
+            </button>
+          </>
+        );
+      case "clone":
+        return (
+          <>
+            <b>{n.hostname}</b> ist eine Kopie von {n.other.hostname} und wird
+            als eigenes System geführt. {n.hardware}
+          </>
+        );
+      case "sid":
+        return (
+          <>
+            Dieselbe Windows-SID haben:
+            <ul>
+              {n.systems.map((s) => (
+                <li key={s.id}>
+                  <b>{s.hostname}</b>
+                  {s.hardware && ` (${s.hardware})`}
+                </li>
+              ))}
+            </ul>
+            Windows lehnt deshalb Anmeldungen zwischen ihnen ab, zum Beispiel an
+            Freigaben und über Remotedesktop.
+          </>
+        );
+      case "unsplit":
+        return (
+          <>
+            Ein zweites Gerät{n.ips?.length ? ` (${n.ips.join(", ")})` : ""}{" "}
+            meldet sich mit der Kennung von <b>{n.hostname}</b>. Aufträge dafür
+            sind gesperrt. Bitte dort den Agent neu installieren.
+          </>
+        );
+    }
+  };
+  useEffect(() => {
+    if (error) notify(error);
+  }, [error]);
+  return (
+    <div className="notices">
+      {list.map((n) => (
+        <Note key={n.kind + n.id} tone={n.kind === "clone" ? "info" : "warn"}>
+          {text(n)}
+        </Note>
+      ))}
+    </div>
   );
 }
 const presence = (a: Agent) =>
@@ -427,6 +543,8 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           <VmState a={a} />
         ) : a.away ? (
           <State tone="off">Nicht verbunden</State>
+        ) : unconfirmed(d, a) ? (
+          <State tone="warn">Zertifikat nicht bestätigt</State>
         ) : (
           <Online on={a.online} />
         )}

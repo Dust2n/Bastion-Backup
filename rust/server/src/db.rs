@@ -52,6 +52,7 @@ const COLUMNS: &[(&str, &str, &str)] = &[
     ("agents", "proxy", "TEXT NOT NULL DEFAULT ''"),
     ("agents", "remote", "TEXT NOT NULL DEFAULT ''"),
     ("agents", "remote_secret", "BLOB"),
+    ("agents", "sid", "TEXT NOT NULL DEFAULT ''"),
     ("snapshots", "locked_until", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "source", "TEXT NOT NULL DEFAULT ''"),
     ("users", "sid", "TEXT NOT NULL DEFAULT ''"),

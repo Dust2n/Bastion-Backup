@@ -19,7 +19,7 @@ export function normalizeInventory(records: HostRecord[]) {
           hostname: vm.name || vm.id,
           machine_type: "vm",
           platform: platformName(parent),
-          os: "",
+          os: vm.os ?? "",
           ips: [],
           version: "",
           online: /^(running|on|poweredon)$/i.test(vm.state),

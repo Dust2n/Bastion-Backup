@@ -318,6 +318,10 @@ pub fn version_of(k: &registry::Key) -> String {
     foreign::version(|n| k.text(n).unwrap_or_default())
 }
 
+pub fn sid() -> Option<String> {
+    bastion_windows::security::machine_sid()
+}
+
 pub fn os_version() -> String {
     registry::machine("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion").map_or_else(|_| "Windows".into(), |k| version_of(&k))
 }

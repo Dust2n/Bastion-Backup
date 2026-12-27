@@ -215,6 +215,8 @@ Der Agent meldet sich dabei beim Server ab. Das System nimmt an keinen Aufträge
 
 Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Liste unter **Systeme** ein Hinweis. Bei einer Neuinstallation übernimmt **Verlauf übernehmen** Backups, Aufträge und Gruppe des bisherigen Eintrags.
 
+Haben mehrere Windows-Systeme dieselbe SID, etwa nach der Wiederherstellung als zusätzliche VM, steht auch das dort. Windows 11 ab 24H2 und Windows Server 2025 lehnen mit den Updates seit Herbst 2025 Anmeldungen zwischen solchen Systemen ab. Domänencontroller sind ausgenommen, sie haben die SID ihrer Domäne. Wird das Original abgeschaltet, verschwindet der Hinweis nach 14 Tagen.
+
 ---
 
 ## 5. Speicherziele

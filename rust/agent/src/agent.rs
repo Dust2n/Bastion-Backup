@@ -229,6 +229,7 @@ impl Agent {
         if self.details.is_none_or(|t| t.elapsed() > DETAILS_EVERY) {
             self.details = Some(Instant::now());
             v["hardware"] = json!(hardware::collect());
+            v["sid"] = json!(system::sid().unwrap_or_default());
             match system::layout() {
                 Ok(m) => {
                     v["layout"] = json!(m);
@@ -535,7 +536,7 @@ impl Agent {
             }
             Err(e) if e.is::<Unconfirmed>() => {
                 say!(rep, "Zertifikat des Hosts (SHA-256): {}", host.seen());
-                Ok(answer(true, "Zertifikat gelesen, bitte unter Systeme bestätigen".into(), ""))
+                Ok(answer(true, "Noch nicht verbunden: Bitte unter „Systeme“ das Zertifikat bestätigen".into(), ""))
             }
             Err(e) => Ok(answer(false, format!("{e:#}"), "")),
         }

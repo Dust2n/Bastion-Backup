@@ -68,6 +68,20 @@ fn is_disk(vol: &str, o: &HashMap<&str, &str>) -> bool {
     o.get("media") != Some(&"cdrom") && vol != "none" && vol.contains(':')
 }
 
+/// Was hinter der Einstellung „OS Type“ steht. Genauer weiß es Proxmox nicht.
+fn os_name(kind: &str) -> &'static str {
+    match kind {
+        "win11" => "Windows 11 / Server 2022, 2025",
+        "win10" => "Windows 10 / Server 2016, 2019",
+        "win8" => "Windows 8 / Server 2012",
+        "win7" => "Windows 7 / Server 2008 R2",
+        k if k.starts_with('w') => "Windows",
+        "l24" | "l26" => "Linux",
+        "solaris" => "Solaris",
+        _ => "",
+    }
+}
+
 fn vm_of(id: &str, status: &str, c: &Conf) -> Vm {
     let text = |k: &str| c.get(k).cloned().unwrap_or_default();
     let num = |k: &str| c.get(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
@@ -89,6 +103,7 @@ fn vm_of(id: &str, status: &str, c: &Conf) -> Vm {
         tpm: c.contains_key("tpmstate0"),
         source: "proxmox".into(),
         os_type: text("ostype"),
+        os_name: os_name(&text("ostype")).into(),
         scsihw: text("scsihw"),
         machine: text("machine"),
         cpu: text("cpu"),

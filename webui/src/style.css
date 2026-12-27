@@ -1296,6 +1296,15 @@ article > .note {
 .note:is(.warn, .bad) svg {
   color: inherit;
 }
+.notices {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.0625rem 1.5625rem 0;
+}
+.notices button {
+  display: block;
+  margin-top: 0.75rem;
+}
 
 /* Plattformen und Betriebssysteme */
 .platform,

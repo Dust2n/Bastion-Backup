@@ -126,6 +126,8 @@ pub struct Info {
     pub layout: Option<Value>,
     pub machine_id: String,
     pub hardware: Option<Value>,
+    /// SID des Windows, leer auf allen anderen.
+    pub sid: Option<String>,
     pub running_job: i64,
     pub lists: bool,
     pub vms: Option<Vec<Value>>,
@@ -186,7 +188,7 @@ fn arrived(s: &Server, agent: &str, i: &Info) -> Result<Option<Response>, Fail> 
     let text = |v: &Option<Value>| v.as_ref().map(Value::to_string);
     s.db.exec(
         "UPDATE agents SET hostname=?,os=?,os_version=?,arch=?,version=?,ips=?,macs=?,last_seen=?,layout=COALESCE(?,layout),
-         vm_target=COALESCE(?,vm_target),hardware=COALESCE(?,hardware) WHERE id=?",
+         vm_target=COALESCE(?,vm_target),hardware=COALESCE(?,hardware),sid=COALESCE(?,sid) WHERE id=?",
         params![
             i.hostname,
             i.os,
@@ -199,6 +201,7 @@ fn arrived(s: &Server, agent: &str, i: &Info) -> Result<Option<Response>, Fail> 
             text(&i.layout),
             text(&i.vm_target),
             text(&i.hardware),
+            i.sid,
             agent
         ],
     )?;

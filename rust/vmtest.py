@@ -221,6 +221,21 @@ def identities(s):
     assert x["agent_id"] != "doppelt" and x["clone_of"] == "doppelt"
     kopie.auth = f"agent:{x['agent_id']}:{x['secret']}"
     assert kopie.poll() is None and orig.poll() is None
+    # Beide mit derselben Windows-SID, die Kopie ist eine VM auf einem bekannten Host
+    seen = lambda kind: [x for x in s.get("/api/identity-notices") if x["kind"] == kind]
+    klone = lambda: [y["id"] for y in seen("clone")]
+    assert x["agent_id"] in klone() and not seen("sid")
+    orig.info["sid"] = kopie.info["sid"] = "S-1-5-21-1-2-3"
+    kopie.info.update(os="windows", os_version="Windows 11 Pro", macs=["00:15:5d:00:00:07"], hardware={"virtual": "Hyper-V"})
+    wirt = Agent("wirt")
+    vm = {"id": "v1", "name": "Kopie", "state": "Running", "nics": [{"mac": "00155D000007"}]}
+    aus = {"id": "v2", "name": "Aus", "state": "Running", "os_name": "Windows Server 2025"}
+    wirt.info["vms"] = [vm, aus]
+    assert [a.poll() for a in (orig, kopie, wirt)] == [None] * 3
+    del aus["os_name"]
+    wirt.poll()
+    assert [y["id"] for y in seen("sid")[0]["systems"]] == ["doppelt", x["agent_id"]] and x["agent_id"] not in klone()
+    assert {v["name"]: v["os"] for v in s.get("/api/agents/wirt")["vms"]} == {"Kopie": "Windows 11 Pro", "Aus": "Windows Server 2025"}
     p.step("Testsystem ohne Identität, Kopie mit eigener, Ersatz übernimmt nur nach Erfolg und nur einmal")
 
 

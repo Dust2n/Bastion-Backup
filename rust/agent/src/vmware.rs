@@ -149,6 +149,7 @@ fn vm_of(name: &str, c: &Node, power: &str) -> (Vm, Vec<String>) {
         memory_startup: c.num("hardware.memoryMB") << 20,
         source: "vmware".into(),
         os_type: c.text("guestId").into(),
+        os_name: c.text("guestFullName").into(),
         ..Vm::default()
     };
     if c.text("firmware") == "efi" {
