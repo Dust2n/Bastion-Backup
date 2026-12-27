@@ -17,6 +17,12 @@ export BASTION_VERSION=$v SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-rust/target}")/paket/$plattform-$teil
 export CARGO_ZIGBUILD_CACHE_DIR=$CARGO_TARGET_DIR/zigbuild
 (cd rust && cargo $befehl --locked --release --target "$ziel" -p "bastion-$teil")
+if [ "$teil$plattform" = agentwindows-amd64 ]; then
+  # Fehlt eine davon in WinPE, startet der Agent im Rettungssystem nicht
+  fremd=$(x86_64-w64-mingw32-objdump -p "$CARGO_TARGET_DIR/$ziel/release/$datei" | sed -n 's/.*DLL Name: //p' | tr A-Z a-z |
+    grep -vxE '(api-ms-win-.*|advapi32|bcrypt|bcryptprimitives|crypt32|iphlpapi|kernel32|mpr|msvcrt|ntdll|ole32|oleaut32|user32|userenv|virtdisk|ws2_32)\.dll' || true)
+  [ -z "$fremd" ] || { echo "In WinPE vielleicht nicht vorhanden, erst bei Bedarf laden: $fremd" >&2; exit 1; }
+fi
 mkdir -p "dist/$plattform"
 cp "$CARGO_TARGET_DIR/${ziel%%.2*}/release/$datei" "dist/$plattform/"
 echo "$v" > "dist/$plattform/VERSION"
