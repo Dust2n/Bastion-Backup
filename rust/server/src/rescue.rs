@@ -1,27 +1,24 @@
-//! Rettungssysteme: Stand, Paket zum Bauen auf einem anderen Rechner und
-//! Hochladen des Ergebnisses.
+//! Rettungssysteme: Stand, Download und Bau.
 //!
-//! Zum Bauen braucht es Internet, das ein Backup-Server oft nicht hat. Das
-//! Paket enthält Adresse und Fingerabdruck dieses Servers und baut auf jedem
-//! Rechner mit Internet.
+//! Das Medium auf Linux-Basis liegt dem Server-Paket fertig bei. Adresse und
+//! Fingerabdruck trägt der Server beim Herunterladen ein.
+//!
+//! WinPE darf nur auf einem Windows-PC entstehen. Dafür gibt es ein Paket zum
+//! Bauen, das Ergebnis lädt man hier hoch.
 
 use crate::auth::User;
 use crate::db::now;
-use crate::http::{App, Code, Reply, Req, Upload, download, fail, file, json};
+use crate::http::{App, Code, Reply, Req, Upload, download, fail, file, json, piece};
 use crate::service::copy;
-use crate::ssh::quote;
 use crate::state::Server;
 use anyhow::{Context, Result, bail, ensure};
-use flate2::Compression;
 use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Cursor, ErrorKind, Read, Seek, Write};
+use std::io::{ErrorKind, Read, Seek, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 const MANIFEST: &str = "bastion-rescue.json";
 /// Ein hochgeladenes WinPE hat etwa 1 GB.
@@ -34,39 +31,101 @@ struct Part {
     known: fn(&[u8]) -> bool,
 }
 
-struct Kind {
-    /// Einstellung, in der steht, wann und womit es gebaut wurde.
-    setting: &'static str,
-    parts: &'static [Part],
+const WINPE: [Part; 4] = [
+    Part { name: "winpe.wim", required: true, known: |b| b.starts_with(b"MSWIM\0\0\0") },
+    Part { name: WINPE_ISO, required: true, known: |b| b.get(0x8001..0x8006) == Some(b"CD001") },
+    // Diese beiden braucht nur der Netzwerkstart
+    Part { name: "winpe-bcd", required: false, known: |b| b.starts_with(b"regf") },
+    Part { name: "winpe-boot.sdi", required: false, known: |b| b.starts_with(b"$SDI") },
+];
+const WINPE_ISO: &str = "bastion-rescue-winpe.iso";
+/// Einstellung, in der steht, wann und womit das WinPE gebaut wurde.
+const WINPE_BUILT: &str = "rescue_built";
+
+const LINUX_ISO: &str = "bastion-rescue-linux.iso";
+const KERNEL: &str = "linux-vmlinuz";
+const INITRD: &str = "linux-initrd.img";
+/// Steht im Startmenü der ISO dort, wo Adresse und Fingerabdruck hingehören.
+const PLACEHOLDER: &str = "@BASTION@";
+
+/// Wo die Dateien in der beiliegenden ISO liegen, je Anfang und Länge.
+#[derive(Deserialize)]
+struct Medium {
+    agent: String,
+    built: i64,
+    config: (u64, u64),
+    kernel: (u64, u64),
+    initrd: (u64, u64),
 }
 
-const WINPE: Kind = Kind {
-    setting: "rescue_built",
-    parts: &[
-        Part { name: "winpe.wim", required: true, known: |b| b.starts_with(b"MSWIM\0\0\0") },
-        Part { name: "bastion-rescue-winpe.iso", required: true, known: iso },
-        // Diese beiden braucht nur der Netzwerkstart
-        Part { name: "winpe-bcd", required: false, known: |b| b.starts_with(b"regf") },
-        Part { name: "winpe-boot.sdi", required: false, known: |b| b.starts_with(b"$SDI") },
-    ],
-};
-
-const LINUX: Kind = Kind {
-    setting: "rescue_linux_built",
-    parts: &[
-        Part { name: "linux-vmlinuz", required: true, known: |b| b.get(0x202..0x206) == Some(b"HdrS") },
-        Part { name: "linux-initrd.img", required: true, known: initrd },
-        Part { name: "bastion-rescue-linux.iso", required: false, known: iso },
-    ],
-};
-
-fn iso(b: &[u8]) -> bool {
-    b.get(0x8001..0x8006) == Some(b"CD001")
+/// Ordner neben dem Programm.
+fn supplied(sub: &str) -> Result<PathBuf> {
+    Ok(std::env::current_exe()?.parent().context("Programm ohne Ordner")?.join("rescue").join(sub))
 }
 
-/// Mit zstd oder gzip gepackt oder ein Archiv ohne Kompression.
-fn initrd(b: &[u8]) -> bool {
-    b.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) || b.starts_with(&[0x1f, 0x8b]) || b.starts_with(b"070701")
+fn medium() -> Option<(PathBuf, Medium)> {
+    let dir = supplied("linux").ok()?;
+    let iso = dir.join(LINUX_ISO);
+    let m = serde_json::from_slice(&fs::read(dir.join("medium.json")).ok()?).ok()?;
+    iso.is_file().then_some((iso, m))
+}
+
+/// Ohne eingestellte Adresse zählt die, unter der der Browser den Server
+/// erreicht: Den Rechnernamen kennt ein Netz ohne DNS nicht.
+fn reachable(s: &Server, r: &Req) -> String {
+    let local = ["localhost", "127.", "[::1]"].iter().any(|l| r.host.starts_with(l));
+    if s.db.setting("public_url", "").is_empty() && r.tls && !local && !r.host.is_empty() {
+        format!("https://{}", r.host)
+    } else {
+        s.public_url()
+    }
+}
+
+/// Die ISO mit Adresse und Fingerabdruck dieses Servers.
+fn linux_iso(s: &Server, r: &Req) -> Reply {
+    let (iso, m) = medium().context("Das Rettungssystem fehlt im Server-Paket").code(404)?;
+    let (at, len) = m.config;
+    let mut f = File::open(&iso)?;
+    f.seek(std::io::SeekFrom::Start(at))?;
+    let mut old = String::new();
+    f.take(len).read_to_string(&mut old)?;
+    let new = config(&old, &reachable(s, r), &s.fingerprint()).code(400)?;
+    piece(r, &iso, None, (at, new), Some(LINUX_ISO))
+}
+
+/// Das Startmenü in derselben Länge.
+fn config(old: &str, server: &str, fingerprint: &str) -> Result<Vec<u8>> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || ":/.-_[]".contains(c);
+    ensure!(server.chars().all(plain), "Die Adresse {server} enthält Zeichen, die das Rettungssystem nicht versteht");
+    ensure!(old.contains(PLACEHOLDER), "Startmenü des Rettungssystems nicht erkannt");
+    let mut new = old.trim_end().replace(PLACEHOLDER, &format!("bastion.server={server} bastion.fp={fingerprint}")).into_bytes();
+    ensure!(new.len() <= old.len(), "Adresse zu lang");
+    new.resize(old.len(), b'\n');
+    Ok(new)
+}
+
+/// Eine Datei der Rettungssysteme, für Agents und den Netzwerkstart.
+pub fn part(s: &Server, r: &Req, name: &str) -> Reply {
+    let linux = |p: fn(&Medium) -> (u64, u64)| match medium() {
+        Some((iso, m)) => piece(r, &iso, Some(p(&m)), (0, vec![]), None),
+        None => fail(404, "Das Rettungssystem fehlt im Server-Paket"),
+    };
+    match name {
+        LINUX_ISO => linux_iso(s, r),
+        KERNEL => linux(|m| m.kernel),
+        INITRD => linux(|m| m.initrd),
+        _ if WINPE.iter().any(|p| p.name == name) => file(r, &s.path(&["rescue", name]), None),
+        _ => fail(404, "unbekannte Datei"),
+    }
+}
+
+/// Bis 0.8.0+rc12 lagen selbst gebaute Medien auf Linux-Basis im Datenordner.
+pub fn tidy(s: &Server) {
+    if medium().is_some() {
+        for n in [LINUX_ISO, KERNEL, INITRD] {
+            let _ = fs::remove_file(s.path(&["rescue", n]));
+        }
+    }
 }
 
 fn has(s: &Server, dir: &str, names: &[&str]) -> bool {
@@ -78,22 +137,23 @@ pub fn winpe_ready(s: &Server) -> bool {
     has(s, "rescue", &["winpe.wim", "winpe-bcd", "winpe-boot.sdi"]) && has(s, "pxe", &["wimboot"])
 }
 
-pub fn linux_ready(s: &Server) -> bool {
-    has(s, "rescue", &["linux-vmlinuz", "linux-initrd.img"])
+pub fn linux_ready() -> bool {
+    medium().is_some()
 }
 
 fn agent_version(s: &Server, platform: &str) -> Option<String> {
     fs::read_to_string(s.path(&["agents", platform, "VERSION"])).ok().map(|v| v.trim().to_owned())
 }
 
-pub fn status(s: &App, _: &Req, _: &User) -> Reply {
+pub fn status(s: &App, r: &Req, _: &User) -> Reply {
     let version = |p| agent_version(s, p).unwrap_or_default();
-    let built = |k: &Kind| serde_json::from_str::<Value>(&s.db.setting(k.setting, "null")).unwrap_or_default();
-    json(&json!({"winpe": has(s, "rescue", &["winpe.wim"]), "winpe_iso": has(s, "rescue", &["bastion-rescue-winpe.iso"]),
-        "linux": linux_ready(s), "linux_iso": has(s, "rescue", &["bastion-rescue-linux.iso"]), "ipxe_efi": has(s, "pxe", &["ipxe.efi"]),
+    let built: Value = serde_json::from_str(&s.db.setting(WINPE_BUILT, "null")).unwrap_or_default();
+    let linux = medium().map(|(_, m)| json!({"time": m.built, "agent": m.agent}));
+    json(&json!({"winpe": has(s, "rescue", &["winpe.wim"]), "winpe_iso": has(s, "rescue", &[WINPE_ISO]),
+        "linux": linux.is_some(), "linux_iso": linux.is_some(), "ipxe_efi": has(s, "pxe", &["ipxe.efi"]),
         "ipxe_bios": has(s, "pxe", &["undionly.kpxe"]), "wimboot": has(s, "pxe", &["wimboot"]), "pxe_enabled": crate::pxe::enabled(s),
-        "can_build": false, "built": built(&WINPE), "linux_built": built(&LINUX), "drivers": s.path(&["rescue", "drivers"]).is_dir(),
-        "data_dir": s.dir, "agent_win": version("windows-amd64"), "agent_linux": version("linux-amd64"), "server": s.public_url(),
+        "can_build": false, "built": built, "linux_built": linux, "drivers": s.path(&["rescue", "drivers"]).is_dir(),
+        "data_dir": s.dir, "agent_win": version("windows-amd64"), "agent_linux": version("linux-amd64"), "server": s.public_url(), "linux_server": reachable(s, r),
         "fingerprint": s.fingerprint()}))
 }
 
@@ -106,7 +166,8 @@ pub fn build(_: &App, _: &Req, _: &User) -> Reply {
 
 pub fn fetch(s: &App, r: &Req, _: &User) -> Reply {
     match r.param("name") {
-        name @ ("bastion-rescue-winpe.iso" | "bastion-rescue-linux.iso") => file(r, &s.path(&["rescue", name]), Some(name)),
+        WINPE_ISO => file(r, &s.path(&["rescue", WINPE_ISO]), Some(WINPE_ISO)),
+        LINUX_ISO => linux_iso(s, r),
         _ => fail(404, "unbekannte Datei"),
     }
 }
@@ -121,7 +182,6 @@ enum Content {
 
 struct Entry {
     name: &'static str,
-    mode: u32,
     content: Content,
 }
 
@@ -130,35 +190,25 @@ fn crlf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
-fn entries(s: &Server, windows: bool) -> Result<Vec<Entry>> {
-    let platform = if windows { "windows-amd64" } else { "linux-amd64" };
-    let version = agent_version(s, platform).with_context(|| format!("kein Agent unter agents/{platform} bereitgestellt"))?;
+fn entries(s: &Server) -> Result<Vec<Entry>> {
+    const PLATFORM: &str = "windows-amd64";
+    let version = agent_version(s, PLATFORM).with_context(|| format!("kein Agent unter agents/{PLATFORM} bereitgestellt"))?;
     let values = [("{SERVER}", s.public_url()), ("{FINGERPRINT}", s.fingerprint()), ("{AGENT}", version)];
     let fill = |t: &str, quote: fn(&str) -> String| values.iter().fold(t.to_owned(), |t, (k, v)| t.replace(k, &quote(v)));
-    let text = |name, mode, t: String| Entry { name, mode, content: Content::Text(t.into_bytes()) };
-    let from = |name, mode, p: PathBuf| Entry { name, mode, content: Content::File(p) };
-    let scripts = std::env::current_exe()?.parent().context("Programm ohne Ordner")?.join("rescue");
-    let agent = s.path(&["agents", platform]);
-    let out = if windows {
-        let powershell = |v: &str| format!("'{}'", v.replace('\'', "''"));
-        vec![
-            text("LIESMICH.txt", 0o644, crlf(&fill(include_str!("rescue/winpe-liesmich.txt"), str::to_owned))),
-            text("bauen.cmd", 0o644, crlf(include_str!("rescue/winpe-bauen.cmd"))),
-            // Ohne diese Kennung liest PowerShell keine Umlaute
-            text("bauen.ps1", 0o644, format!("\u{feff}{}", crlf(&fill(include_str!("rescue/winpe-bauen.ps1"), powershell)))),
-            from("build.ps1", 0o644, scripts.join("winpe/build.ps1")),
-            from("winpe.jpg", 0o644, scripts.join("winpe/winpe.jpg")),
-            from("bastion-agent.exe", 0o644, agent.join("bastion-agent.exe")),
-            Entry { name: "treiber/", mode: 0o755, content: Content::Folder },
-        ]
-    } else {
-        vec![
-            text("LIESMICH.txt", 0o644, fill(include_str!("rescue/linux-liesmich.txt"), str::to_owned)),
-            text("bauen.sh", 0o755, fill(include_str!("rescue/linux-bauen.sh"), quote)),
-            from("build.sh", 0o755, scripts.join("linux/build.sh")),
-            from("bastion-agent", 0o755, agent.join("bastion-agent")),
-        ]
-    };
+    let powershell = |v: &str| format!("'{}'", v.replace('\'', "''"));
+    let text = |name, t: String| Entry { name, content: Content::Text(t.into_bytes()) };
+    let from = |name, p: PathBuf| Entry { name, content: Content::File(p) };
+    let scripts = supplied("winpe")?;
+    let out = vec![
+        text("LIESMICH.txt", crlf(&fill(include_str!("rescue/winpe-liesmich.txt"), str::to_owned))),
+        text("bauen.cmd", crlf(include_str!("rescue/winpe-bauen.cmd"))),
+        // Ohne diese Kennung liest PowerShell keine Umlaute
+        text("bauen.ps1", format!("\u{feff}{}", crlf(&fill(include_str!("rescue/winpe-bauen.ps1"), powershell)))),
+        from("build.ps1", scripts.join("build.ps1")),
+        from("winpe.jpg", scripts.join("winpe.jpg")),
+        from("bastion-agent.exe", s.path(&["agents", PLATFORM, "bastion-agent.exe"])),
+        Entry { name: "treiber/", content: Content::Folder },
+    ];
     for e in &out {
         if let Content::File(p) = &e.content {
             ensure!(p.is_file(), "{} fehlt auf dem Server ({})", e.name, p.display());
@@ -167,65 +217,35 @@ fn entries(s: &Server, windows: bool) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-/// Inhalt und Größe eines Eintrags.
-fn open(c: Content) -> Result<(Box<dyn Read>, u64)> {
-    Ok(match c {
-        Content::Text(b) => {
-            let n = b.len() as u64;
-            (Box::new(Cursor::new(b)), n)
-        }
-        Content::File(p) => {
-            let f = File::open(&p).with_context(|| p.display().to_string())?;
-            let n = f.metadata()?.len();
-            (Box::new(f), n)
-        }
-        Content::Folder => (Box::new(std::io::empty()), 0),
-    })
-}
-
-fn pack_zip(w: &mut dyn Write, dir: &str, entries: Vec<Entry>) -> Result<()> {
+fn pack(w: &mut dyn Write, dir: &str, entries: Vec<Entry>) -> Result<()> {
     let mut z = zip::ZipWriter::new_stream(w);
     for e in entries {
         let name = format!("{dir}/{}", e.name);
-        let options = zip::write::SimpleFileOptions::default().unix_permissions(e.mode);
-        if matches!(e.content, Content::Folder) {
-            z.add_directory(name, options)?;
-            continue;
+        let options = zip::write::SimpleFileOptions::default();
+        match e.content {
+            Content::Folder => z.add_directory(name, options)?,
+            Content::Text(b) => {
+                z.start_file(name, options)?;
+                z.write_all(&b)?;
+            }
+            Content::File(p) => {
+                z.start_file(name, options)?;
+                std::io::copy(&mut File::open(&p).with_context(|| p.display().to_string())?, &mut z)?;
+            }
         }
-        z.start_file(name, options)?;
-        std::io::copy(&mut open(e.content)?.0, &mut z)?;
     }
     z.finish()?;
     Ok(())
 }
 
-fn pack_tar(w: &mut dyn Write, dir: &str, entries: Vec<Entry>) -> Result<()> {
-    let mut t = tar::Builder::new(GzEncoder::new(w, Compression::default()));
-    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
-    for e in entries {
-        let (data, size) = open(e.content)?;
-        let mut h = tar::Header::new_gnu();
-        h.set_mode(e.mode);
-        h.set_size(size);
-        h.set_mtime(time);
-        t.append_data(&mut h, format!("{dir}/{}", e.name), data.take(size))?;
-    }
-    t.into_inner()?.finish()?;
-    Ok(())
-}
-
 pub fn kit(s: &App, r: &Req, u: &User) -> Reply {
-    let windows = match r.param("kind") {
-        "winpe" => true,
-        "linux" => false,
-        _ => return fail(400, "unbekanntes Rettungssystem"),
-    };
-    let entries = entries(s, windows).code(400)?;
-    let dir = if windows { "bastion-rescue-kit-winpe" } else { "bastion-rescue-kit-linux" };
-    let name = format!("{dir}.{}", if windows { "zip" } else { "tar.gz" });
+    const DIR: &str = "bastion-rescue-kit-winpe";
+    if r.param("kind") != "winpe" {
+        return fail(400, "unbekanntes Rettungssystem");
+    }
+    let (entries, name) = (entries(s).code(400)?, format!("{DIR}.zip"));
     s.db.audit(&u.name, "rescue_kit", &name);
-    let pack = if windows { pack_zip } else { pack_tar };
-    download(&name, None, "Build-Paket".into(), move |w| pack(w, dir, entries))
+    download(&name, None, "Build-Paket".into(), move |w| pack(w, DIR, entries))
 }
 
 // ---------- Hochladen ----------
@@ -280,11 +300,8 @@ fn install(s: &Server, archive: &Path, dir: &Path) -> Result<(Manifest, String)>
         format!("keine Datei aus einem Bastion-Build-Paket ({MANIFEST} fehlt): das Build-Paket hier herunterladen und damit bauen")
     })?;
     let m: Manifest = serde_json::from_slice(&text).with_context(|| format!("{MANIFEST} ungültig"))?;
-    let kind = match &*m.kind {
-        "winpe" => WINPE,
-        "linux" => LINUX,
-        k => bail!("unbekanntes Rettungssystem \"{k}\""),
-    };
+    ensure!(m.kind != "linux", "Das Rettungssystem für Windows und Linux liegt dem Server bei und muss nicht mehr gebaut werden");
+    ensure!(m.kind == "winpe", "unbekanntes Rettungssystem \"{}\"", m.kind);
     ensure!(
         m.fingerprint.eq_ignore_ascii_case(&s.fingerprint()),
         "das Rettungssystem wurde für einen anderen Bastion-Server gebaut (anderes Zertifikat): das Build-Paket dieses Servers verwenden"
@@ -297,7 +314,7 @@ fn install(s: &Server, archive: &Path, dir: &Path) -> Result<(Manifest, String)>
             s.public_url()
         ));
     }
-    let (found, gone): (Vec<_>, Vec<_>) = kind.parts.iter().partition(|p| dir.join(p.name).exists());
+    let (found, gone): (Vec<_>, Vec<_>) = WINPE.iter().partition(|p| dir.join(p.name).exists());
     if let Some(p) = gone.iter().find(|p| p.required) {
         bail!("{} fehlt im Upload", p.name);
     }
@@ -328,7 +345,7 @@ fn install(s: &Server, archive: &Path, dir: &Path) -> Result<(Manifest, String)>
     }
     let time = m.built.parse::<jiff::Timestamp>().map_or_else(|_| now(), jiff::Timestamp::as_second);
     let built = json!({"time": time, "agent": m.agent, "source": "upload", "built": m.built, "drivers": m.drivers});
-    s.db.set_setting(kind.setting, &built.to_string())?;
+    s.db.set_setting(WINPE_BUILT, &built.to_string())?;
     notes.insert(0, format!("Rettungssystem bereitgestellt: {}", found.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")));
     Ok((m, notes.join(" · ")))
 }
@@ -337,7 +354,7 @@ fn install(s: &Server, archive: &Path, dir: &Path) -> Result<(Manifest, String)>
 fn unpack(archive: &Path, dir: &Path) -> Result<()> {
     let write = |path: &str, data: &mut dyn Read| -> Result<()> {
         let name = path.rsplit(['/', '\\']).next().unwrap_or("");
-        if name != MANIFEST && !WINPE.parts.iter().chain(LINUX.parts).any(|p| p.name == name) {
+        if name != MANIFEST && !WINPE.iter().any(|p| p.name == name) {
             return Ok(());
         }
         let mut f = OpenOptions::new().write(true).create_new(true).open(dir.join(name)).map_err(|e| match e.kind() {
@@ -377,4 +394,25 @@ fn unpack(archive: &Path, dir: &Path) -> Result<()> {
         bail!("erwartet wird die ZIP- oder tar.gz-Datei aus dem Build-Paket");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_in_boot_menu() {
+        let old = format!("{:<200}", "linux /boot/vmlinuz quiet @BASTION@\ninitrd /boot/initrd.img");
+        let new = String::from_utf8(config(&old, "https://192.0.2.10:8443", "ab12").unwrap()).unwrap();
+        assert_eq!(new.len(), 200);
+        assert_eq!(
+            new.trim_end(),
+            "linux /boot/vmlinuz quiet bastion.server=https://192.0.2.10:8443 bastion.fp=ab12\ninitrd /boot/initrd.img"
+        );
+        config(&old, "https://[2001:db8::1]:8443", "ab12").unwrap();
+        for bad in ["https://a b", "https://a;reboot", "https://$x", &format!("https://{}", "a".repeat(200))] {
+            assert!(config(&old, bad, "ab12").is_err(), "{bad}");
+        }
+        assert!(config("anderes Menü", "https://a", "ab12").is_err());
+    }
 }

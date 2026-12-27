@@ -1,4 +1,4 @@
-// Verwaltung › Rettungssysteme: Boot-Medien, Build-Paket, Upload und PXE.
+// Verwaltung › Rettungssysteme: Boot-Medien, Build-Paket und Upload für WinPE, PXE.
 import { h, api, state, note, field, check, block, fold, actions, grid, button, confirm, copyBox, form, openJob, toast } from './ui.js';
 import { bytes, newer, when } from './logic.js';
 
@@ -15,23 +15,24 @@ function medium(kind, title, r) {
   const rows = [['Boot-ISO', iso ? 'Vorhanden' : 'Fehlt'], [win ? 'WinPE-Image für PXE' : 'Kernel und Initramfs für PXE', image ? 'Vorhanden' : 'Fehlt']];
   if (built?.time) rows.push(['Erstellt', when(built.time) + (built.source === 'upload' ? ', hochgeladen' : '')]);
   if (built?.agent) rows.push(['Agent', built.agent + (old ? ` (aktuell: ${agent})` : other && !newer(built.agent, agent) ? `, holt beim Start ${agent}` : other ? ` (neuer als der Server: ${agent})` : '')]);
+  if (!win && iso) rows.push(['Server-Adresse', r.linux_server]);
   if (built?.drivers) rows.push(['Treiber', 'Zusatztreiber enthalten']);
   return h('section', { class: 'block' },
     h('h3', {}, title, old ? state('warn', 'Agent veraltet') : image && iso ? state('ok', 'Bereit') : image || iso ? state('warn', 'Unvollständig') : state('off', 'Nicht eingerichtet')),
     h('dl', {}, rows.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))),
     actions(iso ? h('a', { class: 'button', href: `/api/rescue/file/bastion-rescue-${kind}.iso`, download: true }, 'ISO herunterladen') : null,
-      h('a', { class: 'button', href: '/api/rescue/kit/' + kind, download: true }, 'Build-Paket herunterladen'),
+      win ? h('a', { class: 'button', href: '/api/rescue/kit/winpe', download: true }, 'Build-Paket herunterladen') : null,
       win && r.can_build ? button('Auf dem Server erstellen', () => confirm('WinPE neu erstellen', 'Der Server erstellt Image und ISO mit dem aktuellen Agent. Die bisherigen Dateien bleiben bis zum Erfolg erhalten.', 'Erstellen',
         async () => openJob((await api('rescue/build', 'POST')).job_id))) : null));
 }
 
 function upload(reload) {
-  const file = h('input', { type: 'file', name: 'file', required: true, accept: '.zip,.gz,.tgz' });
+  const file = h('input', { type: 'file', name: 'file', required: true, accept: '.zip' });
   const fill = h('div');
   const status = h('small');
   const meter = h('div', { hidden: true, class: 'form' }, h('div', { class: 'bar' }, fill), status);
-  return block('Rettungssystem hochladen', form([
-    field('Archiv aus dem Build-Paket', file, 'bastion-rescue-winpe-upload.zip oder bastion-rescue-linux-upload.tar.gz'), meter,
+  return block('WinPE hochladen', form([
+    field('Archiv aus dem Build-Paket', file, 'bastion-rescue-winpe-upload.zip'), meter,
   ], 'Hochladen', () => new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('POST', '/api/rescue/upload');
@@ -56,8 +57,8 @@ function upload(reload) {
     x.send(file.files[0]);
   }), { left: true }),
   fold('So entsteht das Archiv', h('ol', {},
-    h('li', {}, 'Build-Paket herunterladen und auf einem anderen PC entpacken. Er braucht keine Verbindung zum Backup-Server.'),
-    h('li', {}, 'Windows: ', h('code', {}, 'bauen.cmd'), ' als Administrator ausführen. Linux: unter Debian oder Ubuntu mit Internetzugang ', h('code', {}, 'sudo bash bauen.sh'), ' ausführen.'),
+    h('li', {}, 'Build-Paket herunterladen und auf einem Windows-PC entpacken. Er braucht keine Verbindung zum Backup-Server.'),
+    h('li', {}, h('code', {}, 'bauen.cmd'), ' als Administrator ausführen.'),
     h('li', {}, 'Das erzeugte Archiv hier hochladen. Der Server nimmt nur Archive aus seinem eigenen Build-Paket an.'))));
 }
 
@@ -84,13 +85,12 @@ export async function rescuePage(el) {
     const [r, settings] = await Promise.all([api('rescue-status'), api('settings')]);
     const out = r.data_dir + (r.data_dir.includes('\\') ? '\\' : '/') + 'rescue';
     el.replaceChildren(
-      h('div', { class: 'media' }, medium('winpe', 'Windows (WinPE)', r), medium('linux', 'Linux', r)),
+      h('div', { class: 'media' }, medium('linux', 'Windows und Linux', r), medium('winpe', 'Nur Windows (WinPE)', r)),
       upload(load),
       pxe(r, settings, load),
-      block('Ohne Build-Paket erstellen',
+      block('WinPE ohne Build-Paket erstellen',
         r.can_build ? h('p', {}, (r.drivers ? 'Zusatztreiber werden eingebunden aus ' : 'Zusatztreiber für WinPE ablegen in '), h('code', {}, out + '\\drivers')) : null,
-        fold('Befehl für WinPE (Windows mit ADK)', copyBox(`.\\rescue\\winpe\\build.ps1 -Server ${r.server} -Fingerprint ${r.fingerprint} -Agent .\\dist\\windows-amd64\\bastion-agent.exe -Out "${out}"`)),
-        fold('Befehl für Linux (Debian oder Ubuntu)', copyBox(`sudo ./rescue/linux/build.sh --server ${r.server} --fingerprint ${r.fingerprint} --agent ./dist/linux-amd64/bastion-agent --out ${out}`))));
+        fold('Befehl (Windows mit ADK)', copyBox(`.\\rescue\\winpe\\build.ps1 -Server ${r.server} -Fingerprint ${r.fingerprint} -Agent .\\dist\\windows-amd64\\bastion-agent.exe -Out "${out}"`))));
   };
   await load();
 }

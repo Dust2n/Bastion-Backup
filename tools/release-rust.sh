@@ -1,7 +1,8 @@
 #!/bin/bash
 # Baut die Pakete der Rust-Version: tools/release-rust.sh 1.2.3 [Zielordner]
 # Gleiche Namen, Ordner und Dienste wie bei Go: Ein Update stellt um.
-# Braucht rustup, cargo-zigbuild mit Zig, mingw-w64, cmake, nasm und dpkg-deb. Den Server gibt es nur für Linux.
+# Braucht rustup, cargo-zigbuild mit Zig, mingw-w64, cmake, nasm, dpkg-deb und sudo, dazu die Pakete aus
+# rescue/linux/build.sh. Den Server gibt es nur für Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 v=${1:?Version fehlt} out=$(realpath -m "${2:-out}")
@@ -32,10 +33,17 @@ baue linux-amd64 x86_64-unknown-linux-gnu.$glibc server zigbuild & laeufe+=($!)
 baue linux-arm64 aarch64-unknown-linux-gnu.$glibc server zigbuild & laeufe+=($!)
 for l in "${laeufe[@]}"; do wait "$l"; done
 
+# Rettungssystem für Windows und Linux, eines für beide Pakete
+(sudo bash rescue/linux/build.sh --agent dist/linux-amd64/bastion-agent --out dist/medium > dist/medium.log 2>&1 || { tail -40 dist/medium.log; exit 1; }) &
+medium=$!
+
 # mdadm, smartctl, mkfs.xfs und mkfs.btrfs für die Festplatten des Servers, als
 # einzelne Dateien ohne jede Bibliothek. Alle stehen unter der GPL, ihre Quellen liegen bei.
 tools/werkzeuge.sh dist/werkzeuge
 (cd dist/werkzeuge/quellen && tar cf "$out/bastion-$v-werkzeuge-quellen.tar" --sort=name --owner=0 --group=0 --mtime="@$SOURCE_DATE_EPOCH" *)
+
+wait "$medium"
+cat dist/medium/medium.json
 
 for t in linux-amd64 linux-arm64 windows-amd64; do
   python3 -m zipfile -c "$out/bastion-$v-$t.zip" "dist/$t"/* README.md wiki.md
@@ -52,6 +60,7 @@ for a in amd64 arm64; do
   install -Dm755 "dist/werkzeuge/$a"/* -t "$app/tools"
   install -m644 dist/werkzeuge/LIZENZEN.txt "$app/tools/"
   cp -r rescue "$app/"
+  install -m644 dist/medium/{bastion-rescue-linux.iso,medium.json} "$app/rescue/linux/"
   find "$app/rescue" -type f -exec chmod 644 {} +
   find "$app/rescue" -name '*.sh' -exec chmod 755 {} +
   install -Dm644 packaging/deb/bastion-server.service -t "$p/usr/lib/systemd/system"
@@ -68,7 +77,6 @@ Architecture: $a
 Maintainer: Bastion Backup
 Installed-Size: $(du -sk --exclude=DEBIAN "$p" | cut -f1)
 Depends: libc6 (>= $glibc)
-Suggests: debootstrap, cpio, zstd, grub-common, grub-pc-bin, xorriso, mtools
 Section: admin
 Priority: optional
 Homepage: https://github.com/Dust2n/Bastion-Backup

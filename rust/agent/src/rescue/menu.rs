@@ -210,7 +210,8 @@ pub fn choose(ui: &Ui, rep: &Report) -> Choice {
         p.set(0.0, &["Warte auf eine IP-Adresse per DHCP (bis zu 25 Sekunden) …"]);
         let ok = wait_for_address(25);
         drop(p);
-        if !ok {
+        files = os::find_exports(); // USB-Platten melden sich oft erst nach Sekunden
+        if !ok && files.is_empty() {
             let lines = ["Es wurde keine IP-Adresse per DHCP zugewiesen.".into(), "Bitte die Netzwerkkarte statisch einrichten.".into()];
             ui.message("Kein DHCP", &lines, true, None);
             show_error(ui, network(ui, rep));

@@ -220,6 +220,11 @@ def main(new, old=None):
     s.wait_job(s.call("POST", f"/api/snapshots/{snap2}/verify")["job_id"])
     step("Folgesicherung: beide Stände stimmen, Prüfung bestanden")
 
+    iso = s.call("GET", "/api/rescue/file/bastion-rescue-linux.iso", raw=True)
+    menu = f"bastion.fp={s.get('/api/rescue-status')['fingerprint']}".encode()
+    assert len(iso) > 50 << 20 and iso[0x8001:0x8006] == b"CD001" and menu in iso and b"@BASTION@" not in iso
+    step("Rettungssystem heruntergeladen, Zertifikat des Servers ist eingetragen")
+
     # Die zweite Sicherung ist jünger als die Server-Sicherung
     sh("systemctl", "stop", "bastion-server")
     shutil.rmtree(DATA)

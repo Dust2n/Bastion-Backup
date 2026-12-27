@@ -50,6 +50,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 27.12.2026 | nach 0.8.0+rc12 | Rettungssystem aus dem Server-Paket: ISO von einem Server ohne eingestellte Adresse heruntergeladen und gestartet, UEFI mit Secure Boot und BIOS-Modus | ✅ findet den Server ohne Eingabe |
+| 27.12.2026 | 0.8.0+rc12 | Mit dem veröffentlichten Paket: Medium gebaut, hochgeladen und Windows 11 damit zurückgespielt (2 Minuten) | ✅ startet, `chkdsk` ohne Befund |
 | 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium mit Windows 11 Pro 24H2 (UEFI): ganzes Windows vom Medium aus auf den Server gesichert (98.557 Dateien, 13,5 GiB, 2 Minuten) und auf eine leere Platte zurückgespielt (2 Minuten) | ✅ startet beim ersten Mal, `chkdsk` ohne Befund, `bcdedit` lesbar, 26.077 verglichene Einträge gleich: Inhalt, Zeiten, Rechte, Datenströme, Links, von Windows komprimierte Dateien. Vorher behoben: 33 kleine Dateien gingen beim ersten Start verloren; nach hartem Ausschalten der Quelle zeigte der erste Start eine Fehlerseite |
 | 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium, Windows 11 mit BitLocker (TPM): falscher Schlüssel abgelehnt, mit dem richtigen auf eine dabei formatierte Platte gesichert, Datei geprüft und ohne Server zurückgespielt | ✅ startet, `chkdsk` ohne Befund, Dateien gleich |
 | 26.12.2026 | nach 0.8.0+rc11 | Linux-Medium, Ubuntu 24.04 im BIOS-Modus: Backup des Agents zurückgespielt, vom Medium aus gesichert (17 Sekunden) und wieder zurückgespielt | ✅ startet, alle Dienste laufen, Paketdateien unverändert |
@@ -70,6 +72,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 26.12.2026 | nach 0.8.0+rc11 | `freigabetest.py`: SMB- und NFS-Freigaben direkt als Speicherziel, auf Ubuntu 26.04 minimal ohne Internet und Ubuntu 24.04, beide ohne `cifs-utils` und `nfs-common`. SMB 3.1.1, NFS 4.2 und NFS 3: falsche Eingaben, sichern, prüfen, zurückspielen, NAS weg und wieder da, neues Passwort. Dazu ein echter Neustart des Servers | ✅ |
 | 26.12.2026 | nach 0.8.0+rc11 | Rettungssystem für Windows mit den Treibern von Microsoft gebaut und in einer VM gestartet. Ohne passenden Netzwerktreiber holt es ihn aus dem installierten Windows und bekommt eine Adresse | ✅ |
 | ⏳ | | Dasselbe auf einem echten PC, dessen Netzwerkkarte WinPE nicht kennt | ⏳ |
+| 27.12.2026 | nach 0.8.0+rc12 | `updatetest.py` und `praxistest.py` mit fertigen Paketen auf Ubuntu 24.04: Update über die Weboberfläche von rc12, das Paket ist mit dem Rettungssystem jetzt 197 MB groß | ✅ 17 Sekunden |
 | 26.12.2026 | nach 0.8.0+rc11 | `plattentest.py`: XFS und Btrfs einzeln und im RAID, mit Neustart, auf Ubuntu 24.04 und 26.04 | ✅ |
 | 26.12.2026 | nach 0.8.0+rc11 | `plattentest.py`: Festplatten im Server auf Ubuntu 24.04 und 26.04 minimal ohne `mdadm` und `smartctl`. Einzelne Platte, RAID 1, 5, 6 und 10, SMART-Werte, Platte fällt aus, Neustart ohne sie, Ersatzplatte, RAID mit Daten wieder aufnehmen. Systemplatte und vertauschte Platten abgelehnt | ✅ |
 | 26.12.2026 | nach 0.8.0+rc11 | Speicherziel in einem Ordner mit Backups eines anderen Bastion-Servers | ❌ Dessen Blöcke galten als schon gesichert, das Backup ließ sich nicht zurückspielen. Behoben: Bastion lehnt den Ordner ab, ✅ |

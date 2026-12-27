@@ -274,6 +274,7 @@ async fn serve(o: Options) -> Result<()> {
     }
     let mut s = Server::open(&o.data, o.listen.port())?;
     (s.pxe, s.ip) = (o.pxe, o.listen.ip());
+    rescue::tidy(&s);
     let s = Arc::new(s);
     let app = routes(s.clone());
     let handle = Handle::new();

@@ -136,7 +136,6 @@ sudo apt install ./bastion-server_<Version>_amd64.deb
 - Bei der Installation werden die Agents nach `<data>/agents` kopiert, der Dienst gestartet und die Zugangsdaten für die erste Anmeldung angezeigt.
 - Nach einer Änderung in `/etc/default/bastion-server`: `sudo systemctl restart bastion-server`. Beim Wechsel des Datenverzeichnisses den alten Inhalt mitnehmen.
 - War der Server vorher mit `-install-service` eingerichtet, hat `/etc/systemd/system/bastion-server.service` Vorrang; die Installation weist darauf hin, wie man auf die Paket-Unit umstellt.
-- Für das Linux-Rettungssystem zusätzlich `debootstrap cpio zstd` (ISO: `grub-common grub-pc-bin xorriso mtools`) installieren.
 - `sudo apt remove bastion-server` beendet den Dienst; das Datenverzeichnis bleibt auch bei `purge` erhalten.
 
 Danach:
@@ -144,7 +143,7 @@ Danach:
 2. **Verwaltung → Allgemein → Adresse für Agenten** eintragen (z. B. `https://backup01.firma.local:8443`).
 3. **Verwaltung → Updates und Wartung → Server-Backup:** Passphrase festlegen (siehe [Kapitel 11](#11-server-backup-und-notfall-wiederherstellung-des-servers)). **Nicht überspringen.**
 4. Unter **Speicher** Speicherziele anlegen, mindestens eines auf einem anderen Gerät (NAS).
-5. Rettungssysteme bauen ([Kapitel 9](#9-rettungssystem-winpe--linux--pxe)).
+5. Rettungssystem herunterladen ([Kapitel 9](#9-rettungssystem-winpe--linux--pxe)).
 6. [Agents verteilen](#4-agents-verteilen) und [Aufträge anlegen](#6-backup-aufträge).
 
 **Domänenzertifikat für die Weboberfläche**
@@ -405,7 +404,7 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 - FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
 - Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.
 - Beim Import ordnet Bastion das Backup dem bekannten System zu. Kennt es das System nicht, legt es einen Eintrag ohne Agent an. Ein Backup, das schon vorhanden ist, wird nicht doppelt importiert.
-- Fehlt ein Menüpunkt im Rettungssystem, ist das Medium älter als er. Bitte neu bauen.
+- Fehlt ein Menüpunkt im Rettungssystem, ist das Medium älter als er. Bitte neu herunterladen.
 - USB-Platten gehören nie zum Backup des Systems, interne Platten schon.
 - Datei-Backups lassen sich nur über einen Server zurückholen, das Rettungssystem stellt ganze Systeme und VMs wieder her.
 
@@ -415,7 +414,7 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 
 ### Welches Medium?
 
-**Meist reicht das Linux-Medium.** Es sichert und spielt Linux und Windows zurück, bringt die Treiber für gängige Netzwerkkarten und Platten mit und startet auch mit Secure Boot. Zum Bauen genügt ein Debian- oder Ubuntu-Rechner.
+**Meist reicht das Linux-Medium.** Es sichert und spielt Linux und Windows zurück, bringt die Treiber für gängige Netzwerkkarten und Platten mit und startet auch mit Secure Boot. Es liegt dem Server fertig bei.
 
 | | Linux-Medium | Windows-Medium (WinPE) |
 |---|---|---|
@@ -427,33 +426,40 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 
 Das Linux-Medium spielt auch Backups zurück, die der Agent unter Windows gemacht hat.
 
-### Erstellen auf einem anderen PC (Server ohne Internet)
+### Linux-Medium herunterladen
 
-Der Bau braucht Internet (einmal für das Windows ADK bzw. für die Debian-Paketquellen), der Bastion-Server nicht:
+Es liegt dem Server-Paket fertig bei. Weder der Server noch der Rechner braucht dafür Internet.
 
-1. **Verwaltung → Rettungssysteme** → „Build-Paket herunterladen“ (Windows oder Linux). Das Paket enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
-2. Auf einen PC mit Internet bringen. Er muss den Bastion-Server nicht erreichen. Entpacken und nach `LIESMICH.txt` bauen:
-   - Windows: `bauen.cmd` als Administrator. Fehlen Windows ADK oder WinPE-Add-on, lädt und installiert es sie von Microsoft. Ebenso die Treiber für gängige Netzwerkkarten von Intel und Realtek, USB-Netzwerkadapter und Intel VMD. Dazu kommen die Netzwerk- und Plattentreiber des PCs, auf dem gebaut wird. Weitere Treiber (z. B. RAID-Karten) vorher in den Ordner `treiber` legen.
-   - Debian/Ubuntu: `sudo bash bauen.sh`
-3. Das Ergebnis `bastion-rescue-winpe-upload.zip` bzw. `bastion-rescue-linux-upload.tar.gz` unter **Rettungssysteme** → „Rettungssystem hochladen“ auswählen.
+1. **Verwaltung → Rettungssysteme** → „ISO herunterladen“.
+2. Die ISO auf einen USB-Stick schreiben (z. B. mit Rufus oder Ventoy) oder in eine VM einlegen.
+
+Beim Herunterladen trägt der Server seine Adresse und den Fingerabdruck seines Zertifikats ein. Die Adresse steht auf der Seite. Es ist die „Adresse für Agenten“ aus **Verwaltung → Allgemein**. Fehlt sie dort, nimmt der Server die Adresse, unter der ihn der Browser geöffnet hat. Im Rettungssystem lässt sie sich unter „Server-Adresse ändern“ anpassen.
+
+Welche Debian-Pakete enthalten sind und unter welchen Lizenzen, steht auf dem Medium im Ordner `lizenzen`.
+
+### WinPE bauen
+
+WinPE dürfen wir nicht fertig mitliefern. Es entsteht auf einem Windows-PC mit Internet, der Bastion-Server braucht keines:
+
+1. **Verwaltung → Rettungssysteme** → „Build-Paket herunterladen“. Es enthält das Bauskript, den aktuellen Agent und Adresse und Zertifikat-Fingerabdruck dieses Servers.
+2. Auf den PC bringen und entpacken. Er muss den Bastion-Server nicht erreichen. `bauen.cmd` als Administrator starten:
+   - Fehlen Windows ADK oder WinPE-Add-on, lädt und installiert es sie von Microsoft. Ebenso die Treiber für gängige Netzwerkkarten von Intel und Realtek, USB-Netzwerkadapter und Intel VMD.
+   - Dazu kommen die Netzwerk- und Plattentreiber des PCs, auf dem gebaut wird. Weitere Treiber (z. B. RAID-Karten) vorher in den Ordner `treiber` legen.
+3. Das Ergebnis `bastion-rescue-winpe-upload.zip` unter **Rettungssysteme** → „WinPE hochladen“ auswählen.
 
 Bastion prüft beim Hochladen, dass die Datei mit dem Build-Paket dieses Servers gebaut wurde (Zertifikat-Fingerabdruck) und dass die Dateien das richtige Format haben. Erst dann ersetzt es die vorhandenen Dateien. Die Seite zeigt, mit welcher Agent-Version das Rettungssystem gebaut wurde, und warnt, wenn es veraltet ist. Denselben Hinweis gibt es vor jeder Wiederherstellung, die das Rettungssystem braucht.
 
-**Aktualisierung:** Ein Rettungssystem ab 0.8.0+rc11 holt sich beim Start die aktuelle Fassung vom Server und muss nach Updates nicht neu gebaut werden, auch nicht auf einem USB-Stick. Es nimmt sie nur an, wenn der Server das hinterlegte Zertifikat zeigt. Ohne Verbindung läuft es mit der eigenen Fassung weiter. Passt diese nicht zum Server, steht das am Rechner, bevor etwas überschrieben wird.
-
-### Erstellen von Hand
-
-| | Befehl | Ergebnis |
-|---|---|---|
-| Windows | `rescue\winpe\build.ps1 -Server … -Fingerprint … -Agent dist\windows-amd64\bastion-agent.exe -Out <data>\rescue` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, `bastion-rescue-winpe.iso` |
-| Linux | `sudo rescue/linux/build.sh --server … --fingerprint … --agent dist/linux-amd64/bastion-agent --out <data>/rescue` | Kernel, initrd, ISO |
-| PXE | `rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe`, dann unter **Rettungssysteme** einschalten | iPXE-Menü per proxyDHCP |
-
-- Die Befehle mit eingesetzter Adresse und Fingerabdruck zeigt die Seite **Rettungssysteme**.
-- Findet das Windows-Rettungssystem keine Netzwerkkarte, lädt es den Treiber aus dem Windows auf der Platte des Rechners. Fehlt er auch dort, zeigt es die Kennung der Karte an.
+- Findet WinPE keine Netzwerkkarte, lädt es den Treiber aus dem Windows auf der Platte des Rechners. Fehlt er auch dort, zeigt es die Kennung der Karte an.
 - Neu bauen ist nur nötig für neue Treiber oder wenn sich Adresse oder Zertifikat des Servers ändern.
-- **Neu bauen:** Das WinPE entsteht auf einem Windows-PC, siehe [Erstellen auf einem anderen PC](#erstellen-auf-einem-anderen-pc-server-ohne-internet). Zusätzliche Treiber gehören dort in den Ordner `treiber`.
 - Warnungen „Optionale WinPE-Pakete nicht hinzugefügt“ sind unkritisch. Nur ohne `WinPE-SecureStartup` lassen sich keine BitLocker-Laufwerke sichern.
+
+### Aktualisierung
+
+Ein Rettungssystem ab 0.8.0+rc11 holt sich beim Start die aktuelle Fassung vom Server. Ein USB-Stick bleibt deshalb nach Updates brauchbar. Es nimmt sie nur an, wenn der Server das hinterlegte Zertifikat zeigt. Ohne Verbindung läuft es mit der eigenen Fassung weiter. Passt diese nicht zum Server, steht das am Rechner, bevor etwas überschrieben wird.
+
+### Netzwerkstart
+
+`rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe` lädt iPXE, danach unter **Rettungssysteme** einschalten. Rechner bekommen das Menü per proxyDHCP.
 
 ### Bedienung
 Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf US).
@@ -560,7 +566,7 @@ Danach wird täglich in **jedes** Speicherziel unter `server-backup\` geschriebe
    bastion-server.exe -install-service -data C:\BastionData
    ```
 5. Beim ersten Start übernimmt der Server automatisch alle Backups, die **nach** dem Server-Backup entstanden sind (aus `snapshots\*.json` der Speicherziele, nur wenn alle Datenblöcke vorhanden sind).
-6. Agent-Programme bereitstellen und WinPE neu bauen. Das Debian-Paket bringt die Agent-Programme mit, sonst übernimmt sie `bastion-server update` ([Kapitel 17](#17-wartung-und-updates)).
+6. Agent-Programme bereitstellen, Rettungssystem neu herunterladen und WinPE neu bauen. Das Debian-Paket bringt die Agent-Programme mit, sonst übernimmt sie `bastion-server update` ([Kapitel 17](#17-wartung-und-updates)).
 
 Die Agents verbinden sich von selbst wieder, sobald der Server unter der alten Adresse erreichbar ist (gleicher Zertifikats-Fingerabdruck).
 

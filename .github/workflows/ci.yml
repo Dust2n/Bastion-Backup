@@ -156,7 +156,8 @@ jobs:
           echo "Version $v" >> "$GITHUB_STEP_SUMMARY"
       - name: Werkzeuge
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm cmake
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 nasm cmake \
+            debootstrap debian-archive-keyring cpio zstd grub-common grub-pc-bin xorriso mtools
           python3 -m venv "$RUNNER_TEMP/zig"
           # Nicht neuer: Ab Zig 0.16 gibt dessen C-Bibliothek Speicher nicht zurück, der Agent wächst mit jedem Backup
           "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.15.2 cargo-zigbuild==0.25.1
