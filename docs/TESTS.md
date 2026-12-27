@@ -50,6 +50,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 27.12.2026 | nach 0.8.0+rc14 | `rettungstest.py` vollständig mit dem neuen Explorer (18 Minuten) | ✅ |
 | 27.12.2026 | nach 0.8.0+rc14 | Linux-Medium, Backup auswählen: Server mit 200 gespielten Rechnern, 30 VMs und über 3000 Backups. Der Rechner erkennt sein eigenes Backup und zeigt es oben, Suche nach Name, VM, Host und Datum, Konsole mit 160 und mit 80 Spalten | ✅ |
 | 27.12.2026 | nach 0.8.0+rc14 | Linux-Medium: Hinweis auf die Feststelltaste beim Passwort, erscheint und verschwindet beim Umschalten | ✅ |
 | 27.12.2026 | nach 0.8.0+rc14 | Weboberfläche: Laufende Vorgänge behalten bei jeder Meldung ihren Platz, Balken der Speicherbelegung gleich lang, Version im Namen der heruntergeladenen Rettungs-ISO | ✅ |
@@ -81,6 +82,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 27.12.2026 | nach 0.8.0+rc14 | `iscsitest.py`: iSCSI-Laufwerk als Speicherziel, das NAS spielt der Linux-Kern. Mit und ohne Anmeldung, falsches Passwort, einrichten, sichern, zurückspielen, Neustart des Servers, NAS 20 Sekunden weg mitten im Backup, Speicherziel entfernen und mit Daten wieder einbinden | ✅ ❌ Laufwerke mit großer bevorzugter Blockgröße ließen sich zuerst nicht aufteilen, behoben. Ein echtes NAS fehlt noch |
+| 27.12.2026 | nach 0.8.0+rc14 | `pausetest.py`: Backup, Wiederherstellung, Prüfung und Umzug angehalten, gebremst und fortgesetzt | ✅ Inhalt gleich |
+| 27.12.2026 | nach 0.8.0+rc14 | `netztest.py`: Agent an ein echtes Windows mit selbst erstelltem WinRM-Zertifikat verteilt, nur Port 5986 offen. Ohne die neue Option abgelehnt, mit ihr installiert und wieder entfernt | ✅ |
+| 27.12.2026 | nach 0.8.0+rc14 | `dateitest.py`, `vmtest.py`, `servertest.py` | ✅ |
 | 26.12.2026 | nach 0.8.0+rc11 | `freigabetest.py`: SMB- und NFS-Freigaben direkt als Speicherziel, auf Ubuntu 26.04 minimal ohne Internet und Ubuntu 24.04, beide ohne `cifs-utils` und `nfs-common`. SMB 3.1.1, NFS 4.2 und NFS 3: falsche Eingaben, sichern, prüfen, zurückspielen, NAS weg und wieder da, neues Passwort. Dazu ein echter Neustart des Servers | ✅ |
 | 26.12.2026 | nach 0.8.0+rc11 | Rettungssystem für Windows mit den Treibern von Microsoft gebaut und in einer VM gestartet. Ohne passenden Netzwerktreiber holt es ihn aus dem installierten Windows und bekommt eine Adresse | ✅ |
 | ⏳ | | Dasselbe auf einem echten PC, dessen Netzwerkkarte WinPE nicht kennt | ⏳ |
@@ -141,4 +146,5 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
 - Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)
+- iSCSI mit einem echten NAS
 - Dauerbetrieb über mehrere Wochen

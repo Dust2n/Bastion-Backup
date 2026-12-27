@@ -285,3 +285,15 @@ fn foreign_store() {
     assert!(!Store::foreign(&d.0, &KEY).unwrap());
     assert!(Store::foreign(&d.0, &other).unwrap(), "altes Format");
 }
+
+#[test]
+fn blocks_in_disk_order() {
+    let d = Dir::new();
+    let s = d.open(2000);
+    let ids = put(&s, 0..40);
+    assert!(s.read().packs.len() > 2);
+    let gone = Id::of(b"fehlt");
+    let mixed: HashSet<_> = ids.iter().copied().chain([gone]).collect();
+    // Was fehlt, steht vorn und fällt dem Aufrufer beim Lesen auf
+    assert_eq!(s.in_order(mixed), [&[gone][..], &ids].concat());
+}

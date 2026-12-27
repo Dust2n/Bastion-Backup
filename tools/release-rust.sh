@@ -65,6 +65,7 @@ Architecture: $a
 Maintainer: Bastion Backup
 Installed-Size: $(du -sk --exclude=DEBIAN "$p" | cut -f1)
 Depends: libc6 (>= 2.28)
+Recommends: open-iscsi
 Section: admin
 Priority: optional
 Homepage: https://github.com/Dust2n/Bastion-Backup

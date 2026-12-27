@@ -3,9 +3,10 @@
 
 use crate::auth::User;
 use crate::http::{App, Code, Reply, Req, fail, json};
+use crate::jobs::{space, storage_full};
 use crate::state::{human, lock};
 use crate::tasks::{Task, background};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use bastion_core::model::Snapshot;
 use serde::Deserialize;
 use serde_json::json;
@@ -55,10 +56,15 @@ fn run(s: &App, t: &Task, plan: i64, to: i64) -> Result<String> {
         let snap: Snapshot = serde_json::from_str(data).with_context(|| format!("Backup {id} nicht lesbar"))?;
         let mut ids = HashSet::new();
         snap.refs(|c| src.get(c), |c| _ = ids.insert(c)).with_context(|| format!("Backup {id} unvollständig"))?;
-        for (n, c) in ids.iter().enumerate() {
-            bytes += src.copy_to(&dst, c)? as i64;
+        for (n, c) in src.in_order(ids.iter().copied()).iter().enumerate() {
+            if let Some((free, reserve)) = space(dst.dir()).filter(|(f, r)| f <= r) {
+                return Err(anyhow!(storage_full(free, reserve))).with_context(moved);
+            }
+            let copied = src.copy_to(&dst, c)?;
+            bytes += copied as i64;
             dst.verify(c)?;
             chunks += 1;
+            t.pass(copied).with_context(moved)?;
             if t.due().with_context(moved)? {
                 let percent = (i as f64 + n as f64 / ids.len() as f64) * 100.0 / all.len() as f64;
                 t.progress(percent, bytes, chunks, &format!("Backup {} von {}, {} kopiert", i + 1, all.len(), human(bytes)))?;

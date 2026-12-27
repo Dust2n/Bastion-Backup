@@ -113,12 +113,13 @@ pub fn dial(host: &str, port: u16, timeout: Duration) -> Result<TcpStream> {
 
 pub type TlsStream = StreamOwned<ClientConnection, TcpStream>;
 
-/// Verschlüsselte Verbindung, deren Zertifikat dieser Server kennt.
-pub fn tls(host: &str, port: u16, timeout: Duration) -> Result<TlsStream> {
+/// Verschlüsselte Verbindung. Mit `any` gilt jedes Zertifikat, sonst nur eines,
+/// dem dieser Server vertraut.
+pub fn tls(host: &str, port: u16, timeout: Duration, any: bool) -> Result<TlsStream> {
     let mut tcp = dial(host, port, timeout)?;
     tcp.set_read_timeout(Some(timeout))?;
     tcp.set_write_timeout(Some(timeout))?;
-    let mut c = ClientConnection::new(Trust::new("", false).config()?, ServerName::try_from(host.to_owned())?)?;
+    let mut c = ClientConnection::new(Trust::new("", any).config()?, ServerName::try_from(host.to_owned())?)?;
     while c.is_handshaking() {
         c.complete_io(&mut tcp)?;
     }

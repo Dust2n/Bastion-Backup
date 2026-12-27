@@ -181,6 +181,13 @@ Auf [VMware ESXi](docs/VMWARE.md) wird nichts installiert, der Server verbindet 
 reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v LocalAccountTokenFilterPolicy /t REG_DWORD /d 1 /f
 ```
 
+### Mehrere Systeme auf einmal
+
+**Verwaltung → Agent-Verteilung** installiert auf vielen Systemen mit gespeicherten Zugangsdaten. Hat ein Windows-Rechner kein Zertifikat, dem der Server vertraut, gibt es zwei Wege:
+
+- **Zertifikat der Rechner ignorieren** vor der Installation ankreuzen, oder im Verlauf beim fehlgeschlagenen Eintrag auf **Zertifikat ignorieren** klicken. Der Server prüft dann nicht, ob er wirklich mit dem richtigen Rechner spricht. Dafür kein Domänen-Admin-Konto verwenden.
+- WinRM auf dem Rechner über HTTPS (5986) mit einem vertrauenswürdigen Zertifikat einrichten.
+
 ### Mit Befehl installieren
 
 Für Rechner, auf die der Server nicht zugreifen kann oder soll:
@@ -219,6 +226,7 @@ Unter **Speicher → Speicherziel hinzufügen**:
 - **Ordner:** Laufwerk oder Ordner, der auf dem Server schon eingehängt ist.
 - **SMB/CIFS:** Freigabe eines NAS oder Windows-Servers, zum Beispiel `\\nas01\backup`, mit Benutzer und Passwort. Ein Domänenkonto als `FIRMA\sicherung` angeben. Der Server braucht mindestens SMB 2.1.
 - **NFS:** Freigabe eines NAS, zum Beispiel `nas01:/volume1/backup`. Auf dem NAS die IP-Adresse des Bastion-Servers freigeben und root das Schreiben erlauben (`no_root_squash`, bei Synology „Squash: Keine Zuordnung“).
+- **iSCSI:** Laufwerk (LUN) auf einem NAS oder Speichersystem.
 
 ### Festplatten einrichten
 
@@ -235,11 +243,25 @@ Unter **Speicher → Speicherziel hinzufügen**:
 - Das RAID ist das normale von Linux. Die Platten lassen sich deshalb an jedem Linux-Rechner lesen.
 - Die Werkzeuge dafür (`mdadm`, `smartctl`, `mkfs.xfs`, `mkfs.btrfs`) liegen dem Paket bei. Internet ist nicht nötig.
 
-**SMART-Werte** stehen in den Einzelheiten des Speicherziels: Zustand, fehlerhafte Sektoren, Abnutzung, Temperatur, Betriebszeit. Bastion liest sie stündlich und weckt schlafende Platten dafür nicht. Auffällige Platten und ein RAID mit fehlender Platte meldet Bastion auf der Übersicht, im Monitoring und per E-Mail.
+**SMART-Werte** eingebauter Platten stehen auf der Übersicht und in den Einzelheiten des Speicherziels: Zustand, fehlerhafte Sektoren, Abnutzung, Temperatur, Betriebszeit. Bastion liest sie stündlich und weckt schlafende Platten dafür nicht. Auffällige Platten und ein RAID mit fehlender Platte meldet Bastion auf der Übersicht, im Monitoring und per E-Mail.
 
 **Platte ausgefallen:** Backups und Wiederherstellungen laufen weiter. Neue Platte einbauen, in den Einzelheiten des Speicherziels **Platte ersetzen** wählen. Der Abgleich läuft im Hintergrund.
 
 Ein RAID schützt vor dem Ausfall einer Platte, nicht vor Diebstahl, Brand oder Ransomware. Es ersetzt kein zweites Speicherziel auf einem anderen Gerät.
+
+### iSCSI
+
+Ein iSCSI-Laufwerk (LUN) liegt auf einem NAS, der Server benutzt es wie eine eingebaute Festplatte.
+
+1. Auf dem NAS ein Ziel (Target) mit einem Laufwerk anlegen, das **nur** der Bastion-Server benutzt. Zwei Rechner am selben Laufwerk zerstören die Daten.
+2. **Speicherziel hinzufügen → iSCSI**: Adresse des NAS eintragen, **Suchen**, Ziel wählen. Ist auf dem NAS eine Anmeldung (CHAP) eingestellt, Benutzer und Passwort angeben. **Verbinden**.
+3. Dateisystem wählen und **Einrichten**. Liegen auf dem Laufwerk schon Backups, bindet **Daten behalten** sie wieder ein.
+
+- Lässt das NAS nur bestimmte Rechner zu, dort den Namen (IQN) des Servers eintragen. Er steht auf dem Server in `/etc/iscsi/initiatorname.iscsi` und in der Fehlermeldung.
+- Nach einem Neustart meldet sich Bastion selbst wieder an. Startet das NAS während eines Backups neu, wartet das Backup bis zu einer Stunde.
+- Schutz vor Plattenausfall bietet das RAID im NAS.
+- Der Server braucht das Paket `open-iscsi`. Bei Ubuntu Server ist es meist dabei, sonst: `sudo apt install open-iscsi`.
+- Wer das Speicherziel entfernt, trennt damit auch die Verbindung. Das Laufwerk und seine Daten bleiben auf dem NAS.
 
 ### Freigaben
 
@@ -310,6 +332,8 @@ Laptops sind oft lange nicht mit dem Server verbunden. Das ist kein Fehler:
 Der Agent erkennt Laptops selbst, ältere Agents erst nach ihrem Update. Von Hand geht es unter **Systeme → System bearbeiten → Geräteart**.
 
 ### Fehlgeschlagene Backups
+
+Laufende Backups, Wiederherstellungen, Exporte und Umzüge lassen sich **pausieren** und in der **Bandbreite** begrenzen, 0 heißt unbegrenzt. Beides gilt nur für diesen Vorgang und wirkt nach wenigen Sekunden. Ein pausierter Vorgang belegt weiter seinen Platz unter den gleichzeitigen Backups. Voraussetzung ist ein Agent ab 0.8.0+rc15.
 
 Unter **Aktivitäten → Verlauf** startet **Wiederholen** ein fehlgeschlagenes Backup erneut, mit den aktuellen Einstellungen des Auftrags. Der neue Vorgang hat eine eigene Nummer.
 
@@ -578,7 +602,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 | Seite | Inhalt |
 |---|---|
-| Übersicht | Cluster, Nodes und Bare-Metal-Systeme mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, CPU, Arbeitsspeicher und Netzwerk des Servers in der letzten Stunde |
+| Übersicht | Cluster, Nodes und Bare-Metal-Systeme mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, CPU, Arbeitsspeicher, Netzwerk und Festplatten des Servers in der letzten Stunde. Bei den Festplatten stehen Tempo, Auslastung der am stärksten beschäftigten Platte und Zugriffe je Sekunde (IO/s). Darunter die SMART-Werte |
 | Systeme | Nach Cluster gruppiert, VMs ausklappbar, Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
 | Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen. Der Filter **Wiederherstellungen** zeigt, welches Backup wann wohin zurückgespielt wurde. Ein Klick darauf nennt Quelle und Ziel mit Hardware und Seriennummer, **CSV exportieren** legt die Liste ab |
 | Aufträge | Aufträge anlegen, ändern und starten, Zeitplan |

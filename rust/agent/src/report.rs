@@ -4,7 +4,7 @@ use crate::clock;
 use crate::system::private;
 use crate::upload::{Cancel, lock};
 use bastion_core::model::zero;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -21,6 +21,18 @@ pub struct Progress {
     pub message: String,
     #[serde(skip_serializing_if = "zero")]
     pub log: Vec<String>,
+    /// Sagt dem Server, dass dieser Agent `Wish` versteht.
+    pub control: bool,
+}
+
+/// Was der Server auf den Stand eines Auftrags antwortet.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Wish {
+    pub cancel: bool,
+    paused: bool,
+    /// KiB/s, wenn jemand die Bandbreite geändert hat.
+    limit: Option<i64>,
 }
 
 impl Progress {
@@ -146,6 +158,22 @@ impl Report {
         f(&mut lock(&self.state).progress);
     }
 
+    /// Pausiert und bremst, wie der Server es möchte.
+    pub fn obey(&self, w: &Wish) {
+        self.cancel.limit(w.limit);
+        if self.cancel.pause(w.paused) {
+            self.log(if w.paused { "Pausiert" } else { "Fortgesetzt" });
+        }
+    }
+
+    /// Bricht ab, wenn der Server es möchte.
+    pub fn obey_cancel(&self, w: &Wish) {
+        if w.cancel && !self.cancel.is_set() {
+            self.log("Abbruch durch Administrator");
+            self.cancel.set();
+        }
+    }
+
     /// Ein weiterer Auftrag mit demselben Protokoll.
     pub fn next(&self, job: i64) -> Self {
         Self::new(job, self.log.clone())
@@ -160,7 +188,7 @@ impl Report {
     /// Stand mit den Zeilen, die der Server noch nicht kennt.
     pub fn take(&self) -> Progress {
         let mut s = lock(&self.state);
-        Progress { log: std::mem::take(&mut s.fresh), ..s.progress.clone() }
+        Progress { log: std::mem::take(&mut s.fresh), control: true, ..s.progress.clone() }
     }
 }
 

@@ -179,6 +179,9 @@ pub fn storages(s: &App, _: &Req, _: &User) -> Reply {
             "snapshots": count("")?, "unplanned": count("AND (plan_id=0 OR plan_id NOT IN (SELECT id FROM plans))")?, "online": false,
             "logical": s.db.count("SELECT COALESCE(SUM(bytes),0) FROM snapshots WHERE storage_id=? AND deleted=0", [x.id])?,
             "plans": s.db.count("SELECT COUNT(*) FROM plans WHERE storage_id=? OR (storage_id=0 AND ?)", (x.id, x.default))?});
+        if let Some(t) = crate::iscsi::Target::parse(&x.address) {
+            (row["kind"], row["path"]) = (json!("iscsi"), json!(t.to_string()));
+        }
         match s.volume(x.id) {
             Ok(v) => {
                 row["online"] = json!(true);
@@ -332,7 +335,7 @@ pub fn storage_delete(s: &App, r: &Req, u: &User) -> Reply {
     s.forget_store(x.id)?;
     if x.kind != "local" {
         crate::share::disconnect(&x.path);
-        crate::disks::release(&x.address);
+        crate::disks::release(s, &x.address);
     }
     s.db.audit(&u.name, "storage_delete", &format!("{} (Dateien bleiben in {})", x.name, x.address));
     ok()

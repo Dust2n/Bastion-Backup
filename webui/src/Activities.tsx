@@ -37,6 +37,11 @@ import {
 
 const elapsed = (j: Job) =>
   j.started ? (j.finished || now()) - j.started : undefined;
+// Ältere Agents und kurze Vorgänge kennen weder Pause noch Bandbreite
+const adjustable = (j: Job) =>
+  ["running", "paused"].includes(j.status) && (!server || !!j.control);
+const mbit = (j: Job) =>
+  j.kbps ? Math.max(1, Math.round((j.kbps * 8.192) / 1000)) : 0;
 function useJobActions() {
   const { act, can, open, notify } = useApp();
   const { run, error, busy } = useRun();
@@ -45,17 +50,16 @@ function useJobActions() {
   }, [error]);
   const items = (j: Job) => [
     can("operator") &&
-      ["running", "paused"].includes(j.status) && {
+      adjustable(j) && {
         name: j.status === "paused" ? "Fortsetzen" : "Pausieren",
         icon: j.status === "paused" ? Play : Pause,
-        off: server && "Im Server noch nicht verfügbar",
         run: () => void run(() => act.pause(j)),
       },
     can("operator") &&
-      ["running", "paused"].includes(j.status) && {
+      adjustable(j) &&
+      j.type !== "verify" && {
         name: "Bandbreite ändern",
         icon: Gauge,
-        off: server && "Im Server noch nicht verfügbar",
         run: () => open({ name: "limit", job: j }),
       },
     can("operator") &&
@@ -96,6 +100,31 @@ export default function Activities({ tab }: { tab: string }) {
   );
 }
 const label = (j: Job) => j.plan_name || title(j);
+// In der Leiste oben: was gerade läuft, sonst der jüngste Vorgang
+export function Latest() {
+  const { d, open } = useApp();
+  const j =
+    d.jobs.find((x) => ["running", "paused"].includes(x.status)) ??
+    d.jobs[0] ??
+    d.latest;
+  if (!j) return null;
+  const name = title(j) + " · " + machine(j);
+  return (
+    <button
+      className="latest"
+      title={name}
+      onClick={() => open({ name: "job", id: j.id })}
+    >
+      <span>{name}</span>
+      <small>
+        <Status s={j.status} />
+        {j.status === "running"
+          ? Math.round(j.percent) + " %"
+          : !isActive(j) && date(j.finished)}
+      </small>
+    </button>
+  );
+}
 function Running() {
   const { d, open } = useApp();
   const { items } = useJobActions();
@@ -448,7 +477,7 @@ export function JobDetails({ id }: { id: number }) {
               : size(bytesOf(d, j)),
           ],
           !!j.speed && ["Tempo", size(j.speed) + "/s"],
-          !!j.limit && ["Bandbreite", "max. " + number(j.limit) + " Mbit/s"],
+          !!j.kbps && ["Bandbreite", "max. " + number(mbit(j)) + " Mbit/s"],
           ["Start", date(j.started || j.created)],
           !!j.finished && ["Ende", date(j.finished)],
           ["Laufzeit", duration(elapsed(j))],
@@ -498,7 +527,7 @@ export function LimitDialog({ job }: { job: Job }) {
             type="number"
             min={0}
             max={100000}
-            defaultValue={job.limit ?? 0}
+            defaultValue={mbit(job)}
             required
           />
         </Field>

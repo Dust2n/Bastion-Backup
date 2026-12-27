@@ -66,7 +66,9 @@ export type Job = {
   retry_id?: number;
   cancel?: boolean;
   log?: string;
-  limit?: number;
+  control?: boolean;
+  // Bandbreite in KiB/s
+  kbps?: number;
   restore?: Restore;
 };
 export type Volume = {
@@ -86,6 +88,8 @@ export type Volume = {
   error?: string;
   warn?: number;
 };
+// Ziel auf einem NAS
+export type Portal = { target: string; address: string };
 export type Disk = {
   name: string;
   model: string;
@@ -96,6 +100,7 @@ export type Disk = {
   state: "free" | "data" | "used" | "system" | "storage";
   storages: number[];
   raid?: string | null;
+  target?: Portal | null;
   smart?: {
     state: "ok" | "warn" | "bad";
     sectors: number;
@@ -251,6 +256,11 @@ export type Sample = {
   ram_total_bytes: number;
   tx_bytes_per_second: number;
   rx_bytes_per_second: number;
+  // Ältere Server melden die Festplatten nicht
+  disk_read_bytes_per_second?: number;
+  disk_write_bytes_per_second?: number;
+  disk_accesses_per_second?: number;
+  disk_percent?: number;
 };
 export type User = {
   id: number;
@@ -318,6 +328,8 @@ export type Extra = {
 export type Data = Extra & {
   agents: Agent[];
   jobs: Job[];
+  // Der jüngste Vorgang, auch wenn er fertig ist
+  latest?: Job;
   stores: Volume[];
   plans: PlanRow[];
   summary: {
@@ -525,6 +537,7 @@ export const kinds: Record<string, string> = {
   vm: "VM",
   local: "Lokal",
   disk: "Festplatten",
+  iscsi: "iSCSI",
   smb: "SMB/CIFS",
   nfs: "NFS",
 };

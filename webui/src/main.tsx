@@ -18,6 +18,7 @@ import "@fontsource-variable/inter/wght.css";
 import "./style.css";
 import { createActions } from "./actions";
 import Activities, {
+  Latest,
   activityTabs,
   JobDetails,
   LimitDialog,
@@ -337,20 +338,22 @@ function App() {
         </aside>
         <main>
           <header>
-            <button
-              aria-label={
-                wide ? "Seitenleiste einblenden" : "Seitenleiste ausblenden"
-              }
-              title={
-                wide ? "Seitenleiste einblenden" : "Seitenleiste ausblenden"
-              }
-              onClick={() => fold(!wide)}
-            >
-              <PanelLeft />
-            </button>
-            <h1>{page}</h1>
-            {!server && <span className="mode">Demodaten</span>}
-            <div className="slot tools" ref={dock} />
+            <div>
+              <button
+                aria-label={
+                  wide ? "Seitenleiste einblenden" : "Seitenleiste ausblenden"
+                }
+                title={
+                  wide ? "Seitenleiste einblenden" : "Seitenleiste ausblenden"
+                }
+                onClick={() => fold(!wide)}
+              >
+                <PanelLeft />
+              </button>
+              <h1>{page}</h1>
+              {!server && <span className="mode">Demodaten</span>}
+              <div className="slot tools" ref={dock} />
+            </div>
             <div
               className="search"
               onBlur={(e) => {
@@ -383,24 +386,32 @@ function App() {
                 </div>
               )}
             </div>
-            {tab !== "Zu erledigen" && count > 0 && (
+            <div>
+              <Latest />
+              {tab !== "Zu erledigen" && count > 0 && (
+                <button
+                  aria-label={
+                    count === 1
+                      ? "1 Meldung ansehen"
+                      : count + " Meldungen ansehen"
+                  }
+                  onClick={() => go("Verwaltung", "Zu erledigen")}
+                >
+                  <Bell />
+                  <span className="count">{count}</span>
+                </button>
+              )}
               <button
-                aria-label={
-                  count === 1
-                    ? "1 Meldung ansehen"
-                    : count + " Meldungen ansehen"
-                }
-                onClick={() => go("Verwaltung", "Zu erledigen")}
+                className="user"
+                onClick={() => open({ name: "profile" })}
               >
-                <Bell />
-                <span className="count">{count}</span>
+                <b aria-hidden="true">
+                  {d.user.name.slice(0, 1).toUpperCase()}
+                </b>
+                {d.user.name}
+                <ChevronDown />
               </button>
-            )}
-            <button className="user" onClick={() => open({ name: "profile" })}>
-              <b aria-hidden="true">{d.user.name.slice(0, 1).toUpperCase()}</b>
-              {d.user.name}
-              <ChevronDown />
-            </button>
+            </div>
           </header>
           {error && (
             <div role="alert">

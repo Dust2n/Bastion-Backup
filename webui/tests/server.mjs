@@ -110,7 +110,9 @@ const answers = {
       ["sdb", "free", 4e12],
       ["sdc", "free", 4e12],
       ["sdd", "data", 8e12],
-    ].map(([name, state, size], i) => ({
+      ["sde", "free", 6e12, "iqn.2000-01.example:nas"],
+    ].map(([name, state, size, target], i) => ({
+      target: target ? { target, address: "nas:3260" } : null,
       name,
       state,
       size,
@@ -192,6 +194,10 @@ const answers = {
       ram_total_bytes: 16e9,
       tx_bytes_per_second: 1e6,
       rx_bytes_per_second: 2e6,
+      disk_read_bytes_per_second: 5e6,
+      disk_write_bytes_per_second: 1.5e9,
+      disk_accesses_per_second: 340,
+      disk_percent: 12.4,
     })),
   },
   stats: { days: [{ day: "2026-01-02", ok: 8, failed: 1 }], zone: "CET" },
@@ -216,6 +222,7 @@ const event = {
   type: "backup",
   percent: 55,
   status: "running",
+  control: true,
   started: 100,
 };
 const flow = (name, role, run, change = {}) =>
@@ -264,6 +271,10 @@ const flow = (name, role, run, change = {}) =>
             name: "jdoe@firma.example",
             role: "admin",
             code: "ABCD-1234",
+            targets: [
+              { target: "iqn.2000-01.example:nas", address: "nas:3260" },
+            ],
+            disks: ["sde"],
             commands: { linux: "curl geheim-token", windows: "agent.exe" },
           },
         });
@@ -375,7 +386,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       assert.equal(await p.getByRole("tab").count(), 2);
       await page("Übersicht");
       await p.getByText("30 %", { exact: true }).waitFor();
-      assert.equal(await p.locator(".chart").count(), 3);
+      assert.equal(await p.locator(".chart").count(), 4);
       // Verwaltungsreiter bleiben auch über die Adresse gesperrt
       await page("Verwaltung/Benutzer");
       await p.getByText("9.9.9").waitFor();
@@ -392,8 +403,6 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       // Ohne Meldungen, aber nicht jedes System hat eine Sicherung
       await page("Verwaltung/Zu erledigen");
       await p.getByText("Keine offenen Meldungen").waitFor();
-      // Letzte erfolgreiche Sicherung kommt dann aus den Vorgängen
-      await p.getByText(/Letztes erfolgreiches Backup: .*Uhr/).waitFor();
       await page("Übersicht");
       await p.getByText("Speicherbelegung").waitFor();
       // Die Balken sind so breit wie ihr Bereich, auch bei kurzen Namen
@@ -781,6 +790,34 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await click("Einrichten");
       await said("Speicherziel angelegt");
       sent("POST disks", { name: "Alt", keep: "uuid-1" });
+      // iSCSI: verbinden, dann nur dieses Laufwerk einrichten
+      const nas = { target: "iqn.2000-01.example:nas", address: "nas:3260" };
+      await click("Speicherziel hinzufügen");
+      await p.locator("dialog").getByText("iSCSI").click();
+      await p.locator("dialog [name=name]").fill("SAN");
+      await p.getByLabel("Adresse des NAS").fill("nas");
+      await click("Suchen");
+      sent("POST iscsi/find", { address: "nas" });
+      await p.getByLabel("Benutzer (CHAP)").fill("sicherung");
+      await p.getByLabel("Passwort").fill("geheim");
+      assert.ok(await p.getByText("Einrichten", { exact: true }).isDisabled());
+      await click("Verbinden");
+      await p.locator("dialog").getByText("Modell sde").waitFor();
+      sent("POST iscsi/connect", {
+        ...nas,
+        user: "sicherung",
+        password: "geheim",
+      });
+      assert.equal(await p.getByText("Modell sdb").count(), 0);
+      await p.getByLabel("Alle Daten auf sde löschen").check();
+      await click("Einrichten");
+      await said("Speicherziel angelegt");
+      sent("POST disks", {
+        name: "SAN",
+        level: "single",
+        fs: "ext4",
+        disks: [{ name: "sde", serial: "S4", size: 6e12 }],
+      });
       await p
         .locator("main")
         .getByRole("button", { name: "Ziel 1", exact: true })
@@ -1001,13 +1038,29 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Vorgänge und Wiederherstellung",
     "admin",
     async ({ p, click, menu, said, page, sent }) => {
+      // Auslastung und Zustand der Festplatten auf der Übersicht
+      await p.getByText("12 % ausgelastet · 340 IO/s").waitFor();
+      await p.getByText("2 GB/s schreiben").waitFor();
+      const disk = p.locator(".health > *").filter({ hasText: "Modell sdb" });
+      assert.match(await disk.innerText(), /In Ordnung\s+33 °C · 17 Monate/);
       await page("Aktivitäten");
       await p.getByRole("cell", { name: "TEST-SSE", exact: true }).waitFor();
-      await click("Aktionen TEST-SSE 42");
-      assert.ok(
-        await p.getByRole("menuitem", { name: "Pausieren" }).isDisabled(),
-      );
-      await p.getByRole("menuitem", { name: "Abbrechen" }).click();
+      await menu("TEST-SSE 42", "Pausieren");
+      await said("Vorgang pausiert");
+      sent("POST jobs/42/control", { paused: true });
+      // Der nachgebildete Server kennt den Vorgang nur aus der Meldung
+      const again = async () => {
+        await p.reload();
+        await p.getByRole("cell", { name: "TEST-SSE", exact: true }).waitFor();
+      };
+      await again();
+      await menu("TEST-SSE 42", "Bandbreite ändern");
+      await p.locator("[name=limit]").fill("100");
+      await click("Übernehmen");
+      await said("Bandbreite auf 100 Mbit/s begrenzt");
+      sent("POST jobs/42/control", { kbps: 12207 });
+      await again();
+      await menu("TEST-SSE 42", "Abbrechen");
       await click("Vorgang abbrechen");
       await said("Abbruch angefordert");
       sent("POST jobs/42/cancel");

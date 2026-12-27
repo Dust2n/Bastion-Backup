@@ -174,7 +174,8 @@ pub fn scan(s: &App, r: &Req, _: &User) -> Reply {
 pub fn list(s: &App, _: &Req, _: &User) -> Reply {
     json(&s.db.rows("SELECT id,target,method,status,message,agent_id,created,updated FROM rollouts ORDER BY id DESC LIMIT 500", [], |r| {
         Ok(json!({"id": r.get::<_, i64>(0)?, "target": r.get::<_, String>(1)?, "method": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?,
-            "message": r.get::<_, String>(4)?, "agent_id": r.get::<_, String>(5)?, "created": r.get::<_, i64>(6)?, "updated": r.get::<_, i64>(7)?}))
+            "message": r.get::<_, String>(4)?, "untrusted": r.get::<_, String>(4)? == UNTRUSTED,
+            "agent_id": r.get::<_, String>(5)?, "created": r.get::<_, i64>(6)?, "updated": r.get::<_, i64>(7)?}))
     })?)
 }
 
@@ -186,6 +187,8 @@ struct Request {
     cred_id: i64,
     plan_id: i64,
     group: String,
+    /// Auch Rechner, deren Zertifikat dieser Server nicht vertraut
+    unverified: bool,
     /// "hyperv" oder "proxmox": auch prüfen, ob es so ein Host ist
     role: String,
 }
@@ -207,10 +210,14 @@ impl Request {
 
 pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     let (q, _) = Request::read(s, r)?;
-    let sql = "INSERT INTO rollouts(target,method,cred_id,plan_id,grp,status,created,updated) VALUES(?,?,?,?,?,'queued',?,?)";
-    let add = |t: &String| s.db.insert(sql, (t, &q.method, q.cred_id, q.plan_id, &q.group, now(), now()));
+    let sql = "INSERT INTO rollouts(target,method,cred_id,plan_id,grp,unverified,status,created,updated) VALUES(?,?,?,?,?,?,'queued',?,?)";
+    let add = |t: &String| s.db.insert(sql, (t, &q.method, q.cred_id, q.plan_id, &q.group, q.unverified, now(), now()));
     let ids = q.targets.iter().map(add).collect::<rusqlite::Result<Vec<_>>>()?;
-    s.db.audit(&u.name, "rollout", &format!("{} Rechner ({})", ids.len(), q.method));
+    s.db.audit(
+        &u.name,
+        "rollout",
+        &format!("{} Rechner ({}{})", ids.len(), q.method, if q.unverified { ", Zertifikat ignoriert" } else { "" }),
+    );
     let n = ids.len();
     start(s, ids, None);
     json(&json!({"queued": n}))
@@ -273,7 +280,11 @@ pub fn connect(s: &App, r: &Req, u: &User) -> Reply {
     json(&json!({"ids": ids}))
 }
 
-pub fn retry(s: &App, r: &Req, _: &User) -> Reply {
+pub fn retry(s: &App, r: &Req, u: &User) -> Reply {
+    if r.has_query("unverified") {
+        s.db.exec("UPDATE rollouts SET unverified=1 WHERE id=? AND status IN ('waiting','failed')", [r.id()])?;
+        s.db.audit(&u.name, "rollout", &format!("{} (Zertifikat ignoriert)", r.id()));
+    }
     // Von Hand beginnt die Zeit für neue Versuche von vorn
     let sql = "UPDATE rollouts SET status='queued',message='',attempts=0,next_try=0,created=?1,updated=?1 WHERE id=?2 AND status IN ('waiting','failed')";
     if s.db.exec(sql, (now(), r.id()))? > 0 {
@@ -360,22 +371,27 @@ impl Server {
     }
 }
 
-const UNTRUSTED: &str = "nur WinRM ohne vertrauenswürdiges Zertifikat erreichbar: der Rechner lässt sich nicht prüfen. WinRM über HTTPS (5986) einrichten oder die Methode WinRM ausdrücklich wählen, möglichst nicht mit einem Domänen-Admin";
+const UNTRUSTED: &str = "Dieser Server vertraut dem Zertifikat des Rechners nicht oder der Rechner hat keines. Entweder das Zertifikat ignorieren oder WinRM über HTTPS (5986) mit einem vertrauenswürdigen Zertifikat einrichten";
 
 /// WinRM wählt der Server nur mit einem Zertifikat, dem er vertraut. Sonst
 /// könnte der Rechner die Anmeldung weiterreichen.
-fn method(target: &str, c: &Credential) -> Option<&'static str> {
+fn method(target: &str, c: &Credential, unverified: bool) -> Option<&'static str> {
     if !c.windows {
         return probe(target, 22).then_some("ssh");
     }
-    winrm::trusted(target).then_some("winrm")
+    (winrm::trusted(target) || unverified && has_winrm(target)).then_some("winrm")
+}
+
+fn has_winrm(target: &str) -> bool {
+    probe(target, 5985) || probe(target, 5986)
 }
 
 fn push(s: &App, id: i64, given: Option<&Credential>) -> Result<()> {
-    let sql = "SELECT target,method,cred_id,plan_id,grp FROM rollouts WHERE id=?";
-    let row =
-        |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?));
-    let Some((target, mut how, cred, plan, group)) = s.db.row(sql, [id], row)? else { return Ok(()) };
+    let sql = "SELECT target,method,cred_id,plan_id,grp,unverified FROM rollouts WHERE id=?";
+    let row = |r: &rusqlite::Row| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, bool>(5)?))
+    };
+    let Some((target, mut how, cred, plan, group, unverified)) = s.db.row(sql, [id], row)? else { return Ok(()) };
     let mut work = || -> Result<()> {
         let stored;
         let c = match given {
@@ -387,9 +403,9 @@ fn push(s: &App, id: i64, given: Option<&Credential>) -> Result<()> {
         };
         if how == "auto" {
             s.rollout_status(id, "running", "prüfe erreichbare Dienste")?;
-            how = match method(&target, c) {
+            how = match method(&target, c, unverified) {
                 Some(m) => m.into(),
-                None if c.windows && probe(&target, 5985) => bail!(UNTRUSTED),
+                None if c.windows && has_winrm(&target) => bail!(UNTRUSTED),
                 None => return Err(Unreachable.into()),
             };
         }
@@ -554,18 +570,20 @@ fn examine(s: &App, k: &mut Check, q: &Request, c: &Credential) -> Result<(), (&
         }
         k.good("Namensauflösung", ips.join(", "));
     }
-    let [smb, rm, ssh] = [445, 5985, 22].map(|p| probe(&target, p));
-    let open: Vec<_> = [(smb, "SMB 445"), (rm, "WinRM 5985"), (ssh, "SSH 22")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
+    let [smb, plain, tls, ssh] = [445, 5985, 5986, 22].map(|p| probe(&target, p));
+    let rm = plain || tls;
+    let open: Vec<_> =
+        [(smb, "SMB 445"), (plain, "WinRM 5985"), (tls, "WinRM 5986"), (ssh, "SSH 22")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
     if open.is_empty() {
-        let e = "weder SMB (445), WinRM (5985) noch SSH (22) erreichbar – Rechner aus oder Firewall";
+        let e = "weder SMB (445), WinRM (5985, 5986) noch SSH (22) erreichbar – Rechner aus oder Firewall";
         return Err(("Erreichbarkeit", anyhow!(e)));
     }
     k.good("Erreichbarkeit", format!("offen: {}", open.join(", ")));
-    k.method = if q.method == "auto" { method(&target, c).unwrap_or("").into() } else { q.method.clone() };
+    k.method = if q.method == "auto" { method(&target, c, q.unverified).unwrap_or("").into() } else { q.method.clone() };
     let wrong = |e: &str| Err(("Methode", anyhow!("{e}")));
     match &*k.method {
         "smb" => return Err(("SMB", anyhow!("nur mit Windows-Server möglich"))),
-        "winrm" if !rm && !winrm::trusted(&target) => {
+        "winrm" if !rm => {
             return wrong("WinRM (5985) nicht erreichbar – auf dem Rechner \"winrm quickconfig\" ausführen");
         }
         "winrm" => {

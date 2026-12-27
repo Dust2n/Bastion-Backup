@@ -23,17 +23,85 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Zeichen zum Abbrechen, das alle Teile eines Auftrags sehen.
+/// Was alle Teile eines Auftrags beachten: abbrechen, pausieren, bremsen.
 #[derive(Clone, Default)]
-pub struct Cancel(Arc<AtomicBool>);
+pub struct Cancel(Arc<Control>);
+
+struct Control {
+    cancel: AtomicBool,
+    paused: AtomicBool,
+    /// KiB/s aus dem Plan, 0: ohne Grenze.
+    planned: AtomicI64,
+    /// Während des Auftrags geändert, -1: es gilt der Plan.
+    changed: AtomicI64,
+    /// Zeitpunkt, ab dem die Bandbreite wieder frei ist.
+    next: Mutex<Instant>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        let (cancel, paused) = (AtomicBool::default(), AtomicBool::default());
+        Self { cancel, paused, planned: AtomicI64::new(0), changed: AtomicI64::new(-1), next: Mutex::new(Instant::now()) }
+    }
+}
 
 impl Cancel {
     pub fn set(&self) {
-        self.0.store(true, Relaxed);
+        self.0.cancel.store(true, Relaxed);
     }
 
     pub fn is_set(&self) -> bool {
-        self.0.load(Relaxed)
+        self.0.cancel.load(Relaxed)
+    }
+
+    /// Liefert, ob sich etwas geändert hat.
+    pub fn pause(&self, on: bool) -> bool {
+        self.0.paused.swap(on, Relaxed) != on
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.0.paused.load(Relaxed)
+    }
+
+    pub fn plan_limit(&self, kbps: i64) {
+        self.0.planned.store(kbps.max(0), Relaxed);
+    }
+
+    /// `None`: Es gilt wieder der Plan.
+    pub fn limit(&self, kbps: Option<i64>) {
+        let new = kbps.unwrap_or(-1);
+        if self.0.changed.swap(new, Relaxed) != new {
+            *lock(&self.0.next) = Instant::now();
+        }
+    }
+
+    fn kbps(&self) -> i64 {
+        let changed = self.0.changed.load(Relaxed);
+        if changed < 0 { self.0.planned.load(Relaxed) } else { changed }
+    }
+
+    /// Vor jeder Übertragung von `n` Bytes: wartet, solange der Auftrag
+    /// pausiert ist und bis die Bandbreite reicht.
+    pub fn pass(&self, n: usize) -> Result<()> {
+        const STEP: Duration = Duration::from_millis(100);
+        while self.is_paused() {
+            self.sleep(STEP)?;
+        }
+        let kbps = self.kbps();
+        if kbps == 0 || n == 0 {
+            return self.check();
+        }
+        let at = {
+            let mut next = lock(&self.0.next);
+            let at = (*next).max(Instant::now());
+            *next = at + Duration::from_secs_f64(n as f64 / (kbps as f64 * 1024.0));
+            at
+        };
+        // Eine neue Grenze gilt sofort, auch für den, der schon wartet
+        while Instant::now() < at && self.kbps() == kbps {
+            self.sleep(STEP.min(at - Instant::now().min(at)))?;
+        }
+        self.check()
     }
 
     pub fn check(&self) -> Result<()> {
@@ -59,9 +127,6 @@ struct Shared {
     known: Mutex<HashSet<Id>>,
     error: Mutex<Option<anyhow::Error>>,
     failed: AtomicBool,
-    /// Zeitpunkt, ab dem die Bandbreite wieder frei ist.
-    next: Mutex<Instant>,
-    rate: f64,
     new_bytes: AtomicI64,
 }
 
@@ -92,23 +157,9 @@ impl Shared {
         unreachable!()
     }
 
-    fn throttle(&self, n: usize) -> Result<()> {
-        if self.rate <= 0.0 {
-            return Ok(());
-        }
-        let now = Instant::now();
-        let at = {
-            let mut next = lock(&self.next);
-            let at = (*next).max(now);
-            *next = at + Duration::from_secs_f64(n as f64 / self.rate);
-            at
-        };
-        self.cancel.sleep(at - now)
-    }
-
     fn send(&self, z: &mut zstd::bulk::Compressor, id: Id, b: &[u8]) -> Result<()> {
         let z = z.compress(b)?;
-        self.throttle(z.len())?;
+        self.cancel.pass(z.len())?;
         self.retry(|| self.store.put(id, &z))?;
         self.new_bytes.fetch_add(z.len() as i64, Relaxed);
         Ok(())
@@ -163,14 +214,13 @@ pub struct Uploader {
 impl Uploader {
     /// `kbps` 0: ohne Grenze.
     pub fn start<'s>(scope: &'s Scope<'s, '_>, store: Arc<dyn Store>, cancel: &Cancel, kbps: i64) -> Self {
+        cancel.plan_limit(kbps);
         let shared = Arc::new(Shared {
             store,
             cancel: cancel.clone(),
             known: Mutex::default(),
             error: Mutex::default(),
             failed: AtomicBool::new(false),
-            next: Mutex::new(Instant::now()),
-            rate: kbps.max(0) as f64 * 1024.0,
             new_bytes: AtomicI64::new(0),
         });
         let (pending, asked) = bounded(16);
@@ -211,6 +261,7 @@ impl Uploader {
         if self.failed() {
             bail!("abgebrochen");
         }
+        self.shared.cancel.pass(0)?; // auch Bekanntes nicht weiter lesen
         if lock(&self.shared.known).insert(id) {
             self.pending.send((id, b.to_vec())).ok().context("abgebrochen")?;
         }
@@ -226,5 +277,47 @@ impl Uploader {
         }
         self.shared.cancel.check()?;
         Ok(self.shared.new_bytes.load(Relaxed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread::spawn;
+
+    #[test]
+    fn pause_and_limit() {
+        let c = Cancel::default();
+        let took = |c: &Cancel, n| {
+            let t = Instant::now();
+            c.pass(n).unwrap();
+            t.elapsed().as_millis()
+        };
+        assert!(took(&c, 1 << 30) < 50);
+        c.plan_limit(1024);
+        c.pass(512 << 10).unwrap();
+        assert!((400..700).contains(&took(&c, 0x7fff_ffff)), "Grenze aus dem Plan");
+        // Wer schon lange wartet, erfährt sofort von der neuen Grenze
+        let (a, b) = (
+            c.clone(),
+            spawn({
+                let c = c.clone();
+                move || took(&c, 1)
+            }),
+        );
+        sleep(Duration::from_millis(150));
+        a.limit(Some(0));
+        assert!((100..500).contains(&b.join().unwrap()));
+        assert!(c.pause(true) && !c.pause(true));
+        let b = spawn({
+            let c = c.clone();
+            move || took(&c, 0)
+        });
+        sleep(Duration::from_millis(300));
+        a.pause(false);
+        assert!((250..600).contains(&b.join().unwrap()));
+        c.pause(true);
+        c.set();
+        assert!(c.pass(0).is_err(), "Abbruch geht auch in der Pause");
     }
 }

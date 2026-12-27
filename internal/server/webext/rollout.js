@@ -4,6 +4,7 @@ import { h, api, state, note, field, block, fold, actions, grid, options, jobSta
 import { bytes, when, parseTargets } from './logic.js';
 
 const id = (x) => x.name || x.ip;
+const IGNORE = 'Der Server prüft dann nicht, ob er wirklich mit dem richtigen Rechner spricht. Kein Domänen-Admin-Konto verwenden.';
 
 export async function rolloutPage(el, ctx) {
   let [creds, plans, rollouts, tokens, info] = await Promise.all([api('credentials'), api('plans'), api('rollouts'), api('tokens'), api('install-info')]);
@@ -81,7 +82,7 @@ export async function rolloutPage(el, ctx) {
   const roleNote = note('', 'Der Backup-Auftrag sichert nur den Host. VMs danach unter „Aufträge“ auswählen.');
   roleNote.hidden = true;
   const install = async (v, list) => {
-    const r = await api('rollouts', 'POST', { targets: list, method: v.method, cred_id: Number(v.cred_id), plan_id: Number(v.plan_id), group: v.group.trim() });
+    const r = await api('rollouts', 'POST', { targets: list, method: v.method, unverified: !!v.unverified, cred_id: Number(v.cred_id), plan_id: Number(v.plan_id), group: v.group.trim() });
     toast(r.queued === list.length ? 'Installation gestartet' : `${r.queued} von ${list.length} Installationen gestartet`);
     selected.clear();
     names.value = '';
@@ -95,17 +96,20 @@ export async function rolloutPage(el, ctx) {
     if (!list.length) throw new Error('Kein System ausgewählt.');
     return list;
   };
+  // Nur Windows weist sich mit einem Zertifikat aus
+  const certificate = h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'unverified' }),
+    h('span', {}, 'Zertifikat der Rechner ignorieren', h('small', {}, IGNORE)));
   const installForm = form([
     grid(field('Rolle', h('select', { name: 'role', onchange: (e) => { roleNote.hidden = e.target.value !== 'hyperv'; } }, options([['', 'PC oder Server'], ['hyperv', 'Hyper-V-Host']]))),
       field('Zugangsdaten', credSelect())),
-    roleNote,
+    roleNote, certificate,
     fold('Methode, Auftrag und Gruppe', grid(
-      field('Methode', h('select', { name: 'method' }, options([['auto', 'Automatisch'], ['winrm', 'WinRM'], ['ssh', 'SSH (Linux)']])), 'Automatisch nimmt WinRM nur über HTTPS mit vertrauenswürdigem Zertifikat. Ausdrücklich gewählt läuft es auch über HTTP, dann lässt sich der Rechner nicht prüfen: kein Domänen-Admin-Konto verwenden.'),
+      field('Methode', h('select', { name: 'method' }, options([['auto', 'Automatisch'], ['winrm', 'WinRM'], ['ssh', 'SSH (Linux)']])), null),
       field('Backup-Auftrag', h('select', { name: 'plan_id' }, options([[0, 'Keiner'], ...imagePlans.map((p) => [p.id, p.name])]))),
       field('Gruppe', h('input', { name: 'group' })))),
   ], 'Prüfen und installieren', async (v) => {
     const list = chosen();
-    const res = await api('rollouts/check', 'POST', { targets: list, method: v.method, cred_id: Number(v.cred_id), role: v.role });
+    const res = await api('rollouts/check', 'POST', { targets: list, method: v.method, unverified: !!v.unverified, cred_id: Number(v.cred_id), role: v.role });
     const good = res.filter((r) => r.ok).map((r) => r.target);
     const d = dialog('Prüfung', [
       h('p', {}, good.length === res.length ? 'Alle Systeme sind bereit.' : `${good.length} von ${res.length} Systemen sind bereit.`),
@@ -133,6 +137,7 @@ export async function rolloutPage(el, ctx) {
     ['Status', (r) => jobState(r.status)],
     ['Meldung', (r) => h('small', {}, r.message || '')], ['Zeit', (r) => when(r.updated)],
     ['', (r) => h('div', { class: 'inline' },
+      r.untrusted && r.status === 'failed' ? button('Zertifikat ignorieren', () => confirm('Zertifikat ignorieren', IGNORE, 'Ignorieren und installieren', async () => { await api(`rollouts/${r.id}/retry?unverified=1`, 'POST'); await loadHistory(); })) : null,
       r.status === 'failed' || r.status === 'waiting' ? button('Erneut versuchen', async () => { await api(`rollouts/${r.id}/retry`, 'POST'); await loadHistory(); }) : null,
       button('Entfernen', async () => { await api('rollouts/' + r.id, 'DELETE'); await loadHistory(); }))],
   ], rollouts || [], 'Noch keine Installation gestartet.'));

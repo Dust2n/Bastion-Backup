@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRightLeft,
   FolderSearch,
@@ -9,8 +9,17 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useQuick } from "./app";
-import { DiskSetup, StoreDisks, type Setup } from "./Disks";
-import { kinds, number, share, size, used, warnAt, type Volume } from "./model";
+import { DiskSetup, StoreDisks, TargetSetup, type Setup } from "./Disks";
+import {
+  kinds,
+  number,
+  share,
+  size,
+  used,
+  warnAt,
+  type Portal,
+  type Volume,
+} from "./model";
 import {
   Actions,
   Bar,
@@ -69,7 +78,7 @@ function useStoreActions() {
         open({
           name: "confirm",
           title: "Speicherziel entfernen",
-          text: `${v.name} aus Bastion Backup entfernen? Die Dateien ${v.kind === "disk" ? "auf den Festplatten" : "unter " + v.path} bleiben erhalten.`,
+          text: `${v.name} aus Bastion Backup entfernen? Die Dateien ${v.kind === "disk" ? "auf den Festplatten" : v.kind === "iscsi" ? "auf dem NAS" : "unter " + v.path} bleiben erhalten.`,
           label: "Entfernen",
           danger: true,
           run: () => act.removeStore(v),
@@ -156,7 +165,7 @@ export function StoreDetails({ id }: { id: number }) {
       <Facts
         rows={[
           ["Typ", kinds[v.kind] ?? v.kind],
-          v.kind !== "disk" && ["Pfad", v.path],
+          v.kind !== "disk" && [v.kind === "iscsi" ? "Ziel" : "Pfad", v.path],
           [
             "Frei",
             used(v) === null ? "–" : size(v.free) + " von " + size(v.total),
@@ -175,6 +184,7 @@ const types = [
   ["local", "Ordner", "Bereits eingehängt"],
   ["smb", "SMB/CIFS", "Windows-Freigabe"],
   ["nfs", "NFS", "Netzwerkfreigabe"],
+  ...(server ? [["iscsi", "iSCSI", "Laufwerk auf einem NAS"]] : []),
 ];
 export function StoreDialog({ store }: { store?: Volume }) {
   const { act } = useApp();
@@ -182,17 +192,21 @@ export function StoreDialog({ store }: { store?: Volume }) {
     [path, write] = useState(store?.path ?? ""),
     [browsing, browse] = useState(false),
     [setup, prepare] = useState<Setup>();
-  const disk = kind === "disk" && !store;
+  const target = useRef<Portal>(undefined);
+  const disk = ["disk", "iscsi"].includes(kind);
   return (
     <Modal
       title={store ? store.name + " bearbeiten" : "Speicherziel hinzufügen"}
     >
       <Form
         label={store ? "Speichern" : disk ? "Einrichten" : "Hinzufügen"}
-        off={disk && !setup}
+        off={disk && !store && !setup}
         submit={(f) =>
-          disk
-            ? act.setupDisks(f.name, setup!)
+          disk && !store
+            ? act.setupDisks(f.name, setup!).then((done) => {
+                target.current = undefined;
+                return done;
+              })
             : act.saveStore({
                 id: store?.id,
                 name: f.name,
@@ -205,7 +219,7 @@ export function StoreDialog({ store }: { store?: Volume }) {
         }
       >
         {!store && (
-          <div className={server ? "grid" : "grid three"}>
+          <div className="grid three">
             {types.map(([key, name, hint]) => (
               <Choice
                 key={key}
@@ -215,6 +229,7 @@ export function StoreDialog({ store }: { store?: Volume }) {
                 pick={() => {
                   pick(key);
                   write("");
+                  prepare(undefined);
                 }}
               />
             ))}
@@ -229,8 +244,11 @@ export function StoreDialog({ store }: { store?: Volume }) {
             placeholder="NAS 01"
           />
         </Field>
-        {disk && <DiskSetup change={prepare} />}
-        {kind !== "disk" && (
+        {!store && kind === "disk" && <DiskSetup change={prepare} />}
+        {!store && kind === "iscsi" && (
+          <TargetSetup change={prepare} open={target} />
+        )}
+        {!disk && (
           <Field
             label={kind === "local" ? "Pfad auf dem Server" : "Netzwerkpfad"}
             hint={

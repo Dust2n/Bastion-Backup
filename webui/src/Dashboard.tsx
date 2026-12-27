@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useApp } from "./app";
+import { Health } from "./Disks";
 import { Infrastructure } from "./Infrastructure";
 import Load from "./Load";
 import { number, share, size, used, warnAt, type Day } from "./model";
@@ -12,6 +13,7 @@ export default function Dashboard() {
       <Usage />
       <History />
       <Load />
+      <Health />
     </div>
   );
 }

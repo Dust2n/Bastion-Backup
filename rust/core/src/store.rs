@@ -744,6 +744,16 @@ impl Store {
         Ok(())
     }
 
+    /// Die Blöcke in der Reihenfolge, in der sie auf der Platte liegen. In
+    /// jeder anderen springt der Kopf einer Festplatte für jeden Block.
+    pub fn in_order(&self, ids: impl IntoIterator<Item = Id>) -> Vec<Id> {
+        let st = self.read();
+        let mut all: Vec<_> = ids.into_iter().map(|id| (st.idx.get(&id).map(|l| (l.pack, l.off)), id)).collect();
+        drop(st);
+        all.sort_unstable_by_key(|x| x.0);
+        all.into_iter().map(|x| x.1).collect()
+    }
+
     /// Kopiert einen Block unverändert, also noch verschlüsselt. Beide Speicher
     /// brauchen denselben Schlüssel. Liefert die Größe, 0 wenn er schon da ist.
     pub fn copy_to(&self, to: &Store, id: &Id) -> Result<u64> {

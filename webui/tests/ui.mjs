@@ -230,7 +230,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.waitForFunction(
       () => document.querySelector(".chart svg")?.clientWidth > 300,
     );
-    assert.equal(await p.locator(".chart").count(), 3);
+    assert.equal(await p.locator(".chart").count(), 4);
   });
   flow("Detailfenster", "Aufträge", async ({ p, click }) => {
     const dialog = p.locator("dialog");

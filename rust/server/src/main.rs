@@ -21,6 +21,7 @@ mod exports;
 mod files;
 mod http;
 mod imports;
+mod iscsi;
 mod jobs;
 mod machines;
 mod mail;
@@ -133,6 +134,7 @@ fn routes(s: App) -> Router {
         .route("/api/jobs", a(M::GET, Viewer, jobs::all))
         .route("/api/jobs/{id}", a(M::GET, Viewer, jobs::one))
         .route("/api/jobs/{id}/retry", a(M::POST, Operator, jobs::retry))
+        .route("/api/jobs/{id}/control", a(M::POST, Operator, jobs::control))
         .route("/api/jobs/{id}/cancel", a(M::POST, Files, jobs::cancel))
         .route("/api/restores", a(M::GET, Viewer, restores::all))
         .route("/api/restores.csv", a(M::GET, Viewer, restores::csv))
@@ -162,6 +164,9 @@ fn routes(s: App) -> Router {
         .route("/api/deletion-requests/{id}/reject", a(M::POST, Admin, deletion::reject))
         // Verwaltung
         .route("/api/storages", a(M::GET, Viewer, admin::storages).merge(a(M::POST, Admin, admin::storage_create)))
+        .route("/api/iscsi/find", a(M::POST, Admin, iscsi::find))
+        .route("/api/iscsi/connect", a(M::POST, Admin, iscsi::connect))
+        .route("/api/iscsi/disconnect", a(M::POST, Admin, iscsi::disconnect))
         .route("/api/disks", a(M::GET, Admin, disks::list).merge(a(M::POST, Admin, disks::create)))
         .route("/api/storages/{id}/disk", a(M::POST, Admin, disks::replace))
         .route("/api/storages/browse", a(M::GET, Admin, admin::storage_browse))
@@ -352,6 +357,7 @@ async fn serve(o: Options) -> Result<()> {
     let close = tokio::task::spawn_blocking(move || {
         let _ = scheduler.join();
         s.close_stores();
+        disks::park(&s);
     });
     match tokio::time::timeout(Duration::from_secs(30), close).await {
         Ok(r) => r?,

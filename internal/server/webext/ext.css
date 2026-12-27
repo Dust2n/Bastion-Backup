@@ -25,6 +25,7 @@ section[data-ext]>h2>button{display:none}
 .ext .media .block h3{display:flex;align-items:center;justify-content:space-between;gap:15px}
 .ext td .inline{justify-content:flex-end}
 .ext td small{white-space:normal}
+.ext .check small{display:block}
 .ext-notices{display:grid;gap:12px}
 .ext-checks{display:grid;gap:11px;max-height:50vh;overflow:auto;margin-bottom:22px}
 .ext-checks summary{display:flex;align-items:center;gap:15px}
