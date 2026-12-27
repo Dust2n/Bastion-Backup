@@ -1,7 +1,7 @@
 //! Überträgt Blöcke, die das Ziel noch nicht hat.
 //!
-//! Ein Thread fragt für viele Blöcke auf einmal, welche fehlen, vier
-//! verdichten und schicken sie.
+//! Ein Thread fragt für viele Blöcke auf einmal, welche fehlen, acht
+//! verdichten sie und schicken sie gebündelt.
 
 use crate::client::{Store, status};
 use anyhow::{Context, Result, bail};
@@ -13,11 +13,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{Scope, sleep};
 use std::time::{Duration, Instant};
 
-const WORKERS: usize = 4;
+const WORKERS: usize = 8;
 /// So viele Blöcke stehen in einer Frage an den Server. Sie liegen bis zur
 /// Antwort im Speicher.
 const BATCH: usize = 256;
 const BATCH_BYTES: usize = 32 << 20;
+/// Unverdichtete Größe eines Bündels. Ist die Bandbreite begrenzt, sind sie
+/// kleiner, damit die Leitung zwischendurch frei wird.
+const BUNDLE: usize = 4 << 20;
+const SMALL_BUNDLE: usize = 1 << 20;
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -157,15 +161,16 @@ impl Shared {
         unreachable!()
     }
 
-    fn send(&self, z: &mut zstd::bulk::Compressor, id: Id, b: &[u8]) -> Result<()> {
-        let z = z.compress(b)?;
-        self.cancel.pass(z.len())?;
-        self.retry(|| self.store.put(id, &z))?;
-        self.new_bytes.fetch_add(z.len() as i64, Relaxed);
+    fn send(&self, z: &mut zstd::bulk::Compressor, bundle: Vec<Item>) -> Result<()> {
+        let blocks = bundle.into_iter().map(|(id, b)| Ok((id, z.compress(&b)?))).collect::<Result<Vec<_>>>()?;
+        let n = blocks.iter().map(|b| b.1.len()).sum();
+        self.cancel.pass(n)?;
+        self.retry(|| self.store.put_all(&blocks))?;
+        self.new_bytes.fetch_add(n as i64, Relaxed);
         Ok(())
     }
 
-    fn flush(&self, batch: &mut Vec<Item>, to: &Sender<Item>) {
+    fn flush(&self, batch: &mut Vec<Item>, to: &Sender<Vec<Item>>) {
         let batch = std::mem::take(batch);
         if batch.is_empty() || self.stopped() {
             return;
@@ -174,13 +179,15 @@ impl Shared {
         match self.retry(|| self.store.missing(&ids)) {
             Ok(m) => {
                 let m: HashSet<_> = m.into_iter().collect();
-                batch.into_iter().filter(|i| m.contains(&i.0)).for_each(|i| _ = to.send(i));
+                let most = if self.cancel.kbps() == 0 { BUNDLE } else { SMALL_BUNDLE };
+                let new = batch.into_iter().filter(|i| m.contains(&i.0));
+                bundles(new, most).into_iter().for_each(|b| _ = to.send(b));
             }
             Err(e) => self.fail(e),
         }
     }
 
-    fn ask(&self, pending: &Receiver<Item>, to: &Sender<Item>) {
+    fn ask(&self, pending: &Receiver<Item>, to: &Sender<Vec<Item>>) {
         let (mut batch, mut bytes, mut since) = (vec![], 0, Instant::now());
         const WAIT: Duration = Duration::from_millis(200);
         loop {
@@ -205,6 +212,20 @@ impl Shared {
     }
 }
 
+/// Fasst Blöcke zu Bündeln zusammen. Ein größerer Block bleibt allein.
+fn bundles(all: impl Iterator<Item = Item>, most: usize) -> Vec<Vec<Item>> {
+    let (mut out, mut size) = (vec![], usize::MAX);
+    for i in all {
+        size = size.saturating_add(i.1.len());
+        if size > most {
+            size = i.1.len();
+            out.push(vec![]);
+        }
+        out.last_mut().expect("gerade angelegt").push(i);
+    }
+    out
+}
+
 pub struct Uploader {
     shared: Arc<Shared>,
     pending: Sender<Item>,
@@ -224,7 +245,7 @@ impl Uploader {
             new_bytes: AtomicI64::new(0),
         });
         let (pending, asked) = bounded(16);
-        let (to, work) = bounded::<Item>(4);
+        let (to, work) = bounded::<Vec<Item>>(2);
         let (alive, done) = bounded::<()>(0);
         let s = shared.clone();
         scope.spawn(move || s.ask(&asked, &to));
@@ -236,10 +257,10 @@ impl Uploader {
                     Ok(z) => z,
                     Err(e) => return s.fail(e.into()),
                 };
-                for (id, b) in work {
+                for bundle in work {
                     // nach einem Fehler nur noch leeren, damit niemand wartet
                     if !s.stopped() {
-                        s.send(&mut z, id, &b).unwrap_or_else(|e| s.fail(e));
+                        s.send(&mut z, bundle).unwrap_or_else(|e| s.fail(e));
                     }
                 }
             });
@@ -284,6 +305,16 @@ impl Uploader {
 mod tests {
     use super::*;
     use std::thread::spawn;
+
+    #[test]
+    fn bundled() {
+        let sizes = |all: &[usize]| {
+            let all = all.iter().map(|n| (Id([0; 32]), vec![0; *n]));
+            bundles(all, 10).iter().map(|b| b.iter().map(|i| i.1.len()).collect()).collect::<Vec<Vec<_>>>()
+        };
+        assert_eq!(sizes(&[4, 6, 1, 30, 0, 10, 2]), [vec![4, 6], vec![1], vec![30], vec![0, 10], vec![2]]);
+        assert!(sizes(&[]).is_empty());
+    }
 
     #[test]
     fn pause_and_limit() {

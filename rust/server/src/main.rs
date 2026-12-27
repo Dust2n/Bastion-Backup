@@ -88,6 +88,7 @@ fn routes(s: App) -> Router {
         .route("/api/agent/jobs/{id}/guest", agent(M::GET, vmrestore::guest).merge(agent(M::POST, vmrestore::guest)))
         .route("/api/agent/jobs/{id}/identity", either(M::POST, clones::identity))
         .route("/api/agent/chunks/missing", agent(M::POST, agents::missing))
+        .route("/api/agent/chunks/bundle", agent_chunk(M::POST, agents::put_bundle))
         .route("/api/agent/chunks/{id}", agent_chunk(M::PUT, agents::put_chunk).merge(either(M::GET, agents::get_chunk)))
         .route("/api/agent/snapshots", agent(M::POST, agents::post_snapshot))
         .route("/api/agent/snapshots/{id}", either(M::GET, agents::get_snapshot))

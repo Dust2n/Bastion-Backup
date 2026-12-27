@@ -242,7 +242,8 @@ def main():
     b = nobody.call("POST", "/api/rescue/backup", machine, me)
     refused(409, nobody, "POST", "/api/rescue/backup", {**machine, "agent_id": b["agent_id"]}, me)
     tok, own = {"Authorization": f"Bearer backup:{b['token']}"}, f"/api/agent/jobs/{b['job_id']}"
-    assert nobody.call("POST", "/api/agent/chunks/missing", {"ids": []}, tok) is not None
+    assert nobody.call("POST", "/api/agent/chunks/missing", {"ids": []}, tok)["bundles"]
+    assert "Bündel" in refused(400, nobody, "POST", "/api/agent/chunks/bundle", {"kein": "Bündel" * 20}, tok)
     assert not nobody.call("POST", own + "/progress", {"percent": 5}, tok).get("cancel")
     refused(403, nobody, "POST", f"/api/agent/jobs/{b['job_id'] - 1}/progress", {}, tok)
     refused(403, nobody, "POST", "/api/agent/poll", {}, tok)
@@ -251,6 +252,7 @@ def main():
     s.call("POST", f"/api/jobs/{b['job_id']}/cancel")
     assert nobody.call("POST", own + "/progress", {"percent": 6}, tok)["cancel"], "Abbruch kommt nicht an"
     refused(401, nobody, "POST", "/api/agent/chunks/missing", {"ids": []}, tok)
+    refused(401, nobody, "POST", "/api/agent/chunks/bundle", {}, tok)
     nobody.call("POST", own + "/result", {"success": False, "message": "abgebrochen"}, tok)
     refused(401, nobody, "POST", own + "/progress", {}, tok)
     assert s.get(f"/api/jobs/{b['job_id']}")["status"] == "canceled"

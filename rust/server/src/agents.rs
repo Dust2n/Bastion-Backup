@@ -423,7 +423,7 @@ pub fn missing(s: &App, r: &Req, p: &Principal) -> Reply {
     }
     backing_up(s, p)?;
     let (st, _) = store(s, p)?;
-    json(&json!({"missing": q.ids.iter().filter(|id| !st.has(id)).collect::<Vec<_>>()}))
+    json(&json!({"missing": q.ids.iter().filter(|id| !st.has(id)).collect::<Vec<_>>(), "bundles": true}))
 }
 
 fn chunk_id(r: &Req) -> Result<Id, Fail> {
@@ -433,15 +433,38 @@ fn chunk_id(r: &Req) -> Result<Id, Fail> {
 pub fn put_chunk(s: &App, r: &Req, p: &Principal) -> Reply {
     let id = chunk_id(r)?;
     backing_up(s, p)?;
+    put_all(s, p, &[(id, &r.body)])
+}
+
+/// Mehrere Blöcke, je Nummer, Länge und verdichteter Inhalt.
+pub fn put_bundle(s: &App, r: &Req, p: &Principal) -> Reply {
+    backing_up(s, p)?;
+    put_all(s, p, &unbundle(&r.body).context("Bündel nicht lesbar").code(400)?)
+}
+
+fn unbundle(mut b: &[u8]) -> Option<Vec<(Id, &[u8])>> {
+    let mut out = vec![];
+    while !b.is_empty() {
+        let (id, rest) = b.split_first_chunk()?;
+        let (len, rest) = rest.split_first_chunk()?;
+        let (z, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+        out.push((Id(*id), z));
+        b = rest;
+    }
+    Some(out)
+}
+
+fn put_all(s: &Server, p: &Principal, blocks: &[(Id, &[u8])]) -> Reply {
     let (st, _) = store(s, p)?;
+    let size: usize = blocks.iter().map(|b| b.1.len()).sum();
     if let Some((free, reserve)) = space(st.dir())
-        && free - (r.body.len() as i64) < reserve
-        && !st.has(&id)
+        && free - (size as i64) < reserve
+        && blocks.iter().any(|b| !st.has(&b.0))
     {
         // 507 beendet die Sicherung ohne neuen Versuch
         return fail(507, storage_full(free, reserve));
     }
-    st.put_compressed(id, &r.body).code(400)?;
+    blocks.iter().try_for_each(|(id, z)| st.put_compressed(*id, z)).code(400)?;
     empty()
 }
 
@@ -698,4 +721,17 @@ pub fn time(_: &App, _: &Req, (): &()) -> Reply {
         zones.push(json!({"from": 0, "offset": tz.to_offset(first).seconds()}));
     }
     json(&json!({"now": now.as_second(), "zones": zones, "version": crate::VERSION}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle() {
+        let b = [&[7; 32][..], &2u32.to_le_bytes(), b"ab", &[8; 32], &0u32.to_le_bytes()].concat();
+        assert_eq!(unbundle(&b).unwrap(), [(Id([7; 32]), &b"ab"[..]), (Id([8; 32]), &b""[..])]);
+        assert_eq!(unbundle(&[]).unwrap(), []);
+        assert!((1..b.len()).filter(|n| *n != 38).all(|n| unbundle(&b[..n]).is_none()), "abgeschnitten");
+    }
 }
