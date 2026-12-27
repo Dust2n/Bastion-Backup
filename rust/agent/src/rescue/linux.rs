@@ -5,6 +5,7 @@ use super::ui::Server;
 use crate::report::Report;
 use crate::say;
 use crate::system::{keep_modes, mkfs, run, uefi};
+use crate::walk::mft::complete_indexes;
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::layout::{self, Machine, Partition, Planned};
 use bastion_core::model::{Snapshot, nullable};
@@ -543,6 +544,8 @@ pub struct Mounts {
     /// Volume in der Sicherung → Ordner
     pub dirs: HashMap<String, PathBuf>,
     order: Vec<PathBuf>,
+    /// Geräte mit NTFS
+    ntfs: Vec<String>,
     /// Volume in der Sicherung → Gerät
     devices: BTreeMap<String, String>,
     /// Partition, von der ein Windows startet: EFI, „System-reserviert“ oder
@@ -553,6 +556,8 @@ pub struct Mounts {
 impl Drop for Mounts {
     fn drop(&mut self) {
         self.order.iter().rev().for_each(|d| _ = run("umount", &["-l", &d.to_string_lossy()]));
+        // Misslingt es, startet Windows trotzdem und korrigiert es selbst
+        self.ntfs.iter().for_each(|d| _ = complete_indexes(Path::new(d)));
     }
 }
 
@@ -569,7 +574,7 @@ pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
         let _ = run("partprobe", &[&j.disk.path]);
     }
     let mut vols: Vec<_> = jobs.iter().map(|j| format(j, windows)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
-    let mut m = Mounts { dirs: HashMap::new(), order: vec![], devices: BTreeMap::new(), boot: None };
+    let mut m = Mounts { dirs: HashMap::new(), order: vec![], ntfs: vec![], devices: BTreeMap::new(), boot: None };
     if windows {
         let start = jobs[0].start().map(|i| part_path(&jobs[0].disk.path, i + 1));
         for (i, v) in vols.iter().enumerate().filter(|(_, v)| !v.part.volume.is_empty() || ["esp", "boot"].contains(&&*v.part.role)) {
@@ -580,6 +585,9 @@ pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
             let (kind, options) = if esp { ("vfat", "rw") } else { ("ntfs-3g", "rw,noatime,big_writes,streams_interface=windows") };
             run("mount", &["-t", kind, "-o", options, &v.dev, &dir.to_string_lossy()])?;
             m.order.push(dir.clone());
+            if !esp {
+                m.ntfs.push(v.dev.clone());
+            }
             if start.as_ref() == Some(&v.dev) {
                 m.boot = Some(dir.clone());
             }

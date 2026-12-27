@@ -15,7 +15,7 @@ Ergebnis in `dist\<os>-<arch>\`: `bastion-server(.exe)`, `bastion-agent(.exe)`, 
 go test ./...
 go vet ./...
 ```
-Die CI macht außerdem mit den fertigen Paketen den Praxistest `tools/praxistest.py`: letztes Release installieren, sichern, aktualisieren, zurückspielen, exportieren und importieren, Server verlieren und wieder aufbauen. Danach vergleicht er jede Datei. Er läuft nur auf einem System ohne Bastion.
+Die CI macht außerdem mit den fertigen Paketen den Praxistest `tools/praxistest.py`: letztes Release installieren, sichern, aktualisieren, zurückspielen, exportieren und importieren, Server verlieren und wieder aufbauen. Danach vergleicht er jede Datei. Er läuft nur auf einem System ohne Bastion. Bei einem Pull Request baut die CI Pakete nur, wenn sich an deren Bau, den Bibliotheken oder der Datenbank etwas ändert. Auf `main` und beim Release laufen immer alle Prüfungen.
 
 Neue Versionen der Bibliotheken schlägt Dependabot wöchentlich als Pull Request vor. Ändert ein Vorschlag die Weboberfläche, meldet die CI einen veralteten Build. Dann die Oberfläche neu bauen, siehe `webui/README.md`.
 

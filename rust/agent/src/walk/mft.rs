@@ -1,14 +1,19 @@
 //! Liest einzelne Ströme direkt von einer Partition mit NTFS: gepackte
-//! Systemdateien und Lücken gibt `ntfs-3g` nicht heraus.
+//! Systemdateien und Lücken gibt `ntfs-3g` nicht heraus. Dazu eine Korrektur
+//! an großen Ordnern, die es angelegt hat.
 
-use std::fs::File;
+use rustix::fs::OFlags;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::Arc;
+use std::thread::sleep;
+use std::time::Duration;
 
 pub const DATA: u32 = 0x80;
 const LIST: u32 = 0x20;
+const BITMAP: u32 = 0xb0;
 const END: u32 = 0xffff_ffff;
 
 fn bad() -> io::Error {
@@ -70,6 +75,8 @@ struct Attribute<'a> {
     kind: u32,
     name: &'a [u8],
     b: &'a [u8],
+    /// Wo es im Datensatz beginnt.
+    at: usize,
 }
 
 pub struct Volume {
@@ -105,7 +112,7 @@ fn attributes(b: &[u8]) -> io::Result<Vec<Attribute<'_>>> {
         let len = int(b, at + 4, 4)? as usize;
         let a = b.get(at..at.saturating_add(len)).filter(|a| a.len() >= 24).ok_or_else(bad)?;
         let (n, from) = (2 * usize::from(a[9]), int(a, 10, 2)? as usize);
-        out.push(Attribute { kind, name: a.get(from..from + n).ok_or_else(bad)?, b: a });
+        out.push(Attribute { kind, name: a.get(from..from + n).ok_or_else(bad)?, b: a, at });
         at += len;
     }
 }
@@ -129,7 +136,10 @@ impl Stream {
 
 impl Volume {
     pub fn open(dev: &Path) -> io::Result<Self> {
-        let dev = File::open(dev)?;
+        Self::new(File::open(dev)?)
+    }
+
+    fn new(dev: File) -> io::Result<Self> {
         let mut b = [0; 512];
         dev.read_exact_at(&mut b, 0)?;
         let per = u64::from(b[13]);
@@ -200,6 +210,15 @@ impl Volume {
         all.get(i).filter(|r| r.first <= c).ok_or_else(bad)
     }
 
+    /// Wo auf der Platte die Stelle `pos` liegt und wie viel dort folgt. Ohne
+    /// Ort ist es eine Lücke.
+    fn place(&self, all: &[Run], pos: u64) -> io::Result<(Option<u64>, u64)> {
+        let r = self.run(all, pos)?;
+        let inside = pos - r.first * self.cluster;
+        let at = |lcn: u64| lcn.checked_mul(self.cluster).and_then(|b| b.checked_add(inside)).ok_or_else(bad);
+        Ok((r.at.map(at).transpose()?, r.len * self.cluster - inside))
+    }
+
     pub fn read(&self, s: &Stream, at: u64, b: &mut [u8]) -> io::Result<usize> {
         let want = s.size.saturating_sub(at).min(b.len() as u64) as usize;
         let b = &mut b[..want];
@@ -218,16 +237,12 @@ impl Volume {
                 b[done..].fill(0);
                 break;
             }
-            let r = self.run(runs, pos)?;
-            let inside = pos - r.first * self.cluster;
-            let n = (r.len * self.cluster - inside).min(s.valid - pos).min((want - done) as u64) as usize;
+            let (from, left) = self.place(runs, pos)?;
+            let n = left.min(s.valid - pos).min((want - done) as u64) as usize;
             let part = &mut b[done..done + n];
-            match r.at {
+            match from {
                 None => part.fill(0),
-                Some(lcn) => {
-                    let from = lcn.checked_mul(self.cluster).and_then(|b| b.checked_add(inside)).ok_or_else(bad)?;
-                    self.dev.read_exact_at(part, from)?;
-                }
+                Some(from) => self.dev.read_exact_at(part, from)?,
             }
             done += n;
         }
@@ -247,6 +262,66 @@ impl Volume {
             at = to;
         }
         Ok(None)
+    }
+}
+
+/// Wächst ein Ordner, verlängert `ntfs-3g` die Belegung seines Index um acht
+/// Bytes, beschreibt davon aber nur eines. `chkdsk` hält ihn dann für
+/// beschädigt. Schreibt auch die übrigen und liefert, wie viele Ordner das
+/// betraf. Das Laufwerk darf nicht eingehängt sein.
+pub fn complete_indexes(dev: &Path) -> io::Result<usize> {
+    // Nach dem Aushängen gibt `ntfs-3g` das Laufwerk erst einen Moment später frei
+    let excl = OFlags::EXCL.bits() as i32;
+    let mut tries = 0;
+    let dev = loop {
+        match OpenOptions::new().read(true).write(true).custom_flags(excl).open(dev) {
+            Err(e) if e.kind() == io::ErrorKind::ResourceBusy && tries < 50 => tries += 1,
+            r => break r?,
+        }
+        sleep(Duration::from_millis(200));
+    };
+    let v = Volume::new(dev)?;
+    let mut b = vec![0; (1 << 20) / v.record * v.record];
+    let (mut at, mut done) = (0, 0);
+    loop {
+        let n = v.read(&v.mft, at, &mut b)?;
+        for (i, r) in b[..n].chunks_exact_mut(v.record).enumerate() {
+            // Unbenutzt oder nie beschrieben
+            if !r.starts_with(b"FILE") || r[22] & 1 == 0 || fixup(r).is_err() {
+                continue;
+            }
+            done += v.complete(r, at + (i * v.record) as u64)?;
+        }
+        at += n as u64;
+        if n < b.len() {
+            v.dev.sync_all()?;
+            return Ok(done);
+        }
+    }
+}
+
+impl Volume {
+    /// `at` ist die Stelle des Datensatzes in der Dateitabelle.
+    fn complete(&self, record: &[u8], at: u64) -> io::Result<usize> {
+        let mut done = 0;
+        for a in attributes(record)?.iter().filter(|a| a.kind == BITMAP && !a.name.is_empty()) {
+            let s = Stream::new(a)?;
+            let Data::Runs(all) = &s.data else { continue };
+            if !(1..8).contains(&s.size.saturating_sub(s.valid)) {
+                continue;
+            }
+            for pos in s.valid..s.size {
+                let to = self.place(all, pos)?.0.ok_or_else(bad)?;
+                self.dev.write_all_at(&[0], to)?;
+            }
+            // Nur die untere Hälfte: Dahinter können die Prüfbytes des Sektors stehen
+            let size = u32::try_from(s.size).map_err(|_| bad())?;
+            let Data::Runs(mft) = &self.mft.data else { return Err(bad()) };
+            let to = self.place(mft, at + a.at as u64 + 56)?.0.ok_or_else(bad)?;
+            self.dev.write_all_at(&size.to_le_bytes(), to)?;
+            done += 1;
+        }
+        Ok(done)
     }
 }
 
@@ -274,6 +349,17 @@ impl Read for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BASTION_TO=… (Laufwerk oder Abbild mit NTFS)
+    #[test]
+    #[ignore = "braucht ein Laufwerk mit NTFS"]
+    fn indexes() {
+        let dev = std::env::var("BASTION_TO").unwrap();
+        let begun = std::time::Instant::now();
+        let n = complete_indexes(Path::new(&dev)).unwrap();
+        println!("{n} Ordner, {:.2} s", begun.elapsed().as_secs_f64());
+        assert_eq!(complete_indexes(Path::new(&dev)).unwrap(), 0);
+    }
 
     #[test]
     fn mapping() {
