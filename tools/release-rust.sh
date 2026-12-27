@@ -49,6 +49,7 @@ for a in amd64; do
   install -m644 dist/werkzeuge/LIZENZEN.txt "$app/tools/"
   cp -r rescue "$app/"
   install -m644 dist/medium/{bastion-rescue-linux.iso,medium.json} "$app/rescue/linux/"
+  install -Dm644 dist/medium/pxe/* -t "$app/rescue/linux/pxe"
   find "$app/rescue" -type f -exec chmod 644 {} +
   find "$app/rescue" -name '*.sh' -exec chmod 755 {} +
   install -Dm644 packaging/deb/bastion-server.service -t "$p/usr/lib/systemd/system"

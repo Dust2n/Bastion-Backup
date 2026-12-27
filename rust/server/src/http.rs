@@ -328,7 +328,9 @@ pub fn piece(r: &Req, path: &Path, part: Option<(u64, u64)>, (at, patch): (u64, 
         return fail(404, "404 page not found");
     };
     let (base, size) = part.unwrap_or((0, f.metadata()?.len()));
-    let from = r.header("range").strip_prefix("bytes=").and_then(|v| v.strip_suffix('-')).and_then(|v| v.parse().ok());
+    let from = r.header("range").strip_prefix("bytes=").and_then(|v| v.split_once('-'));
+    // Nur bis zum Ende, ein Stück aus der Mitte braucht niemand
+    let from = from.filter(|(_, end)| end.is_empty() || end.parse() == Ok(size - 1)).and_then(|(from, _)| from.parse().ok());
     let from: Option<u64> = from.filter(|f| *f < size);
     let start = from.unwrap_or(0);
     let mut a = stream(Some(size - start), path.display().to_string(), move |w| {

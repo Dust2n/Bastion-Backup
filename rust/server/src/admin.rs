@@ -583,6 +583,9 @@ pub fn settings_save(s: &App, r: &Req, u: &User) -> Reply {
     if let Some(pw) = q.get("smtp_pass").filter(|p| !p.is_empty()) {
         s.db.set_setting("smtp_pass", &STANDARD.encode(s.seal(pw)?))?;
     }
+    if q.keys().any(|k| k.starts_with("pxe_")) {
+        crate::pxe::apply(s);
+    }
     s.db.audit(&u.name, "settings", &changed.join(", "));
     ok()
 }

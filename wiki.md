@@ -101,7 +101,6 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 | `repo\` | Standard-Speicherziel |
 | `agents\<os>-<arch>\` | Agent-Programme für Verteilung und Updates |
 | `rescue\` | `winpe.wim`, `winpe-bcd`, `winpe-boot.sdi`, ISO, Linux-Kernel/initrd |
-| `pxe\` | iPXE und wimboot |
 | `snapshots\`, `cache\` | Kopien der Backup-Beschreibungen, Index für den Backup-Browser |
 | `server.log` | Server-Protokoll |
 | `initial-admin-password.txt` | Startpasswort des Benutzers `admin` |
@@ -485,7 +484,16 @@ Ein Rettungssystem ab 0.8.0+rc11 holt sich beim Start die aktuelle Fassung vom S
 
 ### Netzwerkstart
 
-`rescue\pxe\fetch-ipxe.ps1 -Out <data>\pxe` lädt iPXE, danach unter **Rettungssysteme** einschalten. Rechner bekommen das Menü per proxyDHCP.
+Rechner starten das Linux-Rettungssystem ohne USB-Stick. Alles Nötige liegt dem Server bei, Internet braucht er dafür nicht.
+
+1. **Verwaltung → Rettungssysteme → Netzwerkstart einschalten** und speichern. Es gilt sofort. Die Seite zeigt, auf welcher Adresse er läuft, oder was ihn hindert, zum Beispiel ein belegter Port.
+2. Den Rechner vom Netz starten (Startmenü der Firmware, oft F12). Er landet ohne Rückfrage im Rettungssystem und kennt den Server schon.
+
+- **Achtung:** Rechner, die zuerst vom Netz starten, landen bei jedem Start im Rettungssystem, solange der Netzwerkstart an ist. Danach also wieder ausschalten oder in der Firmware die Festplatte nach vorn stellen.
+- Er geht mit UEFI, auch mit Secure Boot, und mit altem BIOS. Der Rechner braucht mindestens 2 GB Arbeitsspeicher.
+- Der vorhandene DHCP-Server bleibt unverändert: Bastion nennt den Rechnern nur den Startserver (proxyDHCP). Rechner und Server müssen dafür im selben Netz sein. Sonst im DHCP-Server die Optionen 66 und 67 eintragen, die Werte stehen unter „Erweitert“.
+- Hat der Server mehrere Netze, dort auch die richtige IP-Adresse angeben.
+- WinPE startet nicht über das Netz, nur von USB-Stick oder ISO.
 
 ### Bedienung
 Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf US).

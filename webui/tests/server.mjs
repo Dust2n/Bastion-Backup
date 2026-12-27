@@ -215,6 +215,7 @@ const answers = {
     agent_win: "0.8.0+rc10",
     linux_built: { agent: "0.8.0+rc9" },
     agent_linux: "0.8.0+rc10",
+    pxe: { on: false, ip: null, errors: [] },
   },
 };
 const event = {

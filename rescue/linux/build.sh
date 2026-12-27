@@ -32,8 +32,8 @@ KEYS=/usr/share/keyrings/debian-archive-keyring.gpg
 for t in debootstrap cpio zstd grub-mkimage xorriso mformat; do command -v $t >/dev/null || { echo "$t fehlt. Siehe Voraussetzungen oben in dieser Datei"; exit 1; }; done
 
 WORK=$(mktemp -d /tmp/bastion-rescue.XXXX)
-ROOT="$WORK/root"
-trap 'umount -l "$ROOT/proc" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+ROOT="$WORK/root" NETZ="$WORK/netz"
+trap 'umount "$ROOT/dev/null" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 BOOT="$WORK/boot"
 mkdir -p "$OUT"
 
@@ -48,15 +48,30 @@ else
     "$SUITE" "$ROOT" "$MIRROR"
 
   echo "== Signierter Starter"
+  # apt prüft Signaturen nur mit /dev/null, unter /tmp sind Gerätedateien oft gesperrt
+  mount --bind /dev/null "$ROOT/dev/null"
   chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed grub-efi-amd64-signed shim-helpers-amd64-signed' 2>/dev/null
   for d in "$ROOT"/tmp/*.deb; do
     dpkg-deb -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' "$d" >> "$WORK/pakete"
     dpkg-deb -x "$d" "$BOOT"
     rm "$d"
   done
+
+  # Erst das GRUB aus Debian 13 kann HTTP und findet den Server auch dann, wenn
+  # ein anderer Rechner die Adressen vergibt. iPXE ist für das alte BIOS
+  echo "== Starter für das Netz"
+  echo "deb $MIRROR trixie main" > "$ROOT/etc/apt/sources.list.d/trixie.list"
+  chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed/trixie grub-efi-amd64-signed/trixie ipxe/trixie'
+  rm "$ROOT/etc/apt/sources.list.d/trixie.list"
+  umount "$ROOT/dev/null"
+  for d in "$ROOT"/tmp/*.deb; do
+    dpkg-deb -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' "$d" >> "$WORK/pakete"
+    dpkg-deb -x "$d" "$NETZ"
+    rm "$d"
+  done
   rm -rf "$ROOT"/var/cache/apt/* "$ROOT"/var/lib/apt/lists/*
   if [ -n "$BASIS" ]; then
-    tar --zstd -C "$WORK" --one-file-system -cpf "$BASIS.neu" root boot pakete
+    tar --zstd -C "$WORK" --one-file-system -cpf "$BASIS.neu" root boot netz pakete
     mv "$BASIS.neu" "$BASIS"
   fi
 fi
@@ -136,7 +151,7 @@ dpkg-query --admindir="$ROOT/var/lib/dpkg" -W --showformat='${Package} ${Version
   echo "Der Starter für altes BIOS stammt aus grub-pc-bin $(dpkg-query -W -f '${Version}' grub-pc-bin) von $(. /etc/os-release; echo "$PRETTY_NAME")."
 } > "$ISOD/lizenzen/PAKETE.txt"
 mkdir "$WORK/doc"
-for d in "$ROOT" "$BOOT"; do (cd "$d/usr/share/doc" && find . -name 'copyright*' ! -type d -exec cp --parents -L -t "$WORK/doc" {} + 2>/dev/null) || true; done
+for d in "$ROOT" "$BOOT" "$NETZ"; do (cd "$d/usr/share/doc" && find . -name 'copyright*' ! -type d -exec cp --parents -L -t "$WORK/doc" {} + 2>/dev/null) || true; done
 cp -r "$ROOT/usr/share/common-licenses" "$WORK/doc/"
 tar -C "$WORK/doc" --sort=name --owner=0 --group=0 -czf "$ISOD/lizenzen/lizenzen.tar.gz" .
 
@@ -147,6 +162,10 @@ find "$ROOT/usr/share/locale" -mindepth 1 -maxdepth 1 ! -name 'de*' ! -name 'en*
 KVER=$(ls "$ROOT/lib/modules" | head -n1)
 cp "$ROOT/boot/vmlinuz-$KVER" "$OUT/linux-vmlinuz"
 rm -rf "$ROOT/boot"/*
+
+install -Dm644 "$NETZ/usr/lib/shim/shimx64.efi.signed" "$OUT/pxe/shimx64.efi"
+install -Dm644 "$NETZ/usr/lib/grub/x86_64-efi-signed/grubnetx64.efi.signed" "$OUT/pxe/grubx64.efi"
+install -Dm644 "$NETZ/usr/lib/ipxe/undionly.kpxe" "$OUT/pxe/undionly.kpxe"
 
 echo "== Initramfs packen"
 (cd "$ROOT" && find . -xdev | cpio -o -H newc --quiet | zstd -T0 -15 -q) > "$OUT/linux-initrd.img"
@@ -197,6 +216,6 @@ initrd=$(stelle boot/initrd.img)
 printf '{"agent":"%s","built":%s,"config":%s,"kernel":%s,"initrd":%s}\n' \
   "$version" "$(date +%s)" "$config" "$kernel" "$initrd" > "$OUT/medium.json"
 
-ls -lh "$OUT"/linux-vmlinuz "$OUT"/linux-initrd.img "$OUT"/bastion-rescue-linux.iso
+ls -lh "$OUT"/pxe/* "$OUT"/linux-vmlinuz "$OUT"/linux-initrd.img "$OUT"/bastion-rescue-linux.iso
 cat "$OUT/medium.json"
 echo "Fertig. Hinweis: Das Rettungssystem läuft komplett im RAM und benötigt mindestens 2 GB Arbeitsspeicher."

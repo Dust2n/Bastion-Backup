@@ -403,7 +403,7 @@ def upload(s, body, want=200):
 
 def rescue_system(s):
     status = s.get("/api/rescue-status")
-    assert not status["winpe"] and status["pxe_enabled"], status
+    assert not status["winpe"] and status["pxe"] == {"on": True, "ip": "192.0.2.10", "errors": []}, status
     refused(400, s, "GET", "/api/rescue/kit/winpe")  # noch kein Agent bereitgestellt
     refused(400, s, "GET", "/api/rescue/kit/linux")  # liegt dem Server bei
     for platform, name in (("linux-amd64", "bastion-agent"), ("windows-amd64", "bastion-agent.exe")):
@@ -478,24 +478,33 @@ def rescue_system(s):
 MEDIUM = os.urandom(5000) + b"linux /boot/vmlinuz quiet @BASTION@".ljust(400) + os.urandom(20_000)
 
 
+LOADERS = {name: os.urandom(200_000) for name in ("shimx64.efi", "grubx64.efi", "undionly.kpxe")}
+
+
 def supplied_medium(folder):
     os.makedirs(folder)
     with open(folder + "/bastion-rescue-linux.iso", "wb") as f:
         f.write(MEDIUM)
     with open(folder + "/medium.json", "w") as f:
         json.dump({"agent": "9.9.9", "built": 1798000000, "config": [5000, 400], "kernel": [6000, 3000], "initrd": [10_000, 15_000]}, f)
+    os.makedirs(folder + "/pxe")
+    for name in LOADERS:
+        with open(f"{folder}/pxe/{name}", "wb") as f:
+            f.write(LOADERS[name])
 
 
 def network_boot(s):
-    os.makedirs(p.DATA + "/pxe", exist_ok=True)
-    loader = os.urandom(200_000)
-    with open(p.DATA + "/pxe/ipxe.efi", "wb") as f:
-        f.write(loader)
+    loader = LOADERS["shimx64.efi"]
     menu = urllib.request.urlopen("http://192.0.2.10:8080/pxe/boot.ipxe").read().decode()
-    assert "item linux" in menu and "WinPE): nicht bereit" in menu and f"bastion.server={p.BASE}" in menu, menu
-    assert urllib.request.urlopen("http://192.0.2.10:8080/pxe/ipxe.efi").read() == loader
+    assert menu.startswith("#!ipxe\nkernel ") and f"bastion.server={p.BASE} bastion.fp=" in menu, menu
+    assert urllib.request.urlopen("http://192.0.2.10:8080/pxe/shimx64.efi").read() == loader
     for name, at, size in (("linux-vmlinuz", 6000, 3000), ("linux-initrd.img", 10_000, 15_000)):
         assert urllib.request.urlopen("http://192.0.2.10:8080/pxe/" + name).read() == MEDIUM[at:at + size], name
+    with socket.create_connection(("192.0.2.10", 8080), 5) as c:
+        c.sendall(b"GET /pxe/linux-vmlinuz HTTP/1.1\r\nHost: x\r\nRange: bytes=1000-2999\r\nConnection: close\r\n\r\n")
+        with c.makefile("rb") as f:
+            head, body = f.read().split(b"\r\n\r\n", 1)
+    assert b"\r\nContent-Length: 2000" in head and body == MEDIUM[7000:9000], head
     for name in ("initial-admin-password.txt", "..%2Fbastion.db", "medium.json"):
         try:
             urllib.request.urlopen("http://192.0.2.10:8080/pxe/" + name)
@@ -504,7 +513,12 @@ def network_boot(s):
             assert e.code == 404
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     u.settimeout(5)
-    u.sendto(b"\0\x01ipxe.efi\0octet\0blksize\x001468\0tsize\x000\0", ("192.0.2.10", 69))
+    u.sendto(b"\0\x01/grub/grub.cfg\0octet\0", ("192.0.2.10", 69))
+    answer, peer = u.recvfrom(2000)
+    u.sendto(b"\0\x04\0\x01", peer)
+    assert answer[4:].startswith(b"set timeout=0\n") and f"bastion.server={p.BASE} ".encode() in answer, answer
+    answer = b""
+    u.sendto(b"\0\x01shimx64.efi\0octet\0blksize\x001468\0tsize\x000\0", ("192.0.2.10", 69))
     got, answer, size, block = b"", b"", 0, 0
     while not answer or answer[1] == 6 or size == block:
         answer, peer = u.recvfrom(2000)
@@ -524,8 +538,19 @@ def network_boot(s):
     ask += b"\x35\x01\x03\x3c\x09PXEClient\x5d\x02\0\x07\xff"
     u.sendto(ask, ("192.0.2.10", 4011))
     answer = u.recv(2000)
-    assert answer[0] == 2 and answer[108:].startswith(b"ipxe.efi\0") and answer[20:24] == bytes([192, 0, 2, 10]), answer
-    p.step("Netzwerkstart: Proxy-DHCP, TFTP und Menü, sonst wird nichts herausgegeben")
+    assert answer[0] == 2 and answer[108:].startswith(b"shimx64.efi\0") and answer[20:24] == bytes([192, 0, 2, 10]), answer
+    # Ohne Proxy-DHCP und zurück, jeweils sofort. Ein belegter Port wird gemeldet
+    s.call("PUT", "/api/settings", {"pxe_dhcp": "0"})
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.bind(("192.0.2.10", 67))
+        s.call("PUT", "/api/settings", {"pxe_dhcp": "1"})
+        errors = s.get("/api/rescue-status")["pxe"]["errors"]
+        assert len(errors) == 1 and errors[0].startswith("Proxy-DHCP auf Port 67: "), errors
+    s.call("PUT", "/api/settings", {"pxe_dhcp": "1"})
+    assert s.get("/api/rescue-status")["pxe"]["errors"] == []
+    u.sendto(ask, ("192.0.2.10", 4011))
+    assert u.recv(2000)[0] == 2
+    p.step("Netzwerkstart: Proxy-DHCP, TFTP und Menü, sonst wird nichts herausgegeben. Einstellungen gelten sofort")
 
 
 # Hängt vom Zeitpunkt der Abfrage oder vom Programm ab

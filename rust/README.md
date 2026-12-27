@@ -30,7 +30,7 @@ Fertig im Server:
 - Sicherungen als neue VM (Hyper-V, Proxmox, VMware) oder als ganzes System zurückspielen, mit eigener oder übernommener Identität
 - Starttests nach Zeitplan
 - Import aus Acronis, VMware-Hosts direkt oder über einen Agent
-- Rettungssystem als Paket zum Bauen, Hochladen und Verteilen, Netzwerkstart mit `-pxe`
+- Rettungssystem für Windows und Linux im Paket, auch als Netzwerkstart ohne USB-Stick
 
 Fertig im Agent für Linux:
 
@@ -85,6 +85,7 @@ Bei jedem Hochladen prüft und baut `.github/workflows/ci.yml`, einschließlich 
 | `dauertest.py` | stundenlang sichern, zurückspielen, prüfen und aufräumen, mit harten Abstürzen |
 | `nastest.py` | NAS fällt mitten im Betrieb aus und kommt wieder |
 | `iscsitest.py` | iSCSI-Laufwerke als Speicherziel |
+| `pxetest.py` | Rechner über das Netz ins Rettungssystem starten (UEFI, Secure Boot, altes BIOS), sichern und zurückspielen |
 | `pausetest.py` | Anhalten und Bandbreite laufender Aufträge |
 | `freigabetest.py` | SMB- und NFS-Freigaben, die der Server selbst einhängt |
 | `plattentest.py` | Festplatten einrichten, RAID mit Ausfall und Ersatz. Löscht die Testplatten |

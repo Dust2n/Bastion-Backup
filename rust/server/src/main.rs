@@ -291,19 +291,7 @@ async fn serve(o: Options) -> Result<()> {
         log!("Zusätzlich unverschlüsseltes HTTP auf {a} (nur hinter einem Reverse-Proxy verwenden)");
         servers.spawn(axum_server::bind(a).handle(handle.clone()).serve(service(false)));
     }
-    match pxe::start(&s) {
-        Ok(Some((addr, app))) => {
-            let server = axum_server::bind(addr).handle(handle.clone());
-            // Ein belegter Port soll den Server nicht aufhalten
-            tokio::spawn(async move {
-                if let Err(e) = server.serve(app.into_make_service_with_connect_info::<SocketAddr>()).await {
-                    log!("PXE über HTTP auf {addr}: {e}");
-                }
-            });
-        }
-        Ok(None) => {}
-        Err(e) => log!("{e:#}"),
-    }
+    pxe::apply(&s);
     log!("Bastion-Server {VERSION} läuft auf {}", s.public_url());
     log!("Zertifikats-Fingerabdruck: {}", s.fingerprint());
     let s1 = s.clone();
@@ -349,6 +337,8 @@ async fn serve(o: Options) -> Result<()> {
     // Solange der Server noch antwortet: Auf den Hosts bliebe sonst etwas liegen
     let _ = tokio::task::spawn_blocking(bastion_agent::direct::stop).await;
     s.stop();
+    let s1 = s.clone();
+    let _ = tokio::task::spawn_blocking(move || pxe::stop(&s1)).await;
     handle.graceful_shutdown(Some(Duration::from_secs(10)));
     while let Some(r) = servers.join_next().await {
         r??;
