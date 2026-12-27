@@ -128,6 +128,15 @@ def new_vms(s):
         refused(400, s, "POST", url, bad)
     s.call("POST", url, on_pve)
     assert pve.job("restore_vm")["params"]["storage"] == "thin"
+    # Speicher und Arbeitsspeicher, wie sie ein einzelner Host meldet
+    host = {**HYPERV, "cluster": "", "csvs": [], "storages": [{"name": "D:\\Hyper-V", "type": "NTFS", "free": 1 << 40}], "memory": 8 * GIB, "memory_max": 4 * GIB}
+    sql("UPDATE agents SET vm_target=? WHERE id='hv'", json.dumps(host))
+    assert "höchstens 4096 MiB" in refused(400, s, "POST", url, on_hv)
+    refused(400, s, "POST", url, {**on_hv, "memory_mib": 4096, "storage": "E:\\Hyper-V"})
+    s.call("POST", url, {**on_hv, "memory_mib": 4096, "storage": "D:\\Hyper-V"})
+    params = hv.job("restore_vm")["params"]
+    assert params["path"] == "D:\\Hyper-V" and "storage" not in params, params
+    sql("UPDATE agents SET vm_target=? WHERE id='hv'", json.dumps(HYPERV))
     id = s.call("POST", url, cluster)["job_id"]
     j = hv.job("restore_vm")
     assert j["id"] == id and j["params"]["name"] == "QUELLE-restore" and j["params"]["csv"] == "csv1", j

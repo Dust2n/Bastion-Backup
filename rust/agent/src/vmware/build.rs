@@ -11,7 +11,7 @@ use super::stream::{Import, Pipe};
 use super::{Props, VMware, encode, is_nic, split, text};
 use crate::report::Report;
 use crate::say;
-use crate::target::{self, DiskWriter, Info, Options, Storage, Target};
+use crate::target::{self, DiskWriter, Info, Memory, Options, Storage, Target};
 use crate::upload::Cancel;
 use crate::vm::{Vm, VmDisk};
 use anyhow::{Context, Result, bail, ensure};
@@ -158,7 +158,10 @@ impl Target for VMware {
             }
             let mut storages: Vec<_> = s.list("Datastore", &["summary"])?.iter().filter_map(|(_, p)| storage(p)).collect();
             storages.sort_by_key(|s| std::cmp::Reverse(s.free));
-            Ok(Info { kind: "vmware", boot_test: true, image_vm: true, storages, bridges: networks(s)?, ..Info::default() })
+            let hosts = s.list("HostSystem", &["summary.hardware.memorySize"])?;
+            let total = hosts.iter().filter_map(|(_, p)| text(p, "summary.hardware.memorySize").parse().ok()).next();
+            let memory = total.map(|total| Memory { total, most: total });
+            Ok(Info { kind: "vmware", boot_test: true, image_vm: true, storages, bridges: networks(s)?, memory, ..Info::default() })
         })
     }
 

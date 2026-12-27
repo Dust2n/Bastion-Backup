@@ -292,7 +292,7 @@ Inhalt eines Speicherziels:
 
 **Umstieg von 0.3.2.** Es ist nichts zu tun: Vorhandene Einzeldateien werden weiter gelesen und zur Deduplizierung genutzt. Die tägliche Bereinigung übernimmt sie in Packs und löscht die Einzeldateien, jeweils erst nachdem die Kopie sicher auf der Platte liegt. Der zusätzliche Platzbedarf dabei liegt bei einem Pack. **Ein Zurück auf 0.3.2 ist danach nicht mehr möglich**, weil ältere Versionen Packs nicht lesen.
 
-**Bereinigung.** Sie läuft nachts und steht mit Ergebnis unter **Aktivitäten**, ebenso die Prüfung des gesamten Speichers. Von Hand: **Verwaltung → Updates und Wartung**. Daten, die jünger als sechs Stunden sind, bleiben bis zum nächsten Lauf liegen, weil sie zu einem laufenden Backup gehören könnten.
+**Bereinigung.** Sie läuft nachts und steht mit Ergebnis unter **Aktivitäten**, ebenso die Prüfung des gesamten Speichers. Von Hand: **Verwaltung → Updates und Wartung**. Sie wartet auf laufende Backups und Umzüge, neue beginnen erst danach. Deshalb räumt sie auch die Reste eines abgebrochenen Backups oder Umzugs sofort weg.
 
 **Bereinigung mit Packs.** Ein Pack ohne benötigten Chunk wird gelöscht. Ein Pack, das zu mehr als 30 % aus nicht mehr benötigten Chunks besteht, wird umgepackt. Einzelne nicht mehr benötigte Chunks in einem sonst gebrauchten Pack bleiben bis dahin liegen; der freigegebene Platz kann deshalb etwas später erscheinen als früher.
 
@@ -408,6 +408,10 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 - **Test:** ohne Netzwerk
 - **Neue Maschine:** Das Original bleibt in Betrieb.
 - **Original ersetzen:** Das Original muss seit zehn Minuten aus sein.
+
+**Speicher auf dem Host** legt fest, auf welchem Laufwerk oder Datenspeicher die VM liegt. Bei Hyper-V steht der im Hyper-V-Manager eingestellte Ordner vorn, auf anderen Laufwerken entsteht der Ordner `Hyper-V`.
+
+**Arbeitsspeicher:** Der Dialog zeigt, wie viel der Host höchstens vergeben kann. Bei Hyper-V ist das weniger, als Windows frei nennt, weil Hyper-V einen Teil für den Host zurückhält.
 
 Ziel ist ein Hyper-V- oder Proxmox-Host mit Agent. Auch ein gesichertes physisches System lässt sich so als VM starten. Welche Quelle zu welchem Ziel passt: [VMs und Systemabbilder](docs/WIEDERHERSTELLUNG.md).
 

@@ -58,7 +58,8 @@ pub struct Params {
     options: Options,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct Storage {
     pub name: String,
     #[serde(rename = "type")]
@@ -87,6 +88,18 @@ pub struct Info {
     pub csvs: Vec<Csv>,
     #[serde(skip_serializing_if = "zero")]
     pub cluster_error: String,
+    #[serde(flatten)]
+    pub memory: Option<Memory>,
+}
+
+/// Arbeitsspeicher des Hosts in Byte.
+#[derive(Serialize, Clone, Copy)]
+pub struct Memory {
+    #[serde(rename = "memory")]
+    pub total: i64,
+    /// So viel kann eine neue VM höchstens bekommen.
+    #[serde(rename = "memory_max")]
+    pub most: i64,
 }
 
 /// Gemeinsames Volume eines Clusters.
@@ -100,6 +113,10 @@ pub struct Csv {
 
 pub trait Target {
     fn info(&self) -> Result<Info>;
+    /// Arbeitsspeicher, falls er sich ohne Umweg ablesen lässt.
+    fn memory(&self) -> Option<Memory> {
+        None
+    }
     /// Prüft die Auswahl und legt die leere VM an. Bei einem Fehler bleibt
     /// nichts zurück.
     fn create<'a>(&'a self, vm: Vm, opt: Options, rep: &'a Report) -> Result<Box<dyn Build + 'a>>;

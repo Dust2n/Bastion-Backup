@@ -50,6 +50,12 @@ impl Target {
         !name.is_empty() && self.target[list].as_array().is_some_and(|l| l.iter().any(known))
     }
 
+    /// So viel Arbeitsspeicher kann eine neue VM bekommen, in MiB. `None`: Der
+    /// Host meldet es nicht.
+    pub fn most_memory(&self) -> Option<i64> {
+        self.target["memory_max"].as_i64().map(|n| n >> 20)
+    }
+
     /// Wo das Rettungssystem in der neuen VM Netz bekommt.
     pub fn has_network(&self, name: &str) -> bool {
         self.has(if self.is("hyperv") { "switches" } else { "bridges" }, name)
@@ -141,6 +147,9 @@ pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
         );
         check_vlan(x.recovery_vlan)?;
         ensure!(x.recovery_vlan == 0 || !t.is("vmware"), "Bei ESXi legt die Portgruppe das VLAN fest");
+        if let Some(most) = t.most_memory() {
+            ensure!(x.memory_mib <= most, "Auf {} sind höchstens {} MiB Arbeitsspeicher für die VM möglich", t.host, most);
+        }
     } else {
         ensure!(x.recovery_switch.is_empty() && x.recovery_vlan == 0, "Wiederherstellungsnetz nur für Images");
     }
@@ -155,6 +164,10 @@ pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
         x.path.clear();
     } else {
         ensure!(network, "Virtueller Switch {} ist auf {} nicht bekannt", x.network, t.host);
+        if !x.storage.is_empty() && x.cluster.is_empty() {
+            ensure!(t.has("storages", &x.storage), "{} gibt es auf {} nicht als Speicher für VMs", x.storage, t.host);
+            x.path = x.storage.clone();
+        }
         (x.storage, x.vmid, x.os_type) = (String::new(), 0, String::new());
     }
     Ok(t)

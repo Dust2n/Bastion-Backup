@@ -11,6 +11,7 @@ use bastion_core::model::nullable;
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering::SeqCst;
 
 /// So lange darf eine Sicherung höchstens dauern.
 const TICKET: i64 = 7 * 86400;
@@ -40,6 +41,9 @@ pub fn begin(s: &App, r: &Req, u: &User) -> Reply {
     }
     let agent = system(s, &m).code(409)?;
     let _one = lock(&s.enqueue);
+    if s.cleaning.load(SeqCst) {
+        return fail(409, "Der Speicher wird gerade bereinigt. Bitte in ein paar Minuten noch einmal versuchen.");
+    }
     let (job, params) = start(s, &agent, &u.name)
         .inspect_err(|_| {
             if m.agent_id.is_empty() {

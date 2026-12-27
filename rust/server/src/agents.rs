@@ -130,6 +130,8 @@ pub struct Info {
     pub lists: bool,
     pub vms: Option<Vec<Value>>,
     pub vm_target: Option<Value>,
+    /// Arbeitsspeicher des Hosts, öfter als der Rest von `vm_target`.
+    pub vm_memory: Option<Value>,
     /// Nach einer Wiederherstellung: welcher Auftrag das war.
     pub restored: Option<Value>,
 }
@@ -200,6 +202,9 @@ fn arrived(s: &Server, agent: &str, i: &Info) -> Result<Option<Response>, Fail> 
             agent
         ],
     )?;
+    if let Some(m) = &i.vm_memory {
+        s.db.exec("UPDATE agents SET vm_target=json_patch(vm_target,?) WHERE id=? AND vm_target LIKE '{%'", (m.to_string(), agent))?;
+    }
     if let Some(vms) = &i.vms {
         crate::machines::save_vms(s, agent, vms)?;
     }

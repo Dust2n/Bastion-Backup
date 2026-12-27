@@ -9,7 +9,7 @@ mod build;
 use crate::report::Report;
 use crate::say;
 use crate::system;
-use crate::target::{Info, Options, Storage, Target};
+use crate::target::{Info, Memory, Options, Storage, Target};
 use crate::vm::{Checkpoint, DiskReader, Host, Vm, VmDisk, VmNic};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::human;
@@ -222,22 +222,27 @@ impl Proxmox {
         out
     }
 
-    /// Passt eine VM mit `ram` Byte noch auf den Host? Sonst startet sie
-    /// nicht, oder der Kernel beendet später eine andere.
-    fn check_memory(&self, ram: i64) -> Result<()> {
-        let text = std::fs::read_to_string(&self.meminfo).unwrap_or_default();
+    /// Arbeitsspeicher des Hosts und was davon frei ist.
+    fn host_memory(&self) -> Option<(i64, i64)> {
+        let text = std::fs::read_to_string(&self.meminfo).ok()?;
         let get = |k: &str| {
             let v = text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix(':')?.split_whitespace().next()?.parse::<i64>().ok());
             v.map(|n| n << 10)
         };
-        let free = get("MemAvailable").context("freier Arbeitsspeicher nicht ermittelbar")? + get("SwapFree").unwrap_or(0);
+        Some((get("MemTotal")?, get("MemAvailable")? + get("SwapFree").unwrap_or(0)))
+    }
+
+    /// Passt eine VM mit `ram` Byte noch auf den Host? Sonst startet sie
+    /// nicht, oder der Kernel beendet später eine andere.
+    fn check_memory(&self, ram: i64) -> Result<()> {
+        let (total, free) = self.host_memory().context("freier Arbeitsspeicher nicht ermittelbar")?;
         ensure!(
             ram + RESERVE <= free,
             "zu wenig Arbeitsspeicher auf dem Proxmox-Host: die VM braucht {}, frei sind {} von {} und 1 GiB bleibt für den Host. \
              Arbeitsspeicher der VM auf höchstens {} verringern oder andere VMs auf dem Host stoppen",
             human(ram),
             human(free),
-            human(get("MemTotal").unwrap_or(0)),
+            human(total),
             human((free - RESERVE).max(0) >> 20 << 20)
         );
         Ok(())
@@ -424,8 +429,13 @@ impl Target for Proxmox {
             image_vm: iso,
             storages: self.vm_storages()?,
             bridges: self.bridges(),
+            memory: self.memory(),
             ..Info::default()
         })
+    }
+
+    fn memory(&self) -> Option<Memory> {
+        self.host_memory().map(|(total, free)| Memory { total, most: (free - RESERVE).max(0) })
     }
 
     fn create<'a>(&'a self, vm: Vm, opt: Options, rep: &'a Report) -> Result<Box<dyn crate::target::Build + 'a>> {

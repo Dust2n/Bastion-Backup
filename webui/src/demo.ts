@@ -578,6 +578,12 @@ export function demoTargets(d: Data): Target[] {
                 kind: "hyperv",
                 image_vm: true,
                 switches: ["LAN", "Restore-Test"],
+                storages: [
+                  { name: "D:\\Hyper-V", type: "NTFS", free: 3.2e12 },
+                  { name: "E:\\Hyper-V", type: "ReFS", free: 9.1e12 },
+                ],
+                memory: 137438953472,
+                memory_max: 54760833024,
               },
     }));
 }

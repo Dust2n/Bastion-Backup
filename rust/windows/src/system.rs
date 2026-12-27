@@ -12,6 +12,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDriveTypeW, GetLogicalDrives, GetVolumePathNamesForVolumeNameW,
     SetVolumeMountPointW,
 };
+use windows_sys::Win32::System::Performance::*;
 use windows_sys::Win32::System::SystemInformation::*;
 use windows_sys::Win32::System::Threading::*;
 
@@ -74,6 +75,24 @@ pub fn uefi() -> bool {
     let mut t = FirmwareTypeUnknown;
     // SAFETY: schreibt nur in `t`
     unsafe { GetFirmwareType(&mut t) != 0 && t == FirmwareTypeUefi }
+}
+
+/// Arbeitsspeicher, den Hyper-V noch an VMs vergibt, in Byte. Es hält mehr
+/// für den Host zurück, als dieser braucht: Was Windows frei nennt, reicht nicht.
+pub fn hyperv_memory() -> Option<u64> {
+    let name = wide(r"\Hyper-V Dynamic Memory Balancer(System Balancer)\Available Memory");
+    // SAFETY: Die Abfrage wird immer geschlossen, `v` ist nur nach Erfolg gefüllt
+    unsafe {
+        let (mut query, mut counter, mut v) = (zeroed(), zeroed(), zeroed::<PDH_FMT_COUNTERVALUE>());
+        if PdhOpenQueryW(null(), 0, &mut query) != 0 {
+            return None;
+        }
+        let ok = PdhAddEnglishCounterW(query, name.as_ptr(), 0, &mut counter) == 0
+            && PdhCollectQueryData(query) == 0
+            && PdhGetFormattedCounterValue(counter, PDH_FMT_LARGE, null_mut(), &mut v) == 0;
+        PdhCloseQuery(query);
+        ok.then(|| (v.Anonymous.largeValue.max(0) as u64) << 20)
+    }
 }
 
 /// Eingebauter Arbeitsspeicher in Byte.

@@ -386,6 +386,8 @@ export type Target = {
     bridges?: string[];
     storages?: { name: string; type: string; free: number }[];
     csvs?: { id: string; path: string; free: number }[];
+    memory?: number;
+    memory_max?: number;
   };
 };
 export type Entry = {

@@ -107,10 +107,6 @@ def main():
         states[snap] = want
         count["Backups"] += 1
         if n % 3 == 0:
-            # Blöcke der letzten sechs Stunden rührt die Bereinigung nicht an
-            old = time.time() - 7 * 3600
-            for d, _, files in os.walk(p.STORE):
-                [os.utime(os.path.join(d, f), (old, old)) for f in files]
             s.call("POST", "/api/maintenance/gc")
             time.sleep(1)
             idle(s)

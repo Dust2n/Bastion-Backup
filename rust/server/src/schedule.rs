@@ -326,6 +326,8 @@ fn clean_all(s: &App, t: &Task, by: &str) -> Result<String> {
         .db
         .count("SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image','import_file','storage_move') AND status='running'", [])?
         > 0
+        // Abgebrochen, wird aber gerade noch gespeichert
+        || !lock(&s.saving).is_empty()
     {
         ensure!(now() - start < 7200, "Bereinigung übersprungen: Backups laufen seit über 2 Stunden");
         t.progress(0.0, 0, 0, "Wartet auf laufende Backups")?;
@@ -375,8 +377,9 @@ fn clean_storage(s: &Server, storage: i64) -> Result<(u64, u64, u64)> {
             damaged = true;
         }
     }
-    // Jüngere Blöcke könnten zu einer laufenden Übertragung gehören
-    let r = store.compact(&live, SystemTime::now() - Duration::from_secs(6 * 3600))?;
+    // Es läuft keine Sicherung, und bis zum Ende beginnt keine. Was jetzt noch
+    // niemand braucht, stammt also nicht aus einer laufenden Übertragung.
+    let r = store.compact(&live, SystemTime::now())?;
     save_stats(s, storage, r.chunks, r.bytes, r.freed)?;
     Ok((r.chunks, r.bytes, r.freed))
 }
