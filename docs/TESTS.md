@@ -50,6 +50,9 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 27.12.2026 | nach 0.8.0+rc14 | Linux-Medium, Backup auswählen: Server mit 200 gespielten Rechnern, 30 VMs und über 3000 Backups. Der Rechner erkennt sein eigenes Backup und zeigt es oben, Suche nach Name, VM, Host und Datum, Konsole mit 160 und mit 80 Spalten | ✅ |
+| 27.12.2026 | nach 0.8.0+rc14 | Linux-Medium: Hinweis auf die Feststelltaste beim Passwort, erscheint und verschwindet beim Umschalten | ✅ |
+| 27.12.2026 | nach 0.8.0+rc14 | Weboberfläche: Laufende Vorgänge behalten bei jeder Meldung ihren Platz, Balken der Speicherbelegung gleich lang, Version im Namen der heruntergeladenen Rettungs-ISO | ✅ |
 | 27.12.2026 | nach 0.8.0+rc13 | Linux-Medium, Windows 11 Pro 24H2 im alten BIOS-Modus: Backup des Agents (102.253 Dateien, 17,6 GiB) von einer NTFS-Platte auf eine leere Platte zurückgespielt | ✅ startet beim ersten Mal, `chkdsk` ohne Befund, 3095 Einträge gleich |
 | 27.12.2026 | nach 0.8.0+rc13 | Linux-Medium, Windows Server 2025 im alten BIOS-Modus mit SQL Server 2022 Express, eigene Startpartition, Daten und Protokoll auf zwei Laufwerken: Backup des Agents bei rund 1500 Transaktionen pro Sekunde, zurückgespielt | ✅ startet, SQL Server auch. 195.003 Transaktionen, keine bestätigte fehlt, keine halb, `checkdb` ohne Fehler |
 | 27.12.2026 | nach 0.8.0+rc13 | Derselbe Server, ausgeschaltet und vom Linux-Medium aus gesichert (116.143 Dateien, 23,1 GiB, knapp 4 Minuten), auf eine kleinere Platte zurückgespielt | ❌ Windows fand die Datenbankdatei (2 GB, 190 Bruchstücke) erst nach einer Selbstreparatur, SQL Server öffnete die Datenbank nicht. Behoben, danach ✅ 366.213 Transaktionen, alle da, `checkdb` und `chkdsk` ohne Befund |

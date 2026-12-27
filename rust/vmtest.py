@@ -459,6 +459,8 @@ def rescue_system(s):
     assert status["linux"] and status["linux_iso"] and status["linux_built"] == {"time": 1798000000, "agent": "9.9.9"}, status
     assert status["linux_server"] == p.BASE, status
     whole = s.call("GET", "/api/rescue/file/bastion-rescue-linux.iso", raw=True)
+    with s.web.open(p.BASE + "/api/rescue/file/bastion-rescue-linux.iso", timeout=60) as r:
+        assert "bastion-rescue-linux-9.9.9.iso" in r.headers["Content-Disposition"], r.headers["Content-Disposition"]
     menu = whole[5000:5400].decode()
     assert menu.rstrip() == f"linux /boot/vmlinuz quiet bastion.server={p.BASE} bastion.fp={status['fingerprint']}", menu
     assert whole[:5000] + whole[5400:] == MEDIUM[:5000] + MEDIUM[5400:], "Rest der ISO verändert"

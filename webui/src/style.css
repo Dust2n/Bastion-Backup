@@ -505,6 +505,7 @@ h2 small {
   align-items: baseline;
   gap: 0.6875rem 1.0625rem;
   padding: 0.9375rem 0;
+  width: 100%;
 }
 .disk .bar {
   grid-column: 1 / -1;

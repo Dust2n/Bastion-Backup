@@ -280,7 +280,7 @@ const flow = (name, role, run, change = {}) =>
           json: { name: "Prüfer", role, version: "9.9.9", ...change.me },
         });
       if (path === "jobs" && type.get("status") === "active")
-        return route.fulfill({ json: [] });
+        return route.fulfill({ json: change.active ?? [] });
       let answer = { ...answers, ...change }[path];
       if (typeof answer === "function") answer = answer(url);
       return answer === 404
@@ -328,6 +328,23 @@ const flow = (name, role, run, change = {}) =>
   });
 
 describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
+  flow(
+    "Laufende Vorgänge behalten bei einer Meldung ihren Platz",
+    "admin",
+    async ({ p, page }) => {
+      await page("Aktivitäten");
+      const rows = p.locator(".list tbody tr");
+      await rows.filter({ hasText: "55 %" }).waitFor();
+      assert.match(await rows.nth(0).innerText(), /NEUER/);
+      assert.match(await rows.nth(1).innerText(), /TEST-SSE/);
+    },
+    {
+      active: [
+        { ...event, id: 43, hostname: "NEUER", percent: 5 },
+        { ...event, percent: 10 },
+      ],
+    },
+  );
   flow(
     "Anzeige und Rechte eines Auditors",
     "viewer",
@@ -379,6 +396,14 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.getByText(/Letztes erfolgreiches Backup: .*Uhr/).waitFor();
       await page("Übersicht");
       await p.getByText("Speicherbelegung").waitFor();
+      // Die Balken sind so breit wie ihr Bereich, auch bei kurzen Namen
+      const widths = await p
+        .locator(".dashboard .disks")
+        .evaluate((d) =>
+          [d, ...d.querySelectorAll(".bar")].map((x) => x.clientWidth),
+        );
+      assert.ok(widths.length > 1);
+      assert.equal(new Set(widths).size, 1, String(widths));
       assert.equal(await p.getByText("Auslastung des Servers").count(), 0);
     },
     { "server/metrics": 404, dashboard: { snapshots: 77 } },

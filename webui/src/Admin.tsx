@@ -1391,8 +1391,18 @@ function Maintenance() {
       <Block title="Rettungsmedien">
         <Facts
           rows={[
-            ["Nur Windows", medium(r?.winpe_iso, "bastion-rescue-winpe.iso")],
-            ["Windows und Linux", medium(r?.linux_iso, "bastion-rescue-linux.iso")],
+            [
+              "Nur Windows",
+              medium(r?.winpe_iso, "bastion-rescue-winpe", r?.built?.agent),
+            ],
+            [
+              "Windows und Linux",
+              medium(
+                r?.linux_iso,
+                "bastion-rescue-linux",
+                r?.linux_built?.agent,
+              ),
+            ],
           ]}
         />
         <div className="actions left">
@@ -1406,13 +1416,14 @@ function Maintenance() {
     </div>
   );
 }
-const medium = (ready: boolean | undefined, file: string) =>
-  !ready ? (
-    "Noch nicht erstellt"
-  ) : server ? (
-    <a href={"/api/rescue/file/" + file} download>
-      {file}
+const medium = (ready: boolean | undefined, iso: string, version = "") => {
+  const name = [iso, version].filter(Boolean).join("-") + ".iso";
+  if (!ready) return "Noch nicht erstellt";
+  return server ? (
+    <a href={`/api/rescue/file/${iso}.iso`} download={name}>
+      {name}
     </a>
   ) : (
-    file
+    name
   );
+};

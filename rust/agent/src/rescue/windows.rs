@@ -86,6 +86,10 @@ pub fn set_keyboard(english: bool) -> bool {
     console::keyboard() == if english { 0x0409 } else { 0x0407 }
 }
 
+pub fn caps_lock() -> bool {
+    console::caps_lock()
+}
+
 // ---------- Rechner ----------
 
 pub fn configured() -> Server {

@@ -466,7 +466,7 @@ Vollbild-Oberfläche, Pfeiltasten, Enter, Esc. Tastatur Deutsch (umschaltbar auf
 | Menüpunkt | Zweck |
 |---|---|
 | Von Datenträger wiederherstellen | [Exportdatei](#exportdatei-backup-ohne-verbindung-zum-server) von einer Platte dieses Rechners, ohne Netzwerk. Der Datenträger mit der Datei wird nicht als Ziel angeboten |
-| Backup auswählen | als Bastion-Administrator anmelden, Rechner und Image wählen |
+| Backup auswählen | als Bastion-Administrator anmelden, links Rechner oder VM wählen, rechts das Backup. Jedes Backup lässt sich auf jedem Rechner wiederherstellen. Gibt es eins von diesem Rechner, steht es oben. Tippen sucht nach Name, System, Datum oder Plan |
 | Wiederherstellungs-Code | 8-stelligen Code aus der Weboberfläche ([Ganzes System](#ganzes-system) → Rettungsmedium) eingeben |
 | Von Netzwerkfreigabe wiederherstellen | Exportdatei von einem NAS oder Server, ohne Bastion-Server |
 | Diesen Rechner sichern | [Backup ohne Agent](#rechner-ohne-agent-sichern) auf eine Platte, eine Freigabe oder den Bastion-Server |

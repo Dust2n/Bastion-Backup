@@ -296,8 +296,9 @@ export function useBastion(page: string) {
                 const without = (list?: Job[]) =>
                   list?.filter((a) => a.id !== j.id);
                 const jobs = without(old.jobs)!;
+                // Dieselbe Reihenfolge wie beim Abruf, sonst springen die Zeilen
                 return isActive(j)
-                  ? { ...old, jobs: [j, ...jobs] }
+                  ? { ...old, jobs: [j, ...jobs].sort((a, b) => b.id - a.id) }
                   : {
                       ...old,
                       jobs,

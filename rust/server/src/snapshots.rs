@@ -35,7 +35,7 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
 pub fn all(s: &App, r: &Req, _: &User) -> Reply {
     match r.query("agent") {
         "" => json(&query(s, "WHERE s.deleted=0", &[], 20000)?),
-        a => json(&query(s, "WHERE s.agent_id=? AND s.deleted=0", &[&a], 500)?),
+        a => json(&query(s, "WHERE s.agent_id=? AND s.deleted=0", &[&a], 20000)?),
     }
 }
 

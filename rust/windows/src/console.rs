@@ -3,6 +3,7 @@
 use crate::{check, wide};
 use std::io;
 use std::mem::zeroed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Globalization::CP_UTF8;
 use windows_sys::Win32::System::Console::*;
@@ -90,6 +91,13 @@ pub struct Key {
     pub char: Option<char>,
 }
 
+static CAPS: AtomicBool = AtomicBool::new(false);
+
+/// Feststelltaste beim letzten Tastendruck.
+pub fn caps_lock() -> bool {
+    CAPS.load(Relaxed)
+}
+
 /// Wartet auf eine Taste.
 pub fn key() -> io::Result<Key> {
     loop {
@@ -99,6 +107,7 @@ pub fn key() -> io::Result<Key> {
             check(ReadConsoleInputW(input(), &mut r, 1, &mut n))?;
             if n == 1 && u32::from(r.EventType) == KEY_EVENT && r.Event.KeyEvent.bKeyDown != 0 {
                 let k = r.Event.KeyEvent;
+                CAPS.store(k.dwControlKeyState & CAPSLOCK_ON != 0, Relaxed);
                 let char = char::from_u32(k.uChar.UnicodeChar.into()).filter(|c| !c.is_control());
                 return Ok(Key { code: k.wVirtualKeyCode, char });
             }
