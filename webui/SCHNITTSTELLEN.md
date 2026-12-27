@@ -71,12 +71,11 @@ Vertragsstand 4, Grundlage ist der Go-Server nach 0.6.0. Neue optionale Felder b
 
 Die Oberfläche kennzeichnet diese Punkte im Serverbetrieb oder blendet sie aus. In der Demo sind sie gestaltet und bedienbar.
 
-1. **Laufende Vorgänge:** Pausieren, Fortsetzen, Bandbreite ändern.
-2. **Aufträge:** einmaliger Start, Start nach einem anderen Auftrag, jährliche Aufbewahrung, Skripte, Zeitfenster, Prüfung direkt nach der Sicherung, Benachrichtigung je Auftrag.
-3. **Speicher:** NFS, Warnschwelle je Ziel.
-4. **Wiederherstellung:** Instant Recovery.
-5. **Verwaltung:** Webhooks, Netzwerkeinstellungen, Hochladen eines `.deb`-Updates.
-6. **Systemdetails:** Agenten melden Prozessor und Arbeitsspeicher nicht.
+1. **Aufträge:** einmaliger Start, Start nach einem anderen Auftrag, jährliche Aufbewahrung, Skripte, Zeitfenster, Prüfung direkt nach der Sicherung, Benachrichtigung je Auftrag.
+2. **Speicher:** NFS, Warnschwelle je Ziel.
+3. **Wiederherstellung:** Instant Recovery.
+4. **Verwaltung:** Webhooks, Netzwerkeinstellungen, Hochladen eines `.deb`-Updates.
+5. **Systemdetails:** Agenten melden Prozessor und Arbeitsspeicher nicht.
 
 Auch in der Demo noch nicht enthalten: Wiederherstellung einzelner Festplatten und Partitionen, Netzwerkfreigabe als Ziel, Wartungsmodus und Diagnosedaten.
 

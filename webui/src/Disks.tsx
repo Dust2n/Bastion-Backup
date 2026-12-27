@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useApp } from "./app";
 import {
   layouts,
+  number,
   size,
   suggest,
+  uptime,
   type Disk,
   type DiskList,
+  type Portal,
   type Volume,
 } from "./model";
 import { Choice, Facts, Field, Form, Modal, Note, State } from "./ui";
@@ -79,15 +82,151 @@ function Erase({ disks }: { disks: Disk[] }) {
   );
 }
 
-export function DiskSetup({ change }: { change: (s?: Setup) => void }) {
+// Ein iSCSI-Laufwerk verbinden. Eingerichtet wird es wie eine Festplatte
+export function TargetSetup({
+  change,
+  open,
+}: {
+  change: (s?: Setup) => void;
+  // Verbundenes Ziel, solange daraus noch kein Speicherziel geworden ist
+  open: RefObject<Portal | undefined>;
+}) {
+  const { act } = useApp();
+  const [address, write] = useState(""),
+    [targets, list] = useState<Portal[]>([]),
+    [chosen, choose] = useState<Portal>(),
+    [user, name] = useState(""),
+    [password, secret] = useState(""),
+    [disks, connected] = useState<string[]>(),
+    [busy, work] = useState(false),
+    [error, fail] = useState("");
+  // Abgebrochen: das Ziel wieder trennen
+  useEffect(
+    () => () => {
+      if (open.current) act.disconnectTarget(open.current).catch(() => {});
+    },
+    [],
+  );
+  async function run(job: () => Promise<void>) {
+    fail("");
+    work(true);
+    try {
+      await job();
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    work(false);
+  }
+  const find = () =>
+    run(async () => {
+      list([]);
+      choose(undefined);
+      const { targets } = await act.findTargets(address);
+      list(targets);
+      choose(targets[0]);
+    });
+  const connect = () =>
+    run(async () => {
+      const r = await act.connectTarget(chosen!, user.trim(), password);
+      open.current = chosen;
+      connected(r.disks);
+    });
+  if (disks) return <DiskSetup change={change} only={disks} />;
+  return (
+    <>
+      <Field label="Adresse des NAS">
+        <span className="join">
+          <input
+            value={address}
+            onChange={(e) => write(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              if (address.trim() && !busy) void find();
+            }}
+            placeholder="192.0.2.10"
+          />
+          <button
+            type="button"
+            disabled={busy || !address.trim()}
+            onClick={find}
+          >
+            {busy && !chosen ? "Bitte warten" : "Suchen"}
+          </button>
+        </span>
+      </Field>
+      {targets.length > 0 && (
+        <>
+          <fieldset className="drives">
+            <legend>Ziel</legend>
+            {targets.map((t) => (
+              <label className="check drive" key={t.target}>
+                <input
+                  type="radio"
+                  checked={t === chosen}
+                  onChange={() => choose(t)}
+                />
+                <span>
+                  {t.target}
+                  <small>{t.address}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <div className="grid">
+            <Field label="Benutzer (CHAP)">
+              <input
+                value={user}
+                autoComplete="off"
+                placeholder="Ohne Anmeldung"
+                onChange={(e) => name(e.target.value)}
+              />
+            </Field>
+            <Field label="Passwort">
+              <input
+                type="password"
+                value={password}
+                autoComplete="new-password"
+                onChange={(e) => secret(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="join">
+            <button type="button" disabled={busy} onClick={connect}>
+              {busy ? "Bitte warten" : "Verbinden"}
+            </button>
+          </div>
+        </>
+      )}
+      {error && <Note tone="bad">{error}</Note>}
+    </>
+  );
+}
+
+export function DiskSetup({
+  change,
+  only,
+}: {
+  change: (s?: Setup) => void;
+  // Laufwerke eines iSCSI-Ziels, davon lässt sich eines wählen
+  only?: string[];
+}) {
   const { data, error } = useDisks();
   const [picked, pick] = useState<string[]>([]),
     [level, choose] = useState(""),
     [fs, format] = useState("ext4"),
     [keep, retain] = useState("");
-  const disks = data?.disks.filter(usable) ?? [];
+  const here = (name: string) =>
+    only
+      ? only.includes(name)
+      : !data?.disks.some((d) => d.name === name && d.target);
+  const disks = data?.disks.filter((d) => usable(d) && here(d.name)) ?? [],
+    kept = data?.keep.filter((k) => k.disks.every(here)) ?? [];
   useEffect(() => {
-    if (data) pick(suggest(data.disks).map((d) => d.name));
+    // Liegen auf dem Laufwerk schon Daten, ist Behalten vorgewählt
+    if (only && kept.length) retain(kept[0].id);
+    if (data)
+      pick((only ? disks.slice(0, 1) : suggest(disks)).map((d) => d.name));
   }, [data]);
   const mine = disks.filter((d) => picked.includes(d.name)),
     options = layouts(mine),
@@ -104,13 +243,14 @@ export function DiskSetup({ change }: { change: (s?: Setup) => void }) {
   if (!disks.length)
     return (
       <Note>
-        Keine freie Festplatte gefunden. Die Platte mit dem Betriebssystem und
-        eingehängte Platten lassen sich nicht auswählen.
+        {only
+          ? "Das Laufwerk auf diesem Ziel wird bereits benutzt."
+          : "Keine freie Festplatte gefunden. Die Platte mit dem Betriebssystem und eingehängte Platten lassen sich nicht auswählen."}
       </Note>
     );
   return (
     <>
-      {data.keep.length > 0 && (
+      {kept.length > 0 && (
         <div className="grid">
           <Choice
             on={!keep}
@@ -118,7 +258,7 @@ export function DiskSetup({ change }: { change: (s?: Setup) => void }) {
             hint="Löscht die gewählten Platten"
             pick={() => retain("")}
           />
-          {data.keep.map((k) => (
+          {kept.map((k) => (
             <Choice
               key={k.id}
               on={keep === k.id}
@@ -132,23 +272,26 @@ export function DiskSetup({ change }: { change: (s?: Setup) => void }) {
       {!keep && (
         <>
           <fieldset className="drives">
-            <legend>Festplatten</legend>
+            <legend>{only ? "Laufwerk" : "Festplatten"}</legend>
             {disks.map((d) => (
               <DiskRow
                 key={d.name}
                 d={d}
+                single={!!only}
                 on={picked.includes(d.name)}
                 toggle={() =>
                   pick(
-                    picked.includes(d.name)
-                      ? picked.filter((n) => n !== d.name)
-                      : [...picked, d.name],
+                    only
+                      ? [d.name]
+                      : picked.includes(d.name)
+                        ? picked.filter((n) => n !== d.name)
+                        : [...picked, d.name],
                   )
                 }
               />
             ))}
           </fieldset>
-          {options.length > 0 && (
+          {!only && options.length > 0 && (
             <div className="grid">
               {options.map((o, i) => (
                 <Choice
@@ -180,9 +323,51 @@ export function DiskSetup({ change }: { change: (s?: Setup) => void }) {
 }
 
 const health = { ok: "In Ordnung", warn: "Auffällig", bad: "Defekt" };
+// Zustand der Festplatten auf der Übersicht. Virtuelle melden keinen
+export function Health() {
+  const { d, can, open } = useApp();
+  const { data } = useDisks(can("admin"));
+  const disks = data?.disks.filter((x) => x.smart) ?? [];
+  if (!disks.length) return null;
+  return (
+    <section className="panel">
+      <h2>Zustand der Festplatten</h2>
+      <div className="health">
+        {disks.map((x) => {
+          const s = x.smart!;
+          const store = d.stores.find((v) => x.storages.includes(v.id));
+          const facts = [
+            !!s.sectors && number(s.sectors) + " fehlerhafte Sektoren",
+            s.worn != null && s.worn + " % abgenutzt",
+            !!s.temperature && s.temperature + " °C",
+            s.hours != null && uptime(s.hours),
+          ];
+          const text = (
+            <>
+              <span>{title(x)}</span>
+              <State tone={s.state}>{health[s.state]}</State>
+              <small>{facts.filter(Boolean).join(" · ")}</small>
+            </>
+          );
+          return store ? (
+            <button
+              key={x.name}
+              onClick={() => open({ name: "volume", id: store.id })}
+            >
+              {text}
+            </button>
+          ) : (
+            <div key={x.name}>{text}</div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 export function StoreDisks({ store }: { store: Volume }) {
   const { can, open } = useApp();
-  const wanted = can("admin") && ["local", "disk"].includes(store.kind);
+  const wanted =
+    can("admin") && ["local", "disk", "iscsi"].includes(store.kind);
   const { data } = useDisks(wanted);
   const disks = data?.disks.filter((d) => d.storages.includes(store.id)) ?? [];
   const raid = data?.raids[disks.find((d) => d.raid)?.raid ?? ""];
@@ -229,8 +414,8 @@ export function StoreDisks({ store }: { store: Volume }) {
                   d.smart.temperature + " °C",
                 ],
                 d.smart?.hours != null && [
-                  "Betriebsstunden",
-                  d.smart.hours.toLocaleString("de-DE"),
+                  "Betriebszeit",
+                  uptime(d.smart.hours),
                 ],
               ]}
             />

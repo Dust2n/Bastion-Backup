@@ -7,6 +7,7 @@
 use crate::auth::User;
 use crate::db::now;
 use crate::http::{App, Code, Reply, Req, fail, json, ok};
+use crate::iscsi::Target;
 use crate::state::{Server, lock};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rustix::mount::{MountFlags, mount};
@@ -27,7 +28,7 @@ const MIB: u64 = 1 << 20;
 const SPARE: u64 = 128 * MIB;
 const MOUNTABLE: [&str; 3] = ["ext4", "xfs", "btrfs"];
 /// Es richtet immer nur einer ein.
-static SETUP: Mutex<()> = Mutex::new(());
+pub static SETUP: Mutex<()> = Mutex::new(());
 
 // ---------- Befehle ----------
 
@@ -43,7 +44,7 @@ fn command(name: &str, args: &[&str]) -> Command {
     c
 }
 
-fn run(name: &str, args: &[&str]) -> Result<String> {
+pub fn run(name: &str, args: &[&str]) -> Result<String> {
     let o = command(name, args).output().with_context(|| format!("{name} fehlt"))?;
     ensure!(o.status.success(), "{name}: {}", String::from_utf8_lossy(&[o.stderr, o.stdout].concat()).trim());
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
@@ -180,7 +181,8 @@ impl Smart {
         let key = |d: &Node| format!("{} {}", d.name, d.serial);
         let fresh = |d: &Node| lock(&self.0).get(&key(d)).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(3600));
         std::thread::scope(|t| {
-            for d in disks.iter().filter(|d| !fresh(d)) {
+            // Was auf dem NAS dahinter steht, sagt SMART nicht
+            for d in disks.iter().filter(|d| d.bus != "iscsi" && !fresh(d)) {
                 t.spawn(move || {
                     let out =
                         command("timeout", &["20", &tool("smartctl").to_string_lossy(), "-n", "standby", "-j", "-a", &d.dev()]).output();
@@ -253,8 +255,21 @@ fn raid_state(name: &str) -> Option<Value> {
 
 // ---------- Einhängen ----------
 
-/// Adresse im Speicherort: `KENNUNG` des Dateisystems oder `raid:VERBUND/KENNUNG`.
+/// Adresse im Speicherort: `KENNUNG` des Dateisystems, `raid:VERBUND/KENNUNG`
+/// oder `iscsi:PORTAL,IQN/KENNUNG`.
 fn device(address: &str) -> Result<String> {
+    if let Some(t) = Target::parse(address) {
+        t.login()?;
+        let uuid = address.rsplit('/').next().unwrap_or("");
+        // Nach dem Anmelden dauert es, bis das Laufwerk erscheint
+        for _ in 0..30 {
+            if let Ok(d) = device(uuid) {
+                return Ok(d);
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        bail!("Das iSCSI-Laufwerk fehlt. Ist es auf dem NAS noch freigegeben?");
+    }
     let Some((md, _)) = address.strip_prefix("raid:").and_then(|a| a.split_once('/')) else {
         let link = Path::new("/dev/disk/by-uuid").join(address);
         if let Ok(p) = fs::canonicalize(link) {
@@ -281,9 +296,28 @@ pub fn connect(address: &str, dir: &Path) -> Result<()> {
 }
 
 /// Gibt die Platten frei, nachdem das Dateisystem gelöst ist.
-pub fn release(address: &str) {
+pub fn release(s: &Server, address: &str) {
+    if let Some(t) = Target::parse(address) {
+        // Auf einem Ziel können mehrere Speicherorte liegen
+        if !crate::iscsi::wanted(s, &t) {
+            t.logout();
+        }
+    }
     if let Some(n) = address.strip_prefix("raid:").and_then(|a| array(a.split('/').next()?)) {
         let _ = run("mdadm", &["--stop", &format!("/dev/{n}")]);
+    }
+}
+
+/// Wird eine dieser Platten benutzt?
+pub fn busy(names: &[String]) -> Result<bool> {
+    Ok(scan()?.iter().any(|d| names.contains(&d.name) && !["free", "data"].contains(&d.state())))
+}
+
+/// Löst iSCSI-Laufwerke, wenn der Server endet. Beim Herunterfahren ist das
+/// Netz sonst weg, bevor Linux sie aushängt.
+pub fn park(s: &Server) {
+    for x in s.storages().unwrap_or_default().iter().filter(|x| Target::parse(&x.address).is_some()) {
+        crate::share::disconnect(&x.path);
     }
 }
 
@@ -331,13 +365,18 @@ fn prepare(d: &Node, raid: bool) -> Result<String> {
     let size = d.size.saturating_sub(SPARE + 2 * MIB) / MIB;
     ensure!(size > 1024, "Die Platte {} ist zu klein", d.name);
     let kind = if raid { "A19D880F-05FC-4D3B-A006-743F0F84911E" } else { "0FC63DAF-8483-4772-8E79-3D69D8477DE4" };
+    // Ohne die ersten beiden Angaben scheitert sfdisk an Laufwerken auf einem
+    // NAS, die lieber mehrere MiB am Stück schreiben
     let mut c = command("sfdisk", &["--wipe", "always", "--wipe-partitions", "always", &d.dev()])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .context("sfdisk fehlt")?;
-    c.stdin.take().context("sfdisk")?.write_all(format!("label: gpt\nstart=1MiB, size={size}MiB, type={kind}\n").as_bytes())?;
+    c.stdin
+        .take()
+        .context("sfdisk")?
+        .write_all(format!("label: gpt\nfirst-lba: 2048\ngrain: 1M\nstart=1MiB, size={size}MiB, type={kind}\n").as_bytes())?;
     let o = c.wait_with_output()?;
     ensure!(o.status.success(), "{} aufteilen: {}", d.name, String::from_utf8_lossy(&o.stderr).trim());
     let _ = run("udevadm", &["settle", "-t", "10"]);
@@ -405,6 +444,8 @@ fn build(level: &str, kind: &str, picks: &[Pick]) -> Result<String> {
     names.dedup();
     ensure!(names.len() == disks.len(), "Eine Platte ist doppelt gewählt");
     let raid = level != "single";
+    let remote = crate::iscsi::target_of(&disks[0].name);
+    ensure!(!raid || disks.iter().all(|d| d.bus != "iscsi"), "Ein RAID aus iSCSI-Laufwerken ist nicht möglich. Das übernimmt das NAS");
     let mut parts = vec![];
     for d in &disks {
         parts.push(prepare(d, raid)?);
@@ -423,7 +464,8 @@ fn build(level: &str, kind: &str, picks: &[Pick]) -> Result<String> {
     };
     format(kind, &dev)?;
     let fs = probe(&dev, "UUID")?;
-    Ok(md.map_or(fs.clone(), |md| format!("raid:{md}/{fs}")))
+    let place = md.map(|md| format!("raid:{md}/")).or(remote.map(|t| t.prefix())).unwrap_or_default();
+    Ok(place + &fs)
 }
 
 fn add_storage(s: &App, u: &User, name: &str, address: &str, how: &str) -> Reply {
@@ -438,7 +480,7 @@ fn add_storage(s: &App, u: &User, name: &str, address: &str, how: &str) -> Reply
     if let Err(e) = open() {
         s.db.exec("DELETE FROM storages WHERE id=?", [id])?;
         crate::share::disconnect(&x.path);
-        release(address);
+        release(s, address);
         return Err(e).code(400);
     }
     s.db.audit(&u.name, "storage_create", &format!("{name} {how}"));
@@ -487,7 +529,9 @@ fn overview(s: &Server) -> Result<Value> {
                 }
             }
         }
-        let kind = if d.bus == "nvme" || d.name.starts_with("nvme") {
+        let kind = if d.bus == "iscsi" {
+            "iSCSI"
+        } else if d.bus == "nvme" || d.name.starts_with("nvme") {
             "NVMe"
         } else if d.rotates {
             "HDD"
@@ -496,7 +540,7 @@ fn overview(s: &Server) -> Result<Value> {
         };
         out.push(json!({"name": d.name, "model": d.model, "serial": d.serial, "size": d.size, "kind": kind, "usb": d.bus == "usb",
             "state": state, "content": content, "storages": ids, "raid": all.iter().find(|n| n.name.starts_with("md")).map(|n| &n.name),
-            "smart": smart.get(&d.name)}));
+            "smart": smart.get(&d.name), "target": crate::iscsi::target_of(&d.name).map(|t| t.json())}));
     }
     Ok(json!({"disks": out, "raids": raids, "keep": keep}))
 }
@@ -544,7 +588,8 @@ fn existing(id: &str) -> Result<String> {
     let (d, n) = free.find(|(_, n)| n.uuid == id).context("Der Datenträger ist nicht mehr da oder wird benutzt")?;
     // Liegt es auf einem Verbund, gehört der zur Adresse
     let member = d.all().into_iter().find(|m| m.fs == "linux_raid_member" && n.name.starts_with("md"));
-    Ok(member.map_or_else(|| id.to_owned(), |m| format!("raid:{}/{id}", colons(&m.uuid))))
+    let place = member.map(|m| format!("raid:{}/", colons(&m.uuid))).or(crate::iscsi::target_of(&d.name).map(|t| t.prefix()));
+    Ok(place.unwrap_or_default() + id)
 }
 
 /// Nimmt eine neue Platte in einen Verbund auf, dem eine fehlt.

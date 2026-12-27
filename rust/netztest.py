@@ -196,14 +196,18 @@ def targets(s):
         for good, secret in ((False, "falsch"), (True, env["ZIEL_PASSWORT"])):
             s.call("POST", "/api/credentials", {"name": f"{kind} {good}", "kind": kind, "username": env[f"ZIEL_{name}_KONTO"], "secret": secret})
             made[kind, good] = next(c["id"] for c in s.get("/api/credentials") if c["name"] == f"{kind} {good}")
-    for kind, name, method in (("ssh", "LINUX", "auto"), ("windows", "WINDOWS", "winrm")):
+    for kind, name, method in (("ssh", "LINUX", "auto"), ("windows", "WINDOWS", "auto")):
         if (kind, True) not in made:
             continue
         target = env["ZIEL_" + name]
-        ask = {"targets": [target], "method": method}
+        ask = {"targets": [target], "method": method, "unverified": kind == "windows"}
         if kind == "windows":
             x = s.call("POST", "/api/rollouts/check", {"targets": [target], "cred_id": made[kind, True]})[0]
-            assert not x["ok"] and "ausdrücklich wählen" in x["steps"][-1]["detail"], x
+            assert not x["ok"] and "Zertifikat ignorieren" in x["steps"][-1]["detail"], x
+            s.call("POST", "/api/rollouts", {"targets": [target], "cred_id": made[kind, True]})
+            r = p.until("Ablehnung", lambda: next((r for r in s.get("/api/rollouts") if r["target"] == target and r["status"] == "failed"), None))
+            assert r["untrusted"] and r["method"] == "auto", r
+            s.call("DELETE", f"/api/rollouts/{r['id']}")
         x = s.call("POST", "/api/rollouts/check", {**ask, "cred_id": made[kind, False]})[0]
         assert not x["ok"] and "falsch" in x["steps"][-1]["detail"], x
         x = s.call("POST", "/api/rollouts/check", {**ask, "cred_id": made[kind, True]})[0]

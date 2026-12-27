@@ -90,7 +90,7 @@ fn linux_iso(s: &Server, r: &Req) -> Reply {
     let mut old = String::new();
     f.take(len).read_to_string(&mut old)?;
     let new = config(&old, &reachable(s, r), &s.fingerprint()).code(400)?;
-    piece(r, &iso, None, (at, new), Some(LINUX_ISO))
+    piece(r, &iso, None, (at, new), Some(&versioned(LINUX_ISO, &m.agent)))
 }
 
 /// Das Startmenü in derselben Länge.
@@ -145,14 +145,22 @@ fn agent_version(s: &Server, platform: &str) -> Option<String> {
     fs::read_to_string(s.path(&["agents", platform, "VERSION"])).ok().map(|v| v.trim().to_owned())
 }
 
+fn winpe_built(s: &Server) -> Value {
+    serde_json::from_str(&s.db.setting(WINPE_BUILT, "null")).unwrap_or_default()
+}
+
+/// Name beim Herunterladen, zum Beispiel `bastion-rescue-linux-1.2.3.iso`.
+fn versioned(iso: &str, version: &str) -> String {
+    if version.is_empty() { iso.into() } else { format!("{}-{version}.iso", iso.trim_end_matches(".iso")) }
+}
+
 pub fn status(s: &App, r: &Req, _: &User) -> Reply {
     let version = |p| agent_version(s, p).unwrap_or_default();
-    let built: Value = serde_json::from_str(&s.db.setting(WINPE_BUILT, "null")).unwrap_or_default();
     let linux = medium().map(|(_, m)| json!({"time": m.built, "agent": m.agent}));
     json(&json!({"winpe": has(s, "rescue", &["winpe.wim"]), "winpe_iso": has(s, "rescue", &[WINPE_ISO]),
         "linux": linux.is_some(), "linux_iso": linux.is_some(), "ipxe_efi": has(s, "pxe", &["ipxe.efi"]),
         "ipxe_bios": has(s, "pxe", &["undionly.kpxe"]), "wimboot": has(s, "pxe", &["wimboot"]), "pxe_enabled": crate::pxe::enabled(s),
-        "can_build": false, "built": built, "linux_built": linux, "drivers": s.path(&["rescue", "drivers"]).is_dir(),
+        "can_build": false, "built": winpe_built(s), "linux_built": linux, "drivers": s.path(&["rescue", "drivers"]).is_dir(),
         "data_dir": s.dir, "agent_win": version("windows-amd64"), "agent_linux": version("linux-amd64"), "server": s.public_url(), "linux_server": reachable(s, r),
         "fingerprint": s.fingerprint()}))
 }
@@ -166,7 +174,10 @@ pub fn build(_: &App, _: &Req, _: &User) -> Reply {
 
 pub fn fetch(s: &App, r: &Req, _: &User) -> Reply {
     match r.param("name") {
-        WINPE_ISO => file(r, &s.path(&["rescue", WINPE_ISO]), Some(WINPE_ISO)),
+        WINPE_ISO => {
+            let version = winpe_built(s)["agent"].as_str().unwrap_or("").to_owned();
+            file(r, &s.path(&["rescue", WINPE_ISO]), Some(&versioned(WINPE_ISO, &version)))
+        }
         LINUX_ISO => linux_iso(s, r),
         _ => fail(404, "unbekannte Datei"),
     }

@@ -14,7 +14,7 @@ use super::ui::{OFF, ON, Ui};
 use super::{Disk, Export, cards, exports_in, gauges, span};
 use crate::backup::{self, Params};
 use crate::client::{Client, status};
-use crate::report::{Outcome, Report};
+use crate::report::{Outcome, Report, Wish};
 use crate::system::{self, Source, arch};
 use crate::{clock, offline, say};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -532,20 +532,14 @@ fn to_server(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {
 
 /// Meldet dem Server den Stand, solange `f` läuft, und hört auf seinen Abbruch.
 fn reported<T>(c: &Client, rep: &Report, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    #[derive(Deserialize)]
-    struct Reply {
-        #[serde(default)]
-        cancel: bool,
-    }
     let path = format!("/api/agent/jobs/{}/progress", rep.job);
     thread::scope(|s| {
         let (stop, stopped) = bounded::<()>(0);
         s.spawn(move || {
             while stopped.recv_timeout(Duration::from_secs(3)).is_err_and(|e| e.is_timeout()) {
-                let r = c.post::<Reply>(&path, &rep.take(), Duration::from_secs(60));
-                if r.is_ok_and(|r| r.is_some_and(|r| r.cancel)) && !rep.cancel.is_set() {
-                    rep.log("Abbruch durch Administrator");
-                    rep.cancel.set();
+                if let Ok(Some(w)) = c.post::<Wish>(&path, &rep.take(), Duration::from_secs(60)) {
+                    rep.obey(&w);
+                    rep.obey_cancel(&w);
                 }
             }
         });

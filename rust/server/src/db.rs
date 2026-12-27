@@ -39,6 +39,11 @@ const COLUMNS: &[(&str, &str, &str)] = &[
     ("jobs", "not_before", "INTEGER DEFAULT 0"),
     ("jobs", "updated", "INTEGER DEFAULT 0"),
     ("jobs", "storage_id", "INTEGER DEFAULT 0"),
+    // Pausieren und bremsen: kann es der Agent, ist es an, welche Grenze (-1: die des Plans)
+    ("jobs", "control", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "paused", "INTEGER NOT NULL DEFAULT 0"),
+    ("rollouts", "unverified", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "kbps", "INTEGER NOT NULL DEFAULT -1"),
     ("agents", "vm_target", "TEXT DEFAULT ''"),
     ("agents", "machine_type", "TEXT NOT NULL DEFAULT ''"),
     ("plans", "skip_volumes", "TEXT DEFAULT '[]'"),

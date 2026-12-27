@@ -86,6 +86,13 @@ pub fn set_keyboard(english: bool) -> bool {
     run("loadkeys", &[if english { "us" } else { "de" }]).is_ok()
 }
 
+/// Die Leuchte zeigt den Zustand auch dann, wenn die Tastatur selbst keine hat.
+pub fn caps_lock() -> bool {
+    let leds = fs::read_dir("/sys/class/leds").into_iter().flatten().flatten();
+    let on = |p: PathBuf| fs::read_to_string(p.join("brightness")).is_ok_and(|b| b.trim() != "0");
+    leds.filter(|e| e.file_name().to_string_lossy().ends_with("::capslock")).any(|e| on(e.path()))
+}
+
 // ---------- Rechner ----------
 
 pub fn configured() -> Server {

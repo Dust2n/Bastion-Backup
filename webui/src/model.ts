@@ -66,7 +66,9 @@ export type Job = {
   retry_id?: number;
   cancel?: boolean;
   log?: string;
-  limit?: number;
+  control?: boolean;
+  // Bandbreite in KiB/s
+  kbps?: number;
   restore?: Restore;
 };
 export type Volume = {
@@ -86,6 +88,8 @@ export type Volume = {
   error?: string;
   warn?: number;
 };
+// Ziel auf einem NAS
+export type Portal = { target: string; address: string };
 export type Disk = {
   name: string;
   model: string;
@@ -96,6 +100,7 @@ export type Disk = {
   state: "free" | "data" | "used" | "system" | "storage";
   storages: number[];
   raid?: string | null;
+  target?: Portal | null;
   smart?: {
     state: "ok" | "warn" | "bad";
     sectors: number;
@@ -251,6 +256,11 @@ export type Sample = {
   ram_total_bytes: number;
   tx_bytes_per_second: number;
   rx_bytes_per_second: number;
+  // Ältere Server melden die Festplatten nicht
+  disk_read_bytes_per_second?: number;
+  disk_write_bytes_per_second?: number;
+  disk_accesses_per_second?: number;
+  disk_percent?: number;
 };
 export type User = {
   id: number;
@@ -318,6 +328,8 @@ export type Extra = {
 export type Data = Extra & {
   agents: Agent[];
   jobs: Job[];
+  // Der jüngste Vorgang, auch wenn er fertig ist
+  latest?: Job;
   stores: Volume[];
   plans: PlanRow[];
   summary: {
@@ -426,6 +438,18 @@ export const duration = (s?: number) => {
     ? m + " Min."
     : Math.floor(m / 60) + " Std. " + (m % 60) + " Min.";
 };
+// Betriebsstunden in der größten Einheit, die noch etwas aussagt
+export const uptime = (hours: number) => {
+  const days = hours / 24;
+  const text = (n: number, one: string, many: string, digits = 0) => {
+    const s = n.toLocaleString("de-DE", { maximumFractionDigits: digits });
+    return s + " " + (s === "1" ? one : many);
+  };
+  if (days < 2) return text(hours, "Stunde", "Stunden");
+  if (days < 61) return text(days, "Tag", "Tage");
+  if (days < 730) return text(days / 30.44, "Monat", "Monate");
+  return text(days / 365.25, "Jahr", "Jahre", 1);
+};
 export const used = (v: Volume) =>
   !v.online || !(v.total > 0 && v.free >= 0 && v.free <= v.total)
     ? null
@@ -513,6 +537,7 @@ export const kinds: Record<string, string> = {
   vm: "VM",
   local: "Lokal",
   disk: "Festplatten",
+  iscsi: "iSCSI",
   smb: "SMB/CIFS",
   nfs: "NFS",
 };

@@ -42,7 +42,6 @@ export default function Todo() {
                 : "Keine offenen Meldungen"}
           </State>
         )}
-        {d.last > 0 && <p>Letztes erfolgreiches Backup: {date(d.last)}</p>}
       </section>
     </div>
   );

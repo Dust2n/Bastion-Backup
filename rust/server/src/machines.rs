@@ -166,7 +166,7 @@ fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
         let size: i64 = items(&vm, "disks").filter_map(|d| d["size"].as_i64()).sum();
         Ok(json!({"agent_id": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
             "state": r.get::<_, String>(3)?, "generation": vm["generation"], "cpus": vm["cpus"], "memory": vm["memory_startup"],
-            "disks": items(&vm, "disks").count(), "disk_bytes": size, "seen": r.get::<_, i64>(5)?, "gone": r.get::<_, i64>(6)?}))
+            "macs": items(&vm, "nics").filter_map(|n| n["mac"].as_str()).collect::<Vec<_>>(), "disks": items(&vm, "disks").count(), "disk_bytes": size, "seen": r.get::<_, i64>(5)?, "gone": r.get::<_, i64>(6)?}))
     })?;
     let mut out: HashMap<String, Vec<Value>> = HashMap::new();
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
@@ -284,7 +284,8 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     COALESCE((SELECT status FROM jobs WHERE agent_id=a.id AND type='backup' AND status NOT IN ('queued','running') ORDER BY id DESC LIMIT 1),''),
     COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),
     a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,''),COALESCE(a.imported,0)<>0,
-    COALESCE(a.proxy,''),COALESCE((SELECT hostname FROM agents p WHERE p.id=a.proxy),CASE WHEN a.proxy='@server' THEN 'Bastion-Server' ELSE '' END) FROM agents a";
+    COALESCE(a.proxy,''),COALESCE((SELECT hostname FROM agents p WHERE p.id=a.proxy),CASE WHEN a.proxy='@server' THEN 'Bastion-Server' ELSE '' END),
+    COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0) FROM agents a";
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
@@ -301,7 +302,7 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
             "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
-            "proxy": text(18)?, "proxy_host": text(19)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
+            "proxy": text(18)?, "proxy_host": text(19)?, "macs": list(&text(20)?), "last_image": r.get::<_, i64>(21)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
             "update_available": !imported && s.update_for(&os, &arch, &version).is_some()}))
     })?)
 }

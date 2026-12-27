@@ -14,7 +14,7 @@ mod vm;
 
 use crate::client::{Client, Store, status};
 use crate::hardware::{self, HardwareDisk};
-use crate::report::{Log, Outcome, Report};
+use crate::report::{Log, Outcome, Report, Wish};
 use crate::restore;
 use crate::system::{Nic, nics, uefi};
 use crate::{VERSION, clock, say};
@@ -710,7 +710,9 @@ fn work(s: &mut Session) -> Result<()> {
         let (stop, stopped) = bounded::<()>(0);
         t.spawn(move || {
             while stopped.recv_timeout(Duration::from_secs(3)).is_err_and(|e| e.is_timeout()) {
-                let _ = c.tell(&path("progress"), &rep.take(), Duration::from_secs(15));
+                if let Ok(Some(w)) = c.post::<Wish>(&path("progress"), &rep.take(), Duration::from_secs(15)) {
+                    rep.obey(&w);
+                }
             }
         });
         let r = s.restore();

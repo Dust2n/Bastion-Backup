@@ -6,7 +6,7 @@ use crate::client::{Client, Store, status};
 use crate::config::{Config, Remote};
 use crate::hardware::{self, Hardware};
 use crate::install::{self, addresses};
-use crate::report::{Log, Outcome, Progress, Report};
+use crate::report::{Log, Outcome, Progress, Report, Wish};
 use crate::restore::{self, Existing, Rights, Target};
 use crate::target::{self, Hypervisor};
 use crate::upload::{Cancel, lock};
@@ -360,8 +360,8 @@ impl Agent {
     fn report(&self, rep: &Report) {
         #[derive(Deserialize)]
         struct Reply {
-            #[serde(default)]
-            cancel: bool,
+            #[serde(flatten)]
+            wish: Wish,
             list: Option<browse::Request>,
         }
         let p: Progress = rep.take();
@@ -370,10 +370,8 @@ impl Agent {
         if let Some(l) = r.list {
             self.list(l);
         }
-        if r.cancel && !rep.cancel.is_set() {
-            rep.log("Abbruch durch Administrator");
-            rep.cancel.set();
-        }
+        rep.obey(&r.wish);
+        rep.obey_cancel(&r.wish);
     }
 
     fn result(&self, job: i64, out: &Outcome) {

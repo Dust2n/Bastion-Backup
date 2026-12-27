@@ -31,6 +31,10 @@ pub const VM: &str = "vm";
 /// So lange gilt ein Rechner nach seiner letzten Meldung als online.
 pub const ONLINE: i64 = 120;
 
+/// Vorgänge, die lange Daten übertragen. Nur dort lohnt es sich zu pausieren.
+const LONG: [&str; 10] =
+    [BACKUP, RESTORE_FILES, "restore_image", RESTORE_VM, TEST_VM, IMPORT, "storage_move", "export_file", "import_file", "verify"];
+
 pub fn is_restore(typ: &str) -> bool {
     [RESTORE_FILES, "restore_image", RESTORE_VM, TEST_VM].contains(&typ)
 }
@@ -511,6 +515,12 @@ pub struct Row {
     restore: Option<Value>,
     #[serde(skip_serializing_if = "zero")]
     cancel: bool,
+    /// Lässt sich pausieren und bremsen.
+    #[serde(skip_serializing_if = "zero")]
+    control: bool,
+    /// Bandbreite in KiB/s.
+    #[serde(skip_serializing_if = "zero")]
+    kbps: i64,
     pub id: i64,
     agent_id: String,
     hostname: String,
@@ -551,7 +561,8 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
          j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,
          COALESCE((SELECT id FROM jobs c WHERE c.retry_of=j.id AND c.retry_of>0),0),
          CASE WHEN j.agent_id='' AND j.snapshot_id<>'' THEN COALESCE((SELECT sa.hostname FROM snapshots sn JOIN agents sa ON sa.id=sn.agent_id WHERE sn.id=j.snapshot_id),'') ELSE '' END,
-         CASE WHEN j.type='backup' THEN '' ELSE j.params END
+         CASE WHEN j.type='backup' THEN '' ELSE j.params END,j.control,j.paused,
+         CASE WHEN j.kbps>=0 THEN j.kbps WHEN j.type='backup' AND j.status='running' THEN COALESCE(json_extract(j.params,'$.bandwidth_kbps'),0) ELSE 0 END
          FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id LEFT JOIN plans p ON p.id=j.plan_id {filter} ORDER BY j.id DESC LIMIT {limit}"
     );
     let rows = s.db.rows(&sql, args, |r| {
@@ -582,15 +593,21 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
             cancel: r.get(23)?,
             retry_id: r.get(24)?,
             snapshot_host: r.get(25)?,
+            control: r.get(27)?,
+            kbps: r.get(29)?,
             ..Row::default()
         };
-        Ok((j, r.get::<_, String>(26)?))
+        Ok((j, r.get::<_, String>(26)?, r.get::<_, bool>(28)?))
     })?;
     rows.into_iter()
-        .map(|(mut j, params)| {
+        .map(|(mut j, params, paused)| {
             if j.status == "running" {
                 (j.speed, j.eta) = s.speeds.get(j.id, j.bytes, j.total);
+                if paused {
+                    (j.status, j.speed, j.eta) = ("paused".into(), 0.0, 0);
+                }
             }
+            j.control = j.control && LONG.contains(&&*j.typ) && ["running", "paused"].contains(&&*j.status);
             j.title = title(s, &j.typ, &j.agent_id, &params)?;
             Ok(j)
         })
@@ -729,6 +746,47 @@ pub fn cancel(s: &App, r: &Req, u: &User) -> Reply {
     s.db.exec("UPDATE restore_tokens SET code_hash='' WHERE job_id=?", [id])?;
     s.publish_job(id);
     s.db.audit(&u.name, "job_cancel", &id.to_string());
+    ok()
+}
+
+impl Server {
+    /// Was der Agent zu seinem Auftrag wissen muss.
+    pub fn wish(&self, id: i64, cancel: bool) -> Result<Value> {
+        let row = |r: &rusqlite::Row| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?, r.get::<_, i64>(2)?));
+        let (canceled, paused, kbps) =
+            self.db.row("SELECT cancel,paused,kbps FROM jobs WHERE id=?", [id], row)?.unwrap_or((true, false, -1));
+        let mut w = json!({"cancel": cancel && canceled, "paused": paused && !canceled});
+        if kbps >= 0 {
+            w["limit"] = json!(kbps);
+        }
+        Ok(w)
+    }
+}
+
+/// Pausiert, setzt fort oder ändert die Bandbreite (KiB/s, 0: ohne Grenze).
+pub fn control(s: &App, r: &Req, u: &User) -> Reply {
+    #[derive(Deserialize)]
+    struct Change {
+        paused: Option<bool>,
+        kbps: Option<i64>,
+    }
+    let (id, c): (_, Change) = (r.id(), r.json()?);
+    let Some(j) = query(s, "WHERE j.id=?", &[&id], 1)?.pop() else { return fail(404, "Auftrag nicht gefunden") };
+    if !j.control {
+        return fail(409, "Dieser Vorgang lässt sich nicht pausieren oder bremsen. Ist der Agent aktuell?");
+    }
+    if let Some(p) = c.paused {
+        s.db.exec("UPDATE jobs SET paused=? WHERE id=?", (p, id))?;
+        s.db.audit(&u.name, if p { "job_pause" } else { "job_resume" }, &id.to_string());
+    }
+    if let Some(k) = c.kbps {
+        if !(0..=1 << 30).contains(&k) {
+            return fail(400, "Ungültige Bandbreite");
+        }
+        s.db.exec("UPDATE jobs SET kbps=? WHERE id=?", (k, id))?;
+        s.db.audit(&u.name, "job_limit", &format!("{id}: {k} KiB/s"));
+    }
+    s.publish_job(id);
     ok()
 }
 

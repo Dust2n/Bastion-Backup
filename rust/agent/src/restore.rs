@@ -251,7 +251,7 @@ pub fn volume(get: Get, v: &Volume, t: &mut dyn Sink, sel: &[String], cancel: &C
                     f.write_all(&b.0)?;
                 }
                 while let Some(b) = next()? {
-                    cancel.check()?;
+                    cancel.pass(b.len())?;
                     f.write_all(&b)?;
                     part.bytes += b.len() as i64;
                     if part.bytes - shown > 64 << 20 {

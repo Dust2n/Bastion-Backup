@@ -247,6 +247,8 @@ struct Progress {
     message: String,
     #[serde(skip_serializing, deserialize_with = "nullable")]
     log: Vec<String>,
+    #[serde(skip_serializing)]
+    control: bool,
 }
 
 pub fn progress(s: &App, r: &Req, p: &Principal) -> Reply {
@@ -260,15 +262,15 @@ pub fn progress(s: &App, r: &Req, p: &Principal) -> Reply {
         // Den Auftrag selbst führt der Host weiter
         s.append_log(j.id, &x.log)?;
         s.db.exec("UPDATE vm_guest SET progress=? WHERE job_id=?", (serde_json::to_string(&x)?, j.id))?;
-        return json(&json!({"cancel": false}));
+        return json(&s.wish(j.id, false)?);
     }
     s.db.exec("UPDATE jobs SET status='running' WHERE id=? AND status='waiting'", [j.id])?;
-    let sql = "UPDATE jobs SET percent=?,message=?,files=?,bytes=?,total=?,updated=? WHERE id=?";
-    s.db.exec(sql, (x.percent, x.message, x.files, x.bytes, x.total, now(), j.id))?;
+    let sql = "UPDATE jobs SET percent=?,message=?,files=?,bytes=?,total=?,updated=?,control=? WHERE id=?";
+    s.db.exec(sql, (x.percent, x.message, x.files, x.bytes, x.total, now(), x.control, j.id))?;
     s.append_log(j.id, &x.log)?;
     s.speeds.track(j.id, x.bytes);
     s.publish_job(j.id);
-    let mut reply = json!({"cancel": s.db.count("SELECT cancel FROM jobs WHERE id=?", [j.id])? != 0});
+    let mut reply = s.wish(j.id, true)?;
     if p.restore.is_none() && !p.rescue {
         // Während eines Auftrags fragt der Agent nicht nach neuen
         s.db.exec("UPDATE agents SET last_seen=? WHERE id=?", (now(), &p.agent))?;

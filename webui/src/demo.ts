@@ -416,7 +416,12 @@ export function demo(): Data {
       ram_total_bytes: 32 * 1024 ** 3,
       tx_bytes_per_second: (plots.tx[i] * 1e6) / 8,
       rx_bytes_per_second: (plots.rx[i] * 1e6) / 8,
+      disk_write_bytes_per_second: plots.rx[i] * 1.1e6,
+      disk_read_bytes_per_second: plots.tx[i] * 0.4e6,
+      disk_accesses_per_second: cpu * 14,
+      disk_percent: cpu * 1.3,
     })),
+    latest: history[0],
     last: t - 480,
     days: Array.from({ length: 30 }, (_, i) => ({
       day: day(i),

@@ -1,7 +1,7 @@
 //! Woher der Auftrag kommt: aus einer Exportdatei, durch Anmeldung am Server
 //! oder mit einem Code aus der Weboberfläche. Dazu das Einrichten des Netzes.
 
-use super::ui::{Server, Ui, addresses};
+use super::ui::{Server, Side, Ui, addresses};
 use super::{Net, Order, Source, Ticket, cards, os, renew, save};
 use crate::client::Client;
 use crate::report::Report;
@@ -13,6 +13,7 @@ use bastion_core::human;
 use bastion_core::model::{Snapshot, nullable};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -357,20 +358,87 @@ fn choose_vm(ui: &Ui, vms: &[(String, i64)]) -> Option<String> {
 struct Machine {
     id: String,
     hostname: String,
-    os: String,
     #[serde(deserialize_with = "nullable")]
     os_version: String,
     last_backup: i64,
+    /// Fehlt bei älteren Servern.
+    last_image: Option<i64>,
+    #[serde(deserialize_with = "nullable")]
+    macs: Vec<String>,
+    #[serde(deserialize_with = "nullable")]
+    vms: Vec<Vm>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Vm {
+    id: String,
+    name: String,
+    last_backup: i64,
+    macs: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Row {
+    #[serde(alias = "snapshot_id")]
     id: String,
     time: i64,
     kind: String,
     plan_name: String,
+    #[serde(alias = "size")]
     bytes: i64,
+}
+
+/// Ein Rechner oder eine VM mit Backups.
+struct Entry {
+    name: String,
+    system: String,
+    last: i64,
+    agent: String,
+    vm: Option<String>,
+    /// Es ist der Rechner, auf dem das Rettungssystem läuft.
+    own: bool,
+}
+
+fn plain_mac(m: &str) -> String {
+    m.chars().filter(char::is_ascii_hexdigit).collect::<String>().to_lowercase()
+}
+
+/// Alles, wovon es Backups gibt, dieser Rechner zuerst.
+fn entries(machines: &[Machine], own: &[String]) -> Vec<Entry> {
+    let is_own = |macs: &[String]| macs.iter().any(|m| own.contains(&plain_mac(m)));
+    let mut out = vec![];
+    for m in machines {
+        let (name, system, agent) = (m.hostname.clone(), m.os_version.clone(), m.id.clone());
+        out.push(Entry { name, system, agent, last: m.last_image.unwrap_or(m.last_backup), vm: None, own: is_own(&m.macs) });
+        out.extend(m.vms.iter().map(|v| Entry {
+            name: v.name.clone(),
+            system: format!("VM auf {}", m.hostname),
+            last: v.last_backup,
+            agent: m.id.clone(),
+            vm: Some(v.id.clone()),
+            own: is_own(&v.macs),
+        }));
+    }
+    out.retain(|e| e.last > 0);
+    out.sort_by_cached_key(|e| (!e.own, e.name.to_lowercase(), e.system.to_lowercase()));
+    out
+}
+
+/// Backups eines Eintrags, das neueste zuerst.
+fn backups(c: &Client, e: &Entry) -> Result<Vec<Row>> {
+    if let Some(vm) = &e.vm {
+        #[derive(Deserialize)]
+        struct Found {
+            #[serde(deserialize_with = "nullable")]
+            backups: Vec<Row>,
+        }
+        return Ok(c.get_json::<Found>(&format!("/api/agents/{}/vms/{vm}", e.agent), SHORT)?.backups);
+    }
+    let mut all: Vec<Row> = c.get_json::<Option<_>>(&format!("/api/snapshots?agent={}", e.agent), SHORT)?.unwrap_or_default();
+    all.retain(|s| s.kind == "image");
+    Ok(all)
 }
 
 pub fn day(t: i64) -> String {
@@ -400,63 +468,69 @@ pub fn login(ui: &Ui, hint: &str, backup: bool) -> Result<Option<(Server, Client
 fn from_login(ui: &Ui, rep: &Report) -> Result<Option<Order>> {
     let hint = "Anmelden mit einem Bastion-Benutzer (Rolle Administrator oder Restore-Operator).";
     let Some((server, c)) = login(ui, hint, false)? else { return Ok(None) };
-    let mut machines: Vec<Machine> = c.get_json::<Option<_>>("/api/agents", SHORT)?.unwrap_or_default();
-    machines.retain(|m| m.last_backup > 0);
-    ensure!(!machines.is_empty(), "keine Rechner mit Backups vorhanden");
-    let fits = |os: &str| super::os::supports(os).is_ok();
-    loop {
-        let rows: Vec<_> = machines.iter().map(|m| vec![m.hostname.clone(), m.os_version.clone(), day(m.last_backup)]).collect();
-        let lines = [format!("Image-Backups von {} und VMs aus VM-Backups.", if cfg!(windows) { "Windows" } else { "Windows und Linux" })];
-        let cols = [("Rechner", 20), ("System", 40), ("Letztes Backup", 16)];
-        let Some(m) = ui.choose("Rechner wählen", &lines, &cols, &rows).map(|i| &machines[i]) else { return Ok(None) };
-
-        let mut snaps: Vec<Row> = c.get_json::<Option<_>>(&format!("/api/snapshots?agent={}", m.id), SHORT)?.unwrap_or_default();
-        snaps.retain(|s| s.kind == "vm" || s.kind == "image" && fits(&m.os));
-        if snaps.is_empty() {
-            let lines = [
-                format!("{} hat kein Backup, das sich hier wiederherstellen lässt.", m.hostname),
-                "Image-Backups lassen sich nur mit dem Rettungssystem ihres Betriebssystems zurückschreiben.".into(),
-            ];
-            ui.message("Keine passenden Backups", &lines, true, None);
-            continue;
-        }
-        let row = |s: &Row| {
-            let plan = if s.plan_name.is_empty() { "manuell" } else { &s.plan_name };
-            vec![day(s.time), if s.kind == "vm" { "VM" } else { "Image" }.into(), human(s.bytes), plan.into()]
-        };
-        let rows: Vec<_> = snaps.iter().map(row).collect();
-        let cols = [("Zeitpunkt", 16), ("Art", 8), ("Größe", 11), ("Plan", 24)];
-        let title = format!("Backup von {}", m.hostname);
-        let Some(s) = ui.choose(&title, &["Das neueste Backup steht oben.".into()], &cols, &rows).map(|i| &snaps[i]) else { continue };
-        let mut body = json!({"agent_id": m.id, "mode": "media"});
-        if s.kind == "vm" {
-            let d: Value = c.get_json(&format!("/api/snapshots/{}", s.id), SHORT)?;
-            let vols = d["volumes"].as_array().into_iter().flatten().filter(|v| v["fs"] == "hyperv");
-            let vms: Vec<_> = vols.filter_map(|v| Some((v["key"].as_str()?.to_owned(), v["bytes"].as_i64().unwrap_or(0)))).collect();
-            let vm = match &vms[..] {
-                [] => bail!("Das Backup enthält keine VM"),
-                [(one, _)] => Some(one.clone()),
-                all => choose_vm(ui, all),
-            };
-            let Some(vm) = vm else { continue };
-            body["volume"] = json!(vm);
-        }
-        #[derive(Deserialize)]
-        struct Made {
-            job_id: i64,
-            code: String,
-        }
-        let made: Option<Made> = c.post(&format!("/api/snapshots/{}/restore-image", s.id), &body, SHORT).context("Auftrag anlegen")?;
-        let made = made.context("leere Antwort")?;
-        say!(rep, "Auftrag {} angelegt: {} vom {}", made.job_id, m.hostname, day(s.time));
-        let plain = Client::new(&server.url, &server.fingerprint, String::new())?;
-        return redeem(ui, rep, server, &plain, &made.code);
+    let machines: Vec<Machine> = c.get_json::<Option<_>>("/api/agents", SHORT)?.unwrap_or_default();
+    let own: Vec<_> = cards().iter().map(|n| plain_mac(&n.mac)).collect();
+    let list = entries(&machines, &own);
+    ensure!(!list.is_empty(), "keine Rechner mit Backups vorhanden");
+    let row = |e: &Entry| {
+        let system = if e.own { format!("dieser Rechner · {}", e.system) } else { e.system.clone() };
+        vec![e.name.clone(), system, day(e.last)]
+    };
+    let rows: Vec<_> = list.iter().map(row).collect();
+    let left = Side { title: "Rechner und VMs", cols: &[("Name", 24), ("System", 44), ("Letztes Backup", 16)], empty: "" };
+    let cols = [("Zeitpunkt", 16), ("Größe", 11), ("Plan", 24)];
+    let right = Side { title: "Backups von", cols: &cols, empty: "Kein Backup, das sich hier wiederherstellen lässt" };
+    let mut found: HashMap<usize, Vec<Row>> = HashMap::new();
+    let load = |i: usize| {
+        let snaps = backups(&c, &list[i])?;
+        let plan = |s: &Row| if s.plan_name.is_empty() { "manuell".into() } else { s.plan_name.clone() };
+        let rows = snaps.iter().map(|s| vec![day(s.time), human(s.bytes), plan(s)]).collect();
+        found.insert(i, snaps);
+        Ok(rows)
+    };
+    let Some((i, j)) = ui.explore("Backup wählen", &left, &rows, &right, load) else { return Ok(None) };
+    let (e, s) = (&list[i], &found[&i][j]);
+    let mut body = json!({"agent_id": e.agent, "mode": "media"});
+    if let Some(vm) = &e.vm {
+        // Im Backup steht der Name, den die VM damals hatte
+        let d: Value = c.get_json(&format!("/api/snapshots/{}", s.id), SHORT)?;
+        let v = d["volumes"].as_array().into_iter().flatten().find(|v| v["fs"] == "hyperv" && v["root"] == **vm);
+        body["volume"] = v.context("Das Backup enthält die VM nicht")?["key"].clone();
     }
+    #[derive(Deserialize)]
+    struct Made {
+        job_id: i64,
+        code: String,
+    }
+    let made: Option<Made> = c.post(&format!("/api/snapshots/{}/restore-image", s.id), &body, SHORT).context("Auftrag anlegen")?;
+    let made = made.context("leere Antwort")?;
+    say!(rep, "Auftrag {} angelegt: {} vom {}", made.job_id, e.name, day(s.time));
+    let plain = Client::new(&server.url, &server.fingerprint, String::new())?;
+    redeem(ui, rep, server, &plain, &made.code)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_first() {
+        let all = json!([
+            {"id": "1", "hostname": "Anna", "last_backup": 5, "os_version": null, "macs": null, "vms": null},
+            {"id": "2", "hostname": "host", "last_backup": 9, "last_image": 0, "macs": ["02:00:00:00:00:01"],
+             "vms": [{"id": "v", "name": "Mail", "last_backup": 9, "macs": ["0200000000AA"]}, {"id": "w", "name": "neu"}]},
+            {"id": "3", "hostname": "zoe", "last_backup": 7, "last_image": 7, "macs": ["02-00-00-00-00-BB"]},
+        ]);
+        let all: Vec<Machine> = serde_json::from_value(all).unwrap();
+        let names = |own: &[&str]| {
+            let own: Vec<_> = own.iter().map(|m| plain_mac(m)).collect();
+            entries(&all, &own).into_iter().map(|e| (e.name, e.own)).collect::<Vec<_>>()
+        };
+        let list = |l: [(&str, bool); 3]| l.map(|(n, o)| (n.to_owned(), o)).to_vec();
+        assert_eq!(names(&[]), list([("Anna", false), ("Mail", false), ("zoe", false)]));
+        assert_eq!(names(&["02:00:00:00:00:bb"]), list([("zoe", true), ("Anna", false), ("Mail", false)]));
+        assert_eq!(names(&["02:00:00:00:00:aa"])[0], ("Mail".to_owned(), true));
+    }
 
     #[test]
     fn address() {

@@ -10,6 +10,7 @@ import {
 import type { Setup } from "./Disks";
 import {
   type DiskList,
+  type Portal,
   date,
   now,
   roles,
@@ -164,14 +165,20 @@ export function createActions(
       return "Backup erneut gestartet";
     },
     async pause(j: Job) {
-      patch(j.id, { status: j.status === "paused" ? "running" : "paused" });
-      return j.status === "paused" ? "Vorgang fortgesetzt" : "Vorgang pausiert";
+      const paused = j.status !== "paused";
+      const text = paused ? "Vorgang pausiert" : "Vorgang fortgesetzt";
+      if (server) return send(text, `jobs/${j.id}/control`, "POST", { paused });
+      patch(j.id, { status: paused ? "paused" : "running" });
+      return text;
     },
     async limit(j: Job, mbit: number) {
-      patch(j.id, { limit: mbit });
-      return mbit
+      const kbps = Math.round((mbit * 1000) / 8.192);
+      const text = mbit
         ? "Bandbreite auf " + mbit + " Mbit/s begrenzt"
         : "Bandbreite unbegrenzt";
+      if (server) return send(text, `jobs/${j.id}/control`, "POST", { kbps });
+      patch(j.id, { kbps });
+      return text;
     },
     async log(j: Job): Promise<Job> {
       if (server) return request<Job>("jobs/" + j.id);
@@ -574,6 +581,21 @@ export function createActions(
     disks: () => request<DiskList>("disks"),
     setupDisks: (name: string, s: Setup) =>
       send("Speicherziel angelegt", "disks", "POST", { name, ...s }, 600000),
+    findTargets: (address: string) =>
+      request<{ targets: Portal[] }>(
+        "iscsi/find",
+        "POST",
+        { address },
+        seconds,
+      ),
+    connectTarget: (t: Portal, user: string, password: string) =>
+      request<{ disks: string[] }>(
+        "iscsi/connect",
+        "POST",
+        { ...t, user, password },
+        seconds,
+      ),
+    disconnectTarget: (t: Portal) => request("iscsi/disconnect", "POST", t),
     replaceDisk: (v: Volume, disk: object) =>
       send(
         "Ersatzplatte aufgenommen",

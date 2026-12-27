@@ -35,7 +35,7 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
 pub fn all(s: &App, r: &Req, _: &User) -> Reply {
     match r.query("agent") {
         "" => json(&query(s, "WHERE s.deleted=0", &[], 20000)?),
-        a => json(&query(s, "WHERE s.agent_id=? AND s.deleted=0", &[&a], 500)?),
+        a => json(&query(s, "WHERE s.agent_id=? AND s.deleted=0", &[&a], 20000)?),
     }
 }
 
@@ -200,13 +200,14 @@ fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
     // 2. Jeder Block entschlüsselbar und unverändert?
     let start = Instant::now();
     let (mut bad, mut first) = (0, String::new());
-    for (n, id) in ids.iter().enumerate() {
+    for (n, id) in store.in_order(ids.iter().copied()).iter().enumerate() {
         if let Err(e) = verify_block(&store, id)? {
             bad += 1;
             if bad == 1 {
                 first = format!("{e:#}");
             }
         }
+        t.pass(0)?;
         if t.due()? {
             let msg = format!("Prüfe Backup von {host}: {} von {} Blöcken", n + 1, ids.len());
             t.progress((n + 1) as f64 * 95.0 / ids.len() as f64, 0, n as i64 + 1, &msg)?;

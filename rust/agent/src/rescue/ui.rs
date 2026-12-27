@@ -7,8 +7,10 @@ use super::os::{self, Console};
 use crate::client::clean_fingerprint;
 use crate::upload::lock;
 use crate::{VERSION, clock};
+use anyhow::Result;
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Write, stdin, stdout};
 use std::sync::{Arc, Mutex};
@@ -22,6 +24,8 @@ const BOX: &str = "\x1b[48;5;236m\x1b[38;5;255m";
 const RED: &str = "\x1b[48;5;88m\x1b[38;5;255m";
 const FIELD: &str = "\x1b[48;5;255m\x1b[38;5;16m";
 const PICKED: &str = "\x1b[48;5;33m\x1b[38;5;255m\x1b[1m";
+/// Die Konsole von Linux kennt nur 8 Hintergrundfarben, Grau wird dort schwarz.
+const MARKED: &str = "\x1b[48;5;44m\x1b[38;5;16m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[38;5;249m";
 const BLUE: &str = "\x1b[38;5;117m";
@@ -31,6 +35,7 @@ const YELLOW: &str = "\x1b[38;5;221m";
 const WHITE: &str = "\x1b[38;5;255m";
 
 const PICK: &str = "↑↓ wählen · Enter OK · Esc zurück";
+const FIND: &str = "Tippen sucht · ↑↓ wählen · Enter OK · Esc zurück";
 const TICK: &str = "↑↓ wählen · Leertaste an/aus · Enter weiter · Esc zurück";
 /// Kästchen in der ersten Spalte von `check`.
 pub const ON: &str = "[x]";
@@ -43,6 +48,8 @@ enum Key {
     Char(char),
     Up,
     Down,
+    Left,
+    Right,
     Home,
     End,
     PageUp,
@@ -156,9 +163,9 @@ const MARGIN: usize = 6;
 /// Macht auf schmalen Konsolen die Spalten mit dem meisten freien Platz
 /// schmaler, danach die breitesten.
 fn narrow(mut widths: Vec<usize>, rows: &[Vec<String>], screen: usize) -> Vec<usize> {
-    let used = |i: usize| rows.iter().filter_map(|r| r.get(i)).map(|c| width(c)).max().unwrap_or(0);
+    let used: Vec<_> = (0..widths.len()).map(|i| rows.iter().filter_map(|r| r.get(i)).map(|c| width(c)).max().unwrap_or(0)).collect();
     while widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN > screen.saturating_sub(4) {
-        let free = |i: usize| widths[i].saturating_sub(used(i));
+        let free = |i: usize| widths[i].saturating_sub(used[i]);
         let Some(i) = (0..widths.len()).filter(|i| widths[*i] > 6).max_by_key(|i| (free(*i), widths[*i])) else { break };
         widths[i] -= 1;
     }
@@ -167,6 +174,71 @@ fn narrow(mut widths: Vec<usize>, rows: &[Vec<String>], screen: usize) -> Vec<us
 
 fn at(x: usize, y: usize) -> String {
     format!("\x1b[{};{}H", y + 1, x + 1)
+}
+
+struct Table<'a> {
+    cols: &'a [(&'a str, usize)],
+    widths: Vec<usize>,
+    rows: &'a [Vec<String>],
+}
+
+/// Suchtext und Auswahl in einer Tabelle.
+#[derive(Default)]
+struct Cursor {
+    find: String,
+    /// Platz in den gefundenen Zeilen.
+    sel: usize,
+    top: usize,
+}
+
+impl Cursor {
+    /// Zeilen, in denen jedes Wort des Suchtextes vorkommt.
+    fn hits(&self, rows: &[Vec<String>]) -> Vec<usize> {
+        let find = self.find.to_lowercase();
+        let fits = |r: &[String]| {
+            let line = r.join(" ").to_lowercase();
+            find.split_whitespace().all(|w| line.contains(w))
+        };
+        (0..rows.len()).filter(|i| find.is_empty() || fits(&rows[*i])).collect()
+    }
+
+    fn picked(&self, rows: &[Vec<String>]) -> Option<usize> {
+        self.hits(rows).get(self.sel).copied()
+    }
+
+    /// Hält die Auswahl im sichtbaren Teil.
+    fn scroll(&mut self, count: usize, seen: usize) {
+        self.sel = self.sel.min(count.saturating_sub(1));
+        self.top = self.top.clamp((self.sel + 1).saturating_sub(seen), self.sel).min(count.saturating_sub(seen));
+    }
+
+    fn step(&mut self, k: &Key, seen: usize) {
+        self.sel = match k {
+            Key::Up => self.sel.saturating_sub(1),
+            Key::Down => self.sel + 1,
+            Key::PageUp => self.sel.saturating_sub(seen),
+            Key::PageDown => self.sel + seen,
+            Key::Home => 0,
+            Key::End => usize::MAX - seen,
+            _ => self.sel,
+        };
+    }
+
+    /// Ändert den Suchtext. Esc leert ihn. `false`: Die Taste gehört nicht dazu.
+    fn search(&mut self, k: &Key) -> bool {
+        match k {
+            Key::Char(c) if *c != '\t' => self.find.push(*c),
+            Key::Back => _ = self.find.pop(),
+            Key::Esc if !self.find.is_empty() => self.find.clear(),
+            _ => return false,
+        }
+        (self.sel, self.top) = (0, 0);
+        true
+    }
+
+    fn line(&self, active: bool) -> String {
+        format!(" Suche: {}{}", self.find, if active { "█" } else { "" })
+    }
 }
 
 /// Ein Fenster in der Mitte des Bildschirms.
@@ -181,9 +253,35 @@ struct Page {
 
 impl Page {
     fn text(&mut self, row: usize, style: &str, t: &str) {
+        self.part((0, self.width), row, style, t);
+    }
+
+    /// Schreibt nur in die Spalten ab `x` mit der Breite `w`.
+    fn part(&mut self, (x, w): (usize, usize), row: usize, style: &str, t: &str) {
         if row < self.height {
-            let _ = write!(self.out, "{}{}{style}{}{RESET}", at(self.x, self.y + row), self.style, fit(t, self.width));
+            let _ = write!(self.out, "{}{}{style}{}{RESET}", at(self.x + x, self.y + row), self.style, fit(t, w));
         }
+    }
+
+    /// Tabelle ab der Zeile `first` mit `seen` Einträgen.
+    fn list(&mut self, area: (usize, usize), first: usize, seen: usize, t: &Table, c: &Cursor, active: bool) {
+        let row = |cells: Vec<&str>| cells.iter().zip(&t.widths).fold(" ".to_owned(), |s, (t, w)| s + &fit(t, *w) + "  ");
+        self.part(area, first, &(BLUE.to_owned() + BOLD), &row(t.cols.iter().map(|(n, _)| *n).collect()));
+        let hits = c.hits(t.rows);
+        for (i, r) in hits.iter().enumerate().skip(c.top).take(seen) {
+            let style = match i == c.sel {
+                true if active => PICKED,
+                true => MARKED,
+                false => "",
+            };
+            self.part(area, first + 1 + i - c.top, style, &row(t.rows[*r].iter().map(|c| &**c).collect()));
+        }
+        let end = match hits.len() {
+            0 if !c.find.is_empty() => " Nichts gefunden".into(),
+            n if n > seen => format!(" {}–{} von {n}", c.top + 1, (c.top + seen).min(n)),
+            _ => return,
+        };
+        self.part(area, first + 1 + seen, DIM, &end);
     }
 
     fn lines(&mut self, style: &str, lines: &[String]) {
@@ -491,40 +589,135 @@ impl Ui {
             return self.number(rows.len(), if hint == TICK { "weiter" } else { "zurück" });
         };
         let widths = narrow(cols.iter().map(|(_, w)| *w).collect(), rows, os::screen_size().0);
-        let row = |cells: Vec<&str>| cells.iter().zip(&widths).fold(" ".to_owned(), |s, (t, w)| s + &fit(t, *w) + "  ");
-        let lines = &wrap(lines, (widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN).saturating_sub(4).min(room()));
-        let (mut sel, mut top) = (0usize, 0usize);
+        let wide = widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN;
+        let lines = &wrap(lines, wide.saturating_sub(4).min(room()));
+        // Kurze Listen überblickt man auch ohne Suche
+        let search = hint == PICK && rows.len() > 8;
+        let hint = if search { FIND } else { hint };
+        let mut cur = Cursor::default();
         loop {
-            let seen = rows.len().min((os::screen_size().1).saturating_sub(10 + lines.len())).max(1);
-            top = top.clamp((sel + 1).saturating_sub(seen), sel);
-            let wide = widths.iter().map(|w| w + 2).sum::<usize>() + MARGIN;
-            let mut p = lock(&self.view).page(hint, title, BOX, wide, seen + lines.len() + 6);
+            let first = lines.len() + 1 + usize::from(search) * 2;
+            let seen = rows.len().min((os::screen_size().1).saturating_sub(9 + first)).max(1);
+            cur.scroll(cur.hits(rows).len(), seen);
+            let mut p = lock(&self.view).page(hint, title, BOX, wide, seen + first + 5);
             p.lines(DIM, lines);
-            let first = lines.len() + 1;
-            p.text(first, &(BLUE.to_owned() + BOLD), &row(cols.iter().map(|(n, _)| *n).collect()));
-            for (i, r) in rows.iter().enumerate().skip(top).take(seen) {
-                p.text(first + 1 + i - top, if i == sel { PICKED } else { "" }, &row(r.iter().map(|c| &**c).collect()));
+            if search {
+                p.text(first - 2, "", &cur.line(true));
             }
-            if rows.len() > seen {
-                p.text(first + 1 + seen, DIM, &format!(" {}–{} von {}", top + 1, top + seen, rows.len()));
+            p.list((0, p.width), first, seen, &Table { cols, widths: widths.clone(), rows }, &cur, true);
+            p.show();
+            match self.key(c, REFRESH) {
+                Some(Key::Char(' ')) if hint == TICK => tick(&mut rows[cur.sel]),
+                Some(k) if search && cur.search(&k) => {}
+                Some(Key::Enter) => {
+                    if let Some(i) = cur.picked(rows) {
+                        return Some(i);
+                    }
+                }
+                Some(Key::Esc) => return None,
+                Some(k) => cur.step(&k, seen),
+                None => {}
+            }
+        }
+    }
+
+    /// Zwei Tabellen nebeneinander: `load` liefert zu einer Zeile links die
+    /// Zeilen rechts. Auf schmalen Konsolen ist nur eine davon zu sehen.
+    pub fn explore(
+        &self,
+        title: &str,
+        left: &Side,
+        rows: &[Vec<String>],
+        right: &Side,
+        mut load: impl FnMut(usize) -> Result<Vec<Vec<String>>>,
+    ) -> Option<(usize, usize)> {
+        let Some(c) = &self.console else {
+            loop {
+                let i = self.choose(left.title, &[], left.cols, rows)?;
+                match load(i) {
+                    Ok(r) if r.is_empty() => println!("  {}", right.empty),
+                    Ok(r) => {
+                        if let Some(j) = self.choose(right.title, &[], right.cols, &r) {
+                            return Some((i, j));
+                        }
+                    }
+                    Err(e) => println!("  {e:#}"),
+                }
+            }
+        };
+        let mut loaded: HashMap<usize, Result<Vec<Vec<String>>, String>> = HashMap::new();
+        let (mut a, mut b, mut inside) = (Cursor::default(), Cursor::default(), false);
+        let total = |s: &Side| s.cols.iter().map(|(_, w)| w + 2).sum::<usize>() + 1;
+        loop {
+            let (w, h) = os::screen_size();
+            let both = w >= 120;
+            let wide = if both { total(left) + 3 + total(right) } else { total(left).max(total(right)) };
+            let mut p = lock(&self.view).page(FIND, title, BOX, wide + 4, h - 4);
+            let split = if both { p.width * total(left) / wide } else { p.width };
+            let areas = if both { [(0, split), (split + 3, p.width - split - 3)] } else { [(0, split); 2] };
+            let seen = p.height.saturating_sub(5).max(1);
+            a.scroll(a.hits(rows).len(), seen);
+            let at = a.picked(rows);
+            if both || !inside {
+                p.part(areas[0], 0, BOLD, &format!(" {}", left.title));
+                p.part(areas[0], 1, if inside { DIM } else { "" }, &a.line(!inside));
+                p.list(areas[0], 3, seen, &left.table(areas[0].1, rows), &a, !inside);
+            }
+            if both {
+                (0..p.height).for_each(|y| p.part((split + 1, 1), y, BLUE, "│"));
+            }
+            let found = at.and_then(|i| loaded.get(&i));
+            if let Some(i) = at.filter(|_| both || inside) {
+                p.part(areas[1], 0, BOLD, &format!(" {} {}", right.title, rows[i][0]));
+                match found {
+                    None => p.part(areas[1], 3, DIM, " wird geladen"),
+                    Some(Err(e)) => {
+                        for (y, l) in wrap(std::slice::from_ref(e), areas[1].1 - 2).iter().enumerate() {
+                            p.part(areas[1], 3 + y, PINK, &format!(" {l}"));
+                        }
+                    }
+                    Some(Ok(r)) if r.is_empty() => p.part(areas[1], 3, DIM, &format!(" {}", right.empty)),
+                    Some(Ok(r)) => {
+                        b.scroll(b.hits(r).len(), seen);
+                        p.part(areas[1], 1, if inside { "" } else { DIM }, &b.line(inside));
+                        p.list(areas[1], 3, seen, &right.table(areas[1].1, r), &b, inside);
+                    }
+                }
             }
             p.show();
-            sel = match self.key(c, REFRESH) {
-                Some(Key::Up) => sel.saturating_sub(1),
-                Some(Key::Down) => sel + 1,
-                Some(Key::PageUp) => sel.saturating_sub(seen),
-                Some(Key::PageDown) => sel + seen,
-                Some(Key::Home) => 0,
-                Some(Key::End) => rows.len(),
-                Some(Key::Char(' ')) if hint == TICK => {
-                    tick(&mut rows[sel]);
-                    sel
+            // Erst laden, wenn die Auswahl kurz stehen bleibt
+            let missing = at.filter(|i| !loaded.contains_key(i));
+            let k = self.key(c, if missing.is_some() { Duration::from_millis(200) } else { REFRESH });
+            let mut fetch = |all: &mut HashMap<_, _>, i| _ = all.insert(i, load(i).map_err(|e| format!("{e:#}")));
+            if inside {
+                let picked = at.zip(loaded.get(&at.unwrap_or(0)).and_then(|r| b.picked(r.as_ref().ok()?)));
+                match k {
+                    Some(k) if b.search(&k) => {}
+                    Some(Key::Enter) if picked.is_some() => return picked,
+                    Some(Key::Esc | Key::Left | Key::Char('\t')) => inside = false,
+                    Some(k) => b.step(&k, seen),
+                    None => {}
                 }
-                Some(Key::Enter) => return Some(sel),
-                Some(Key::Esc) => return None,
-                _ => sel,
+                continue;
             }
-            .min(rows.len() - 1);
+            match (k, at) {
+                (None, _) => missing.into_iter().for_each(|i| fetch(&mut loaded, i)),
+                (Some(Key::Enter | Key::Right | Key::Char('\t')), Some(i)) => {
+                    if !matches!(loaded.get(&i), Some(Ok(_))) {
+                        fetch(&mut loaded, i);
+                    }
+                    inside = loaded[&i].as_ref().is_ok_and(|r| !r.is_empty());
+                }
+                (Some(k), _) => {
+                    if !a.search(&k) {
+                        if k == Key::Esc {
+                            return None;
+                        }
+                        a.step(&k, seen);
+                    }
+                    b = Cursor::default();
+                }
+            }
         }
     }
 
@@ -543,8 +736,19 @@ impl Ui {
             let shown: String = if kind == Kind::Hidden { "*".repeat(v.len()) } else { v.iter().collect() };
             let cut = v.len().saturating_sub(p.width - 3);
             p.text(lines.len() + 3, FIELD, &format!(" {}█", shown.chars().skip(cut).collect::<String>()));
+            let caps = os::caps_lock();
+            if caps {
+                p.text(lines.len() + 4, YELLOW, "Feststelltaste ist an");
+            }
             p.show();
-            match self.key(c, REFRESH) {
+            let end = Instant::now() + REFRESH;
+            let key = loop {
+                match self.key(c, Duration::from_millis(100)) {
+                    None if os::caps_lock() == caps && Instant::now() < end => {}
+                    k => break k,
+                }
+            };
+            match key {
                 Some(Key::Enter) => return Some(v.iter().collect::<String>().trim().into()),
                 Some(Key::Esc) => return None,
                 Some(Key::Back) => _ = v.pop(),
@@ -615,6 +819,22 @@ impl Ui {
     }
 }
 
+/// Eine Seite von `explore`.
+pub struct Side<'a> {
+    pub title: &'a str,
+    pub cols: &'a [(&'a str, usize)],
+    /// Steht da, wenn es keine Zeilen gibt.
+    pub empty: &'a str,
+}
+
+impl Side<'_> {
+    fn table<'a>(&'a self, width: usize, rows: &'a [Vec<String>]) -> Table<'a> {
+        let widths = self.cols.iter().map(|(_, w)| *w).collect();
+        // `narrow` zieht 4 Zeichen für den Rand des Bildschirms ab
+        Table { cols: self.cols, widths: narrow(widths, rows, width + 3 + MARGIN), rows }
+    }
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Kind {
     Text,
@@ -651,6 +871,8 @@ fn read_key(bytes: &Receiver<u8>, wait: Duration) -> Option<Key> {
             Some(b'[' | b'O') => match soon() {
                 Some(b'A') => Key::Up,
                 Some(b'B') => Key::Down,
+                Some(b'C') => Key::Right,
+                Some(b'D') => Key::Left,
                 Some(b'H') => Key::Home,
                 Some(b'F') => Key::End,
                 Some(n @ b'0'..=b'9') => {
@@ -698,6 +920,23 @@ mod tests {
         let mut next = || read_key(&rx, Duration::from_millis(10));
         let all: Vec<_> = std::iter::from_fn(&mut next).collect();
         assert_eq!(all, [Key::Char('a'), Key::Up, Key::Other, Key::PageDown, Key::Char('ä'), Key::Enter, Key::Back, Key::Esc]);
+    }
+
+    #[test]
+    fn search() {
+        let rows = ["PC-01 Windows", "Büro Linux", "pc-02 Linux"].map(|r| vec![r.to_owned()]);
+        let mut c = Cursor { sel: 2, ..Cursor::default() };
+        assert_eq!(c.picked(&rows), Some(2));
+        "PC lin".chars().for_each(|k| assert!(c.search(&Key::Char(k))));
+        assert_eq!((c.hits(&rows), c.picked(&rows)), (vec![2], Some(2)));
+        assert!(c.search(&Key::Esc) && c.find.is_empty() && !c.search(&Key::Esc));
+        "BÜRO".chars().for_each(|k| assert!(c.search(&Key::Char(k))));
+        assert_eq!(c.hits(&rows), [1]);
+        c.step(&Key::End, 10);
+        c.scroll(100, 10);
+        assert_eq!((c.sel, c.top), (99, 90));
+        c.scroll(0, 10);
+        assert_eq!((c.sel, c.top), (0, 0));
     }
 
     #[test]

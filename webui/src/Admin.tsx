@@ -717,10 +717,15 @@ const events: Record<string, [string, string]> = {
   backup_now: ["Backup", "Backup gestartet"],
   backup_retry: ["Backup", "Backup wiederholt"],
   job_cancel: ["Backup", "Vorgang abgebrochen"],
+  job_pause: ["Backup", "Vorgang pausiert"],
+  job_resume: ["Backup", "Vorgang fortgesetzt"],
+  job_limit: ["Backup", "Bandbreite geändert"],
   plan_save: ["Auftrag", "Auftrag gespeichert"],
   plan_run: ["Auftrag", "Auftrag gestartet"],
   plan_move: ["Auftrag", "Backups verschoben"],
   plan_delete: ["Auftrag", "Auftrag gelöscht"],
+  iscsi_connect: ["Speicher", "iSCSI-Ziel verbunden"],
+  iscsi_disconnect: ["Speicher", "iSCSI-Ziel getrennt"],
   storage_create: ["Speicher", "Speicherziel angelegt"],
   storage_update: ["Speicher", "Speicherziel geändert"],
   storage_delete: ["Speicher", "Speicherziel entfernt"],
@@ -1391,8 +1396,18 @@ function Maintenance() {
       <Block title="Rettungsmedien">
         <Facts
           rows={[
-            ["Nur Windows", medium(r?.winpe_iso, "bastion-rescue-winpe.iso")],
-            ["Windows und Linux", medium(r?.linux_iso, "bastion-rescue-linux.iso")],
+            [
+              "Nur Windows",
+              medium(r?.winpe_iso, "bastion-rescue-winpe", r?.built?.agent),
+            ],
+            [
+              "Windows und Linux",
+              medium(
+                r?.linux_iso,
+                "bastion-rescue-linux",
+                r?.linux_built?.agent,
+              ),
+            ],
           ]}
         />
         <div className="actions left">
@@ -1406,13 +1421,14 @@ function Maintenance() {
     </div>
   );
 }
-const medium = (ready: boolean | undefined, file: string) =>
-  !ready ? (
-    "Noch nicht erstellt"
-  ) : server ? (
-    <a href={"/api/rescue/file/" + file} download>
-      {file}
+const medium = (ready: boolean | undefined, iso: string, version = "") => {
+  const name = [iso, version].filter(Boolean).join("-") + ".iso";
+  if (!ready) return "Noch nicht erstellt";
+  return server ? (
+    <a href={`/api/rescue/file/${iso}.iso`} download={name}>
+      {name}
     </a>
   ) : (
-    file
+    name
   );
+};

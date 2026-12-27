@@ -210,7 +210,7 @@ export function useBastion(page: string) {
         const fresh = whole || page === "Übersicht";
         const user = whole ? await request<Data["user"]>("me") : undefined;
         if (closed) return;
-        const [summary, jobs, metrics, agents, stores, plans, more] =
+        const [summary, jobs, metrics, agents, stores, plans, more, latest] =
           await Promise.all([
             request<Data["summary"]>("dashboard"),
             request<Job[]>("jobs?status=active&limit=1000"),
@@ -227,6 +227,7 @@ export function useBastion(page: string) {
             whole ? request<Data["stores"]>("storages") : undefined,
             whole ? request<Data["plans"]>("plans") : undefined,
             whole ? extras(page, user!.role) : undefined,
+            whole ? request<Job[]>("jobs?limit=1") : undefined,
           ]);
         if (closed) return;
         if (typeof summary?.snapshots !== "number" || (whole && !user?.name))
@@ -252,6 +253,7 @@ export function useBastion(page: string) {
           user: user ?? old!.user,
           summary,
           jobs: jobs ?? [],
+          latest: whole ? latest?.[0] : old!.latest,
           metrics: metrics ? (metrics.samples ?? []) : (old?.metrics ?? []),
           last: last ?? old?.last ?? 0,
           agents: fresh ? normalizeInventory(agents ?? []) : old!.agents,
@@ -296,11 +298,13 @@ export function useBastion(page: string) {
                 const without = (list?: Job[]) =>
                   list?.filter((a) => a.id !== j.id);
                 const jobs = without(old.jobs)!;
+                // Dieselbe Reihenfolge wie beim Abruf, sonst springen die Zeilen
                 return isActive(j)
-                  ? { ...old, jobs: [j, ...jobs] }
+                  ? { ...old, jobs: [j, ...jobs].sort((a, b) => b.id - a.id) }
                   : {
                       ...old,
                       jobs,
+                      latest: j.id >= (old.latest?.id ?? 0) ? j : old.latest,
                       history: old.history && [j, ...without(old.history)!],
                     };
               });

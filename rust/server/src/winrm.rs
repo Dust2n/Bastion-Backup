@@ -45,7 +45,7 @@ struct Answer {
 /// Server vertraut? Sonst könnte er die Anmeldung an einen anderen
 /// weiterreichen.
 pub fn trusted(host: &str) -> bool {
-    trust::tls(host, 5986, Duration::from_secs(4)).is_ok()
+    trust::tls(host, 5986, Duration::from_secs(4), false).is_ok()
 }
 
 const SHELL: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell";
@@ -56,17 +56,23 @@ impl WinRm {
     pub fn connect(host: &str, c: &Credential, limit: Duration) -> Result<Self> {
         // Eine Antwort lässt höchstens 20 s auf sich warten, siehe OperationTimeout
         let wait = Duration::from_secs(60);
-        let (stream, scheme, port): (Box<dyn Stream>, _, _) = match trust::tls(host, 5986, Duration::from_secs(4)) {
-            Ok(s) => {
-                s.sock.set_read_timeout(Some(wait))?;
-                (Box::new(s), "https", 5986)
-            }
-            Err(_) => {
-                let s = dial(host, 5985, Duration::from_secs(10))?;
-                s.set_read_timeout(Some(wait))?;
-                s.set_write_timeout(Some(wait))?;
-                (Box::new(s), "http", 5985)
-            }
+        let tls = |any| trust::tls(host, 5986, Duration::from_secs(4), any);
+        let secure = |s: trust::TlsStream| -> Result<(Box<dyn Stream>, _, _)> {
+            s.sock.set_read_timeout(Some(wait))?;
+            Ok((Box::new(s), "https", 5986))
+        };
+        // Ohne vertrauenswürdiges Zertifikat ist 5985 die bessere Wahl: Dort
+        // verschlüsselt die Anmeldung selbst, was übertragen wird.
+        let (stream, scheme, port): (Box<dyn Stream>, _, _) = match tls(false) {
+            Ok(s) => secure(s)?,
+            Err(_) => match dial(host, 5985, Duration::from_secs(10)) {
+                Ok(s) => {
+                    s.set_read_timeout(Some(wait))?;
+                    s.set_write_timeout(Some(wait))?;
+                    (Box::new(s), "http", 5985)
+                }
+                Err(e) => tls(true).map_or(Err(e), secure)?,
+            },
         };
         Ok(Self {
             stream: BufReader::new(stream),

@@ -1,7 +1,8 @@
 [Unit]
 Description=Bastion Backup Server
 Documentation=file:///opt/bastion-server/wiki.md
-After=network-online.target
+# Beim Herunterfahren endet der Server vor iSCSI
+After=network-online.target iscsid.service open-iscsi.service
 Wants=network-online.target
 
 [Service]

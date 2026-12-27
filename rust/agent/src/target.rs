@@ -450,12 +450,18 @@ impl Restore<'_> {
                     ensure!(r["success"] == true, "Rettungssystem: {}", r["message"].as_str().unwrap_or_default());
                     return Ok(r["report"].take());
                 }
-                if s.progress != last {
+                if s.progress != last || rep.cancel.is_paused() {
                     deadline = Instant::now() + Duration::from_secs(30 * 60);
                     last = s.progress;
                     let l = last.clone();
-                    let new =
-                        Progress { percent: l.percent, files: l.files, bytes: l.bytes, total: l.total, message: l.message, log: vec![] };
+                    let new = Progress {
+                        percent: l.percent,
+                        files: l.files,
+                        bytes: l.bytes,
+                        total: l.total,
+                        message: l.message,
+                        ..Progress::default()
+                    };
                     rep.update(|p| *p = new);
                 }
             }
