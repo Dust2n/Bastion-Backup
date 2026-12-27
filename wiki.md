@@ -638,11 +638,11 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 ### Anmeldung mit Active Directory
 
-**Verwaltung › Benutzer › Active Directory:** Domäne, Domänencontroller und je Rolle eine Gruppe eintragen, speichern und mit einem Konto testen.
+**Verwaltung › Benutzer › Active Directory:** Domäne, Domänencontroller und je Rolle eine Gruppe eintragen, speichern und mit einem Konto testen. Das kann nur ein Superadministrator.
 
 - Anmelden geht mit `name`, `name@domäne` oder `DOMÄNE\name`. Ein lokales Konto gleichen Namens hat Vorrang.
 - Verschachtelte Gruppen zählen mit, die primäre Gruppe eines Kontos (meist „Domänen-Benutzer“) nicht. Wer in mehreren Gruppen ist, erhält die höchste Rolle.
-- Die Verbindung ist immer verschlüsselt: LDAPS (636), sonst StartTLS (389). Der Domänencontroller braucht dafür ein Zertifikat. Vertraut ihm der Server nicht, nennt die Testmeldung den Fingerabdruck. Diesen am Domänencontroller vergleichen und dann unter „Vertraute Zertifikate“ eintragen.
+- Die Verbindung ist immer verschlüsselt: LDAPS (636), sonst StartTLS (389). Der Domänencontroller braucht dafür ein Zertifikat. Vertraut ihm der Server nicht, nennt die Testmeldung den Fingerabdruck. Diesen am Domänencontroller vergleichen und dann auf **Zertifikat vertrauen** klicken.
 - Bastion speichert kein Domänenpasswort. Die Rolle wird bei jeder Anmeldung neu bestimmt. Eine Änderung im AD wirkt also erst bei der nächsten Anmeldung. Soll jemand sofort draußen sein, das Konto unter **Benutzer** entfernen.
 
 ### Löschschutz

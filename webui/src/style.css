@@ -1288,6 +1288,11 @@ article > .note {
   background: var(--bad-tint);
   color: var(--bad);
 }
+.note code {
+  display: block;
+  margin-top: 0.4375rem;
+  overflow-wrap: anywhere;
+}
 .note:is(.warn, .bad) svg {
   color: inherit;
 }

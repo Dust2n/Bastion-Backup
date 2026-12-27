@@ -333,11 +333,13 @@ function Users() {
         }
         tools={
           <>
-            {boss && (
-              <button onClick={() => open({ name: "directory" })}>
-                Active Directory
-              </button>
-            )}
+            <button
+              disabled={!boss}
+              title={boss ? undefined : "Nur für Superadministratoren"}
+              onClick={() => open({ name: "directory" })}
+            >
+              Active Directory
+            </button>
             <button className="primary" onClick={() => open({ name: "user" })}>
               Benutzer anlegen
             </button>
@@ -504,11 +506,33 @@ const groups: [string, string][] = [
   ["restore", "Restore-Operatoren"],
   ["viewer", "Auditoren"],
 ];
+const reveal = (e: HTMLElement | null) =>
+  e?.scrollIntoView({ block: "center" });
 export function DirectoryDialog() {
   const { d, act, notify } = useApp();
   const { busy, error, run } = useRun();
+  // Der Server nennt in der Meldung, wem er nicht vertraut
+  const prints = [...error.matchAll(/Fingerabdruck ([0-9a-f]{64})/gi)].map(
+    (m) => m[1],
+  );
+  const test = (form: HTMLFormElement, trust?: string[]) => {
+    notify("");
+    const f = new FormData(form);
+    return run(async () => {
+      if (trust)
+        await act.settings({
+          ldap_fingerprints: [d.settings?.ldap_fingerprints, ...trust]
+            .filter(Boolean)
+            .join(" "),
+        });
+      return act.testDirectory(
+        String(f.get("account")).trim(),
+        String(f.get("password")),
+      );
+    });
+  };
   return (
-    <Modal title="Anmeldung mit Active Directory">
+    <Modal title="Active Directory über LDAPS">
       <Settings
         fields={[
           {
@@ -519,7 +543,7 @@ export function DirectoryDialog() {
           {
             key: "ad_server",
             label: "Domänencontroller",
-            hint: "Mehrere mit Komma trennen",
+            hint: "Verschlüsselt über LDAPS (Port 636), mehrere mit Komma trennen",
           },
           ...groups.map(([role, name]) => ({
             key: "ad_group_" + role,
@@ -543,14 +567,7 @@ export function DirectoryDialog() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              notify("");
-              const f = new FormData(e.currentTarget);
-              void run(() =>
-                act.testDirectory(
-                  String(f.get("account")).trim(),
-                  String(f.get("password")),
-                ),
-              );
+              void test(e.currentTarget);
             }}
           >
             <div className="grid">
@@ -566,11 +583,31 @@ export function DirectoryDialog() {
                 />
               </Field>
             </div>
-            {error && <Note tone="bad">{error}</Note>}
+            {prints.length > 0 ? (
+              <Note tone="warn">
+                Der Server kennt das Zertifikat des Domänencontrollers nicht.
+                Stimmt dieser Fingerabdruck (SHA-256) mit dem dort überein?
+                {prints.map((x) => (
+                  <code key={x}>{x}</code>
+                ))}
+              </Note>
+            ) : (
+              error && <Note tone="bad">{error}</Note>
+            )}
             <div className="actions left">
               <button disabled={busy}>
                 {busy ? "Bitte warten" : "Testen"}
               </button>
+              {prints.length > 0 && (
+                <button
+                  type="button"
+                  ref={reveal}
+                  disabled={busy}
+                  onClick={(e) => void test(e.currentTarget.form!, prints)}
+                >
+                  Zertifikat vertrauen
+                </button>
+              )}
             </div>
           </form>
         </>

@@ -264,6 +264,15 @@ const flow = (name, role, run, change = {}) =>
             contentType: "text/plain",
             body: "zert.fehlt weist sich nicht aus",
           });
+        if (
+          path === "settings/test-directory" &&
+          !writes.some(([, body]) => body.ldap_fingerprints)
+        )
+          return route.fulfill({
+            status: 400,
+            contentType: "text/plain",
+            body: `dc1: Zertifikat nicht vertrauenswürdig, SHA-256-Fingerabdruck ${"ab".repeat(32)}`,
+          });
         return route.fulfill({
           json: {
             ok: "1",
@@ -1338,6 +1347,15 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       users: [{ id: 1, name: "Prüfer", role: "super", created: old }],
     },
   );
+  flow("Active Directory nur für Superadministratoren", "admin", async (t) => {
+    await t.page("Verwaltung/Benutzer");
+    const button = t.p.getByRole("button", { name: "Active Directory" });
+    assert.ok(await button.isDisabled());
+    assert.equal(
+      await button.getAttribute("title"),
+      "Nur für Superadministratoren",
+    );
+  });
   flow(
     "Freigaben, Löschschutz und Active Directory",
     "super",
@@ -1409,11 +1427,20 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.getByLabel("Benutzername").fill("jdoe");
       await p.locator("dialog [name=password]").fill("geheim");
       await click("Testen");
+      const account = { name: "jdoe", password: "geheim" };
+      await p.getByText("ab".repeat(32)).waitFor();
+      sent("POST settings/test-directory", account);
+      // Die Frage liegt unter dem Formular und muss trotzdem zu sehen sein
+      const ask = await p
+        .getByRole("button", { name: "Zertifikat vertrauen" })
+        .boundingBox();
+      const frame = await p.locator("dialog").boundingBox();
+      assert.ok(ask.y + ask.height <= frame.y + frame.height, "sichtbar");
+      if (process.env.BILDER) await p.screenshot({ path: "/tmp/z-ad.png" });
+      await click("Zertifikat vertrauen");
       await p.getByText("jdoe@firma.example darf sich anmelden").waitFor();
-      sent("POST settings/test-directory", {
-        name: "jdoe",
-        password: "geheim",
-      });
+      sent("POST settings/test-directory", account);
+      sent("PUT settings", { ldap_fingerprints: "ab".repeat(32) });
       assert.deepEqual(writes, []);
     },
     {
