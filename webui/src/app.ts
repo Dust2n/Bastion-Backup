@@ -1,7 +1,15 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { Actions } from "./actions";
 import type { Right } from "./api";
-import type { Agent, Data, Job, PlanRow, Snapshot, Volume } from "./model";
+import type {
+  Agent,
+  Data,
+  Job,
+  PlanRow,
+  Snapshot,
+  User,
+  Volume,
+} from "./model";
 
 export type Dialog =
   | { name: "add" }
@@ -23,7 +31,7 @@ export type Dialog =
   | { name: "replace"; store: Volume }
   | { name: "move"; store: Volume }
   | { name: "limit"; job: Job }
-  | { name: "user" }
+  | { name: "user"; user?: User }
   | { name: "directory" }
   | { name: "protection" }
   | { name: "password" }

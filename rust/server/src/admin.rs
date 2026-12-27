@@ -617,6 +617,43 @@ pub fn user_create(s: &App, r: &Req, u: &User) -> Reply {
     ok()
 }
 
+/// Ändert die Rolle eines lokalen Kontos. Bei Active Directory bestimmt sie
+/// die Gruppe, und zwar bei jeder Anmeldung neu.
+pub fn user_role(s: &App, r: &Req, u: &User) -> Reply {
+    #[derive(Deserialize)]
+    struct New {
+        role: String,
+    }
+    let (id, q) = (r.id(), r.json::<New>()?);
+    if role_name(&q.role).is_none() {
+        return fail(400, "Unbekannte Rolle");
+    }
+    // So bleibt auch immer ein Superadministrator übrig
+    if id == u.id {
+        return fail(400, "Die eigene Rolle ändert ein anderer Superadministrator");
+    }
+    let row = s.db.row("SELECT name,role,source FROM users WHERE id=?", [id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    })?;
+    let Some((name, old, source)) = row else { return fail(404, "Benutzer nicht gefunden") };
+    if !source.is_empty() {
+        return fail(409, "Die Rolle dieses Kontos bestimmt seine Gruppe in Active Directory");
+    }
+    if old == q.role {
+        return ok();
+    }
+    let since = if allowed(&q.role, Right::Admin) && !allowed(&old, Right::Admin) { now() } else { 0 };
+    // Ein lokales Konto muss bleiben, falls kein Domänencontroller antwortet
+    let sql = "UPDATE users SET role=?1,admin_since=max(admin_since,?2) WHERE id=?3 AND role=?4
+        AND (role<>'super' OR (SELECT COUNT(*) FROM users WHERE role='super' AND source='')>1)";
+    if s.db.exec(sql, (&q.role, since, id, &old))? == 0 {
+        return fail(409, "Das letzte lokale Konto mit der Rolle Superadministrator muss bleiben");
+    }
+    s.db.exec("DELETE FROM sessions WHERE user_id=?", [id])?;
+    s.db.audit(&u.name, "user_role", &format!("{name}: {} → {}", role_name(&old).unwrap_or("?"), role_name(&q.role).unwrap_or("?")));
+    ok()
+}
+
 pub fn user_delete(s: &App, r: &Req, u: &User) -> Reply {
     let id = r.id();
     if id == u.id {

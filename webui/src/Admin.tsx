@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Download, Trash2 } from "lucide-react";
+import { Download, Trash2, UserCog } from "lucide-react";
 import { allowed, server } from "./api";
 import ServerUpdate from "./ServerUpdate";
 import Todo from "./Todo";
@@ -11,6 +11,7 @@ import {
   now,
   number,
   roles,
+  type User,
   size,
   title,
   type Audit,
@@ -354,6 +355,15 @@ function Users() {
               <Menu
                 label={"Aktionen " + u.name}
                 items={[
+                  boss && {
+                    name: "Rolle ändern",
+                    icon: UserCog,
+                    off:
+                      u.name === d.user.name
+                        ? "Du bist mit diesem Konto angemeldet"
+                        : u.source === "ad" && "Bestimmt die Gruppe im AD",
+                    run: () => open({ name: "user", user: u }),
+                  },
                   {
                     name: "Entfernen",
                     icon: Trash2,
@@ -390,7 +400,7 @@ function Users() {
     </>
   );
 }
-export function UserDialog() {
+export function UserDialog({ user }: { user?: User }) {
   const { act, can } = useApp();
   const list = ["viewer", "restore", "operator"].concat(
     can("super") ? ["admin", "super"] : [],
@@ -403,27 +413,34 @@ export function UserDialog() {
     super:
       "Verwaltet zusätzlich Administratoren, Active Directory und den Löschschutz.",
   };
-  const [role, pick] = useState("operator");
+  const [role, pick] = useState(user?.role ?? "operator");
   return (
-    <Modal title="Benutzer anlegen">
+    <Modal title={user ? "Rolle von " + user.name : "Benutzer anlegen"}>
       <Form
-        label="Anlegen"
+        label={user ? "Ändern" : "Anlegen"}
+        off={role === user?.role}
         submit={(f) =>
-          act.addUser({ name: f.name, password: f.password, role })
+          user
+            ? act.changeRole(user, role)
+            : act.addUser({ name: f.name, password: f.password, role })
         }
       >
-        <Field label="Name">
-          <input name="name" required maxLength={80} autoComplete="off" />
-        </Field>
-        <Field label="Passwort" hint="Mindestens 10 Zeichen">
-          <input
-            name="password"
-            type="password"
-            minLength={10}
-            required
-            autoComplete="new-password"
-          />
-        </Field>
+        {!user && (
+          <>
+            <Field label="Name">
+              <input name="name" required maxLength={80} autoComplete="off" />
+            </Field>
+            <Field label="Passwort" hint="Mindestens 10 Zeichen">
+              <input
+                name="password"
+                type="password"
+                minLength={10}
+                required
+                autoComplete="new-password"
+              />
+            </Field>
+          </>
+        )}
         <Field label="Rolle" hint={rights[role]}>
           <select value={role} onChange={(e) => pick(e.target.value)}>
             {list.map((r) => (
@@ -433,6 +450,7 @@ export function UserDialog() {
             ))}
           </select>
         </Field>
+        {user && <Note>{user.name} muss sich danach neu anmelden.</Note>}
       </Form>
     </Modal>
   );
@@ -562,7 +580,8 @@ export function DirectoryDialog() {
 }
 export function ProtectionDialog() {
   const { d, act } = useApp();
-  const on = d.user.delete_approval;
+  const { delete_approval, approval_waits } = d.user;
+  const on = delete_approval || approval_waits;
   const waiting = d.requests?.some(
     (r) => r.kind === "approval_off" && r.state === "open",
   );
@@ -583,9 +602,11 @@ export function ProtectionDialog() {
       />
       <h4>Freigabe durch eine zweite Person</h4>
       <p>
-        {on
-          ? "Eingeschaltet. Löschungen von Hand gibt ein anderer Administrator frei. Auch das Abschalten braucht dessen Zustimmung."
-          : "Ausgeschaltet. Administratoren löschen Backups sofort."}
+        {approval_waits
+          ? "Greift, sobald es einen zweiten Administrator gibt. Bis dahin löschst du Backups sofort."
+          : on
+            ? "Eingeschaltet. Löschungen von Hand gibt ein anderer Administrator frei. Auch das Abschalten braucht dessen Zustimmung."
+            : "Ausgeschaltet. Administratoren löschen Backups sofort."}
       </p>
       <div className="actions left">
         <Work
@@ -594,7 +615,9 @@ export function ProtectionDialog() {
               ? "Einschalten"
               : waiting
                 ? "Abschalten ist beantragt"
-                : "Abschalten beantragen"
+                : approval_waits
+                  ? "Abschalten"
+                  : "Abschalten beantragen"
           }
           disabled={waiting}
           run={() => act.approval(!on)}
@@ -612,7 +635,6 @@ const states: Record<Request["state"], [string, "ok" | "warn" | "off"]> = {
 };
 function Requests() {
   const { d, act, open, can } = useApp();
-  const admins = (d.users ?? []).filter((u) => allowed(u.role, "admin"));
   const decide = (r: Request, yes: boolean) => {
     const label = yes ? "Genehmigen" : r.own ? "Zurückziehen" : "Ablehnen";
     return (
@@ -641,12 +663,6 @@ function Requests() {
   };
   return (
     <>
-      {d.user.delete_approval && admins.length === 1 && (
-        <Note tone="warn">
-          Löschungen gibt ein zweiter Administrator frei. Es gibt aber nur ein
-          Administratorkonto.
-        </Note>
-      )}
       <List
         heads={[
           "Antrag",
@@ -713,6 +729,7 @@ const events: Record<string, [string, string]> = {
   rescue_backup: ["Backup", "Im Rettungssystem gesichert"],
   password_change: ["Benutzer", "Passwort geändert"],
   user_create: ["Benutzer", "Benutzer angelegt"],
+  user_role: ["Benutzer", "Rolle geändert"],
   user_delete: ["Benutzer", "Benutzer entfernt"],
   backup_now: ["Backup", "Backup gestartet"],
   backup_retry: ["Backup", "Backup wiederholt"],

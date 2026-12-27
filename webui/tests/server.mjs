@@ -1290,14 +1290,26 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
-    "Freigaben mit nur einem Administrator",
+    "Löschen mit nur einem Administrator",
     "super",
-    async ({ p, page }) => {
+    async ({ p, page, click, said, sent }) => {
+      await page("Backups");
+      await p
+        .locator("tbody tr")
+        .first()
+        .getByRole("button", { name: /^Aktionen/ })
+        .click();
+      await p.getByRole("menuitem", { name: "Löschen" }).click();
+      await click("Endgültig löschen");
+      await said("Backup gelöscht");
+      sent("DELETE snapshots/s1", {});
       await page("Verwaltung/Freigaben");
-      // Der Hinweis steht über der Liste, nicht daneben
-      const note = await p.getByText("nur ein").boundingBox();
-      const list = await p.locator("main .card").boundingBox();
-      assert.ok(note.height < 80 && list.y > note.y && list.width > 700);
+      await click("Löschschutz");
+      await p.getByText("sobald es einen zweiten Administrator gibt").waitFor();
+      await click("Abschalten");
+      await p.getByText("Freigabe ausgeschaltet").waitFor();
+      sent("PUT settings", { delete_approval: "0" });
+      await p.keyboard.press("Escape");
       if (process.env.BILDER)
         for (const tab of await p.getByRole("tab").allTextContents()) {
           await page("Verwaltung/" + tab);
@@ -1306,7 +1318,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         }
     },
     {
-      me: { delete_approval: true },
+      me: { delete_approval: false, approval_waits: true },
       users: [{ id: 1, name: "Prüfer", role: "super", created: old }],
     },
   );
@@ -1368,6 +1380,11 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         await p.getByRole("menuitem", { name: "Entfernen" }).isDisabled(),
       );
       await p.keyboard.press("Escape");
+      await menu("lokal", "Rolle ändern");
+      await p.locator("dialog select").selectOption("admin");
+      await click("Ändern");
+      await said("Rolle geändert");
+      sent("PUT users/3", { role: "admin" });
       await click("Active Directory");
       await p.getByLabel("Gruppe der Administratoren").fill("Backup-Admins");
       await click("Speichern");
@@ -1394,6 +1411,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           created: old,
           source: "ad",
         },
+        { id: 3, name: "lokal", role: "viewer", created: old, source: "" },
       ],
       settings: { ad_domain: "firma.example", ad_server: "dc1.firma.example" },
       "deletion-requests": [

@@ -42,6 +42,8 @@ const COLUMNS: &[(&str, &str, &str)] = &[
     // Pausieren und bremsen: kann es der Agent, ist es an, welche Grenze (-1: die des Plans)
     ("jobs", "control", "INTEGER NOT NULL DEFAULT 0"),
     ("jobs", "paused", "INTEGER NOT NULL DEFAULT 0"),
+    // Seit wann ein Konto Administrator ist, wenn es das erst später wurde
+    ("users", "admin_since", "INTEGER NOT NULL DEFAULT 0"),
     ("rollouts", "unverified", "INTEGER NOT NULL DEFAULT 0"),
     ("jobs", "kbps", "INTEGER NOT NULL DEFAULT -1"),
     ("agents", "vm_target", "TEXT DEFAULT ''"),

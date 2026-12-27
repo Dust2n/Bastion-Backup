@@ -15,8 +15,14 @@ use serde_json::json;
 const DATE: &str = "%d.%m.%Y, %H:%M";
 
 impl Server {
-    pub fn approval_needed(&self) -> bool {
+    /// Die Freigabe durch eine zweite Person ist eingeschaltet.
+    pub fn approval_on(&self) -> bool {
         self.db.setting("delete_approval", "1") != "0"
+    }
+
+    /// Sie gilt erst, wenn es eine zweite Person gibt. Im Zweifel ja.
+    pub fn approval_needed(&self) -> bool {
+        self.approval_on() && self.db.count("SELECT COUNT(*) FROM users WHERE role IN ('admin','super')", []).unwrap_or(2) > 1
     }
 
     /// Bis dahin lässt sich eine Sicherung von jetzt nicht löschen.
@@ -92,7 +98,7 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
         return fail(400, "ungültige Anfrage");
     }
     if !s.approval_needed() {
-        return fail(409, "Die Freigabe durch eine zweite Person ist ausgeschaltet");
+        return fail(409, "Dafür ist keine Freigabe durch eine zweite Person nötig");
     }
     close_gone(s)?;
     if q.approval_off {
@@ -176,11 +182,15 @@ fn decide(s: &Server, id: i64, u: &User, approve: bool) -> Reply {
         if own {
             return fail(403, "Den eigenen Antrag muss eine zweite Person freigeben");
         }
-        // Sonst könnte eine Person schnell ein zweites Konto anlegen
-        let fresh: Option<i64> =
-            tx.query_row("SELECT 1 FROM users WHERE id=? AND source='' AND created>=?", (u.id, time), |r| r.get(0)).optional()?;
+        // Sonst könnte eine Person schnell ein zweites Konto anlegen oder befördern
+        let fresh: Option<i64> = tx
+            .query_row("SELECT 1 FROM users WHERE id=? AND source='' AND max(created,admin_since)>=?", (u.id, time), |r| r.get(0))
+            .optional()?;
         if fresh.is_some() {
-            return fail(403, "Dieses Konto ist jünger als der Antrag und kann ihn nicht freigeben");
+            return fail(
+                403,
+                "Dieses Konto ist erst seit dem Antrag Administrator und kann ihn nicht freigeben. Den Antrag zurückziehen und neu stellen",
+            );
         }
         if kind == "approval_off" {
             tx.execute("INSERT INTO settings(key,value) VALUES('delete_approval','0') ON CONFLICT(key) DO UPDATE SET value='0'", [])?;

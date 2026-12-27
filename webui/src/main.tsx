@@ -517,7 +517,7 @@ function Window({
     case "limit":
       return <LimitDialog job={x.job} />;
     case "user":
-      return <UserDialog />;
+      return <UserDialog user={x.user} />;
     case "directory":
       return <DirectoryDialog />;
     case "protection":

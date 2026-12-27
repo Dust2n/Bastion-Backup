@@ -209,7 +209,7 @@ fn routes(s: App) -> Router {
         .route("/api/rescue/upload", upload(M::POST, Admin, rescue::upload))
         .route("/api/rescue/file/{name}", a(M::GET, Operator, rescue::fetch))
         .route("/api/users", a(M::GET, Admin, admin::users).merge(a(M::POST, Admin, admin::user_create)))
-        .route("/api/users/{id}", a(M::DELETE, Admin, admin::user_delete))
+        .route("/api/users/{id}", a(M::DELETE, Admin, admin::user_delete).merge(a(M::PUT, Super, admin::user_role)))
         .route("/api/audit", a(M::GET, Admin, admin::audit))
         .route("/api/maintenance/gc", a(M::POST, Admin, admin::run_clean))
         .route("/api/maintenance/scrub", a(M::POST, Admin, admin::run_scrub))

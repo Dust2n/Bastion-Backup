@@ -626,9 +626,10 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 | Backup-Operator | sichern, prüfen, Dateien wiederherstellen |
 | Restore-Operator | Dateien, Systeme und VMs wiederherstellen, Backups prüfen und exportieren |
 | Administrator | alles außer den Punkten der nächsten Zeile |
-| Superadministrator | zusätzlich Administratoren anlegen und entfernen, Active Directory, Löschschutz, Abmeldezeit |
+| Superadministrator | zusätzlich Rollen ändern, Administratoren anlegen und entfernen, Active Directory, Löschschutz, Abmeldezeit |
 
 - Das erste Konto ist Superadministrator. Beim Update auf diese Version werden vorhandene Administratoren einmalig zu Superadministratoren. **Achtung:** Ältere Versionen kennen diese Rolle nicht. Vor einem Schritt zurück ein Server-Backup von vor dem Update bereithalten.
+- Eine Rolle nachträglich ändern: **Verwaltung → Benutzer → Aktionen → Rolle ändern**. Das Konto wird dabei abgemeldet. Die eigene Rolle ändert ein anderer Superadministrator, bei Konten aus Active Directory bestimmt sie die Gruppe.
 - Ein lokaler Superadministrator bleibt immer bestehen, damit die Anmeldung auch ohne Domäne klappt.
 - Ohne Eingabe endet die Sitzung nach 30 Minuten (`session_idle_minutes`). Die automatische Aktualisierung der Seite zählt nicht als Eingabe.
 
@@ -645,7 +646,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 **Verwaltung › Freigaben › Löschschutz**
 
-- **Freigabe durch eine zweite Person** (eingeschaltet): Wer ein Backup von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Dafür sind zwei Administratorkonten nötig. Ein lokales Konto, das jünger ist als der Antrag, darf nicht genehmigen.
+- **Freigabe durch eine zweite Person** (eingeschaltet): Wer ein Backup von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Sie greift, sobald es zwei Administratoren gibt. Wer allein ist, löscht nach einer Rückfrage sofort. Ein lokales Konto darf nur genehmigen, wenn es schon vor dem Antrag Administrator war.
 - **Sperrfrist** (aus): Neue Backups lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Backups.
 - Aufbewahrungsregeln löschen ohne Freigabe.
 - Der Schutz gilt in Bastion. Wer Zugriff auf den Server selbst oder das Speicherziel hat, kann Dateien weiterhin löschen.

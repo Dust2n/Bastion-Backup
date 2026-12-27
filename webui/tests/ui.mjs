@@ -637,6 +637,14 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.getByLabel("Rolle").selectOption("restore");
     await click("Anlegen");
     await p.getByRole("cell", { name: "pruefer", exact: true }).waitFor();
+    await menu("pruefer", "Rolle ändern");
+    await p.locator("dialog select").selectOption("admin");
+    await click("Ändern");
+    await said("Rolle geändert");
+    await p
+      .getByRole("row", { name: /pruefer/ })
+      .getByText("Administrator", { exact: true })
+      .waitFor();
     await menu("pruefer", "Entfernen");
     await click("Entfernen");
     await said("Benutzer entfernt");

@@ -354,6 +354,8 @@ export type Data = Extra & {
     version: string;
     source?: string;
     delete_approval?: boolean;
+    // Eingeschaltet, aber es gibt noch keinen zweiten Administrator
+    approval_waits?: boolean;
   };
 };
 // Einzelheiten zu einem System, werden erst mit dem Detailfenster geladen
