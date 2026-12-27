@@ -26,7 +26,6 @@ Bastion läuft auf deinem eigenen Server. In einer Weboberfläche planst du Back
 
 <p>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu AMD64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-AMD64%20.deb-4259c9?style=for-the-badge"></a>
-  <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Debian / Ubuntu ARM64 .deb" src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-ARM64%20.deb-4259c9?style=for-the-badge"></a>
   <a href="https://github.com/Dust2n/Bastion-Backup/releases/latest"><img alt="Windows x64 Agent" src="https://img.shields.io/badge/Windows-x64%20Agent-087768?style=for-the-badge"></a>
 </p>
 
@@ -130,7 +129,7 @@ Die Pakete liegen danach in `out`, die einzelnen Programme in `dist/<os>-<arch>/
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
-**Debian/Ubuntu (Paket aus dem Release, amd64 oder arm64):**
+**Debian/Ubuntu (Paket aus dem Release):**
 
 ```bash
 sudo apt install ./bastion-server_<Version>_amd64.deb

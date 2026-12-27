@@ -27,13 +27,11 @@ baue() { # Plattform, Ziel, Teil, Befehl
 laeufe=()
 (cd rust && rustup show active-toolchain >/dev/null) # lädt den Compiler, bevor alle gleichzeitig danach greifen
 baue linux-amd64 x86_64-unknown-linux-musl agent zigbuild & laeufe+=($!)
-baue linux-arm64 aarch64-unknown-linux-musl agent zigbuild & laeufe+=($!)
 baue windows-amd64 x86_64-pc-windows-gnu agent build & laeufe+=($!)
 baue linux-amd64 x86_64-unknown-linux-gnu.$glibc server zigbuild & laeufe+=($!)
-baue linux-arm64 aarch64-unknown-linux-gnu.$glibc server zigbuild & laeufe+=($!)
 for l in "${laeufe[@]}"; do wait "$l"; done
 
-# Rettungssystem für Windows und Linux, eines für beide Pakete
+# Rettungssystem für Windows und Linux
 (sudo bash rescue/linux/build.sh --agent dist/linux-amd64/bastion-agent --out dist/medium > dist/medium.log 2>&1 || { tail -40 dist/medium.log; exit 1; }) &
 medium=$!
 
@@ -45,15 +43,15 @@ tools/werkzeuge.sh dist/werkzeuge
 wait "$medium"
 cat dist/medium/medium.json
 
-for t in linux-amd64 linux-arm64 windows-amd64; do
+for t in linux-amd64 windows-amd64; do
   python3 -m zipfile -c "$out/bastion-$v-$t.zip" "dist/$t"/* README.md wiki.md
 done
 
-for a in amd64 arm64; do
+for a in amd64; do
   p=dist/deb-$a app=dist/deb-$a/opt/bastion-server
   install -Dm755 "dist/linux-$a/bastion-server" "$app/bastion-server"
   install -Dm644 "dist/linux-$a/VERSION" README.md wiki.md -t "$app"
-  for t in linux-amd64 linux-arm64 windows-amd64; do
+  for t in linux-amd64 windows-amd64; do
     install -Dm755 "dist/$t"/bastion-agent* -t "$app/agents/$t"
     install -Dm644 "dist/$t/VERSION" -t "$app/agents/$t"
   done

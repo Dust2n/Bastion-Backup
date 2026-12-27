@@ -1,11 +1,11 @@
 #!/bin/bash
-# Baut mdadm, smartctl, mkfs.xfs und mkfs.btrfs für amd64 und arm64: tools/werkzeuge.sh ZIELORDNER
+# Baut mdadm, smartctl, mkfs.xfs und mkfs.btrfs: tools/werkzeuge.sh ZIELORDNER
 # Braucht Zig (kommt mit cargo-zigbuild), curl und make.
 set -euo pipefail
 unset V # im Release-Ablauf die Version, in Makefiles aber etwas anderes
 hier=$(realpath -m "${1:?Zielordner fehlt}")
 rm -rf "$hier"
-mkdir -p "$hier"/{quellen,bau,amd64,arm64}
+mkdir -p "$hier"/{quellen,bau,amd64}
 cd "$hier"
 hole() { # Datei, Prüfsumme, Adresse
   curl -fsSL --retry 5 --retry-all-errors -o "quellen/$1" "$3"
@@ -43,12 +43,12 @@ baue() ( # Architektur, Ziel
   # Bricht beim ersten Fehler ab und zeigt dann das Ende des Protokolls
   exec 3>&2 >"$b/log" 2>&1
   trap '[ $? = 0 ] || tail -30 "$b/log" >&3' EXIT
-  make -C "$b/mdadm" -j2 mdadm CC="$b/cc" CWFLAGS=-w CHECK_RUN_DIR=0 LDFLAGS="-static -s" LDLIBS= \
+  make -C "$b/mdadm" -j4 mdadm CC="$b/cc" CWFLAGS=-w CHECK_RUN_DIR=0 LDFLAGS="-static -s" LDLIBS= \
     CXFLAGS="-O2 -DNO_LIBUDEV -D_LARGEFILE64_SOURCE -include libgen.h"
   cd "$b/smartmontools"
   ./configure --host="$2" --with-libcap-ng=no --with-libsystemd=no --without-gnupg \
     CC="$b/cc" CXX="$b/c++" CFLAGS=-O2 CXXFLAGS="-O2 -w" LDFLAGS="-static -s"
-  make -j2 smartctl
+  make -j4 smartctl
 
   # Bibliotheken für die Dateisysteme
   export CC="$b/cc" CXX="$b/c++" CFLAGS="-O2 -w -I$fest/include" LDFLAGS="-L$fest/lib"
@@ -56,14 +56,14 @@ baue() ( # Architektur, Ziel
   cd "$b/util-linux"
   ./configure --host="$2" --prefix="$fest" --disable-shared --enable-static --disable-all-programs \
     --enable-libuuid --enable-libblkid --disable-nls --disable-bash-completion --without-python
-  make -j2 install
+  make -j4 install
   cd "$b/userspace-rcu"
   ./configure --host="$2" --prefix="$fest" --disable-shared --enable-static
-  make -j2 -C include install
-  make -j2 -C src install
+  make -j4 -C include install
+  make -j4 -C src install
   cd "$b/zlib"
   CHOST=$2 ./configure --prefix="$fest" --static
-  make -j2 libz.a
+  make -j4 libz.a
   make install
   cd "$b/inih"
   "$b/cc" -O2 -c ini.c -o ini.o
@@ -74,7 +74,7 @@ baue() ( # Architektur, Ziel
   ./configure --host="$2" --disable-shared --enable-static --enable-gettext=no --enable-scrub=no \
     --enable-libicu=no --with-systemd-unit-dir=no --with-crond-dir=no --with-udev-rule-dir=no
   make headers
-  make -j2 mkfs LDFLAGS="$LDFLAGS -static -s"
+  make -j4 mkfs LDFLAGS="$LDFLAGS -static -s"
   cd "$b/btrfs-progs"
   ./configure --host="$2" --disable-documentation --disable-convert --disable-zstd --disable-lzo --disable-zoned \
     --disable-libudev --disable-python --disable-backtrace --disable-shared \
@@ -84,12 +84,10 @@ baue() ( # Architektur, Ziel
   # besondere Befehle
   echo 'unsigned __cpu_model[4]; int __cpu_indicator_init(void) { return 0; }' > cpu.c
   "$b/cc" -c cpu.c -o cpu.o
-  make -j2 mkfs.btrfs LDFLAGS="$LDFLAGS -static -s $PWD/cpu.o"
+  make -j4 mkfs.btrfs LDFLAGS="$LDFLAGS -static -s $PWD/cpu.o"
   install -m755 "$b/mdadm/mdadm" "$b/smartmontools/smartctl" "$b/xfsprogs/mkfs/mkfs.xfs" "$b/btrfs-progs/mkfs.btrfs" "$hier/$1/"
 )
-baue amd64 x86_64-linux-musl & a=$!
-baue arm64 aarch64-linux-musl
-wait $a
+baue amd64 x86_64-linux-musl
 cat > LIZENZEN.txt <<EOF
 mdadm 4.4, smartctl (smartmontools 7.5), mkfs.xfs (xfsprogs 7.3.0) und
 mkfs.btrfs (btrfs-progs 7.3) sind eigenständige Programme und stehen unter der GNU General Public License, Version 2 oder neuer:

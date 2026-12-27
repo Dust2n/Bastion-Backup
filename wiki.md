@@ -120,7 +120,7 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
-**Debian/Ubuntu:** Paket `bastion-server_<Version>_<amd64|arm64>.deb` aus dem Release:
+**Debian/Ubuntu:** Paket `bastion-server_<Version>_amd64.deb` aus dem Release:
 ```bash
 sudo apt install ./bastion-server_<Version>_amd64.deb
 ```

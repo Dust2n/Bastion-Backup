@@ -129,6 +129,5 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Backup einer VM auf echte Hardware zurückspielen
 - Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
-- Pakete für ARM64 im Betrieb
 - Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)
 - Dauerbetrieb über mehrere Wochen
