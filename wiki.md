@@ -368,7 +368,7 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
    - Ist der Server trotzdem nicht erreichbar: Menü mit „Netzwerk einstellen“, „Erneut verbinden“, „Neustart in das bisherige System“. Die Festplatte ist bis dahin unverändert.
 5. Partitionieren, Image einspielen, bootfähig machen, Neustart. Fortschritt live in der Weboberfläche.
 
-**Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst.
+**Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst. Im alten BIOS-Modus startet Windows nur von Platten mit MBR, dort bleibt alles über 2 TB frei.
 
 **Mehrere Platten:** Am Rettungsmedium fragt Bastion nach der Systemplatte zu jeder weiteren Platte des Backups, auf welchen Datenträger sie soll. Mit Esc bleibt sie weg, und die übrigen Datenträger bleiben unverändert. Startet die Wiederherstellung aus dem laufenden System, wird nur die Systemplatte geschrieben. Was fehlt, lässt sich danach als Dateien zurückholen.
 
@@ -419,8 +419,7 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 | | Linux-Medium | Windows-Medium (WinPE) |
 |---|---|---|
 | Linux sichern und wiederherstellen | ja | nein |
-| Windows mit UEFI | ja | ja |
-| Windows im alten BIOS-Modus | nur sichern | ja |
+| Windows sichern und wiederherstellen, UEFI und alter BIOS-Modus | ja | ja |
 | Laufwerke mit ReFS oder Datendeduplizierung | nein | ja |
 | BitLocker-Laufwerke sichern | ja, mit Wiederherstellungsschlüssel | ja, mit Wiederherstellungsschlüssel |
 

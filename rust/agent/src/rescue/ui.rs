@@ -126,9 +126,9 @@ fn fit(t: &str, n: usize) -> String {
 /// `Ziel:    ` weitergeht, steht auch unter ihr.
 fn wrap(lines: &[String], room: usize) -> Vec<String> {
     let mut out = vec![];
-    for l in lines {
+    for l in lines.iter().flat_map(|l| l.split('\n')) {
         if width(l) <= room {
-            out.push(l.clone());
+            out.push(l.into());
             continue;
         }
         let indent = l.split_once(": ").filter(|(name, _)| width(name) < 10 && !name.contains(' '));
@@ -717,6 +717,7 @@ mod tests {
         assert_eq!(fit(&format!("{GREEN}gut{WHITE}"), 2), format!("{GREEN}g~{WHITE}"));
         assert_eq!(width(&format!("{GREEN}gut{WHITE}")), 3);
         let t = ["Hinweis: eins zwei drei".to_owned(), "kurz".into(), "ein sehr langes Wort".into()];
+        assert_eq!(wrap(&["eins\nzwei".into()], 14), ["eins", "zwei"]);
         assert_eq!(wrap(&t, 14), ["Hinweis: eins ", "         zwei ", "         drei", "kurz", "ein sehr ", "langes Wort"]);
         let rows = [vec!["pc".to_owned(), "x".repeat(28), "23.12.2026 07:58".into()]];
         assert_eq!(narrow(vec![20, 40, 16], &rows, 200), [20, 40, 16]);

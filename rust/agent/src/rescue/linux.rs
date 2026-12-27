@@ -234,7 +234,8 @@ impl Block {
     /// Hängt das Dateisystem zum Lesen ein.
     fn mount(&self, dir: &Path) -> bool {
         let (kind, opts) = match &*self.fstype {
-            "ntfs" => ("ntfs3", "ro"),
+            // Den Treiber `ntfs3` hat der Kernel von Debian nicht
+            "ntfs" => ("ntfs-3g", "ro"),
             "xfs" => ("xfs", "ro,norecovery"),
             f @ ("vfat" | "exfat" | "ext2" | "ext3" | "ext4" | "btrfs" | "iso9660" | "udf") => (f, "ro"),
             _ => return false,
@@ -311,12 +312,20 @@ pub fn find_ticket() -> Option<super::Ticket> {
     found
 }
 
+const MEDIA: &str = "/run/bastion-media";
+
+/// Gibt die Platten mit Exportdateien frei: Als Ziel müssen sie beschreibbar
+/// sein.
+pub fn release_exports() {
+    fs::read_dir(MEDIA).into_iter().flatten().flatten().for_each(|d| unmount(&d.path()));
+}
+
 /// Sucht auf allen Platten nach Exportdateien. Wo welche liegen, bleibt das
 /// Dateisystem zum Lesen eingehängt.
 pub fn find_exports() -> Vec<super::Export> {
     let mut out = vec![];
     for b in blocks().unwrap_or_default().iter().flat_map(Block::all) {
-        let dir = Path::new("/run/bastion-media").join(Path::new(&b.path).file_name().unwrap_or_default());
+        let dir = Path::new(MEDIA).join(Path::new(&b.path).file_name().unwrap_or_default());
         unmount(&dir); // vom letzten Mal
         if !b.mount(&dir) {
             continue;
@@ -342,13 +351,25 @@ fn disks_below(lsblk: &str) -> Vec<String> {
 /// Schreibt in den Ordner des Agents im neuen System. Auf NTFS bekommt die
 /// Datei die Rechte der Konfiguration, die dort schon liegt.
 pub fn write_private(p: &Path, b: &[u8]) -> Result<()> {
-    const ACL: &str = "system.ntfs_acl";
     let like = p.with_file_name("agent.json");
-    let mut acl = vec![0; 64 << 10];
-    let n = rustix::fs::getxattr(&like, ACL, &mut acl).unwrap_or(0);
+    let acl = acl(&like);
     crate::system::write_private(p, b)?;
-    if n > 0 {
-        rustix::fs::setxattr(p, ACL, &acl[..n], rustix::fs::XattrFlags::empty())?;
+    set_acl(p, &acl)
+}
+
+const ACL: &str = "system.ntfs_acl";
+
+/// Rechte einer Datei auf NTFS, leer ohne.
+fn acl(p: &Path) -> Vec<u8> {
+    let mut acl = vec![0; 64 << 10];
+    let n = rustix::fs::getxattr(p, ACL, &mut acl).unwrap_or(0);
+    acl.truncate(n);
+    acl
+}
+
+fn set_acl(p: &Path, acl: &[u8]) -> Result<()> {
+    if !acl.is_empty() {
+        rustix::fs::setxattr(p, ACL, acl, rustix::fs::XattrFlags::empty())?;
     }
     Ok(())
 }
@@ -356,7 +377,6 @@ pub fn write_private(p: &Path, b: &[u8]) -> Result<()> {
 /// Kann dieses Rettungssystem das zurückspielen? Vor dem Löschen gefragt.
 pub fn supports(os: &str) -> Result<()> {
     if os == "windows" {
-        ensure!(uefi(), "dieser Rechner startet im alten BIOS-Modus. Windows dafür mit dem Windows-Rettungssystem zurückspielen");
         let has = |p: &str| ["/usr/sbin", "/usr/bin", "/sbin", "/bin"].iter().any(|d| Path::new(d).join(p).exists());
         ensure!(has("mkfs.ntfs") && has("mount.ntfs-3g"), "dieses Rettungssystem ist zu alt für Windows. Bitte neu herunterladen");
     }
@@ -406,6 +426,14 @@ pub struct Job<'a> {
     pub plan: Vec<Planned<'a>>,
 }
 
+impl Job<'_> {
+    /// Von dieser Partition startet Windows.
+    fn start(&self) -> Option<usize> {
+        let at = |role: &str| self.plan.iter().position(|p| p.source.role == role);
+        at("esp").or_else(|| at("boot")).or_else(|| at("system"))
+    }
+}
+
 struct Volume<'a> {
     dev: String,
     part: &'a Partition,
@@ -416,8 +444,9 @@ fn format<'a>(job: &'a Job, windows: bool) -> Result<Vec<Volume<'a>>> {
     super::save::lock(); // ein gesichertes Windows kann noch entsperrt sein
     let (gpt, dev) = (job.source.style == "gpt", &*job.disk.path);
     let (mut table, mut start) = (format!("label: {}\n", if gpt { "gpt" } else { "dos" }), 2048);
-    for p in &job.plan {
-        let boot = if !gpt && p.source.active { ", bootable" } else { "" };
+    let active = if windows { job.start() } else { None };
+    for (i, p) in job.plan.iter().enumerate() {
+        let boot = if !gpt && if windows { active == Some(i) } else { p.source.active } { ", bootable" } else { "" };
         // Windows gibt der Wiederherstellungspartition sonst einen Buchstaben
         let hidden = if windows && gpt && p.source.role == "recovery" { ", attrs=\"RequiredPartition GUID:63\"" } else { "" };
         table += &format!("start={start}, size={}, type={}{boot}{hidden}\n", p.size / 512, part_type(p.source, gpt, windows));
@@ -447,6 +476,7 @@ fn format<'a>(job: &'a Job, windows: bool) -> Result<Vec<Volume<'a>>> {
         for v in &out {
             match &*v.part.role {
                 "esp" => mkfs(&v.dev, "vfat", "", "SYSTEM")?,
+                "boot" if v.label.is_empty() => mkfs(&v.dev, "ntfs", "", "System-reserviert")?,
                 _ => mkfs(&v.dev, "ntfs", "", v.label)?,
             }
         }
@@ -508,7 +538,8 @@ pub struct Mounts {
     order: Vec<PathBuf>,
     /// Volume in der Sicherung → Gerät
     devices: BTreeMap<String, String>,
-    /// EFI-Partition eines Windows.
+    /// Partition, von der ein Windows startet: EFI, „System-reserviert“ oder
+    /// Windows selbst.
     boot: Option<PathBuf>,
 }
 
@@ -533,7 +564,8 @@ pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
     let mut vols: Vec<_> = jobs.iter().map(|j| format(j, windows)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
     let mut m = Mounts { dirs: HashMap::new(), order: vec![], devices: BTreeMap::new(), boot: None };
     if windows {
-        for (i, v) in vols.iter().enumerate().filter(|(_, v)| !v.part.volume.is_empty() || v.part.role == "esp") {
+        let start = jobs[0].start().map(|i| part_path(&jobs[0].disk.path, i + 1));
+        for (i, v) in vols.iter().enumerate().filter(|(_, v)| !v.part.volume.is_empty() || ["esp", "boot"].contains(&&*v.part.role)) {
             let dir = Path::new(ROOT).join(i.to_string());
             fs::create_dir_all(&dir)?;
             let esp = v.part.role == "esp";
@@ -541,9 +573,10 @@ pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
             let (kind, options) = if esp { ("vfat", "rw") } else { ("ntfs-3g", "rw,noatime,big_writes,streams_interface=windows") };
             run("mount", &["-t", kind, "-o", options, &v.dev, &dir.to_string_lossy()])?;
             m.order.push(dir.clone());
-            if esp {
-                m.boot.get_or_insert(dir);
-            } else {
+            if start.as_ref() == Some(&v.dev) {
+                m.boot = Some(dir.clone());
+            }
+            if !v.part.volume.is_empty() {
                 m.devices.insert(v.part.volume.clone(), v.dev.clone());
                 m.dirs.insert(v.part.volume.clone(), dir);
             }
@@ -569,7 +602,7 @@ impl Mounts {
         self.dirs
             .iter()
             .map(|(name, dir)| (&**name, dir))
-            .chain(self.boot.iter().map(|d| ("EFI-Partition", d)))
+            .chain(self.boot.iter().map(|d| ("Startpartition", d)))
             .try_for_each(|(name, dir)| syncfs(File::open(dir)?).with_context(|| format!("{name} nicht vollständig geschrieben")))
     }
 

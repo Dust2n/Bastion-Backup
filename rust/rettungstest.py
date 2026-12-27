@@ -372,10 +372,10 @@ def main():
     def from_file():
         url = s.call("POST", f"/api/snapshots/{image}/export", {"passphrase": PASS})["url"]
         usb, target = disk("usb", 2 * GIB), disk("datei-ziel", 8 * GIB)
-        p.sh("mkfs.ext4", "-qF", usb)
+        p.sh("mkfs.ntfs", "-QqF", usb)  # wie von Windows formatiert
         dir = root + "/usb"
         os.makedirs(dir)
-        p.sh("mount", usb, dir)
+        p.sh("mount", "-t", "ntfs-3g", usb, dir)
         try:
             with s.web.open(p.BASE + url, timeout=60) as r, open(dir + "/sicherung.bastion", "wb") as f:
                 shutil.copyfileobj(r, f, 1 << 20)
@@ -485,6 +485,17 @@ def main():
         # Zum Formatieren steht nur die leere Platte da, nicht das System
         assert offered == 1 and re.search(r"Serie: +USB\b", m.screen()), m.screen()
         m.keys("JA\r")
+        new_file()
+        # Die Suche nach Exportdateien hängt die Platte ein. Ein zweites
+        # Backup muss trotzdem darauf passen
+        m.keys("1")
+        m.see("Exportdatei wählen")
+        m.keys("\x1b")
+        m.see("Bastion Rettungssystem")
+        begin("1")
+        m.see("Ziel wählen")
+        rows = [l for l in m.screen().splitlines() if "/dev/" in l]
+        m.keys("\x1b[B" * next(i for i, l in enumerate(rows) if " exfat " in l) + "\r")
         new_file()
 
         def sign_in(password):

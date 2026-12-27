@@ -200,6 +200,39 @@ fn set(p: &Path, name: &str, v: &[u8]) -> Result<()> {
     lsetxattr(p, format!("system.ntfs_{name}"), v, XattrFlags::empty()).with_context(|| format!("{name} nicht übernommen"))
 }
 
+/// Setzt den kurzen Namen. Wie unter Windows: Nicht jedes Volume führt welche.
+fn short_name(p: &Path, n: &Node) {
+    if needs_short(&n.path, &n.short) {
+        let _ = set(p, "dos_name", n.short.as_bytes());
+    }
+}
+
+/// Ist der Name selbst schon kurz, würde ntfs-3g nur dessen Art ändern. Liegt
+/// er bei einer stark zerstückelten Datei nicht mehr im Haupteintrag,
+/// speichert es das nur im Ordner, und Windows findet die Datei nicht mehr.
+fn needs_short(path: &str, short: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    !name.is_empty() && !short.is_empty() && name.to_uppercase() != short.to_uppercase()
+}
+
+/// Schreibt, was beim Lesen zurückgestellt wurde, und setzt die Länge.
+fn finish(mut file: Option<File>, small: Vec<(Option<PathBuf>, Vec<u8>)>, size: i64) -> Result<()> {
+    for (stream, data) in small {
+        match (stream, &mut file) {
+            (Some(p), _) => fs::write(p, data).context("Datenstrom")?,
+            (None, Some(f)) => {
+                f.rewind()?;
+                f.write_all(&data)?;
+            }
+            (None, None) => ensure!(data.is_empty(), "Ordner mit Inhalt"),
+        }
+    }
+    if let Some(f) = file {
+        f.set_len(size.max(0) as u64)?; // endet sie mit einer Lücke, fehlt noch etwas
+    }
+    Ok(())
+}
+
 impl Ntfs {
     pub fn new(root: &Path, ntfs: bool) -> Self {
         Self { root: root.into(), ntfs, dirs: vec![], links: vec![] }
@@ -246,32 +279,23 @@ impl Ntfs {
         };
         content(&mut s)?;
         ensure!(matches!(s.state, State::Head) && s.held.is_empty(), "Datei im Backup unvollständig");
-        let (e, mut file) = (s.extras, s.file);
         drop(s.named);
+        let link = !s.extras.reparse.is_empty();
+        let mut rest = || finish(s.file.take(), std::mem::take(&mut s.small), n.size);
+        // Eine Datei, die zum Verweis wurde, nimmt nichts mehr an
+        let before = if link { rest() } else { Ok(()) };
         let bad = if self.ntfs {
-            self.extras(p, n, &e)
-        } else if e.reparse.is_empty() {
-            Ok(())
-        } else {
+            self.extras(p, n, &s.extras)
+        } else if link {
             Err(anyhow!("Verknüpfungen gibt es auf diesem Dateisystem nicht"))
+        } else {
+            Ok(())
         };
-        for (stream, data) in s.small {
-            match (stream, &mut file) {
-                (Some(p), _) => fs::write(p, data).context("Datenstrom")?,
-                (None, Some(f)) => {
-                    f.rewind()?;
-                    f.write_all(&data)?;
-                }
-                (None, None) => ensure!(data.is_empty(), "Ordner mit Inhalt"),
-            }
-        }
-        if let Some(f) = file {
-            f.set_len(n.size.max(0) as u64)?; // endet sie mit einer Lücke, fehlt noch etwas
-        }
+        let written = if link { before } else { rest() };
         if self.ntfs {
             let _ = set(p, "attrib", &(n.mode & SETTABLE).to_ne_bytes());
         }
-        bad
+        written.and(bad)
     }
 
     fn extras(&mut self, p: &Path, n: &Node, e: &Extras) -> Result<()> {
@@ -288,9 +312,7 @@ impl Ntfs {
         if !e.reparse.is_empty() && n.kind == Kind::Dir {
             self.links.push(n.path.clone());
         }
-        if !n.short.is_empty() && !n.path.is_empty() {
-            let _ = set(p, "dos_name", n.short.as_bytes()); // wie unter Windows: nicht jedes Volume führt kurze Namen
-        }
+        short_name(p, n);
         match bad.into_iter().next() {
             Some(e) => Err(e),
             None => Ok(()),
@@ -337,8 +359,8 @@ impl Sink for Ntfs {
             Kind::Hardlink => {
                 self.inside(&n.link)?;
                 fs::hard_link(self.path(&n.link), &p).with_context(|| format!("Hardlink auf {}", n.link))?;
-                if self.ntfs && !n.short.is_empty() {
-                    let _ = set(&p, "dos_name", n.short.as_bytes());
+                if self.ntfs {
+                    short_name(&p, n);
                 }
             }
             _ => bail!("gibt es in Backups von Windows nicht"),
@@ -377,6 +399,14 @@ mod tests {
             assert!(t.write(&half, &mut |c| c.write_all(&b[..b.len() - 1])).is_err());
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn short_names() {
+        assert!(needs_short("daten/Lange Datei.txt", "LANGED~1.TXT") && needs_short("a.b.c", "AB~1.C"));
+        for (path, short) in [("daten/last.mdf", "LAST.MDF"), ("Büro", "BÜRO"), ("daten/x", ""), ("", "X")] {
+            assert!(!needs_short(path, short), "{path}");
+        }
     }
 
     #[test]
