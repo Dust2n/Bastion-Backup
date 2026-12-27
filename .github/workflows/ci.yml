@@ -250,7 +250,7 @@ jobs:
         id: basis
         with:
           path: basis.tar.zst
-          key: basis-${{ needs.version.outputs.woche }}-${{ hashFiles('rescue/linux/build.sh') }}
+          key: basis-${{ needs.version.outputs.woche }}-${{ hashFiles('rescue/linux/build.sh', 'rescue/linux/ntfs-3g.patch') }}
       - name: Werkzeuge für Festplatten bauen
         if: steps.platten.outputs.cache-hit != 'true'
         run: |

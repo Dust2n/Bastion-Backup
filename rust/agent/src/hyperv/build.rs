@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn one_folder_per_drive() {
-        let drives = || ["C:", "D:"].map(|n| Storage { name: n.into(), kind: "NTFS".into(), free: 7 }).into();
+        let drives = || ["C:", "D:"].map(|n| Storage { name: n.into(), kind: "NTFS".into(), free: 7, ssd: None }).into();
         let names = |default: &str| places(default, drives()).into_iter().map(|d| (d.name, d.free)).collect::<Vec<_>>();
         assert_eq!(names("d:\\VMs\\"), [("d:\\VMs".into(), 7), ("C:\\Hyper-V".into(), 7)]);
         assert_eq!(names(r"\\nas\vm")[0], (r"\\nas\vm".into(), 0));

@@ -1421,9 +1421,15 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         next = dialog.getByText("Weiter", { exact: true });
       await dialog.getByText("Als neue virtuelle").click();
       await next.click();
-      await p
-        .getByLabel("Speicher auf dem Host")
-        .selectOption({ label: "nas · 2 TB frei" });
+      // Die SSD ist vorgewählt, auch wenn die Festplatte mehr Platz hat
+      const storage = p.getByLabel("Speicher auf dem Host");
+      assert.equal(await storage.inputValue(), "ssd1");
+      assert.deepEqual(await storage.locator("option").allTextContents(), [
+        "datastore1 · Festplatte · 500 GB frei",
+        "ssd1 · SSD · 400 GB frei",
+        "nas · 2 TB frei",
+      ]);
+      await storage.selectOption({ label: "nas · 2 TB frei" });
       // Bei ESXi steckt das VLAN in der Portgruppe
       assert.equal(await p.getByLabel("VLAN dieses Netzwerks").count(), 0);
       await p.getByText("Neue Maschine").click();
@@ -1459,7 +1465,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
             image_vm: true,
             bridges: ["VM Network"],
             storages: [
-              { name: "datastore1", type: "VMFS", free: 5e11 },
+              { name: "datastore1", type: "VMFS", free: 5e11, ssd: false },
+              { name: "ssd1", type: "VMFS", free: 4e11, ssd: true },
               { name: "nas", type: "NFS", free: 2e12 },
             ],
           },
