@@ -57,7 +57,7 @@ pub fn all(s: &App, _: &Req, _: &User) -> Reply {
     json(&s.db.rows(sql, [], |r| {
         let (text, int) = (|i| r.get::<_, String>(i), |i| r.get::<_, i64>(i));
         let x: Remote = serde_json::from_str(&text(2)?).unwrap_or_default();
-        Ok(json!({"id": text(0)?, "name": text(1)?, "host": x.host, "user": x.user, "about": x.about, "thumbprint": x.thumbprint,
+        Ok(json!({"id": text(0)?, "name": text(1)?, "host": x.host, "user": x.user, "about": x.about, "thumbprint": x.thumbprint, "unconfirmed": x.unconfirmed,
             "online": now() - int(3)? < ONLINE, "proxy": text(4)?, "proxy_host": text(5)?, "proxy_online": text(4)? == DIRECT || now() - int(6)? < ONLINE,
             "vms": int(7)?, "snapshots": int(8)?, "attach_job": x.attach_job, "attach_status": text(9)?, "attach_message": text(10)?}))
     })?)
@@ -209,7 +209,7 @@ fn connect(s: &App, id: &str, job: i64) -> Result<String> {
         }
         Err(e) if e.is::<direct::Unconfirmed>() => {
             attached(s, job, true, &found(""))?;
-            Ok("Zertifikat gelesen, bitte unter Systeme bestätigen".into())
+            Ok("Noch nicht verbunden: Bitte unter „Systeme“ das Zertifikat bestätigen".into())
         }
         Err(e) => Err(e),
     }
@@ -312,6 +312,8 @@ pub fn attached(s: &Server, job: i64, success: bool, found: &Value) -> Result<()
              AND COALESCE(json_extract(remote,'$.thumbprint'),'')='' AND json_extract(remote,'$.attach_job')=?2"
         );
         s.db.exec(&sql, (thumbprint(text("thumbprint")), job))?;
+        // Verbunden ist noch nichts, so soll der Vorgang auch nicht heißen
+        s.db.exec("UPDATE jobs SET params=json_set(params,'$.certificate',json('true')) WHERE id=?", [job])?;
     } else if success {
         s.db.exec(&format!("UPDATE agents SET remote=json_set(remote,'$.about',?1) WHERE {of}"), (text("about"), job))?;
     }

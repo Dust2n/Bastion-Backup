@@ -55,6 +55,14 @@ const count = (n: number, one: string, many: string) =>
 
 // Alle Aktionen der Oberfläche. Im Serverbetrieb laufen sie über die API,
 // in der Demo ändern sie nur die lokalen Beispieldaten.
+export const vmwareState = (row: VmwareHost) =>
+  row.attach_status === "failed"
+    ? `${row.name}: ${row.attach_message}`
+    : row.unconfirmed
+      ? `Bitte das Zertifikat von ${row.name} bestätigen`
+      : row.attach_status === "success"
+        ? row.name + " ist verbunden"
+        : row.name + " wird verbunden";
 export function createActions(
   get: () => Data,
   set: Update,
@@ -118,6 +126,21 @@ export function createActions(
     await request(...args);
     await refresh();
     return text;
+  };
+  // Wartet, bis der Versuch entschieden ist. Über einen Agent kann es dauern
+  const attached = async (id: string) => {
+    for (let i = 0; ; i++) {
+      const row = (await request<VmwareHost[]>("vmware")).find(
+        (x) => x.id === id,
+      );
+      if (!row) throw new Error("VMware-Host nicht gefunden");
+      if (i < 45 && ["queued", "running"].includes(row.attach_status ?? "")) {
+        await new Promise((done) => setTimeout(done, 1000));
+        continue;
+      }
+      await refresh();
+      return row;
+    }
   };
   const seconds = 120000;
   // Nur in der Demo: Antrag in die Liste stellen
@@ -414,7 +437,8 @@ export function createActions(
       password: string;
       proxy: string;
     }) {
-      return send("VMware-Host wird verbunden", "vmware", "POST", v);
+      const { id } = await request<{ id: string }>("vmware", "POST", v);
+      return attached(id);
     },
     async vmwareHost(id: string) {
       const list = await request<VmwareHost[]>("vmware");
@@ -423,7 +447,19 @@ export function createActions(
       return row;
     },
     async connection(id: string, v: object) {
-      return send("Verbindung wird geprüft", "vmware/" + id, "PUT", v);
+      await request("vmware/" + id, "PUT", v);
+      const row = await attached(id);
+      if (row.attach_status === "failed") throw new Error(row.attach_message);
+      return vmwareState(row);
+    },
+    // Bestätigt genau das Zertifikat, das gerade zu sehen war
+    async trust(id: string, thumbprint: string) {
+      await request(`vmware/${id}/confirm`, "POST", { thumbprint });
+      return attached(id);
+    },
+    // Der neue Eintrag übernimmt die Geschichte des bisherigen
+    async merge(id: string) {
+      return send("Verlauf übernommen", `agents/${id}/merge`, "POST");
     },
 
     // ---- Aufträge ----

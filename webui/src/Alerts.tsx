@@ -106,7 +106,17 @@ export function alerts(d: Data): Alert[] {
           : open + " Löschanträge warten auf Freigabe",
       page: ["Verwaltung", "Freigaben"],
     });
-  const offline = d.agents.filter((a) => isOffline(a) && !a.laptop).length;
+  const certs = (d.notices ?? []).filter((n) => n.kind === "vmware_cert");
+  for (const n of certs)
+    list.push({
+      id: "n" + n.id,
+      tone: "warn",
+      text: `Zertifikat von ${n.hostname} bestätigen`,
+      page: ["Systeme"],
+    });
+  const offline = d.agents.filter(
+    (a) => isOffline(a) && !a.laptop && !certs.some((n) => n.id === a.id),
+  ).length;
   if (offline)
     list.push({
       id: "offline",

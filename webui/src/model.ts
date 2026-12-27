@@ -312,6 +312,21 @@ export type Request = {
   by?: string;
   snapshot_id?: string;
 };
+// Systeme, die einen Blick brauchen
+export type Notice = { id: string; hostname: string } & (
+  | {
+      kind: "replaces";
+      other: { hostname: string; last_seen: number; snapshots: number };
+    }
+  | {
+      kind: "clone";
+      time: number;
+      hardware?: string;
+      other: { hostname: string };
+    }
+  | { kind: "unsplit"; time: number; ips?: string[] | null }
+  | { kind: "vmware_cert"; address: string; thumbprint: string }
+);
 // Bereiche, die nur bestimmte Seiten brauchen und dort nachgeladen werden
 export type Extra = {
   history?: Job[];
@@ -326,6 +341,7 @@ export type Extra = {
   backup?: ServerBackup;
   rescue?: Rescue;
   requests?: Request[];
+  notices?: Notice[];
 };
 export type Data = Extra & {
   agents: Agent[];
@@ -558,6 +574,8 @@ export type VmwareHost = {
   host: string;
   user: string;
   proxy: string;
+  // Zertifikat, das noch niemand bestätigt hat
+  unconfirmed?: string;
   attach_status?: string;
   attach_message?: string;
 };

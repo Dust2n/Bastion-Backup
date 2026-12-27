@@ -90,6 +90,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 27.12.2026 | nach 0.8.0+rc15 | `vmtest.py`: Netzwerkstart ein- und umschalten ohne Neustart, ein belegter Port wird gemeldet, andere Dateien gibt der Server nicht heraus | ✅ |
 | 27.12.2026 | 0.8.0+rc16 | `rettungstest.py` vollständig: sichern im Rettungssystem auf Platte, SMB, NFS und Server, zurückspielen auf andere Platten, als neue VM, aus einer Exportdatei und auf das laufende System selbst | ✅ |
 | 27.12.2026 | 0.8.0+rc16 | Netzwerkstart mit den Dateien aus dem fertigen Paket: UEFI, Secure Boot, altes BIOS | ✅ |
+| 27.12.2026 | 0.8.0+rc17 | ESXi 7.0 U3 über die Weboberfläche hinzufügen | ❌ Der Hinweis zum Bestätigen des Zertifikats fehlte, der Host blieb offline. Auch die Hinweise auf neu installierte und kopierte Systeme fehlten. Behoben, danach ✅ mit falschem und richtigem Passwort |
 | 27.12.2026 | nach 0.8.0+rc16 | `ladetest.py`, 1 Gbit/s, 40.000 kleine Dateien: gebündelt 158 statt 30 MB/s. Große Dateien unverändert, sie füllten das Netz schon vorher. Alte Agents am neuen Server und umgekehrt laufen weiter | ✅ |
 | 27.12.2026 | nach 0.8.0+rc16 | `pausetest.py`, `servertest.py`, `vmtest.py` mit dem gebündelten Hochladen: Anhalten und Bandbreite wirken weiter | ✅ |
 | 27.12.2026 | nach 0.8.0+rc16 | Hyper-V (Server 2025, 8 GB): Größte VM, die startet, gegen den Zähler von Hyper-V gemessen. Windows nennt 6523 MB frei, Hyper-V 5294 MB, die Grenze liegt bei 5292 MB | ✅ Der Dialog richtet sich nach dem Zähler |

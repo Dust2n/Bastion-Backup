@@ -665,6 +665,7 @@ fn title(s: &Server, typ: &str, agent: &str, params: &str) -> Result<String> {
         UPDATE if !text("version").is_empty() => format!("Agent-Update auf {}", text("version")),
         VMWARE_ATTACH | VMWARE_DETACH => match agent_name()? {
             n if n.is_empty() => n,
+            n if p["certificate"] == true => format!("Zertifikat von VMware-Host {n} lesen"),
             n if typ == VMWARE_ATTACH => format!("VMware-Host {n} verbinden"),
             n => format!("VMware-Host {n} trennen"),
         },

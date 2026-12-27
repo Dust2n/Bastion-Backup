@@ -173,6 +173,7 @@ const answers = {
       target: { kind: "hyperv", image_vm: true, switches: ["LAN"] },
     },
   ],
+  vmware: [{ id: "9", name: "VC", attach_status: "success" }],
   jobs: [
     {
       id: 7,
@@ -277,6 +278,7 @@ const flow = (name, role, run, change = {}) =>
         return route.fulfill({
           json: {
             ok: "1",
+            id: "9",
             ids: [7],
             queued: 4,
             name: "jdoe@firma.example",
@@ -708,7 +710,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     }))
       await p.locator(`dialog [name=${k}]`).fill(v);
     await click("Verbinden");
-    await said("VMware-Host wird verbunden");
+    await said("VC ist verbunden");
     sent("POST vmware", {
       name: "VC",
       host: "vc.local",
@@ -952,7 +954,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.locator("dialog [name=password]").fill(" neu ");
       await p.getByLabel("Zertifikat des Hosts wurde erneuert").check();
       await click("Speichern");
-      await said("Verbindung wird geprüft");
+      await p.locator("dialog .note.bad").getByText("Anmeldung").waitFor();
       sent("PUT vmware/9", {
         name: "esx",
         host: "192.0.2.9",
@@ -984,6 +986,62 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           proxy: "2",
           attach_status: "failed",
           attach_message: "Anmeldung abgelehnt",
+        },
+      ],
+    },
+  );
+  flow(
+    "Zertifikat eines VMware-Hosts bestätigen",
+    "admin",
+    async ({ p, click, said, page, sent }) => {
+      await page("Verwaltung/Zu erledigen");
+      await click("Zertifikat von esx bestätigen");
+      const row = p.locator("tr.system").filter({ hasText: "esx" });
+      await row.getByText("Zertifikat nicht bestätigt").waitFor();
+      const notes = p.locator(".notices .note");
+      assert.equal(await notes.count(), 4);
+      await notes.getByText("AB:AB:AB").waitFor();
+      await click("Zertifikat bestätigen");
+      await said("VC ist verbunden");
+      sent("POST vmware/9/confirm", { thumbprint: "ab".repeat(32) });
+      await click("Verlauf übernehmen");
+      await click("Übernehmen");
+      await said("Verlauf übernommen");
+      sent("POST agents/2/merge", {});
+    },
+    {
+      agents: [
+        ...answers.agents,
+        {
+          id: "9",
+          hostname: "esx",
+          os: "vmware",
+          online: false,
+          proxy: "@server",
+          vms: [],
+        },
+      ],
+      "identity-notices": [
+        {
+          kind: "replaces",
+          id: "2",
+          hostname: "linux1",
+          other: { hostname: "linux1", last_seen: old, snapshots: 4 },
+        },
+        {
+          kind: "clone",
+          id: "1",
+          hostname: "host",
+          time: old,
+          other: { hostname: "alt" },
+        },
+        { kind: "unsplit", id: "2", hostname: "linux1", time: old, ips: null },
+        {
+          kind: "vmware_cert",
+          id: "9",
+          hostname: "esx",
+          address: "192.0.2.9",
+          thumbprint: "ab".repeat(32),
         },
       ],
     },

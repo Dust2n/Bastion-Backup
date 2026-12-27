@@ -535,7 +535,7 @@ impl Agent {
             }
             Err(e) if e.is::<Unconfirmed>() => {
                 say!(rep, "Zertifikat des Hosts (SHA-256): {}", host.seen());
-                Ok(answer(true, "Zertifikat gelesen, bitte unter Systeme bestätigen".into(), ""))
+                Ok(answer(true, "Noch nicht verbunden: Bitte unter „Systeme“ das Zertifikat bestätigen".into(), ""))
             }
             Err(e) => Ok(answer(false, format!("{e:#}"), "")),
         }

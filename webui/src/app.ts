@@ -25,7 +25,7 @@ export type Dialog =
   | { name: "plan"; row?: PlanRow; agents?: Agent[] }
   | { name: "assign"; agents: Agent[] }
   | { name: "edit"; agent: Agent }
-  | { name: "connection"; agent: Agent }
+  | { name: "connection"; agent: Pick<Agent, "id" | "hostname"> }
   | { name: "remove"; agent: Agent }
   | { name: "store"; store?: Volume }
   | { name: "replace"; store: Volume }

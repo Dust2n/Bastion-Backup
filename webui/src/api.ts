@@ -118,12 +118,15 @@ async function extras(page: string, role: string): Promise<Extra> {
   const admin = allowed(role, "admin");
   const waiting = () =>
     admin ? request<Extra["requests"]>("deletion-requests") : undefined;
+  const looks = () =>
+    admin ? request<Extra["notices"]>("identity-notices") : undefined;
   const stats = () =>
     request<{ days: Extra["days"]; zone?: string }>("stats?days=30");
   if (page === "Übersicht") {
-    const [{ days }, requests, certificate] = await Promise.all([
+    const [{ days }, requests, notices, certificate] = await Promise.all([
       stats(),
       waiting(),
+      looks(),
       // Für die Meldung zum Ablauf. Ihr Fehlen darf die Startseite nicht sperren
       admin
         ? request<Extra["certificate"]>("settings/web-certificate").catch(
@@ -134,10 +137,15 @@ async function extras(page: string, role: string): Promise<Extra> {
           )
         : undefined,
     ]);
-    return { days, requests, certificate };
+    return { days, requests, notices, certificate };
   }
-  if (page === "Systeme")
-    return { history: await request<Job[]>("jobs?limit=300") };
+  if (page === "Systeme") {
+    const [history, notices] = await Promise.all([
+      request<Job[]>("jobs?limit=300"),
+      looks(),
+    ]);
+    return { history, notices };
+  }
   if (page === "Aktivitäten") {
     // Kleine Sicherungen melden ihre Größe nur im Sicherungsstand
     const [history, snapshots, restores] = await Promise.all([
@@ -153,6 +161,7 @@ async function extras(page: string, role: string): Promise<Extra> {
   if (page === "Verwaltung" && admin) {
     const [
       requests,
+      notices,
       users,
       audit,
       settings,
@@ -162,6 +171,7 @@ async function extras(page: string, role: string): Promise<Extra> {
       history,
     ] = await Promise.all([
       waiting(),
+      looks(),
       request<Extra["users"]>("users"),
       request<Extra["audit"]>("audit"),
       request<Extra["settings"]>("settings"),
@@ -172,6 +182,7 @@ async function extras(page: string, role: string): Promise<Extra> {
     ]);
     return {
       requests,
+      notices,
       users,
       audit,
       settings,
