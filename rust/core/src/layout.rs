@@ -205,7 +205,9 @@ impl Disk {
     pub fn plan(&self, size: i64) -> Result<Vec<Planned<'_>>> {
         let mut parts: Vec<_> = self.partitions.iter().collect();
         parts.sort_by_key(|p| p.offset);
-        distribute(parts, size / MIB * MIB - if self.style == "gpt" { 3 } else { 2 } * MIB)
+        // Eine MBR reicht nur bis 2 TiB, der Rest bleibt frei
+        let (size, table) = if self.style == "gpt" { (size, 3) } else { (size.min(2 << 40), 2) };
+        distribute(parts, size / MIB * MIB - table * MIB)
     }
 
     /// Kleinste Platte, auf die alles passt.
@@ -323,6 +325,15 @@ mod tests {
     fn snap(os: &str, volumes: &[(&str, i64)], layout: serde_json::Value) -> Snapshot {
         let volumes = volumes.iter().map(|(k, n)| Volume { key: (*k).into(), bytes: *n, ..Volume::default() }).collect();
         Snapshot { kind: "image".into(), os: os.into(), volumes, layout: Some(layout), ..Snapshot::default() }
+    }
+
+    #[test]
+    fn mbr_ends_at_2_tib() {
+        let mut d = Disk { style: "mbr".into(), ..Disk::default() };
+        d.partitions = vec![Partition { role: "system".into(), volume: "C:".into(), size: 50 * GIB, ..Partition::default() }];
+        assert_eq!(d.plan(4 << 40).unwrap()[0].size, (2 << 40) - 2 * MIB);
+        d.style = "gpt".into();
+        assert_eq!(d.plan(4 << 40).unwrap()[0].size, (4 << 40) - 3 * MIB);
     }
 
     #[test]

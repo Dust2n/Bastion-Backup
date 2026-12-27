@@ -3,7 +3,7 @@
 #[path = "ntfs.rs"]
 mod ntfs;
 
-use super::super::os::{Block, as_disk, blocks, format_target, tree};
+use super::super::os::{Block, as_disk, blocks, format_target, release_exports, tree};
 use super::{Blank, Folder, Offline, Place, Share};
 use crate::system::{self, run};
 use anyhow::{Context, Result, bail, ensure};
@@ -13,6 +13,8 @@ use jiff::tz::TimeZone;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::Duration;
 
 const SOURCE: &str = "/run/bastion-source";
 const TARGET: &str = "/run/bastion-target";
@@ -44,7 +46,14 @@ impl Mounts {
     fn add(&mut self, what: &str, at: &Path, kind: &str, options: &str) -> Result<()> {
         fs::create_dir_all(at).or_else(|e| if at.is_dir() { Ok(()) } else { Err(e) })?;
         let kind = if kind.is_empty() { "auto" } else { kind };
-        run("mount", &["-t", kind, "-o", options, "--", what, &at.to_string_lossy()])?;
+        let mut tries = 0;
+        while let Err(e) = run("mount", &["-t", kind, "-o", options, "--", what, &at.to_string_lossy()]) {
+            // Der Treiber für NTFS lässt eine Platte erst kurz nach dem
+            // Aushängen los
+            tries += 1;
+            ensure!(tries < 40 && e.to_string().contains("exclusively opened"), e);
+            sleep(Duration::from_millis(250));
+        }
         self.0.push(Mount { at: at.into(), dev: what.into(), locked: false });
         Ok(())
     }
@@ -121,6 +130,7 @@ fn read_only(kind: &str) -> &'static str {
 /// Ort eines Systems: Gerät und bei btrfs der Unterordner dahinter, bei
 /// Windows `ntfs:` davor.
 pub fn systems() -> Result<Vec<(String, String)>> {
+    release_exports();
     let _ = run("vgchange", &["-ay"]);
     let mut out = vec![];
     for b in blocks()?.iter().flat_map(Block::all).filter(|b| SAVED.contains(&&*b.fstype) && b.fstype != "vfat") {
@@ -302,10 +312,15 @@ fn mounted(what: &str, kind: &str, options: &str) -> Result<Folder> {
 }
 
 pub fn attach(p: &Place) -> Result<Folder> {
-    let kind = if p.fs == "ntfs" { "ntfs3" } else { &p.fs };
-    let hint =
-        if p.fs == "ntfs" { ". Wurde die Platte unter Windows nicht sicher entfernt, dort einmal anschließen und auswerfen" } else { "" };
-    mounted(&p.at, kind, "rw").with_context(|| format!("{} lässt sich nicht beschreiben{hint}", p.at))
+    let ntfs = p.fs == "ntfs";
+    let (kind, options) = if ntfs { ("ntfs-3g", "rw,noatime,big_writes") } else { (&*p.fs, "rw") };
+    let hint = if ntfs { ". Wurde die Platte unter Windows nicht sicher entfernt, dort einmal anschließen und auswerfen" } else { "" };
+    let text = || format!("{} lässt sich nicht beschreiben{hint}", p.at);
+    let f = mounted(&p.at, kind, options).with_context(text)?;
+    // Ist Windows darauf im Ruhezustand, wird sie nur zum Lesen eingehängt
+    let state = rustix::fs::statvfs(&f.path)?;
+    ensure!(!state.f_flag.contains(rustix::fs::StatVfsMountFlags::RDONLY), "{}", text());
+    Ok(f)
 }
 
 pub fn free(p: &Path) -> Option<i64> {

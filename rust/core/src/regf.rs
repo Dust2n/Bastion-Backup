@@ -61,6 +61,8 @@ pub struct Key(u32);
 
 struct Place {
     kind: u32,
+    /// Wo ihre Länge steht.
+    size: usize,
     /// Wo die Daten stehen. Große Werte liegen in mehreren Stücken.
     parts: Vec<(usize, usize)>,
 }
@@ -249,7 +251,7 @@ impl Hive {
                 _ if len == 0 => vec![],
                 _ => self.data(self.int(v + 8)?, len)?,
             };
-            out.push((name, Place { kind: self.int(v + 12)?, parts }));
+            out.push((name, Place { kind: self.int(v + 12)?, size: v + 4, parts }));
         }
         Ok(out)
     }
@@ -293,15 +295,17 @@ impl Hive {
         Ok(self.value(k, name)?.map(|v| text(&v.data)))
     }
 
-    /// Ersetzt einen Wert durch einen gleich langen. `false`: gibt es nicht
-    /// oder ist anders lang.
+    /// Ersetzt einen Wert durch einen gleich langen oder kürzeren. `false`:
+    /// gibt es nicht oder ist zu kurz.
     pub fn replace(&mut self, k: Key, name: &str, data: &[u8]) -> Result<bool> {
         let Some((_, p)) = self.places(k)?.into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) else { return Ok(false) };
         let [(at, n)] = p.parts[..] else { return Ok(false) };
-        if n != data.len() {
+        // Bis 4 Bytes stehen im Eintrag selbst, längere außerhalb
+        if data.len() > n || data.len() < n && data.len() <= 4 {
             return Ok(false);
         }
-        self.0[at..at + n].copy_from_slice(data);
+        self.0[at..at + data.len()].copy_from_slice(data);
+        self.0[p.size..p.size + 4].copy_from_slice(&(data.len() as u32 | u32::from(n <= 4) << 31).to_le_bytes());
         Ok(true)
     }
 
@@ -505,9 +509,11 @@ mod tests {
         assert_eq!(h.tree(h.root().unwrap()).unwrap(), sorted(sample()));
         let k = h.open("viele\\schluessel77").unwrap();
         assert_eq!(h.string(k, "").unwrap().unwrap(), "Grüße");
-        assert!(h.replace(k, "lang", &[9; 500]).unwrap() && !h.replace(k, "Lang", &[9; 5]).unwrap());
+        assert!(h.replace(k, "lang", &[9; 500]).unwrap() && !h.replace(k, "Lang", &[9; 501]).unwrap());
         assert!(h.rename(k, "Lang", "Kurz").unwrap());
         assert_eq!(h.value(k, "Kurz").unwrap().unwrap().data, [9; 500]);
+        assert!(h.replace(k, "Kurz", &[8; 12]).unwrap() && !h.replace(k, "Kurz", &[8; 4]).unwrap());
+        assert_eq!(h.value(k, "Kurz").unwrap().unwrap().data, [8; 12]);
         let root = h.root().unwrap();
         assert!(h.replace(root, "Zahl", &8_u32.to_le_bytes()).unwrap());
         assert_eq!(h.number(root, "Zahl").unwrap(), Some(8));

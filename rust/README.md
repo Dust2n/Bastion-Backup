@@ -40,7 +40,7 @@ Fertig im Agent für Linux:
 - VMware: Hosts betreuen, ihre VMs sichern, laufende ohne Kopie über eine Hilfs-VM, und VMs wie Systemabbilder dort anlegen
 - Rettungssystem: mit Code, aus einer Exportdatei ohne Netz oder als laufendes System, auch auf kleinere Platten
 - Rettungssystem sichert den Rechner ohne Agent: auf Platte, Freigabe oder Server
-- Rettungssystem sichert auch Windows, mit BitLocker, und spielt es auf Rechner mit UEFI zurück
+- Rettungssystem sichert auch Windows, mit BitLocker, und spielt es zurück, mit UEFI und im alten BIOS-Modus
 
 Fertig im Agent für Windows:
 
