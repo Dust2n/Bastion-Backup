@@ -377,6 +377,81 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
+    "Auf dem Host gelöschte VM: sichtbar, ohne Backup-Aktionen",
+    "admin",
+    async ({ p, click, page }) => {
+      await page("Systeme");
+      await click("Offline 2");
+      const row = p.locator("tr.guest", { hasText: "weg" });
+      assert.match(await row.innerText(), /Gelöscht/);
+      assert.equal(await row.locator("input").count(), 0);
+      assert.equal(await p.locator("tr.guest").count(), 1);
+      await row.getByRole("button", { name: "Aktionen weg" }).click();
+      const menu = p.locator("[popover]:popover-open");
+      assert.equal(
+        (await menu.innerText()).trim(),
+        "Wiederherstellung starten",
+      );
+      await menu.getByText("Wiederherstellung starten").click();
+      const system = p.locator("dialog select").first();
+      assert.equal(await system.inputValue(), '["1","b"]');
+      assert.match(await system.innerText(), /weg \(gelöscht\)/);
+    },
+    {
+      agents: [
+        {
+          id: "1",
+          hostname: "host",
+          os: "windows",
+          ips: [],
+          version: "1",
+          online: true,
+          vms: [
+            { id: "a", name: "da", state: "Running" },
+            {
+              id: "b",
+              name: "weg",
+              state: "Running",
+              gone: Date.now() / 1000 - 60,
+              last_backup: 5,
+            },
+            { id: "c", name: "lange weg", gone: 15, last_backup: 5 },
+          ],
+        },
+        {
+          id: "2",
+          hostname: "fort",
+          os: "windows",
+          ips: [],
+          version: "1",
+          online: false,
+          vms: [{ id: "d", name: "x", state: "Running" }],
+        },
+      ],
+    },
+  );
+  flow(
+    "Die Zeile unter dem Balken wiederholt keine Werte der Tabelle",
+    "operator",
+    async ({ p, page }) => {
+      await page("Aktivitäten");
+      await p.getByRole("button", { name: "TEST-SSE" }).first().click();
+      const line = p.locator("dialog .current");
+      await line.waitFor();
+      assert.equal(await line.innerText(), "C: · 47000 Dateien");
+    },
+    {
+      event: {
+        ...event,
+        type: "restore_vm",
+        bytes: 11.3 * 2 ** 30,
+        total: 14.2 * 2 ** 30,
+        speed: 5e6,
+        message: "C: · 47000 Dateien · 11.3 GiB von 14.2 GiB · 18.5 MiB/s",
+      },
+    },
+  );
+  flow(
     "Anzeige und Rechte eines Auditors",
     "viewer",
     async ({ p, click, page, sent }) => {

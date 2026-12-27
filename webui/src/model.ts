@@ -24,6 +24,8 @@ export type Agent = {
   platform?: string;
   hypervisor?: boolean;
   parentId?: string;
+  // Auf dem Host gelöschte VM: seit wann
+  gone?: number;
   vmId?: string;
   vmState?: string;
   vm?: Vm;
@@ -351,6 +353,7 @@ export type Extra = {
 };
 export type Data = Extra & {
   agents: Agent[];
+  deleted?: Agent[];
   jobs: Job[];
   // Der jüngste Vorgang, auch wenn er fertig ist
   latest?: Job;

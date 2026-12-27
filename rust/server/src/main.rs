@@ -58,6 +58,7 @@ use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use axum::routing::{MethodFilter as M, get, post};
 use axum_server::Handle;
+use axum_server::accept::NoDelayAcceptor;
 use axum_server::tls_rustls::RustlsConfig;
 use http::{App, Tls, admin as a, agent, agent_chunk, agent_or_restore as either, public, upload};
 use state::Server;
@@ -287,10 +288,12 @@ async fn serve(o: Options) -> Result<()> {
     let tls = RustlsConfig::from_config(Arc::new(s.tls_config()?));
     let service = |tls| app.clone().layer(Extension(Tls(tls))).into_make_service_with_connect_info::<SocketAddr>();
     let mut servers = tokio::task::JoinSet::new();
-    servers.spawn(axum_server::bind_rustls(o.listen, tls).handle(handle.clone()).serve(service(true)));
+    // Ohne NoDelay wartet eine kleine Antwort oft 40 ms auf die Bestätigung der
+    // vorigen. Bei der Wiederherstellung ist das jede kleine Datei
+    servers.spawn(axum_server::bind_rustls(o.listen, tls).map(|a| a.acceptor(NoDelayAcceptor)).handle(handle.clone()).serve(service(true)));
     if let Some(a) = o.http {
         log!("Zusätzlich unverschlüsseltes HTTP auf {a} (nur hinter einem Reverse-Proxy verwenden)");
-        servers.spawn(axum_server::bind(a).handle(handle.clone()).serve(service(false)));
+        servers.spawn(axum_server::bind(a).acceptor(NoDelayAcceptor).handle(handle.clone()).serve(service(false)));
     }
     pxe::apply(&s);
     log!("Bastion-Server {VERSION} läuft auf {}", s.public_url());

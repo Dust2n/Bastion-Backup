@@ -5,13 +5,18 @@
 //! Nur für frisch formatierte Platten im Rettungssystem: Dort gibt es nichts,
 //! das zu ersetzen oder zu erhalten wäre.
 
-use super::{Content, Sink, below, plain};
+use super::{Content, Failed, Sink, below, plain};
+use crate::upload::lock;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::model::{Kind, Node};
+use crossbeam_channel::{Sender, bounded};
 use rustix::fs::{XattrFlags, lsetxattr};
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 
 const DATA: u32 = 1;
 const EXTRA: u32 = 2;
@@ -24,18 +29,76 @@ const SPARSE_BLOCK: u32 = 9;
 const SMALL: u32 = u32::MAX;
 /// Schreibgeschützt, versteckt, System, Archiv, temporär, offline, nicht indiziert.
 const SETTABLE: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000;
-const REPARSE_POINT: u32 = 0x400;
+/// Das hat jede neue Datei schon.
+const ARCHIVE: u32 = 0x20;
 /// Sekunden von 1601 bis 1970 in Schritten zu 100 ns.
 const EPOCH: i64 = 116_444_736_000_000_000;
 
+/// Jede Datei kostet rund acht Wege zu `ntfs-3g` und zurück. So viele Dateien
+/// sind gleichzeitig unterwegs, damit es darauf nicht warten muss.
+const WRITERS: usize = 8;
+/// Größere Dateien schreibt der Aufrufer selbst.
+const LIGHT: i64 = 1 << 20;
+
 pub struct Ntfs {
+    disk: Arc<Disk>,
+    /// Ordner, deren Zeiten noch zu setzen sind. Erst am Ende, jede neue Datei
+    /// darin ändert sie.
+    dirs: Vec<Node>,
+    /// Ordner, die Verknüpfungen sind. Dahinter kommt nichts.
+    links: Vec<String>,
+    work: Option<Sender<Work>>,
+    writers: Vec<JoinHandle<()>>,
+    left: Arc<Left>,
+}
+
+/// Das Volume, auf das alle schreiben.
+struct Disk {
     root: PathBuf,
     /// Auf FAT und exFAT gibt es nur Inhalt und Zeiten.
     ntfs: bool,
-    /// Ordner, deren Zeiten noch zu setzen sind.
-    dirs: Vec<(String, Node)>,
-    /// Der letzte Ordner, der eine Verknüpfung ist. Dahinter kommt nichts.
-    links: Vec<String>,
+}
+
+/// Ein Eintrag mit seinem ganzen Inhalt.
+struct Work(Node, Vec<u8>);
+
+/// Was noch geschrieben wird und was dabei schiefging.
+#[derive(Default)]
+struct Left {
+    state: Mutex<(HashSet<String>, Vec<Failed>)>,
+    done: Condvar,
+}
+
+impl Left {
+    fn wait(&self, busy: impl Fn(&HashSet<String>) -> bool) {
+        let mut st = lock(&self.state);
+        while busy(&st.0) {
+            st = self.done.wait(st).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Sammelt den Inhalt eines Eintrags.
+impl Content for Vec<u8> {
+    fn write_all(&mut self, b: &[u8]) -> Result<()> {
+        self.extend_from_slice(b);
+        Ok(())
+    }
+}
+
+/// Wird der Eintrag eine Verknüpfung? Ein beschädigter Strom zählt mit, ihn
+/// meldet das Schreiben.
+fn is_link(mut b: &[u8]) -> bool {
+    while let Some((h, rest)) = b.split_first_chunk::<20>() {
+        let int = |i: usize| u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
+        let size = u64::from(int(8)) | (u64::from(int(12)) << 32);
+        let next = size.checked_add(int(16).into()).and_then(|n| usize::try_from(n).ok()).and_then(|n| rest.get(n..));
+        match next {
+            Some(n) if int(0) != REPARSE => b = n,
+            _ => return true,
+        }
+    }
+    !b.is_empty()
 }
 
 fn times(n: &Node) -> Vec<u8> {
@@ -227,17 +290,17 @@ fn finish(mut file: Option<File>, small: Vec<(Option<PathBuf>, Vec<u8>)>, size: 
             (None, None) => ensure!(data.is_empty(), "Ordner mit Inhalt"),
         }
     }
-    if let Some(f) = file {
-        f.set_len(size.max(0) as u64)?; // endet sie mit einer Lücke, fehlt noch etwas
+    // Endet sie mit einer Lücke, fehlt noch etwas. Sonst kostet es nur einen Weg
+    if let Some(mut f) = file
+        && let size = size.max(0) as u64
+        && f.stream_position()? != size
+    {
+        f.set_len(size)?;
     }
     Ok(())
 }
 
-impl Ntfs {
-    pub fn new(root: &Path, ntfs: bool) -> Self {
-        Self { root: root.into(), ntfs, dirs: vec![], links: vec![] }
-    }
-
+impl Disk {
     fn path(&self, rel: &str) -> PathBuf {
         if rel.is_empty() { self.root.clone() } else { self.root.join(rel) }
     }
@@ -251,22 +314,30 @@ impl Ntfs {
         }
     }
 
-    /// Setzt die Zeiten der Ordner, in denen `next` nicht mehr liegt.
-    fn leave(&mut self, next: Option<&str>) {
-        while let Some((rel, n)) = self.dirs.pop_if(|(rel, _)| next.is_none_or(|p| p != rel && !below(p, rel))) {
-            self.times(&self.path(&rel), &n);
+    /// Schreibt einen Eintrag. Den Ordner, in den er gehört, gibt es schon.
+    fn write(&self, n: &Node, content: Fill) -> Result<()> {
+        let p = self.path(&n.path);
+        match n.kind {
+            Kind::Dir => self.fill(&p, n, None, content),
+            Kind::File => {
+                let f = OpenOptions::new().write(true).create_new(true).open(&p)?;
+                let r = self.fill(&p, n, Some(f), content);
+                self.times(&p, n);
+                r
+            }
+            Kind::Hardlink => {
+                fs::hard_link(self.path(&n.link), &p).with_context(|| format!("Hardlink auf {}", n.link))?;
+                if self.ntfs {
+                    short_name(&p, n);
+                }
+                Ok(())
+            }
+            _ => bail!("gibt es in Backups von Windows nicht"),
         }
     }
 
-    /// Ein gefälschter Pfad darf nicht aus dem Volume herausführen.
-    fn inside(&self, rel: &str) -> Result<()> {
-        let good = rel.split('/').all(|p| plain(p) && !p.contains(['\\', ':']));
-        ensure!(good && !self.links.iter().any(|l| rel == l || below(rel, l)), "unzulässiger Pfad im Backup, übersprungen");
-        Ok(())
-    }
-
     /// Schreibt den Inhalt und danach alles, was dazugehört.
-    fn fill(&mut self, p: &Path, n: &Node, file: Option<File>, content: Fill) -> Result<()> {
+    fn fill(&self, p: &Path, n: &Node, file: Option<File>, content: Fill) -> Result<()> {
         let mut s = Parser {
             path: p,
             ntfs: self.ntfs,
@@ -285,87 +356,129 @@ impl Ntfs {
         // Eine Datei, die zum Verweis wurde, nimmt nichts mehr an
         let before = if link { rest() } else { Ok(()) };
         let bad = if self.ntfs {
-            self.extras(p, n, &s.extras)
+            extras(p, n, &s.extras)
         } else if link {
             Err(anyhow!("Verknüpfungen gibt es auf diesem Dateisystem nicht"))
         } else {
             Ok(())
         };
         let written = if link { before } else { rest() };
-        if self.ntfs {
-            let _ = set(p, "attrib", &(n.mode & SETTABLE).to_ne_bytes());
+        let attrib = n.mode & SETTABLE;
+        if self.ntfs && (n.kind != Kind::File || attrib != ARCHIVE) {
+            let _ = set(p, "attrib", &attrib.to_ne_bytes());
         }
         written.and(bad)
     }
+}
 
-    fn extras(&mut self, p: &Path, n: &Node, e: &Extras) -> Result<()> {
-        // Eine Datei ohne ihre Rechte wäre schlimmer als eine Meldung
-        let mut bad = vec![];
-        let ea = extra(&e.extra).context("Zusatzattribute beschädigt")?;
-        for (name, v) in [("ea", &ea), ("object_id", &e.object), ("acl", &e.rights), ("reparse_data", &e.reparse)] {
-            if !v.is_empty()
-                && let Err(e) = set(p, name, v)
-            {
-                bad.push(e);
-            }
+fn extras(p: &Path, n: &Node, e: &Extras) -> Result<()> {
+    // Eine Datei ohne ihre Rechte wäre schlimmer als eine Meldung
+    let mut bad = vec![];
+    let ea = extra(&e.extra).context("Zusatzattribute beschädigt")?;
+    for (name, v) in [("ea", &ea), ("object_id", &e.object), ("acl", &e.rights), ("reparse_data", &e.reparse)] {
+        if !v.is_empty()
+            && let Err(e) = set(p, name, v)
+        {
+            bad.push(e);
         }
-        if !e.reparse.is_empty() && n.kind == Kind::Dir {
-            self.links.push(n.path.clone());
-        }
-        short_name(p, n);
-        match bad.into_iter().next() {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+    }
+    short_name(p, n);
+    match bad.into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok(()),
     }
 }
 
 type Fill<'a> = &'a mut dyn FnMut(&mut dyn Content) -> Result<()>;
 
+impl Ntfs {
+    pub fn new(root: &Path, ntfs: bool) -> Self {
+        let (disk, left) = (Arc::new(Disk { root: root.into(), ntfs }), Arc::new(Left::default()));
+        let (work, todo) = bounded::<Work>(4 * WRITERS);
+        let writer = |_| {
+            let (disk, left, todo) = (disk.clone(), left.clone(), todo.clone());
+            thread::spawn(move || {
+                for Work(n, b) in todo {
+                    let r = disk.write(&n, &mut |c| c.write_all(&b));
+                    let mut st = lock(&left.state);
+                    st.0.remove(&n.path);
+                    if let Err(e) = r {
+                        st.1.push((n.path, e));
+                    }
+                    left.done.notify_all();
+                }
+            })
+        };
+        let writers = (0..WRITERS).map(writer).collect();
+        Self { disk, dirs: vec![], links: vec![], work: Some(work), writers, left }
+    }
+
+    /// Ein gefälschter Pfad darf nicht aus dem Volume herausführen.
+    fn inside(&self, rel: &str) -> Result<()> {
+        let good = rel.split('/').all(|p| plain(p) && !p.contains(['\\', ':']));
+        ensure!(good && !self.links.iter().any(|l| rel == l || below(rel, l)), "unzulässiger Pfad im Backup, übersprungen");
+        Ok(())
+    }
+
+    fn hand_over(&self, n: Node, b: Vec<u8>) -> Result<()> {
+        lock(&self.left.state).0.insert(n.path.clone());
+        self.work.as_ref().and_then(|w| w.send(Work(n, b)).ok()).context("Schreiben beendet")
+    }
+}
+
+impl Drop for Ntfs {
+    fn drop(&mut self) {
+        self.work = None;
+        // Danach wird das Volume ausgehängt
+        self.writers.drain(..).for_each(|w| drop(w.join()));
+    }
+}
+
 impl Sink for Ntfs {
     fn late(&mut self) {
-        self.leave(None);
+        self.left.wait(|busy| !busy.is_empty());
+        for n in self.dirs.drain(..).rev() {
+            self.disk.times(&self.disk.path(&n.path), &n);
+        }
     }
 
     fn finish(&mut self) {
-        self.leave(None);
+        self.late();
+    }
+
+    fn failed(&mut self) -> Vec<Failed> {
+        std::mem::take(&mut lock(&self.left.state).1)
     }
 
     fn write(&mut self, n: &Node, content: Fill) -> Result<()> {
-        self.leave(Some(&n.path));
         if !n.path.is_empty() {
             self.inside(&n.path)?;
         }
-        let p = self.path(&n.path);
-        match n.kind {
-            Kind::Dir => {
-                if !p.is_dir() {
-                    fs::create_dir(&p)?;
-                }
-                if n.mode & REPARSE_POINT == 0 {
-                    self.dirs.push((n.path.clone(), Node { path: n.path.clone(), ..Node { chunks: vec![], inline: None, ..n.clone() } }));
-                }
-                self.fill(&p, n, None, content)?;
-                if n.mode & REPARSE_POINT != 0 {
-                    self.times(&p, n);
-                }
-            }
-            Kind::File => {
-                let f = OpenOptions::new().write(true).create_new(true).open(&p)?;
-                let r = self.fill(&p, n, Some(f), content);
-                self.times(&p, n);
-                r?;
-            }
-            Kind::Hardlink => {
-                self.inside(&n.link)?;
-                fs::hard_link(self.path(&n.link), &p).with_context(|| format!("Hardlink auf {}", n.link))?;
-                if self.ntfs {
-                    short_name(&p, n);
-                }
-            }
-            _ => bail!("gibt es in Backups von Windows nicht"),
+        if n.kind == Kind::Hardlink {
+            self.inside(&n.link)?;
+            self.left.wait(|busy| busy.contains(&n.link));
+            return self.hand_over(n.clone(), vec![]);
         }
-        Ok(())
+        let own = Node { chunks: vec![], inline: None, ..n.clone() };
+        if n.kind == Kind::Dir {
+            let p = self.disk.path(&n.path);
+            match fs::create_dir(&p) {
+                Err(e) if !p.is_dir() => return Err(e.into()),
+                _ => {}
+            }
+            self.dirs.push(own.clone());
+        } else if n.size > LIGHT || n.stream_size > 2 {
+            // Auch viele Blöcke: Ein Datenstrom daneben zählt nicht zur Größe
+            return self.disk.write(n, content);
+        }
+        let mut b = vec![];
+        content(&mut b)?;
+        if !is_link(&b) {
+            return self.hand_over(own, b);
+        }
+        // Dahinter darf nichts kommen, auch wenn es gleich an der Reihe ist
+        self.links.push(n.path.clone());
+        self.disk.write(n, &mut |c| c.write_all(&b))
     }
 }
 
@@ -394,11 +507,53 @@ mod tests {
             let name = format!("d{step}");
             let n = Node { size: 8, mtime: 1_700_000_000_000_000_000, ..node(&name, Kind::File) };
             t.write(&n, &mut |c| b.chunks(step).try_for_each(|p| c.write_all(p))).unwrap();
+            t.finish();
             assert_eq!(fs::read(dir.join(&name)).unwrap(), b"ab\0\0cd\0\0");
             let half = Node { path: format!("h{step}"), ..n };
             assert!(t.write(&half, &mut |c| c.write_all(&b[..b.len() - 1])).is_err());
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn many_at_once() {
+        let dir = std::env::temp_dir().join(format!("bastion-ntfs-viele-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let at = 1_700_000_000_000_000_000;
+        let mut t = Ntfs::new(&dir, false);
+        let mut put = |n: Node, b: Vec<u8>| t.write(&Node { mtime: at, ..n }, &mut |c| c.write_all(&b));
+        for d in ["a", "a/b", "c"] {
+            put(node(d, Kind::Dir), vec![]).unwrap();
+            for i in 0..200 {
+                let text = format!("{d}{i}");
+                put(Node { size: text.len() as i64, ..node(&format!("{d}/f{i}"), Kind::File) }, stream(DATA, "", text.as_bytes())).unwrap();
+                put(Node { link: format!("{d}/f{i}"), ..node(&format!("{d}/h{i}"), Kind::Hardlink) }, vec![]).unwrap();
+            }
+        }
+        // Gibt es schon, und eine Verknüpfung. Beides scheitert erst beim Schreiben
+        put(node("a/f1", Kind::File), vec![]).unwrap();
+        assert!(put(node("raus", Kind::Dir), stream(REPARSE, "", b"Ziel")).is_err());
+        assert!(put(node("raus/x", Kind::File), vec![]).is_err());
+        t.finish();
+        let failed: Vec<_> = t.failed().into_iter().map(|f| f.0).collect();
+        assert_eq!(failed, ["a/f1"]);
+        for d in ["a", "a/b", "c"] {
+            assert_eq!(fs::read_to_string(dir.join(format!("{d}/h199"))).unwrap(), format!("{d}199"));
+            assert_eq!(
+                fs::metadata(dir.join(d)).unwrap().modified().unwrap(),
+                std::time::UNIX_EPOCH + std::time::Duration::from_nanos(at as u64)
+            );
+        }
+        assert!(!dir.join("raus/x").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn links_are_seen() {
+        let (plain, link) = (stream(DATA, "", b"abc"), stream(REPARSE, "", b"Ziel"));
+        assert!(!is_link(b"") && !is_link(&plain) && !is_link(&[&plain[..], &plain].concat()));
+        assert!(is_link(&link) && is_link(&[&plain[..], &link].concat()) && is_link(&plain[..21]) && is_link(&[0; 5]));
+        assert!(is_link(&[&[DATA, 0, u32::MAX, u32::MAX, 9].map(u32::to_le_bytes).concat()[..], b"x"].concat()));
     }
 
     #[test]
@@ -430,5 +585,26 @@ mod tests {
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Spielt eine Exportdatei auf ein eingehängtes Laufwerk zurück und zeigt,
+    /// wie schnell es geht: BASTION_FILE=… BASTION_TO=… BASTION_KEY=…
+    #[test]
+    #[ignore = "braucht eine Exportdatei und ein Laufwerk"]
+    fn speed() {
+        let var = |n: &str| std::env::var(n).unwrap();
+        let r = bastion_core::bundle::Reader::open(&var("BASTION_FILE"), &var("BASTION_KEY")).unwrap();
+        let v = r.snapshot.volumes.iter().max_by_key(|v| v.bytes).unwrap();
+        let mut t = Ntfs::new(Path::new(&var("BASTION_TO")), true);
+        let (begun, mut last) = (std::time::Instant::now(), 0);
+        let st = crate::restore::volume(&|id| r.get(id), v, &mut t, &[], &Default::default(), &mut |st| {
+            let s = begun.elapsed().as_secs();
+            if s >= last + 5 {
+                last = s;
+                println!("{s:4} s  {:6} Dateien  {:5} MiB", st.files, st.bytes >> 20);
+            }
+        })
+        .unwrap();
+        println!("{:.1} s, {} Dateien, {} Fehler {:?}", begun.elapsed().as_secs_f64(), st.files, st.errors, st.named.first());
     }
 }

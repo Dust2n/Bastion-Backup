@@ -180,9 +180,20 @@ const Progress = ({ j }: { j: Job }) => (
     <b>{Math.round(j.percent)} %</b>
   </div>
 );
+// Datenmenge und Tempo stehen schon in der Tabelle
+const step = (j: Job) =>
+  (j.message ?? "")
+    .split(" · ")
+    .filter(
+      (x) =>
+        !(j.total && /^[\d.]+ [KMGT]?i?B von [\d.]+ [KMGT]?i?B$/.test(x)) &&
+        !(j.speed && /^[\d.]+ [KMGT]?i?B\/s$/.test(x)),
+    )
+    .join(" · ");
 // Was gerade gelesen wird: Ordner und Dateiname, gekürzt wird der Ordner
 function Current({ text }: { text: string }) {
   const cut = text.lastIndexOf("/") + 1;
+  if (!text) return null;
   return (
     <p className="current" title={text}>
       <span>{text.slice(0, cut) || text}</span>
@@ -458,7 +469,7 @@ export function JobDetails({ id }: { id: number }) {
           <div className="progress large">
             <Progress j={j} />
           </div>
-          <Current text={j.message ?? ""} />
+          <Current text={step(j)} />
         </>
       )}
       {j.message && !["running", "paused"].includes(j.status) && (

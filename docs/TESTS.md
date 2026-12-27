@@ -34,6 +34,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 27.12.2026 | nach 0.8.0+rc18 | Systemabbild Windows 11 (14,2 GiB) mit dem Linux-Rettungssystem als neue VM auf ESXi und Hyper-V | ✅ Rettungssystem nach 17 und 20 Sekunden verbunden, Windows startet auf beiden |
+| 27.12.2026 | nach 0.8.0+rc18 | ESXi: die entstehende VM 40 Sekunden lang immer wieder von außen eingeschaltet (57-mal) | ✅ Bastion schaltet sie aus und macht weiter, Windows startet |
 | 24.12.2026 | nach 0.8.0+rc2 | ESXi, Proxmox und Hyper-V nur mit Adresse, Benutzer und Passwort angebunden, in 2, 4 und 33 Sekunden | ✅ |
 | 24.12.2026 | nach 0.8.0+rc2 | ESXi direkt vom Server: VM mit drei Platten an drei Controllern zweimal gesichert, als neue VM zurück, gleich | ✅ im zweiten Anlauf. Vorher scheiterte die zweite Platte an einer wiederverwendeten Verbindung |
 | 24.12.2026 | nach 0.8.0+rc2 | Linux-VM im Kreis: Proxmox → ESXi → Hyper-V → Proxmox → Hyper-V → ESXi → Proxmox, nach jedem Schritt gleich | ✅ Kopien auf ESXi, Hyper-V und Proxmox gestartet |
@@ -95,6 +97,9 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 27.12.2026 | – | Neue SID mit Sysprep auf einem benutzten Windows 11 24H2 | ❌ Sysprep bricht ab: Copilot ist nur für den Nutzer installiert |
 | 27.12.2026 | 0.8.0+rc17 | ESXi 7.0 U3 über die Weboberfläche hinzufügen | ❌ Der Hinweis zum Bestätigen des Zertifikats fehlte, der Host blieb offline. Auch die Hinweise auf neu installierte und kopierte Systeme fehlten. Behoben, danach ✅ mit falschem und richtigem Passwort |
 | 27.12.2026 | nach 0.8.0+rc16 | `ladetest.py`, 1 Gbit/s, 40.000 kleine Dateien: gebündelt 158 statt 30 MB/s. Große Dateien unverändert, sie füllten das Netz schon vorher. Alte Agents am neuen Server und umgekehrt laufen weiter | ✅ |
+| 27.12.2026 | nach 0.8.0+rc18 | Windows 11 (13,1 GiB, 98.019 Dateien) auf NTFS im Arbeitsspeicher zurückgespielt, vorher und nachher | ✅ 49,9 → 33,8 Sekunden. Inhalt, Rechte, Zeiten und Attribute von rund 8.500 Einträgen gleich. Für `WinSxS\Manifests` (25.000 Einträge) meldet `chkdsk` einen Indexfehler, auch bei der alten Fassung. Keine Datei betroffen, noch offen |
+| 27.12.2026 | nach 0.8.0+rc18 | Hyper-V: VM am Host gelöscht, sie steht als „Gelöscht“ in der Liste | ✅ nach 31 Sekunden, vorher bis zu 5 Minuten und dann ohne Hinweis verschwunden |
+| 27.12.2026 | nach 0.8.0+rc18 | `kleintest.py`: 20.000 kleine Dateien über den Server | ✅ Backup 19.600, Wiederherstellung 4.900 Dateien je Sekunde |
 | 27.12.2026 | nach 0.8.0+rc16 | `pausetest.py`, `servertest.py`, `vmtest.py` mit dem gebündelten Hochladen: Anhalten und Bandbreite wirken weiter | ✅ |
 | 27.12.2026 | nach 0.8.0+rc16 | Hyper-V (Server 2025, 8 GB): Größte VM, die startet, gegen den Zähler von Hyper-V gemessen. Windows nennt 6523 MB frei, Hyper-V 5294 MB, die Grenze liegt bei 5292 MB | ✅ Der Dialog richtet sich nach dem Zähler |
 | 27.12.2026 | nach 0.8.0+rc16 | Bereinigung ohne sechs Stunden Wartezeit: `servertest.py`, dazu `dauertest.py` 5 Minuten mit 112 Backups, 53 Rückspielungen und 11 harten Abstürzen | ✅ jede Datei gleich, gelöschte Daten sofort frei |

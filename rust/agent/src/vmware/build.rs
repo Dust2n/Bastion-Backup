@@ -6,7 +6,7 @@
 
 use super::lease::{self, Lease};
 use super::medium;
-use super::soap::{Node, Obj, Session, esc};
+use super::soap::{Node, Obj, Session, esc, fault};
 use super::stream::{Import, Pipe};
 use super::{Props, VMware, encode, is_nic, split, text};
 use crate::report::Report;
@@ -364,8 +364,36 @@ impl<'a> Build<'a> {
         self.s.props(self.obj()?, &["config.hardware"])?.remove("config.hardware").context("Hardware der VM nicht lesbar")
     }
 
+    /// Wiederholt einen Schritt an der ausgeschalteten VM. Schaltet sie jemand am
+    /// Host ein oder arbeitet der noch an ihr, lehnt er ihn vorübergehend ab.
+    fn settled(&self, mut step: impl FnMut() -> Result<()>) -> Result<()> {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let r = match target::Build::stopped(self) {
+                Ok(false) => self.s.task(self.obj()?, "PowerOffVM_Task", "", &Cancel::default(), |_| ()).map(drop),
+                _ => Ok(()),
+            }
+            .and_then(|()| step());
+            match r {
+                Err(e) if matches!(fault(&e), Some("TaskInProgress" | "InvalidPowerState")) && Instant::now() < end => {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                r => return r,
+            }
+        }
+    }
+
     fn power_on(&self) -> Result<()> {
-        self.s.task(self.obj()?, "PowerOnVM_Task", "", &Cancel::default(), |_| ()).context("VM starten").map(drop)
+        let vm = self.obj()?;
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            match self.s.task(vm, "PowerOnVM_Task", "", &Cancel::default(), |_| ()) {
+                // Läuft sie schon, hat sie jemand am Host eingeschaltet
+                Err(e) if fault(&e) == Some("InvalidPowerState") && !target::Build::stopped(self)? => return Ok(()),
+                Err(e) if fault(&e) == Some("TaskInProgress") && Instant::now() < end => std::thread::sleep(Duration::from_secs(2)),
+                r => return r.context("VM starten").map(drop),
+            }
+        }
     }
 
     /// Legt eine Datei in den Ordner der VM.
@@ -414,7 +442,7 @@ impl<'a> Build<'a> {
         }
         let net = if self.opt.network.is_empty() { &self.opt.recovery_switch } else { &self.opt.network };
         spec += &nic(0, nic_class(""), net, !self.opt.network.is_empty(), None);
-        self.reconfigure(&spec).context("Rettungsmedium entfernen")?;
+        self.settled(|| self.reconfigure(&spec)).context("Rettungsmedium entfernen")?;
         self.remove_files();
         say!(self.rep, "Rettungsmedium, Auftrag und Wiederherstellungsnetz entfernt");
         Ok(())
@@ -426,13 +454,11 @@ impl<'a> Build<'a> {
             l.abort();
         }
         let Some((vm, _)) = self.made.clone() else { return Ok(()) };
-        if !target::Build::stopped(self).unwrap_or(true) {
-            self.s.task(&vm, "PowerOffVM_Task", "", &Cancel::default(), |_| ())?;
-        }
+        self.settled(|| Ok(()))?;
         // Mit ihnen im Ordner bliebe er stehen
         self.remove_files();
         let gone = |s: &Session| s.props(&vm, &["name"]).is_err();
-        if let Err(e) = self.s.task(&vm, "Destroy_Task", "", &Cancel::default(), |_| ())
+        if let Err(e) = self.settled(|| self.s.task(&vm, "Destroy_Task", "", &Cancel::default(), |_| ()).map(drop))
             && !gone(&self.s)
         {
             return Err(e);
@@ -459,7 +485,8 @@ impl target::Build for Build<'_> {
         let ticket = medium::iso("bastion-vm.json", ticket);
         let ticket = self.put("bastion-ticket.iso", &mut &ticket[..]).context("Auftrag auf den Datastore legen")?;
         let boot = "<bootOptions><bootOrder xsi:type=\"VirtualMachineBootOptionsBootableCdromDevice\"/></bootOptions>";
-        self.reconfigure(&(cd(CDS[0], &rescue) + &cd(CDS[1], &ticket) + boot)).context("Rettungsmedium einlegen")?;
+        let spec = cd(CDS[0], &rescue) + &cd(CDS[1], &ticket) + boot;
+        self.settled(|| self.reconfigure(&spec)).context("Rettungsmedium einlegen")?;
         self.power_on()?;
         say!(self.rep, "VM {} startet das Rettungssystem im Netzwerk {}", self.opt.name, self.opt.recovery_switch);
         Ok(())
@@ -482,10 +509,10 @@ impl target::Build for Build<'_> {
             d.class == "VirtualDisk" && d.num("controllerKey") == place.controller() as i64 && d.num("unitNumber") == place.unit as i64
         };
         let key = hw.all("device").find(on).context("Startplatte nicht gefunden")?.num("key");
-        self.reconfigure(&format!(
+        let boot = format!(
             "<bootOptions><bootOrder xsi:type=\"VirtualMachineBootOptionsBootableDiskDevice\"><deviceKey>{key}</deviceKey></bootOrder></bootOptions>"
-        ))
-        .context("Startreihenfolge")?;
+        );
+        self.settled(|| self.reconfigure(&boot)).context("Startreihenfolge")?;
         let what = format!("VM {} auf ESXi angelegt", self.opt.name);
         if !self.opt.start {
             return Ok(what);

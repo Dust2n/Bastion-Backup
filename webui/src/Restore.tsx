@@ -58,10 +58,14 @@ export default function RestoreWizard({
 }) {
   const { d, act, can, close, go } = useApp();
   const { busy, error, run } = useRun();
+  const sources = [
+    ...d.agents,
+    ...(d.deleted ?? []).filter((a) => a.last_backup),
+  ];
   // Sicherungen eines gelöschten Systems haben keinen Eintrag mehr in der Liste
   const first =
     agent ??
-    d.agents.find(
+    sources.find(
       (a) => a.id === snapshot?.agent_id || a.hostname === snapshot?.hostname,
     ) ??
     d.agents.find((a) => a.last_backup) ??
@@ -100,7 +104,7 @@ export default function RestoreWizard({
     [rescue, media] = useState<Rescue>(),
     [sure, confirm] = useState(false),
     [code, show] = useState("");
-  const source = d.agents.find((a) => a.id === id);
+  const source = sources.find((a) => a.id === id);
   // Die Sicherung eines Hosts enthält mehrere VMs, wiederhergestellt wird eine
   const several = stand?.kind === "vm" && !stand.volume;
   const chosen =
@@ -197,7 +201,9 @@ export default function RestoreWizard({
     };
   }, [rescued]);
   const windows = source?.os === "windows";
-  const old = rescued && source && oldRescue(rescue, windows);
+  // Eine neue VM startet immer das Linux-Medium
+  const old =
+    rescued && source && oldRescue(rescue, windows && kind === "system");
   function pickHost(t: Target) {
     const nets = t.target.switches ?? t.target.bridges ?? [];
     setVm((v) => ({
@@ -347,9 +353,9 @@ export default function RestoreWizard({
             <>
               <Field label="System">
                 <select value={id} onChange={(e) => pick(e.target.value)}>
-                  {d.agents.map((a) => (
+                  {sources.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.hostname}
+                      {a.hostname + (a.gone ? " (gelöscht)" : "")}
                     </option>
                   ))}
                 </select>
@@ -823,9 +829,9 @@ export default function RestoreWizard({
               ) : null}
               {old && (
                 <Note tone="warn">
-                  Das Rettungssystem für {windows ? "Windows" : "Linux"} ist
-                  nicht aktuell: Version {old.has}, aktuell ist {old.now}. Neu
-                  erstellen unter Verwaltung, Rettungssysteme.
+                  Das Rettungssystem ist nicht aktuell: Version {old.has},
+                  aktuell ist {old.now}. Neu erstellen unter Verwaltung,
+                  Rettungssysteme.
                 </Note>
               )}
               {destructive && (

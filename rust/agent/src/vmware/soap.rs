@@ -98,7 +98,7 @@ impl fmt::Display for Fault {
 
 impl std::error::Error for Fault {}
 
-fn fault(e: &anyhow::Error) -> Option<&str> {
+pub fn fault(e: &anyhow::Error) -> Option<&str> {
     e.downcast_ref::<Fault>().map(|f| &*f.kind)
 }
 

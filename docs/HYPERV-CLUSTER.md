@@ -4,10 +4,9 @@
 
 ## Vorbereitung
 
-Server, Windows-Agent auf jedem gewünschten Zielknoten und Rettungsmedien aus demselben Stand bauen. Das neue WinPE-ISO startet ohne Tastendruck. Ältere Rettungsmedien erkennen das VM-Ticket nicht. Die vorhandenen Dateinamen im Datenverzeichnis des Servers bleiben erhalten.
+Server, Windows-Agent auf jedem gewünschten Zielknoten und das Rettungssystem aus demselben Stand. Ältere Rettungssysteme erkennen das VM-Ticket nicht. Die vorhandenen Dateinamen im Datenverzeichnis des Servers bleiben erhalten.
 
-- Für Windows wird `rescue/bastion-rescue-winpe.iso` aus dem WinPE-Build benötigt.
-- Für Linux wird `rescue/bastion-rescue-linux.iso` aus dem Linux-Build mit ISO benötigt.
+- Windows und Linux nutzen das Linux-Rettungssystem, es liegt dem Server-Paket bei.
 - Der Agent benötigt lokal die PowerShell-Module Hyper-V und FailoverClusters sowie Zugriff auf Clusterverwaltung, VHDX und CSV. Die Clusterabfrage läuft beim Inventarabgleich des Agenten.
 - Einen isolierten virtuellen Switch mit DHCP und Zugriff auf die beim Host-Agenten hinterlegte Bastion-URL bereitstellen. Auflösung des Servernamens und Zertifikat prüfen. Im Rettungsnetz ist kein Zugriff auf das Originalsystem erforderlich. Die Netzwerkkarte des Rettungssystems hat kein VLAN: An einem Trunk-Switch erreicht sie nur das ungetaggte Netz.
 - Für das spätere Gastnetz einen auf allen vorgesehenen Knoten gleich benannten Switch verwenden. Für den ersten Test das Gastnetz getrennt lassen.

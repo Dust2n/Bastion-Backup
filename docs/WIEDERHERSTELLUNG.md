@@ -47,7 +47,7 @@ der neuen VM. Es partitioniert die leeren Platten, schreibt die Dateisysteme und
 macht das System startfähig:
 
 1. Der Agent legt die VM mit leeren Platten an (Image-Platten, auf 4 MiB
-   aufgerundet) und lädt das Rettungsmedium (WinPE für Windows, Linux sonst).
+   aufgerundet) und lädt das Linux-Rettungssystem, auch für Windows.
 2. Eine kleine FAT32-Ticketplatte (auf ESXi eine zweite CD) enthält `bastion-vm.json` – nur für diesen
    Auftrag und dieses Image gültig.
 3. Die VM startet von der Rettungs-CD in einem **temporären

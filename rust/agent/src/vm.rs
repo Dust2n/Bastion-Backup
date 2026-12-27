@@ -141,6 +141,11 @@ pub struct Meta {
 /// Hypervisor, dessen VMs gesichert werden.
 pub trait Host: Send + Sync {
     fn list(&self) -> Result<Vec<Vm>>;
+    /// Welche VMs es gibt und ob sie laufen, wenn das viel schneller geht als
+    /// sie aufzulisten. Ändert es sich, wird die Liste neu gelesen.
+    fn glance(&self) -> Option<Result<String>> {
+        None
+    }
     /// Hält die Platten einer VM an einem Zeitpunkt fest.
     fn checkpoint<'a>(&'a self, vm: &Vm, rep: &Report) -> Result<Box<dyn Checkpoint + 'a>>;
     /// Platten, die der Administrator von Sicherungen ausgenommen hat.

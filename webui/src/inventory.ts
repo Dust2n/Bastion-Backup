@@ -22,17 +22,43 @@ export function normalizeInventory(records: HostRecord[]) {
           os: vm.os ?? "",
           ips: [],
           version: "",
-          online: /^(running|on|poweredon)$/i.test(vm.state),
-          vmState: vm.state || "Unbekannt",
+          // Ist der Host weg, gilt sein letzter Stand nicht mehr
+          online: host.online && /^(running|on|poweredon)$/i.test(vm.state),
+          vmState: (host.online && vm.state) || "Unbekannt",
           last_backup: vm.last_backup,
         })),
       ];
     });
 }
 
+// VMs, die auf dem Host gelöscht wurden. Sie stehen noch sieben Tage in der
+// Liste, der Host nennt sie dem Server nicht mehr
+export const deletedVms = (records: HostRecord[]) =>
+  records
+    .filter((a) => !a.removed && !a.imported)
+    .flatMap((host): Agent[] =>
+      (host.vms ?? [])
+        .filter((vm) => vm.gone && vm.gone > now() - 7 * 86400)
+        .map((vm) => ({
+          id: JSON.stringify([host.id, vm.id]),
+          parentId: host.id,
+          vmId: vm.id,
+          vm,
+          hostname: vm.name || vm.id,
+          machine_type: "vm",
+          platform: platformName({ ...host, hypervisor: true }),
+          os: vm.os ?? "",
+          ips: [],
+          version: "",
+          online: false,
+          gone: vm.gone,
+          last_backup: vm.last_backup,
+        })),
+    );
 // VMware-Hosts haben keinen eigenen Agent, gesichert werden nur ihre VMs
 export const imageable = (a: Agent) =>
-  !!a.parentId || (platformName(a) !== "VMware ESXi" && !a.proxy);
+  (!!a.parentId && !a.gone) ||
+  (!a.gone && platformName(a) !== "VMware ESXi" && !a.proxy);
 // Hosts mit VMs stehen schon unter ihrer Plattform
 export const bareMetal = (a: Agent) =>
   !a.parentId &&
@@ -41,7 +67,8 @@ export const bareMetal = (a: Agent) =>
   !a.cluster_id &&
   (!!a.physical || platformName(a) === "Bare Metal");
 // Eine ausgeschaltete VM ist kein Ausfall
-export const isOffline = (a: Agent) => !a.online && !a.parentId && !a.away;
+export const isOffline = (a: Agent) =>
+  !!a.gone || (!a.online && !a.parentId && !a.away);
 // Ab diesem Zeitpunkt ist eine Sicherung aktuell. Für Laptops gilt ihre längere
 // Frist. 0 Tage schaltet die Frist ab, dann reicht irgendeine Sicherung
 export function dueSince(d: Data, a: Agent) {
