@@ -115,6 +115,8 @@ export type DiskList = {
     string,
     { level: string; missing: number; action: string; percent?: number | null }
   >;
+  // Vom Betriebssystem eingehängt und noch kein Speicherziel
+  mounted?: { path: string; fs: string; free: number; disks: string[] }[];
   keep: { id: string; label: string; fs: string; disks: string[] }[];
 };
 // Leere, gesunde, eingebaute Platten gleicher Art und Größe, die zusammen am
@@ -471,6 +473,8 @@ const titles: Record<string, string> = {
   restore_vm: "VM wiederherstellen",
   verify: "Integritätsprüfung",
   storage_move: "Backups verschieben",
+  storage_clean: "Speicher bereinigen",
+  storage_check: "Speicher prüfen",
   export_file: "Backup exportieren",
   import_file: "Exportdatei importieren",
   update: "Agent-Update",

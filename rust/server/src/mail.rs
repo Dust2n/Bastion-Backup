@@ -26,6 +26,8 @@ pub fn job_name(typ: &str) -> &str {
         "update" => "Agent-Update",
         "uninstall" => "Deinstallation",
         "storage_move" => "Backups verschieben",
+        "storage_clean" => "Speicher bereinigen",
+        "storage_check" => "Speicher prüfen",
         "verify" => "Restore-Prüfung",
         "export_file" => "Export",
         "import_file" => "Import",

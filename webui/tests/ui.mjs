@@ -277,14 +277,22 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     }
     await filter.clear();
     for (const name of ["Proxmox", "Hyper-V", "VMware ESXi"]) {
-      await p.getByLabel("Plattform").selectOption({ label: name });
+      await filter.fill(name);
       // Die Plattform selbst steht im Detailfenster
       await p.locator("tbody .hostname button").first().click();
       assert.equal(await p.locator("dialog .platform").textContent(), name);
       await p.keyboard.press("Escape");
       await p.locator("dialog").waitFor({ state: "detached" });
     }
-    await p.getByLabel("Plattform").selectOption("");
+    await filter.clear();
+    // Kein Auswahlfeld mehr, die Schnellfilter stehen links
+    assert.equal(await p.getByLabel("Plattform").count(), 0);
+    const [bar, quick] = await Promise.all(
+      [".tools", ".tools > .filters"].map((s) =>
+        p.locator(s).first().boundingBox(),
+      ),
+    );
+    assert.ok(quick.x - bar.x < 40, "Schnellfilter links");
     assert.equal(await p.locator("tr.system").count(), 25);
     await click("Weiter");
     await click("Zurück");
@@ -357,7 +365,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       "HV-CL01",
       "PVE-CL01",
       "VC-CL01",
-      "Weitere Systeme",
+      "Bare Metal",
     ]);
     assert.equal(await p.locator('.system img[src$="proxmox.svg"]').count(), 3);
     // Kästchen erst beim Darüberfahren

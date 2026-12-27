@@ -1168,7 +1168,6 @@ td:last-child > button[aria-haspopup]:hover {
 }
 .tools > .filters {
   align-self: center;
-  margin-left: auto;
 }
 .bulk {
   display: flex;

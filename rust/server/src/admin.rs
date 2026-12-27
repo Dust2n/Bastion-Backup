@@ -23,6 +23,7 @@ use std::fs;
 use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::sync::atomic::Ordering::SeqCst;
 
 fn parsed(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_default()
@@ -326,11 +327,15 @@ pub fn storage_delete(s: &App, r: &Req, u: &User) -> Reply {
     if x.default {
         return fail(400, "Der Standard-Speicherort kann nicht entfernt werden");
     }
-    let backups = s.db.count("SELECT COUNT(*) FROM snapshots WHERE storage_id=?", [x.id])?;
+    let backups = s.db.count("SELECT COUNT(*) FROM snapshots WHERE storage_id=? AND deleted=0", [x.id])?;
     let plans = s.db.count("SELECT COUNT(*) FROM plans WHERE storage_id=?", [x.id])?;
     if backups + plans > 0 {
-        return fail(409, format!("Speicherort wird noch von {plans} Plänen und {backups} Backups verwendet"));
+        let used =
+            [(plans, "Aufträge"), (backups, "Backups")].iter().filter(|x| x.0 > 0).map(|x| format!("{}: {}", x.1, x.0)).collect::<Vec<_>>();
+        return fail(409, format!("Das Speicherziel wird noch verwendet ({})", used.join(", ")));
     }
+    // Schon gelöschte warten sonst bis zur nächsten Bereinigung
+    crate::schedule::forget_deleted(s, x.id)?;
     s.db.exec("DELETE FROM storages WHERE id=?", [x.id])?;
     s.forget_store(x.id)?;
     if x.kind != "local" {
@@ -684,6 +689,9 @@ pub fn audit(s: &App, _: &Req, _: &User) -> Reply {
 // ---------- Wartung ----------
 
 pub fn run_clean(s: &App, _: &Req, u: &User) -> Reply {
+    if s.cleaning.load(SeqCst) {
+        return fail(409, "Die Bereinigung läuft schon");
+    }
     let by = u.name.clone();
     background(s, "Bereinigung", move |s| crate::schedule::clean(s, &by));
     json(&json!({"ok": "Bereinigung gestartet"}))

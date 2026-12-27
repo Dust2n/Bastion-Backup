@@ -206,14 +206,31 @@ def main():
     assert note.startswith("1 Backups entfernt") and "Fehler" not in note, note
     s.call("POST", "/api/maintenance/scrub")
     note = p.until("Integritätsprüfung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "scrub" and x["detail"].endswith(" 0 fehlerhaft")), None))
+    # Beides steht mit Ergebnis bei den Aktivitäten
+    for typ, end in (("storage_clean", "1 Backups entfernt"), ("storage_check", "0 fehlerhaft")):
+        j = p.until(typ, lambda: next((j for j in s.get(f"/api/jobs?type={typ}") if j["status"] != "running"), None))
+        assert j["status"] == "success" and end in j["message"] and j["created_by"] == "admin", j
     p.step(f"Gelöscht nach Freigabe durch zweite Person. {note}")
     # Wieder allein: sofort löschen, ohne Antrag
     s.call("PUT", f"/api/users/{ids['zweite']}", {"role": "viewer"})
     extra = s.backup(plan_id)
     s.call("DELETE", f"/api/snapshots/{extra}")
     assert extra not in [x["id"] for x in s.get("/api/snapshots")]
+    # Danach lässt sich auch der Speicherort entfernen, ohne vorher zu bereinigen
+    away = root + "/speicher-weg"
+    store = s.call("POST", "/api/storages", {"name": "Weg", "kind": "local", "path": away})["id"]
+    old = next(x["plan"] for x in s.get("/api/plans") if x["plan"]["id"] == plan_id)
+    moved = s.call("POST", "/api/plans", {**old, "id": 0, "name": "Weg", "storage_id": store})["id"]
+    extra = s.backup(moved)
+    text = refused(409, s, "DELETE", f"/api/storages/{store}")
+    assert "(Aufträge: 1, Backups: 1)" in text, text
+    s.call("DELETE", f"/api/plans/{moved}")
+    assert "(Backups: 1)" in refused(409, s, "DELETE", f"/api/storages/{store}")
+    s.call("DELETE", f"/api/snapshots/{extra}")
+    s.call("DELETE", f"/api/storages/{store}")
+    assert os.listdir(away + "/snapshots") == [] and os.listdir(away + "/packs")
     s.call("PUT", f"/api/users/{ids['zweite']}", {"role": "admin"})
-    p.step("Rollen geändert, als einziger Administrator direkt gelöscht")
+    p.step("Rollen geändert, als einziger Administrator direkt gelöscht, Speicherort entfernt")
 
     # Sicherung aus dem Rettungssystem, hier nur gespielt
     login = nobody.call("POST", "/api/rescue/login", {"name": "admin", "password": password, "backup": True})

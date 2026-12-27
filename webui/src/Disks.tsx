@@ -70,6 +70,8 @@ export type Setup = {
   fs?: string;
   disks?: Pick<Disk, "name" | "serial" | "size">[];
   keep?: string;
+  // Eingehängte Platte: wird als Ordner verwendet
+  path?: string;
 };
 const ident = ({ name, serial, size }: Disk) => ({ name, serial, size });
 
@@ -221,10 +223,12 @@ export function DiskSetup({
       ? only.includes(name)
       : !data?.disks.some((d) => d.name === name && d.target);
   const disks = data?.disks.filter((d) => usable(d) && here(d.name)) ?? [],
-    kept = data?.keep.filter((k) => k.disks.every(here)) ?? [];
+    kept = data?.keep.filter((k) => k.disks.every(here)) ?? [],
+    mounted = (!only && data?.mounted) || [];
   useEffect(() => {
     // Liegen auf dem Laufwerk schon Daten, ist Behalten vorgewählt
     if (only && kept.length) retain(kept[0].id);
+    if (!disks.length && mounted.length) retain(mounted[0].path);
     if (data)
       pick((only ? disks.slice(0, 1) : suggest(disks)).map((d) => d.name));
   }, [data]);
@@ -233,14 +237,16 @@ export function DiskSetup({
     chosen = options.find((o) => o.level === level) ?? options[0];
   useEffect(() => {
     change(
-      keep
-        ? { keep }
-        : chosen && { level: chosen.level, fs, disks: mine.map(ident) },
+      keep.startsWith("/")
+        ? { path: keep }
+        : keep
+          ? { keep }
+          : chosen && { level: chosen.level, fs, disks: mine.map(ident) },
     );
   }, [keep, chosen?.level, fs, picked, data]);
   if (error) return <Note tone="bad">{error}</Note>;
   if (!data) return <p>Festplatten werden gelesen</p>;
-  if (!disks.length)
+  if (!disks.length && !mounted.length)
     return (
       <Note>
         {only
@@ -250,14 +256,25 @@ export function DiskSetup({
     );
   return (
     <>
-      {kept.length > 0 && (
+      {kept.length + mounted.length > 0 && (
         <div className="grid">
-          <Choice
-            on={!keep}
-            title="Neu einrichten"
-            hint="Löscht die gewählten Platten"
-            pick={() => retain("")}
-          />
+          {disks.length > 0 && (
+            <Choice
+              on={!keep}
+              title="Neu einrichten"
+              hint="Löscht die gewählten Platten"
+              pick={() => retain("")}
+            />
+          )}
+          {mounted.map((m) => (
+            <Choice
+              key={m.path}
+              on={keep === m.path}
+              title={m.path}
+              hint={`Eingehängt, ${size(m.free)} frei, Daten bleiben`}
+              pick={() => retain(m.path)}
+            />
+          ))}
           {kept.map((k) => (
             <Choice
               key={k.id}

@@ -74,7 +74,7 @@ const LATER: &[&str] = &[
     // Ein Neustart beendet, was auf dem Server lief.
     "UPDATE rollouts SET status='waiting',message='Server wurde neu gestartet, neuer Versuch',next_try=0 WHERE status IN ('queued','running')",
     "UPDATE jobs SET status='failed',message='Server wurde neu gestartet',finished=unixepoch()
-     WHERE type IN ('verify','rescue_build','storage_move','export_file','import_file') AND status='running'",
+     WHERE type IN ('verify','rescue_build','storage_move','export_file','import_file','storage_clean','storage_check') AND status='running'",
 ];
 
 pub fn now() -> i64 {

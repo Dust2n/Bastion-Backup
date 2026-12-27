@@ -57,7 +57,7 @@ function useJobActions() {
       },
     can("operator") &&
       adjustable(j) &&
-      j.type !== "verify" && {
+      !["verify", "storage_check"].includes(j.type) && {
         name: "Bandbreite ändern",
         icon: Gauge,
         run: () => open({ name: "limit", job: j }),
@@ -193,7 +193,7 @@ function Current({ text }: { text: string }) {
 const kindsOf: Record<string, (j: Job) => boolean> = {
   Backups: (j) => j.type === "backup",
   Wiederherstellungen: (j) => j.type.startsWith("restore_"),
-  Prüfungen: (j) => ["verify", "test_vm"].includes(j.type),
+  Prüfungen: (j) => ["verify", "test_vm", "storage_check"].includes(j.type),
 };
 // Kleine Sicherungen melden keinen Zwischenstand: Größe aus dem Ergebnis
 const bytesOf = (d: Data, j: Job) =>

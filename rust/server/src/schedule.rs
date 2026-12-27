@@ -2,11 +2,13 @@
 
 use crate::cron::Cron;
 use crate::db::now;
-use crate::jobs::BACKUP;
+use crate::http::App;
+use crate::jobs::{BACKUP, CLEAN, SCRUB};
 use crate::machines::LAPTOPS;
 use crate::plans::Plan;
 use crate::snapshots::{scheduled_verify, verify_block};
 use crate::state::{Server, human, lock};
+use crate::tasks::Task;
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::model::{Id, Snapshot};
 use bastion_core::store::{Missing, Store};
@@ -14,7 +16,10 @@ use jiff::civil::Time;
 use jiff::{SignedDuration, ToSpan, ZonedDateTime};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{
+    AtomicUsize,
+    Ordering::{Relaxed, SeqCst},
+};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, SystemTime};
 
@@ -288,26 +293,11 @@ impl Drop for Cleaning<'_> {
     }
 }
 
-/// Löscht Blöcke, die keine Sicherung mehr braucht.
-pub fn clean(s: &Server, by: &str) -> Result<()> {
-    {
-        // Dieselbe Sperre wie beim Ausgeben von Aufträgen: Danach beginnt
-        // keine Sicherung mehr, bis die Bereinigung fertig ist
-        let _one = lock(&s.enqueue);
-        ensure!(!s.cleaning.swap(true, SeqCst), "Bereinigung läuft bereits");
-    }
-    let _cleaning = Cleaning(s);
-    let start = now();
-    while s
-        .db
-        .count("SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image','import_file','storage_move') AND status='running'", [])?
-        > 0
-    {
-        ensure!(now() - start < 7200, "Bereinigung übersprungen: Backups laufen seit über 2 Stunden");
-        ensure!(!s.stopping(), "Server wurde beendet");
-        std::thread::sleep(Duration::from_secs(2));
-    }
-    let gone = s.db.rows("SELECT id,storage_id FROM snapshots WHERE deleted=1", [], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+/// Entfernt gelöschte Sicherungen endgültig, von einem Speicherort oder (0)
+/// von allen. Liefert, wie viele es waren. Ihre Blöcke löscht `clean`.
+pub fn forget_deleted(s: &Server, storage: i64) -> Result<usize> {
+    let sql = "SELECT id,storage_id FROM snapshots WHERE deleted=1 AND ?1 IN (0,storage_id)";
+    let gone = s.db.rows(sql, [storage], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
     for (id, storage) in &gone {
         let name = format!("{id}.json");
         let mut files = vec![s.path(&["snapshots", &name]), s.path(&["cache", &format!("{id}.idx")])];
@@ -315,22 +305,53 @@ pub fn clean(s: &Server, by: &str) -> Result<()> {
         files.iter().for_each(|f| drop(std::fs::remove_file(f)));
         s.db.exec("DELETE FROM snapshots WHERE id=?", [id])?;
     }
+    Ok(gone.len())
+}
+
+/// Löscht Blöcke, die keine Sicherung mehr braucht.
+pub fn clean(s: &App, by: &str) -> Result<()> {
+    {
+        // Dieselbe Sperre wie beim Ausgeben von Aufträgen: Danach beginnt
+        // keine Sicherung mehr, bis die Bereinigung fertig ist
+        let _one = lock(&s.enqueue);
+        ensure!(!s.cleaning.swap(true, SeqCst), "Bereinigung läuft bereits");
+    }
+    let _cleaning = Cleaning(s);
+    Task::new(s, 0, CLEAN, &json!({}), by, "", "")?.run(|t| clean_all(s, t, by)).map(drop)
+}
+
+fn clean_all(s: &App, t: &Task, by: &str) -> Result<String> {
+    let start = now();
+    while s
+        .db
+        .count("SELECT COUNT(*) FROM jobs WHERE type IN ('backup','import_image','import_file','storage_move') AND status='running'", [])?
+        > 0
+    {
+        ensure!(now() - start < 7200, "Bereinigung übersprungen: Backups laufen seit über 2 Stunden");
+        t.progress(0.0, 0, 0, "Wartet auf laufende Backups")?;
+        std::thread::sleep(Duration::from_secs(2));
+        t.check()?;
+    }
+    let gone = forget_deleted(s, 0)?;
     let (mut chunks, mut bytes, mut freed, mut errors) = (0, 0, 0, vec![]);
-    for st in s.storages()? {
-        match clean_storage(s, st.id).with_context(|| st.name) {
+    let all = s.storages()?;
+    for (i, st) in all.iter().enumerate() {
+        t.check()?;
+        t.progress(i as f64 * 100.0 / all.len() as f64, 0, 0, &st.name)?;
+        match clean_storage(s, st.id).with_context(|| st.name.clone()) {
             Ok(r) => (chunks, bytes, freed) = (chunks + r.0, bytes + r.1, freed + r.2),
             Err(e) => errors.push(format!("{e:#}")),
         }
     }
-    let mut msg =
-        format!("{} Backups entfernt, {} freigegeben, {chunks} Chunks ({}) belegt", gone.len(), human(freed as i64), human(bytes as i64));
+    let mut msg = format!("{gone} Backups entfernt, {} freigegeben, {chunks} Chunks ({}) belegt", human(freed as i64), human(bytes as i64));
     if !errors.is_empty() {
         msg += &format!("; Fehler: {}", errors.join("; "));
     }
     let stats = json!({"chunks": chunks, "bytes": bytes, "freed": freed, "time": now(), "message": msg});
     s.db.set_setting("repo_stats", &stats.to_string())?;
     s.db.audit(by, "gc", &msg);
-    Ok(())
+    ensure!(errors.is_empty(), msg);
+    Ok(msg)
 }
 
 fn clean_storage(s: &Server, storage: i64) -> Result<(u64, u64, u64)> {
@@ -394,16 +415,21 @@ pub fn update_stats(s: &Server) -> Result<()> {
 // ---------- Integritätsprüfung ----------
 
 /// Entschlüsselt jeden Block und vergleicht seine Prüfsumme.
-pub fn scrub(s: &Server, by: &str) -> Result<()> {
+pub fn scrub(s: &App, by: &str) -> Result<()> {
     let _one = match s.scrubbing.try_lock() {
         Ok(g) => g,
         Err(TryLockError::Poisoned(p)) => p.into_inner(),
         Err(TryLockError::WouldBlock) => return Ok(()),
     };
+    Task::new(s, 0, SCRUB, &json!({}), by, "", "")?.run(|t| scrub_all(s, t, by)).map(drop)
+}
+
+fn scrub_all(s: &App, t: &Task, by: &str) -> Result<String> {
     // Die Hälfte der Kerne bleibt für laufende Sicherungen
     let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8));
     let (mut good, mut bad, mut hit, mut away, mut errors) = (0, 0, 0, 0, vec![]);
-    for st in s.storages()? {
+    let all = s.storages()?;
+    for (i, st) in all.iter().enumerate() {
         let store = match s.store(st.id) {
             Ok(store) => store,
             Err(e) => {
@@ -417,13 +443,28 @@ pub fn scrub(s: &Server, by: &str) -> Result<()> {
             ids.push(c.id);
             Ok(())
         })?;
-        let (broken, silent) = (Mutex::new(vec![]), OnceLock::new());
+        let (broken, silent, ended, done) = (Mutex::new(vec![]), OnceLock::new(), OnceLock::new(), AtomicUsize::new(0));
+        let (end, done, total) = (&ended, &done, ids.len());
+        // Nach jedem Block: Pause, Abbruch, Fortschritt
+        let step = &|| -> Result<()> {
+            t.pass(0)?;
+            let n = done.fetch_add(1, Relaxed) + 1;
+            if t.due()? {
+                let percent = (i as f64 + n as f64 / total as f64) * 100.0 / all.len() as f64;
+                t.progress(percent, 0, 0, &format!("{}: {n} von {total} Blöcken", st.name))?;
+            }
+            Ok(())
+        };
         let (store, found, gone, name) = (&*store, &broken, &silent, &st.name);
-        std::thread::scope(|t| {
+        std::thread::scope(|threads| {
             for part in ids.chunks(ids.len().div_ceil(workers).max(1)) {
-                t.spawn(move || {
+                threads.spawn(move || {
                     for id in part {
-                        if gone.get().is_some() {
+                        if gone.get().is_some() || end.get().is_some() {
+                            return;
+                        }
+                        if let Err(e) = step() {
+                            _ = end.set(e);
                             return;
                         }
                         match verify_block(store, id) {
@@ -442,6 +483,10 @@ pub fn scrub(s: &Server, by: &str) -> Result<()> {
             away += 1;
             errors.push(e);
             continue;
+        }
+        // Abgebrochen: Was bis dahin gefunden wurde, meldet die nächste Prüfung
+        if let Some(e) = ended.into_inner() {
+            return Err(e);
         }
         let broken = broken.into_inner().unwrap_or_default();
         bad += broken.len();
@@ -471,7 +516,8 @@ pub fn scrub(s: &Server, by: &str) -> Result<()> {
     let result = json!({"time": now(), "ok": good, "bad": bad, "errors": errors, "message": msg});
     s.db.set_setting("scrub_result", &result.to_string())?;
     s.db.audit(by, "scrub", &msg);
-    Ok(())
+    ensure!(bad == 0 && away == 0, msg);
+    Ok(msg)
 }
 
 /// Kennzeichnet Sicherungen, die einen der Blöcke brauchen. Sie sind keine

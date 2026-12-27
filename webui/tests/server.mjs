@@ -130,6 +130,7 @@ const answers = {
       },
     })),
     raids: {},
+    mounted: [{ path: "/mnt/daten", fs: "ext4", free: 1e12, disks: ["sdf"] }],
     keep: [{ id: "uuid-1", label: "alt", fs: "ext4", disks: ["sdd"] }],
   },
   // `next` als Zeitstempel und als Text, je nach Stand des Servers
@@ -790,6 +791,21 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await click("Einrichten");
       await said("Speicherziel angelegt");
       sent("POST disks", { name: "Alt", keep: "uuid-1" });
+      // Schon eingehängte Platte: als Ordner, ohne etwas zu löschen
+      await click("Speicherziel hinzufügen");
+      await p.locator("dialog").getByText("Eingebaute Platten").click();
+      await p.locator("dialog [name=name]").fill("Daten");
+      await p.locator("dialog").getByText("/mnt/daten").click();
+      assert.equal(await p.getByText("Alle Daten auf").count(), 0);
+      await click("Hinzufügen");
+      await said("Speicherziel angelegt");
+      sent("POST storages", {
+        name: "Daten",
+        kind: "local",
+        path: "/mnt/daten",
+        username: "",
+        password: "",
+      });
       // iSCSI: verbinden, dann nur dieses Laufwerk einrichten
       const nas = { target: "iqn.2000-01.example:nas", address: "nas:3260" };
       await click("Speicherziel hinzufügen");
@@ -1630,6 +1646,16 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.getByRole("button", { name: /Bare Metal/ }).click();
       await p.getByRole("button", { name: "pc1", exact: true }).waitFor();
       assert.equal(await p.locator("tr.system").count(), 2);
+      assert.deepEqual(await p.locator(".section").allInnerTexts(), [
+        "Bare Metal",
+      ]);
+      await p.getByRole("button", { name: "Alle", exact: true }).click();
+      await p.getByRole("button", { name: "vm1", exact: true }).waitFor();
+      assert.deepEqual(await p.locator(".section").allInnerTexts(), [
+        "Einzelne Nodes",
+        "Bare Metal",
+        "Weitere Systeme",
+      ]);
       await p.evaluate(() => (location.hash = "Übersicht"));
       await p.getByText("1 von 2 Systemen online").waitFor();
     },

@@ -239,6 +239,7 @@ Unter **Speicher → Speicherziel hinzufügen**:
 
 - Vorausgewählt sind leere, eingebaute Platten gleicher Größe. Die Platte mit dem Betriebssystem und alles, was gerade benutzt wird, steht nicht zur Wahl.
 - **Neu einrichten löscht die gewählten Platten.** Mit **Daten behalten** bindet Bastion eine Platte oder ein RAID mit vorhandenen Backups wieder ein, zum Beispiel nach einer Neuinstallation des Servers.
+- **Schon eingehängte Platten**, zum Beispiel aus `/etc/fstab`, stehen mit ihrem Ordner zur Wahl. Bastion verwendet sie so, wie sie sind, und löscht nichts.
 - **Dateisystem:** ext4 ist empfohlen, weil es am einfachsten zu reparieren ist. Zur Wahl stehen auch XFS für sehr große Speicher und Btrfs mit eigenen Prüfsummen. Bastion prüft seine Backups bei jedem Dateisystem selbst. NTFS und exFAT gibt es hier nicht, sie eignen sich nicht als Speicher eines Linux-Servers.
 - Das RAID ist das normale von Linux. Die Platten lassen sich deshalb an jedem Linux-Rechner lesen.
 - Die Werkzeuge dafür (`mdadm`, `smartctl`, `mkfs.xfs`, `mkfs.btrfs`) liegen dem Paket bei. Internet ist nicht nötig.
@@ -291,6 +292,8 @@ Inhalt eines Speicherziels:
 - Ein Pack beschreibt sich selbst. Fehlt sein Verzeichnis (`.idx`) oder wurde der Server beim Schreiben unterbrochen, liest er das Pack beim Start Satz für Satz, prüft jeden Chunk und schneidet einen unvollständigen Rest ab.
 
 **Umstieg von 0.3.2.** Es ist nichts zu tun: Vorhandene Einzeldateien werden weiter gelesen und zur Deduplizierung genutzt. Die tägliche Bereinigung übernimmt sie in Packs und löscht die Einzeldateien, jeweils erst nachdem die Kopie sicher auf der Platte liegt. Der zusätzliche Platzbedarf dabei liegt bei einem Pack. **Ein Zurück auf 0.3.2 ist danach nicht mehr möglich**, weil ältere Versionen Packs nicht lesen.
+
+**Bereinigung.** Sie läuft nachts und steht mit Ergebnis unter **Aktivitäten**, ebenso die Prüfung des gesamten Speichers. Von Hand: **Verwaltung → Updates und Wartung**. Daten, die jünger als sechs Stunden sind, bleiben bis zum nächsten Lauf liegen, weil sie zu einem laufenden Backup gehören könnten.
 
 **Bereinigung mit Packs.** Ein Pack ohne benötigten Chunk wird gelöscht. Ein Pack, das zu mehr als 30 % aus nicht mehr benötigten Chunks besteht, wird umgepackt. Einzelne nicht mehr benötigte Chunks in einem sonst gebrauchten Pack bleiben bis dahin liegen; der freigegebene Platz kann deshalb etwas später erscheinen als früher.
 

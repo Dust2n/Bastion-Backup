@@ -199,10 +199,16 @@ export function StoreDialog({ store }: { store?: Volume }) {
       title={store ? store.name + " bearbeiten" : "Speicherziel hinzufügen"}
     >
       <Form
-        label={store ? "Speichern" : disk ? "Einrichten" : "Hinzufügen"}
+        label={
+          store
+            ? "Speichern"
+            : disk && !setup?.path
+              ? "Einrichten"
+              : "Hinzufügen"
+        }
         off={disk && !store && !setup}
         submit={(f) =>
-          disk && !store
+          disk && !store && !setup?.path
             ? act.setupDisks(f.name, setup!).then((done) => {
                 target.current = undefined;
                 return done;
@@ -210,8 +216,8 @@ export function StoreDialog({ store }: { store?: Volume }) {
             : act.saveStore({
                 id: store?.id,
                 name: f.name,
-                kind,
-                path: path.trim(),
+                kind: setup?.path ? "local" : kind,
+                path: setup?.path ?? path.trim(),
                 username: f.username ?? "",
                 password: f.password ?? "",
                 warn: Number(f.warn) || 85,
