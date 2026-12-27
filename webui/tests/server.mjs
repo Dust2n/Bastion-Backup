@@ -785,7 +785,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         .locator("main")
         .getByRole("button", { name: "Ziel 1", exact: true })
         .click();
-      await p.locator("dialog").getByText("12.345").waitFor();
+      await p.locator("dialog").getByText("17 Monate").waitFor();
       await p.keyboard.press("Escape");
       await click("Speicherziel hinzufügen");
       await p.locator("dialog").getByText("SMB/CIFS").click();

@@ -4,6 +4,7 @@ import {
   layouts,
   size,
   suggest,
+  uptime,
   type Disk,
   type DiskList,
   type Volume,
@@ -229,8 +230,8 @@ export function StoreDisks({ store }: { store: Volume }) {
                   d.smart.temperature + " °C",
                 ],
                 d.smart?.hours != null && [
-                  "Betriebsstunden",
-                  d.smart.hours.toLocaleString("de-DE"),
+                  "Betriebszeit",
+                  uptime(d.smart.hours),
                 ],
               ]}
             />

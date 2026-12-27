@@ -235,7 +235,7 @@ Unter **Speicher → Speicherziel hinzufügen**:
 - Das RAID ist das normale von Linux. Die Platten lassen sich deshalb an jedem Linux-Rechner lesen.
 - Die Werkzeuge dafür (`mdadm`, `smartctl`, `mkfs.xfs`, `mkfs.btrfs`) liegen dem Paket bei. Internet ist nicht nötig.
 
-**SMART-Werte** stehen in den Einzelheiten des Speicherziels: Zustand, fehlerhafte Sektoren, Abnutzung, Temperatur, Betriebsstunden. Bastion liest sie stündlich und weckt schlafende Platten dafür nicht. Auffällige Platten und ein RAID mit fehlender Platte meldet Bastion auf der Übersicht, im Monitoring und per E-Mail.
+**SMART-Werte** stehen in den Einzelheiten des Speicherziels: Zustand, fehlerhafte Sektoren, Abnutzung, Temperatur, Betriebszeit. Bastion liest sie stündlich und weckt schlafende Platten dafür nicht. Auffällige Platten und ein RAID mit fehlender Platte meldet Bastion auf der Übersicht, im Monitoring und per E-Mail.
 
 **Platte ausgefallen:** Backups und Wiederherstellungen laufen weiter. Neue Platte einbauen, in den Einzelheiten des Speicherziels **Platte ersetzen** wählen. Der Abgleich läuft im Hintergrund.
 

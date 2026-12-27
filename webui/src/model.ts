@@ -426,6 +426,18 @@ export const duration = (s?: number) => {
     ? m + " Min."
     : Math.floor(m / 60) + " Std. " + (m % 60) + " Min.";
 };
+// Betriebsstunden in der größten Einheit, die noch etwas aussagt
+export const uptime = (hours: number) => {
+  const days = hours / 24;
+  const text = (n: number, one: string, many: string, digits = 0) => {
+    const s = n.toLocaleString("de-DE", { maximumFractionDigits: digits });
+    return s + " " + (s === "1" ? one : many);
+  };
+  if (days < 2) return text(hours, "Stunde", "Stunden");
+  if (days < 61) return text(days, "Tag", "Tage");
+  if (days < 730) return text(days / 30.44, "Monat", "Monate");
+  return text(days / 365.25, "Jahr", "Jahre", 1);
+};
 export const used = (v: Volume) =>
   !v.online || !(v.total > 0 && v.free >= 0 && v.free <= v.total)
     ? null
