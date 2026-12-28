@@ -99,6 +99,8 @@ const moved: Record<string, string> = {
   "Sicherungen/Zeitplan": "Aufträge/Zeitplan",
   Wiederherstellung: "Backups",
   "Wiederherstellung/Sicherungsstände": "Backups",
+  "Wiederherstellung/Tests": "Backups/Tests",
+  "Wiederherstellung/Acronis-Import": "Backups/Acronis-Import",
   "Wiederherstellung/Durchgeführt": "Aktivitäten/Verlauf",
   "Systeme/Sicherung überfällig": "Systeme/Backup überfällig",
 };

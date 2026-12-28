@@ -33,6 +33,8 @@ Hyper-V, Raw-Volume auf Proxmox) und legt die VM an:
 - **ESXi-Ziel:** Eine fremde VM bekommt SATA und e1000e, dafür haben Windows und
   Linux die Treiber dabei. Einen virtuellen TPM kann ein einzelner Host nicht
   anlegen; die VM entsteht dann ohne, im Protokoll steht ein Hinweis.
+  Bei Windows liegt die CD mit den VMware Tools im Laufwerk, installiert werden sie
+  von Hand. Maus und Tastatur gehen in der Webkonsole auch vorher.
 - Der Gast selbst wird nicht verändert. Linux-Gäste brauchen die Treiber des
   Ziels im initramfs (Debian/Ubuntu-Standardkernel: ja). Windows bringt die
   Hyper-V- und AHCI-Treiber mit (getestet: Server 2025 aus Hyper-V Gen2 startet

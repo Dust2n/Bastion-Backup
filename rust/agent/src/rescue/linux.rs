@@ -244,7 +244,7 @@ impl Block {
     /// Hängt das Dateisystem zum Lesen ein.
     fn mount(&self, dir: &Path) -> bool {
         let (kind, opts) = match &*self.fstype {
-            // Den Treiber `ntfs3` hat der Kernel von Debian nicht
+            // Streams, Rechte und kurze Namen liest nur `ntfs-3g`, kein Treiber im Kernel
             "ntfs" => ("ntfs-3g", "ro"),
             "xfs" => ("xfs", "ro,norecovery"),
             f @ ("vfat" | "exfat" | "ext2" | "ext3" | "ext4" | "btrfs" | "iso9660" | "udf") => (f, "ro"),

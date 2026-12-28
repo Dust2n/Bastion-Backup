@@ -1,18 +1,18 @@
-//! Liest einzelne Ströme direkt von einer Partition mit NTFS: gepackte
-//! Systemdateien und Lücken gibt `ntfs-3g` nicht heraus. Dazu eine Korrektur
-//! an großen Ordnern, die es angelegt hat.
+//! Liest Dateien direkt von einer Partition mit NTFS. Unter Windows umgeht
+//! das den Virenscanner, der sonst jede geöffnete Datei mitliest. Unter Linux
+//! gibt `ntfs-3g` gepackte Systemdateien und Lücken nicht heraus. Dazu eine
+//! Korrektur an großen Ordnern, die es angelegt hat.
 
-use rustix::fs::OFlags;
-use std::fs::{File, OpenOptions};
+use crate::upload::lock;
+use std::collections::HashMap;
+use std::fs::File;
 use std::io::{self, Read};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
-use std::sync::Arc;
-use std::thread::sleep;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 pub const DATA: u32 = 0x80;
 const LIST: u32 = 0x20;
+#[cfg(unix)]
 const BITMAP: u32 = 0xb0;
 const END: u32 = 0xffff_ffff;
 
@@ -65,6 +65,8 @@ pub struct Stream {
     pub size: u64,
     /// Gepackt oder verschlüsselt: Nur die Größe ist bekannt.
     pub closed: bool,
+    /// Hat Lücken.
+    pub sparse: bool,
     /// Dahinter gilt alles als Null.
     valid: u64,
     data: Data,
@@ -79,11 +81,100 @@ struct Attribute<'a> {
     at: usize,
 }
 
+/// Eine Datei mit allen Attributen, in der Reihenfolge der Platte.
+pub struct Record {
+    pub sequence: u16,
+    pub dir: bool,
+    pub parts: Vec<(u32, Vec<u8>, Stream)>,
+}
+
+impl Record {
+    pub fn get(&self, kind: u32) -> Option<&Stream> {
+        self.parts.iter().find(|(k, n, _)| *k == kind && n.is_empty()).map(|p| &p.2)
+    }
+}
+
+/// Stücke der Dateitabelle. Benachbarte Dateien stehen oft im selben. Ist
+/// `new` voll, fällt weg, was seit dem letzten Mal niemand gebraucht hat.
+#[derive(Default)]
+struct Cache {
+    new: HashMap<u64, Arc<Vec<u8>>>,
+    old: HashMap<u64, Arc<Vec<u8>>>,
+}
+
+const PAGE: u64 = 64 << 10;
+const PAGES: usize = 512;
+
 pub struct Volume {
-    dev: File,
+    dev: Dev,
     cluster: u64,
     record: usize,
+    pub serial: u64,
     mft: Stream,
+    cache: Mutex<Cache>,
+}
+
+/// Unter Linux genügt eine offene Datei für alle.
+#[cfg(unix)]
+struct Dev(File);
+
+#[cfg(unix)]
+impl Dev {
+    fn open(p: &Path) -> io::Result<Self> {
+        File::open(p).map(Self)
+    }
+
+    fn read(&self, b: &mut [u8], at: u64) -> io::Result<()> {
+        std::os::unix::fs::FileExt::read_exact_at(&self.0, b, at)
+    }
+}
+
+/// Windows liest über eine offene Datei immer nur eins nach dem anderen,
+/// deshalb hat jeder Thread seine eigene. Von Geräten gibt es nur ganze Sektoren.
+#[cfg(windows)]
+struct Dev(std::path::PathBuf, Mutex<Vec<File>>);
+
+#[cfg(windows)]
+impl Dev {
+    fn open(p: &Path) -> io::Result<Self> {
+        let d = Self(p.into(), Mutex::default());
+        lock(&d.1).push(d.one()?);
+        Ok(d)
+    }
+
+    fn one(&self) -> io::Result<File> {
+        use bastion_windows::file;
+        file::open(&self.0, file::READ, file::SHARE_ALL, file::EXISTING, 0)
+    }
+
+    fn read(&self, b: &mut [u8], at: u64) -> io::Result<()> {
+        const SECTOR: u64 = 4096;
+        let kept = lock(&self.1).pop();
+        let f = kept.map_or_else(|| self.one(), Ok)?;
+        let (from, to) = (at / SECTOR * SECTOR, (at + b.len() as u64).next_multiple_of(SECTOR));
+        let r = if (from, to) == (at, at + b.len() as u64) {
+            exact(&f, b, at)
+        } else {
+            let mut all = vec![0; (to - from) as usize];
+            exact(&f, &mut all, from).map(|()| b.copy_from_slice(&all[(at - from) as usize..][..b.len()]))
+        };
+        lock(&self.1).push(f);
+        r
+    }
+}
+
+#[cfg(windows)]
+fn exact(f: &File, mut b: &mut [u8], mut at: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !b.is_empty() {
+        let n = f.seek_read(b, at)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        b = &mut b[n..];
+        at += n as u64;
+    }
+    Ok(())
 }
 
 /// Prüft und ersetzt die letzten Bytes jedes Sektors.
@@ -118,30 +209,36 @@ fn attributes(b: &[u8]) -> io::Result<Vec<Attribute<'_>>> {
 }
 
 impl Stream {
+    /// Kleiner Inhalt, der gleich im Datensatz steht.
+    pub fn here(&self) -> Option<&[u8]> {
+        if let Data::Here(b) = &self.data { Some(b) } else { None }
+    }
+
     fn new(a: &Attribute) -> io::Result<Self> {
-        let closed = int(a.b, 12, 2)? & 0x40ff != 0;
+        let flags = int(a.b, 12, 2)?;
+        let (closed, sparse) = (flags & 0x40ff != 0, flags & 0x8000 != 0);
         if a.b[8] == 0 {
             let (n, at) = (int(a.b, 16, 4)? as usize, int(a.b, 20, 2)? as usize);
             let v = a.b.get(at..at.saturating_add(n)).ok_or_else(bad)?.to_vec();
-            return Ok(Self { size: n as u64, closed, valid: n as u64, data: Data::Here(v) });
+            return Ok(Self { size: n as u64, closed, sparse, valid: n as u64, data: Data::Here(v) });
         }
         let at = int(a.b, 32, 2)? as usize;
         let runs = runs(a.b.get(at..).ok_or_else(bad)?, int(a.b, 16, 8)?)?;
         // Größen stehen nur im ersten Stück
         let first = int(a.b, 16, 8)? == 0;
         let (size, valid) = if first { (int(a.b, 48, 8)?, int(a.b, 56, 8)?) } else { (0, 0) };
-        Ok(Self { size, closed, valid, data: Data::Runs(runs) })
+        Ok(Self { size, closed, sparse, valid, data: Data::Runs(runs) })
     }
 }
 
 impl Volume {
     pub fn open(dev: &Path) -> io::Result<Self> {
-        Self::new(File::open(dev)?)
+        Self::new(Dev::open(dev)?)
     }
 
-    fn new(dev: File) -> io::Result<Self> {
+    fn new(dev: Dev) -> io::Result<Self> {
         let mut b = [0; 512];
-        dev.read_exact_at(&mut b, 0)?;
+        dev.read(&mut b, 0)?;
         let per = u64::from(b[13]);
         let cluster = int(&b, 11, 2)? * if per > 128 { 1 << (256 - per).min(31) } else { per };
         let per = i64::from(b[64] as i8);
@@ -150,54 +247,95 @@ impl Volume {
             return Err(bad());
         }
         let start = Run { first: 0, len: record.div_ceil(cluster), at: Some(int(&b, 48, 8)?) };
-        let mft = Stream { size: record, closed: false, valid: record, data: Data::Runs(vec![start]) };
-        let mut v = Self { dev, cluster, record: record as usize, mft };
-        // Erst das Stück im ersten Datensatz, damit sind die übrigen lesbar
+        let mft = Stream { size: record, closed: false, sparse: false, valid: record, data: Data::Runs(vec![start]) };
+        let mut v = Self { dev, cluster, record: record as usize, serial: int(&b, 72, 8)?, mft, cache: Mutex::default() };
+        // Erst das Stück im ersten Datensatz, damit sind die übrigen lesbar. Im
+        // Cache steht danach noch das kürzere
         let own = v.record(0)?;
         v.mft = attributes(&own)?.iter().find(|a| a.kind == DATA).map(Stream::new).ok_or_else(bad)??;
+        v.cache = Mutex::default();
         v.mft = v.find(0, "")?.ok_or_else(bad)?;
+        v.cache = Mutex::default();
         Ok(v)
     }
 
     fn record(&self, n: u64) -> io::Result<Vec<u8>> {
-        let mut b = vec![0; self.record];
         let at = n.checked_mul(self.record as u64).ok_or_else(bad)?;
-        if self.read(&self.mft, at, &mut b)? != b.len() {
-            return Err(bad());
-        }
+        let page = self.page(at / PAGE)?;
+        let mut b = page.get((at % PAGE) as usize..).and_then(|p| p.get(..self.record)).ok_or_else(bad)?.to_vec();
         fixup(&mut b)?;
         Ok(b)
+    }
+
+    fn page(&self, n: u64) -> io::Result<Arc<Vec<u8>>> {
+        {
+            let mut c = lock(&self.cache);
+            if let Some(p) = c.new.get(&n) {
+                return Ok(p.clone());
+            }
+            if let Some(p) = c.old.remove(&n) {
+                c.new.insert(n, p.clone());
+                return Ok(p);
+            }
+        }
+        let mut b = vec![0; PAGE as usize];
+        let len = self.read(&self.mft, n * PAGE, &mut b)?;
+        b.truncate(len);
+        let p = Arc::new(b);
+        let mut c = lock(&self.cache);
+        if c.new.len() >= PAGES {
+            c.old = std::mem::take(&mut c.new);
+        }
+        c.new.insert(n, p.clone());
+        Ok(p)
     }
 
     /// Der Strom `name` der Datei mit dieser Nummer, leer: ihr Inhalt.
     pub fn find(&self, file: u64, name: &str) -> io::Result<Option<Stream>> {
         let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let own = self.record(file)?;
-        let all = attributes(&own)?;
+        Ok(self.parts(file, &own, |kind, n| kind == DATA && n == name)?.pop().map(|p| p.2))
+    }
+
+    pub fn file(&self, number: u64) -> io::Result<Record> {
+        let own = self.record(number)?;
+        let flags = int(&own, 22, 2)?;
+        // Gelöscht, oder nur die Fortsetzung einer anderen Datei
+        if flags & 1 == 0 || int(&own, 32, 8)? != 0 {
+            return Err(bad());
+        }
+        Ok(Record { sequence: int(&own, 16, 2)? as u16, dir: flags & 2 != 0, parts: self.parts(number, &own, |_, _| true)? })
+    }
+
+    fn parts(&self, file: u64, own: &[u8], want: impl Fn(u32, &[u8]) -> bool) -> io::Result<Vec<(u32, Vec<u8>, Stream)>> {
+        let all = attributes(own)?;
+        let part = |a: &Attribute| Ok((a.kind, a.name.to_vec(), Stream::new(a)?));
         let Some(list) = all.iter().find(|a| a.kind == LIST) else {
-            return all.iter().find(|a| a.kind == DATA && a.name == name).map(Stream::new).transpose();
+            return all.iter().filter(|a| want(a.kind, a.name)).map(part).collect();
         };
         // Eine Datei in vielen Stücken steht in mehreren Datensätzen
         let list = Stream::new(list)?;
-        let mut b = vec![0; usize::try_from(list.size).ok().filter(|n| *n <= 1 << 24).ok_or_else(bad)?];
-        self.read(&list, 0, &mut b)?;
-        let (mut out, mut at): (Option<Stream>, _) = (None, 0);
+        let b = self.all(&list, 1 << 24)?;
+        let (mut out, mut at): (Vec<(u32, Vec<u8>, Stream)>, _) = (vec![], 0);
         while at + 26 <= b.len() {
             let len = int(&b, at + 4, 2)? as usize;
             let e = b.get(at..at + len).filter(|e| e.len() >= 26).ok_or_else(bad)?;
             at += len;
             let (n, from) = (2 * usize::from(e[6]), usize::from(e[7]));
-            if int(e, 0, 4)? as u32 != DATA || e.get(from..from + n) != Some(&name[..]) {
+            let (kind, name) = (int(e, 0, 4)? as u32, e.get(from..from + n).ok_or_else(bad)?);
+            if !want(kind, name) {
                 continue;
             }
-            let (first, place) = (int(e, 8, 8)?, int(e, 16, 6)?);
-            let other = if place == file { own.clone() } else { self.record(place)? };
-            let begins = |a: &Attribute| a.b[8] == 0 || int(a.b, 16, 8).is_ok_and(|v| v == first);
-            let part = attributes(&other)?.iter().find(|a| a.kind == DATA && a.name == name && begins(a)).map(Stream::new);
-            let part = part.ok_or_else(bad)??;
-            match (&mut out, part.data) {
-                (None, data) => out = Some(Stream { data, ..part }),
-                (Some(Stream { data: Data::Runs(all), .. }), Data::Runs(more)) => all.extend(more),
+            let (first, place, id) = (int(e, 8, 8)?, int(e, 16, 6)?, int(e, 24, 2)?);
+            let read = if place == file { None } else { Some(self.record(place)?) };
+            let same = |a: &&Attribute| a.kind == kind && a.name == name && int(a.b, 14, 2).is_ok_and(|i| i == id);
+            let (kind, name, more) = attributes(read.as_deref().unwrap_or(own))?.iter().find(same).map(part).ok_or_else(bad)??;
+            if first == 0 {
+                out.push((kind, name, more));
+                continue;
+            }
+            match (out.last_mut(), more.data) {
+                (Some((k, n, Stream { data: Data::Runs(all), .. })), Data::Runs(more)) if (*k, &*n) == (kind, &name) => all.extend(more),
                 _ => return Err(bad()),
             }
         }
@@ -242,11 +380,18 @@ impl Volume {
             let part = &mut b[done..done + n];
             match from {
                 None => part.fill(0),
-                Some(from) => self.dev.read_exact_at(part, from)?,
+                Some(from) => self.dev.read(part, from)?,
             }
             done += n;
         }
         Ok(want)
+    }
+
+    /// Der ganze Strom, höchstens `most` Bytes.
+    pub fn all(&self, s: &Stream, most: usize) -> io::Result<Vec<u8>> {
+        let mut b = vec![0; usize::try_from(s.size).ok().filter(|n| *n <= most).ok_or_else(bad)?];
+        self.read(s, 0, &mut b)?;
+        Ok(b)
     }
 
     /// Wo ab `at` die nächsten Daten stehen, höchstens `most` Bytes.
@@ -269,18 +414,21 @@ impl Volume {
 /// Bytes, beschreibt davon aber nur eines. `chkdsk` hält ihn dann für
 /// beschädigt. Schreibt auch die übrigen und liefert, wie viele Ordner das
 /// betraf. Das Laufwerk darf nicht eingehängt sein.
+#[cfg(unix)]
 pub fn complete_indexes(dev: &Path) -> io::Result<usize> {
+    use rustix::fs::OFlags;
+    use std::os::unix::fs::OpenOptionsExt;
     // Nach dem Aushängen gibt `ntfs-3g` das Laufwerk erst einen Moment später frei
     let excl = OFlags::EXCL.bits() as i32;
     let mut tries = 0;
     let dev = loop {
-        match OpenOptions::new().read(true).write(true).custom_flags(excl).open(dev) {
+        match std::fs::OpenOptions::new().read(true).write(true).custom_flags(excl).open(dev) {
             Err(e) if e.kind() == io::ErrorKind::ResourceBusy && tries < 50 => tries += 1,
             r => break r?,
         }
-        sleep(Duration::from_millis(200));
+        std::thread::sleep(std::time::Duration::from_millis(200));
     };
-    let v = Volume::new(dev)?;
+    let v = Volume::new(Dev(dev))?;
     let mut b = vec![0; (1 << 20) / v.record * v.record];
     let (mut at, mut done) = (0, 0);
     loop {
@@ -294,15 +442,17 @@ pub fn complete_indexes(dev: &Path) -> io::Result<usize> {
         }
         at += n as u64;
         if n < b.len() {
-            v.dev.sync_all()?;
+            v.dev.0.sync_all()?;
             return Ok(done);
         }
     }
 }
 
+#[cfg(unix)]
 impl Volume {
     /// `at` ist die Stelle des Datensatzes in der Dateitabelle.
     fn complete(&self, record: &[u8], at: u64) -> io::Result<usize> {
+        use std::os::unix::fs::FileExt;
         let mut done = 0;
         for a in attributes(record)?.iter().filter(|a| a.kind == BITMAP && !a.name.is_empty()) {
             let s = Stream::new(a)?;
@@ -312,36 +462,48 @@ impl Volume {
             }
             for pos in s.valid..s.size {
                 let to = self.place(all, pos)?.0.ok_or_else(bad)?;
-                self.dev.write_all_at(&[0], to)?;
+                self.dev.0.write_all_at(&[0], to)?;
             }
             // Nur die untere Hälfte: Dahinter können die Prüfbytes des Sektors stehen
             let size = u32::try_from(s.size).map_err(|_| bad())?;
             let Data::Runs(mft) = &self.mft.data else { return Err(bad()) };
             let to = self.place(mft, at + a.at as u64 + 56)?.0.ok_or_else(bad)?;
-            self.dev.write_all_at(&size.to_le_bytes(), to)?;
+            self.dev.0.write_all_at(&size.to_le_bytes(), to)?;
             done += 1;
         }
         Ok(done)
     }
 }
 
-/// Liest einen Strom der Reihe nach.
+/// Liest einen Strom der Reihe nach, in großen Stücken.
 pub struct Reader {
     vol: Arc<Volume>,
     stream: Stream,
     at: u64,
+    held: Vec<u8>,
+    used: usize,
 }
+
+const PART: u64 = 1 << 20;
 
 impl Reader {
     pub fn new(vol: Arc<Volume>, stream: Stream) -> Self {
-        Self { vol, stream, at: 0 }
+        Self { vol, stream, at: 0, held: vec![], used: 0 }
     }
 }
 
 impl Read for Reader {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        let n = self.vol.read(&self.stream, self.at, b)?;
-        self.at += n as u64;
+        if self.used == self.held.len() {
+            let most = self.stream.size.saturating_sub(self.at).min(PART) as usize;
+            self.held.resize(most, 0);
+            self.used = self.vol.read(&self.stream, self.at, &mut self.held)?;
+            self.at += self.used as u64;
+            self.used = 0;
+        }
+        let n = b.len().min(self.held.len() - self.used);
+        b[..n].copy_from_slice(&self.held[self.used..][..n]);
+        self.used += n;
         Ok(n)
     }
 }
@@ -351,6 +513,7 @@ mod tests {
     use super::*;
 
     /// BASTION_TO=… (Laufwerk oder Abbild mit NTFS)
+    #[cfg(unix)]
     #[test]
     #[ignore = "braucht ein Laufwerk mit NTFS"]
     fn indexes() {

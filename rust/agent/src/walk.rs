@@ -4,11 +4,14 @@
 #[cfg_attr(unix, path = "walk/linux.rs")]
 mod os;
 
-#[cfg(unix)]
+#[allow(dead_code, reason = "jedes System braucht nur einen Teil")]
 pub mod mft;
 #[cfg(unix)]
 mod ntfs;
-#[cfg(unix)]
+#[cfg(windows)]
+mod raw;
+#[allow(dead_code, reason = "jedes System braucht nur einen Teil")]
+mod stream;
 mod wof;
 
 #[cfg(unix)]

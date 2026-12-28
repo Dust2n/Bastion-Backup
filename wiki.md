@@ -66,7 +66,7 @@ Bastion ist eine selbst gehostete, zentral verwaltete Backup-Lösung für Window
 
 ```
  Rechner (Agent) ──HTTPS, Zertifikat gepinnt──► Bastion-Server ──► Speicherziel(e)
-   Windows: VSS + BackupRead                     Weboberfläche, API      Chunks (dedupliziert,
+   Windows: VSS, NTFS direkt gelesen             Weboberfläche, API      Chunks (dedupliziert,
    Linux:   LVM/btrfs-Snapshot                   Zeitplanung, Rollout    komprimiert, verschlüsselt)
                                                  SQLite-Datenbank        snapshots/*.json
                                                  PXE (optional)          server-backup/*.bsb
@@ -670,13 +670,13 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 ### Wiederherstellungstest je System
 
-Unter **Wiederherstellung → Tests** wählen Administratoren System und Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest das neueste Backup der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Backups steht der Starttest am jeweiligen Gast zur Verfügung.
+Unter **Backups → Tests** wählen Administratoren System und Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest das neueste Backup der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Backups steht der Starttest am jeweiligen Gast zur Verfügung.
 
 Für **Systemabbild starten** benötigt der Testhost zusätzlich ein Rettungsnetz mit DHCP und Zugriff auf Bastion sowie das passende Rettungsmedium. Nur während der Wiederherstellung hat das Rettungssystem Netzwerkzugriff. Vor dem Start des wiederhergestellten Systems entfernt der Agent das Rettungsmedium und alle Netzwerkkarten. Die Testkopie bekommt zwei CPUs und 2 GiB RAM für Linux oder 4 GiB für Windows.
 
 ### Isolierter VM-Starttest
 
-Unter **Wiederherstellung → Tests** („VM starten“) können Administratoren das neueste Backup eines Gasts einmalig, täglich oder an einem Wochentag prüfen. Die Uhrzeit gilt in der angezeigten Serverzeitzone. Der Test folgt der VM-ID auch nach Umbenennungen.
+Unter **Backups → Tests** („VM starten“) können Administratoren das neueste Backup eines Gasts einmalig, täglich oder an einem Wochentag prüfen. Die Uhrzeit gilt in der angezeigten Serverzeitzone. Der Test folgt der VM-ID auch nach Umbenennungen.
 
 1. Einen Online-Testhost mit aktualisiertem Agent auswählen. Für Proxmox zusätzlich den Plattenspeicher festlegen. Hyper-V verwendet den lokalen Standardpfad ohne Clusterrolle.
 2. **Jetzt testen** oder **Zeitplan anlegen** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GiB Reserve.

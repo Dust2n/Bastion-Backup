@@ -10,7 +10,7 @@ import { rolloutPage } from './rollout.js';
 import { rescuePage } from './rescue.js';
 
 const pages = {
-  Wiederherstellung: { Tests: testsPage, 'Acronis-Import': acronisPage },
+  Backups: { Tests: testsPage, 'Acronis-Import': acronisPage },
   Verwaltung: { 'Agent-Verteilung': rolloutPage, Rettungssysteme: rescuePage },
 };
 

@@ -18,6 +18,10 @@ pub enum Place {
 }
 
 impl Place {
+    pub fn other_way(&mut self) -> bool {
+        false
+    }
+
     pub fn open(&self) -> io::Result<Box<dyn io::Read>> {
         let path = match self {
             Self::File(p) => p,
@@ -81,12 +85,13 @@ pub fn unicode(name: &[u8]) -> String {
 
 /// Liest alles unter `root`, aber keine anderen Dateisysteme. `windows`: Es
 /// ist ein Volume von Windows.
-pub fn walk<F, E>(windows: bool, root: &Path, skip: &Excludes, entry: F, error: E) -> io::Result<()>
+pub fn walk<F, E>(windows: bool, root: &Path, skip: &Excludes, entry: F, error: E) -> io::Result<Option<String>>
 where
     F: FnMut(Node, Option<Place>) -> bool,
     E: FnMut(&str, io::Error),
 {
-    if windows { ntfs::walk(root, skip, entry, error) } else { Walk { skip, entry, error, links: HashMap::new() }.run(root) }
+    if windows { ntfs::walk(root, skip, entry, error) } else { Walk { skip, entry, error, links: HashMap::new() }.run(root) }?;
+    Ok(None)
 }
 
 impl<F, E> Walk<'_, F, E>

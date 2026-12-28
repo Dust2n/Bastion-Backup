@@ -1464,13 +1464,11 @@ function Maintenance() {
             ],
           ]}
         />
-        <div className="actions left">
-          <Work
-            label="Rettungsmedien neu erstellen"
-            run={act.buildRescue}
-            disabled={!r?.can_build}
-          />
-        </div>
+        {r?.can_build && (
+          <div className="actions left">
+            <Work label="Rettungsmedien neu erstellen" run={act.buildRescue} />
+          </div>
+        )}
       </Block>
     </div>
   );

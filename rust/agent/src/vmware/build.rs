@@ -25,6 +25,9 @@ use std::time::{Duration, Instant};
 const SATA: &str = "VirtualAHCIController";
 /// Die letzten Plätze am ersten SATA-Controller gehören den CDs.
 const CDS: [usize; 2] = [28, 29];
+/// Bringt jeder ESXi mit. `MountToolsInstaller` nimmt dieselbe Datei, wirft sie
+/// aber beim nächsten Neustart wieder aus.
+const TOOLS: &str = "[] /usr/lib/vmware/isoimages/windows.iso";
 
 /// Anschluss einer Platte.
 #[derive(Clone, PartialEq, Debug)]
@@ -116,6 +119,27 @@ fn nic(i: usize, class: &str, network: &str, connected: bool, mac: Option<&str>)
         -200 - i as i64,
         esc(network),
         mac.unwrap_or_else(|| "<addressType>generated</addressType>".into())
+    ))
+}
+
+fn remove(d: &Node) -> String {
+    let device = format!("<device xsi:type=\"{}\"><key>{}</key></device>", d.class, d.text("key"));
+    format!("<deviceChange><operation>remove</operation>{device}</deviceChange>")
+}
+
+/// Ein PC kennt oft nur Tastatur und Maus am USB. Ohne diesen Controller hat
+/// die VM nur PS/2.
+fn usb() -> String {
+    add("<device xsi:type=\"VirtualUSBXHCIController\"><key>14000</key><busNumber>0</busNumber></device>")
+}
+
+/// Leeres Laufwerk, auch für die VMware Tools.
+fn empty_cd() -> String {
+    add(&format!(
+        "<device xsi:type=\"VirtualCdrom\"><key>-400</key><backing xsi:type=\"VirtualCdromRemotePassthroughBackingInfo\"><deviceName></deviceName>\
+         <exclusive>false</exclusive></backing><connectable><startConnected>false</startConnected><allowGuestControl>true</allowGuestControl>\
+         <connected>false</connected></connectable><controllerKey>15000</controllerKey><unitNumber>{}</unitNumber></device>",
+        CDS[0]
     ))
 }
 
@@ -264,7 +288,13 @@ impl<'a> Build<'a> {
         let disks: String = vm.disks.iter().zip(&self.places).enumerate().map(|(i, (d, p))| disk(i, d, p)).collect();
         // Die CDs brauchen auch ohne Platten einen SATA-Controller
         let cds = self.rescue().then(|| Place::sata(0, CDS[0]));
-        let devices = controllers(self.places.iter().chain(&cds)) + &disks + &self.nics();
+        let mut devices = controllers(self.places.iter().chain(&cds)) + &disks + &self.nics();
+        if !self.native {
+            devices += &usb();
+            if !self.rescue() {
+                devices += &empty_cd();
+            }
+        }
         // Sonst lehnt der Host Adressen aus seinem eigenen Bereich ab
         let free =
             |i| format!("<extraConfig><key>ethernet{i}.checkMACAddress</key><value xsi:type=\"xsd:string\">false</value></extraConfig>");
@@ -438,11 +468,11 @@ impl<'a> Build<'a> {
         let hw = self.devices()?;
         let mut spec = String::new();
         for d in hw.all("device").filter(|d| d.class == "VirtualCdrom" || is_nic(d)) {
-            let device = format!("<device xsi:type=\"{}\"><key>{}</key></device>", d.class, d.text("key"));
-            spec += &format!("<deviceChange><operation>remove</operation>{device}</deviceChange>");
+            spec += &remove(d);
         }
         let net = if self.opt.network.is_empty() { &self.opt.recovery_switch } else { &self.opt.network };
         spec += &nic(0, nic_class(""), net, !self.opt.network.is_empty(), None);
+        spec += &empty_cd();
         self.settled(|| self.reconfigure(&spec)).context("Rettungsmedium entfernen")?;
         self.remove_files();
         say!(self.rep, "Rettungsmedium, Auftrag und Wiederherstellungsnetz entfernt");
@@ -514,6 +544,14 @@ impl target::Build for Build<'_> {
             "<bootOptions><bootOrder xsi:type=\"VirtualMachineBootOptionsBootableDiskDevice\"><deviceKey>{key}</deviceKey></bootOrder></bootOptions>"
         );
         self.settled(|| self.reconfigure(&boot)).context("Startreihenfolge")?;
+        // Linux nimmt sie aus der eigenen Paketquelle
+        if self.windows && !self.native {
+            let old: String = hw.all("device").filter(|d| d.class == "VirtualCdrom").map(remove).collect();
+            match self.settled(|| self.reconfigure(&(old.clone() + &cd(CDS[0], TOOLS)))) {
+                Ok(()) => say!(self.rep, "CD mit den VMware Tools eingelegt, bitte in Windows installieren"),
+                Err(e) => say!(self.rep, "VMware Tools nicht eingelegt: {e:#}"),
+            }
+        }
         let what = format!("VM {} auf ESXi angelegt", self.opt.name);
         if !self.opt.start {
             return Ok(what);

@@ -1,4 +1,4 @@
-// Wiederherstellung › Tests: Backups in einer abgeschotteten VM starten
+// Backups › Tests: Backups in einer abgeschotteten VM starten
 // oder vollständig lesen, einmalig oder nach Zeitplan.
 import { h, api, state, note, field, options, jobState, openJob, table, button, dialog, confirm, toast } from './ui.js';
 import { bytes, when, days, scheduleText, testKind, isCheck, testHosts, networks } from './logic.js';
