@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useQuick } from "./app";
-import { date, kinds, now, size, type Snapshot } from "./model";
+import { byName, date, kinds, now, size, type Snapshot } from "./model";
 import { Verified } from "./Restore";
 import {
   Actions,
@@ -23,6 +23,7 @@ import {
   Note,
   Tabs,
   Two,
+  useSort,
 } from "./ui";
 
 export default function Backups() {
@@ -111,6 +112,7 @@ function Snapshots() {
   const { d, open } = useApp();
   const items = useSnapshotActions();
   const [state, filter] = useState("");
+  const sort = useSort("Zeitpunkt", { System: 1, Zeitpunkt: -1, Größe: -1 });
   const list = (d.snapshots ?? []).filter(
     (s) =>
       !state ||
@@ -123,10 +125,24 @@ function Snapshots() {
   return (
     <List
       heads={["System", "Zeitpunkt", "Größe", "Prüfung", "Aktionen"]}
+      sort={sort}
       find={(q) =>
-        list.filter((s) =>
-          [s.hostname, s.plan_name, s.note].join(" ").toLowerCase().includes(q),
-        )
+        list
+          .filter((s) =>
+            [s.hostname, s.plan_name, s.note]
+              .join(" ")
+              .toLowerCase()
+              .includes(q),
+          )
+          .sort(
+            (a, b) =>
+              sort.sign *
+                (sort.head === "System"
+                  ? byName(a.hostname, b.hostname)
+                  : sort.head === "Größe"
+                    ? a.bytes - b.bytes
+                    : a.time - b.time) || b.time - a.time,
+          )
       }
       empty="Noch keine Backups vorhanden."
       tools={

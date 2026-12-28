@@ -953,6 +953,26 @@ th {
   font-weight: 600;
   white-space: nowrap;
 }
+/* Klick auf den Spaltenkopf sortiert, der Pfeil steht nur an der gewählten Spalte */
+th > button {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+th > button:hover,
+th[aria-sort] > button {
+  color: var(--text);
+}
+th > button svg.lucide {
+  width: 0.875rem;
+  height: 0.875rem;
+  opacity: 0;
+}
+th[aria-sort] > button svg.lucide {
+  opacity: 1;
+}
+th[aria-sort="descending"] > button svg.lucide {
+  rotate: 180deg;
+}
 thead + tbody tr:first-child td {
   border-top: 0;
 }

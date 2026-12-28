@@ -324,6 +324,7 @@ Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritt
 - Ist ein Rechner zur geplanten Zeit aus, versucht der Server **Wake-on-LAN**. Sonst läuft das Backup, sobald er online ist.
 - **Gleichzeitige Backups** (Verwaltung → Allgemein) begrenzt die Last auf dem Server.
 - Sofort sichern: **Jetzt starten** im Menü eines Auftrags oder **Backup starten** im Menü eines Systems.
+- **Sortieren:** Unter **Backups** und **Systeme** sortiert ein Klick auf den Spaltenkopf, etwa nach Name oder Zeitpunkt. Ein zweiter Klick dreht die Reihenfolge um.
 - **Notiz:** Beim Starten eines Backups oder später unter **Backups** im Menü eines Backups, zum Beispiel „Vor dem Update“. Sie steht unter dem Namen, lässt sich suchen und erscheint auch bei der Auswahl zum Wiederherstellen und im Rettungssystem.
 - Unter **Backups** nimmt **Dauerhaft aufbewahren** ein Backup von der Aufbewahrung aus.
 

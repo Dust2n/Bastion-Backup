@@ -45,6 +45,7 @@ import {
   Online,
   State,
   Status,
+  useSort,
   type Item,
 } from "./ui";
 
@@ -127,6 +128,7 @@ export default function Systems({ filter }: { filter: string }) {
     page.flatMap(({ host, items, auto }) =>
       (expansion[host.id] ?? auto) ? [host, ...items] : [host],
     );
+  const sort = useSort("Name", { Name: 1, "Letztes Backup": -1 });
   const test = systemFilters[filter];
   const only = test && ((a: Agent) => test(d, a));
   return (
@@ -142,7 +144,8 @@ export default function Systems({ filter }: { filter: string }) {
       {chosen.length > 0 && <Bulk list={chosen} clear={() => select([])} />}
       <List<Group>
         onReset={() => toggle({})}
-        find={(q) => groupSystems(systems, q, only)}
+        sort={sort}
+        find={(q) => groupSystems(systems, q, only, sort)}
         empty={
           filter
             ? "Kein System passt zu dieser Auswahl."

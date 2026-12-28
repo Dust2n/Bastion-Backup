@@ -1,4 +1,4 @@
-import { now, type Agent, type Data, type Vm } from "./model";
+import { byName, now, type Agent, type Data, type Vm } from "./model";
 import { platformName } from "./Platform";
 
 type HostRecord = Agent & { vms?: Vm[] };
@@ -109,6 +109,8 @@ export function groupSystems(
   agents: Agent[],
   query: string,
   only?: (a: Agent) => boolean,
+  // Nach Name oder letztem Backup, 1: aufsteigend, -1: absteigend
+  sort = { head: "Name", sign: 1 },
 ) {
   const guests = new Map<string, Agent[]>();
   const hosts = new Set(agents.filter((a) => !a.parentId).map((a) => a.id));
@@ -133,7 +135,25 @@ export function groupSystems(
       .toLowerCase()
       .includes(term);
   }
-  const names = new Intl.Collator("de", { numeric: true });
+  // Ein Host ohne eigenes Backup steht dort, wo seine VMs stünden
+  const last = (host: Agent, items: Agent[] = []) => {
+    const own = [host, ...items].filter(imageable);
+    const times = (own[0] === host ? [host] : own).map(
+      (a) => a.last_backup || 0,
+    );
+    return Math[sort.sign > 0 ? "min" : "max"](...times);
+  };
+  const order = (a: Agent, b: Agent, ofA?: Agent[], ofB?: Agent[]) => {
+    const [x, y] = [last(a, ofA), last(b, ofB)];
+    if (sort.head !== "Name" && x !== y) {
+      // Was sich nicht sichern lässt, steht immer am Ende
+      if (!isFinite(x) || !isFinite(y)) return isFinite(x) ? -1 : 1;
+      return sort.sign * (x - y);
+    }
+    return (
+      (sort.head === "Name" ? sort.sign : 1) * byName(a.hostname, b.hostname)
+    );
+  };
   return roots
     .flatMap((host) => {
       const children = guests.get(host.id) ?? [];
@@ -147,7 +167,7 @@ export function groupSystems(
         ? [
             {
               host,
-              items,
+              items: items.sort((a, b) => order(a, b)),
               auto: !matched || !!only,
               section: sectionOf(host),
             },
@@ -157,7 +177,7 @@ export function groupSystems(
     .sort(
       (a, b) =>
         a.section.rank - b.section.rank ||
-        names.compare(a.section.name, b.section.name) ||
-        names.compare(a.host.hostname, b.host.hostname),
+        byName(a.section.name, b.section.name) ||
+        order(a.host, b.host, a.items, b.items),
     );
 }

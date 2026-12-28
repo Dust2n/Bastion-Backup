@@ -634,3 +634,4 @@ export function save(name: string, text: string, type = "application/json") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+export const byName = new Intl.Collator("de", { numeric: true }).compare;

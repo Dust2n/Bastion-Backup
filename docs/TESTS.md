@@ -127,6 +127,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 28.12.2026 | nach 0.8.0+rc21 | Hyper-V: Neustart mit fertiger VM und falschem Eintrag in der Liste | ✅ VM bleibt unberührt |
 | 28.12.2026 | nach 0.8.0+rc21 | ESXi 7.0.3: wie viel er für 1 GiB auf eine mitwachsende Platte schreibt, sieben Muster | 2 GiB beim ersten Schreiben, 1 GiB beim Überschreiben. Aus der VM nicht zu umgehen |
 | 28.12.2026 | nach 0.8.0+rc21 | Notiz zum Backup beim Starten und im Nachhinein | ✅ in Server- und Oberflächentest, Anzeige im Rettungssystem noch nicht am Gerät geprüft |
+| 28.12.2026 | nach 0.8.0+rc21 | Backups und Systeme über den Spaltenkopf sortieren | ✅ im Oberflächentest, Abschnitte bleiben stehen |
 | 27.12.2026 | nach 0.8.0+rc18 | Dasselbe Backup mit dem neuen Rettungssystem auf ESXi, Platte auf NFS | ✅ C: in 20:41 Minuten, Windows startet |
 | 27.12.2026 | nach 0.8.0+rc18 | Ordner mit 32.784 Einträgen mit `ntfs-3g` nachgebaut, in zwei Fassungen, die `chkdsk` beanstandet | ✅ nach der Korrektur beide ohne Befund, je Abbild ein geändertes Byte |
 | 27.12.2026 | nach 0.8.0+rc18 | Windows 11 (13,1 GiB, 98.019 Dateien) auf NTFS im Arbeitsspeicher zurückgespielt, vorher und nachher | ✅ 49,9 → 33,8 Sekunden. Inhalt, Rechte, Zeiten und Attribute von rund 8.500 Einträgen gleich. Für `WinSxS\Manifests` (25.000 Einträge) meldet `chkdsk` einen Indexfehler, auch bei der alten Fassung. Keine Datei betroffen, danach behoben |
