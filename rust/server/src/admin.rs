@@ -405,7 +405,8 @@ fn commands(s: &Server, token: &str) -> Result<Value> {
     let args = format!("install --server {url} --token {token} --fingerprint {print}");
     let mut out = json!({
         "windows": format!("bastion-agent.exe {args}"),
-        "linux": format!("d=$(mktemp -d) && curl -fsSk --pinnedpubkey 'sha256//{pin}' {url}/dl/agents/linux-amd64/bastion-agent -o \"$d/bastion-agent\" && chmod +x \"$d/bastion-agent\" && sudo \"$d/bastion-agent\" {args}; rm -rf \"$d\""),
+        // Über sh, denn fish und andere Shells verstehen `d=…` nicht
+        "linux": format!("sh -c 'd=$(mktemp -d) && curl -fsSk --pinnedpubkey \"sha256//{pin}\" {url}/dl/agents/linux-amd64/bastion-agent -o \"$d/bastion-agent\" && chmod +x \"$d/bastion-agent\" && sudo \"$d/bastion-agent\" {args}; rm -rf \"$d\"'"),
         "gpo": format!("\\\\SERVER\\Freigabe\\bastion-agent.exe {args}"),
     });
     let exe = lock(&s.binaries).get("windows-amd64").filter(|b| b.path.ends_with(".exe")).cloned();
