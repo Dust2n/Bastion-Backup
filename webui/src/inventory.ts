@@ -31,8 +31,8 @@ export function normalizeInventory(records: HostRecord[]) {
     });
 }
 
-// VMs, die auf dem Host gelöscht wurden. Sie stehen noch sieben Tage in der
-// Liste, der Host nennt sie dem Server nicht mehr
+// VMs mit Backups, die auf dem Host gelöscht wurden. Sie stehen noch sieben
+// Tage in der Liste, der Host nennt sie dem Server nicht mehr
 export const deletedVms = (records: HostRecord[]) =>
   records
     .filter((a) => !a.removed && !a.imported)
@@ -68,7 +68,7 @@ export const bareMetal = (a: Agent) =>
   (!!a.physical || platformName(a) === "Bare Metal");
 // Eine ausgeschaltete VM ist kein Ausfall
 export const isOffline = (a: Agent) =>
-  !!a.gone || (!a.online && !a.parentId && !a.away);
+  !a.gone && !a.online && !a.parentId && !a.away;
 // Ab diesem Zeitpunkt ist eine Sicherung aktuell. Für Laptops gilt ihre längere
 // Frist. 0 Tage schaltet die Frist ab, dann reicht irgendeine Sicherung
 export function dueSince(d: Data, a: Agent) {

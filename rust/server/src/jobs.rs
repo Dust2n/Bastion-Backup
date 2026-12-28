@@ -559,7 +559,7 @@ pub struct Row {
 
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Row>> {
     let sql = format!(
-        "SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE '?' END),COALESCE(a.os,''),COALESCE(a.os_version,''),
+        "SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE 'Entferntes System' END),COALESCE(a.os,''),COALESCE(a.os_version,''),
          COALESCE(a.vm_target,'')<>'',j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,COALESCE(j.message,''),j.files,j.bytes,j.total,j.snapshot_id,
          j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,
          COALESCE((SELECT id FROM jobs c WHERE c.retry_of=j.id AND c.retry_of>0),0),

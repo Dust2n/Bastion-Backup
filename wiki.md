@@ -620,7 +620,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 | Seite | Inhalt |
 |---|---|
 | Übersicht | Cluster, Nodes und Bare-Metal-Systeme mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, CPU, Arbeitsspeicher, Netzwerk und Festplatten des Servers in der letzten Stunde. Bei den Festplatten stehen Tempo, Auslastung der am stärksten beschäftigten Platte und Zugriffe je Sekunde (IO/s). Darunter die SMART-Werte |
-| Systeme | Nach Cluster gruppiert, VMs ausklappbar. Am Host gelöschte VMs stehen dort noch sieben Tage als „Gelöscht“, solange lässt sich ihr Backup von dort wiederherstellen. Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
+| Systeme | Nach Cluster gruppiert, VMs ausklappbar. Am Host gelöschte VMs mit Backups stehen dort noch sieben Tage als „Gelöscht“, solange lässt sich ihr Backup von dort wiederherstellen. Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
 | Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen. Der Filter **Wiederherstellungen** zeigt, welches Backup wann wohin zurückgespielt wurde. Ein Klick darauf nennt Quelle und Ziel mit Hardware und Seriennummer, **CSV exportieren** legt die Liste ab |
 | Aufträge | Aufträge anlegen, ändern und starten, Zeitplan |
 | Backups | Backup-Stände, Tests, Acronis-Import |

@@ -171,10 +171,7 @@ fn guests(s: &Server) -> Result<HashMap<String, String>> {
     Ok(all.into_iter().flat_map(|(macs, os)| macs.into_iter().map(move |m| (mac(&m), os.clone()))).collect())
 }
 
-/// So lange steht eine gelöschte VM noch bei ihrem Host.
-const SHOW_GONE: i64 = 7 * 86400;
-
-/// VMs je Host, nach Namen geordnet. Gelöschte nur eine Weile oder wenn es
+/// VMs je Host, nach Namen geordnet. Gelöschte nur, wenn es
 /// Sicherungen gibt.
 fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
     let (mut backups, guests) = (vm_backups(s, agent)?, guests(s)?);
@@ -190,15 +187,9 @@ fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
     })?;
     let mut out: HashMap<String, Vec<Value>> = HashMap::new();
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
-    // Im Cluster umgezogen: Ein anderer Host hat sie noch
-    let moved = |v: &Value| -> Result<bool> {
-        let sql = "SELECT COUNT(*) FROM vms WHERE gone=0 AND id=? AND name=? AND agent_id<>?";
-        Ok(s.db.count(sql, (text(v, "id"), text(v, "name"), text(v, "agent_id")))? > 0)
-    };
     for v in rows {
         let b = backups.remove(&(text(&v, "agent_id"), text(&v, "id"))).unwrap_or_default();
-        let gone = v["gone"].as_i64().unwrap_or(0);
-        if gone == 0 || !b.is_empty() || gone > now() - SHOW_GONE && !moved(&v)? {
+        if v["gone"] == 0 || !b.is_empty() {
             out.entry(text(&v, "agent_id")).or_default().push(with_backups(v, &b));
         }
     }

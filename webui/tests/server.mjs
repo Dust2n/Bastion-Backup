@@ -381,11 +381,12 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "admin",
     async ({ p, click, page }) => {
       await page("Systeme");
-      await click("Offline 2");
+      await p.locator("tr", { hasText: "host" }).getByText("1 VM").click();
       const row = p.locator("tr.guest", { hasText: "weg" });
       assert.match(await row.innerText(), /Gelöscht/);
       assert.equal(await row.locator("input").count(), 0);
-      assert.equal(await p.locator("tr.guest").count(), 1);
+      assert.equal(await p.locator("tr.guest").count(), 2);
+      await p.getByText("Offline 1").waitFor();
       await row.getByRole("button", { name: "Aktionen weg" }).click();
       const menu = p.locator("[popover]:popover-open");
       assert.equal(
