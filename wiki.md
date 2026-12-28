@@ -197,6 +197,8 @@ Für Rechner, auf die der Server nicht zugreifen kann oder soll:
 
 Das Zielsystem muss die Adresse im Befehl erreichen. Unter Windows verwendet der Befehl `curl.exe` mit `--pinnedpubkey`, prüft zusätzlich die SHA-256-Prüfsumme und installiert den Agent als Dienst. Der Befehl enthält einen vertraulichen Installationscode und lässt sich nach dem Schließen nicht erneut anzeigen.
 
+Ist auf dem System schon ein Agent installiert, behält er seinen Zugang, solange der Server ihn kennt. Einem neu aufgesetzten Server meldet er sich neu an.
+
 Schlägt die Anmeldung des Agents fehl, diagnostiziert der Installer selbst: DNS, TCP-Verbindung zum Server, TLS/Proxy, Zertifikats-Fingerabdruck.
 
 ### GPO, Intune
@@ -308,7 +310,7 @@ Inhalt eines Speicherziels:
 
 Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritte:
 
-1. **Systeme:** Name vergeben, ganze Systeme oder einzelne Ordner wählen und Systeme oder einzelne VMs auswählen. Bei einem Host nimmt **Alle VMs, auch künftige** jede neue VM von selbst auf. Den Host selbst nur auswählen, wenn auch sein eigenes System gesichert werden soll. Das enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
+1. **Systeme:** Name vergeben, ganze Systeme oder einzelne Ordner wählen und Systeme oder einzelne VMs auswählen. Bei einem Host nimmt **Alle VMs, auch künftige** jede neue VM von selbst auf. Zieht eine VM im Cluster auf einen anderen Host um, bleibt sie im Auftrag. Den Host selbst nur auswählen, wenn auch sein eigenes System gesichert werden soll. Das enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
 2. **Speicherziel:** Wohin gesichert wird.
 3. **Zeitplan:** manuell, einmalig, stündlich bis monatlich, nach einem anderen Auftrag oder als Cron-Ausdruck (`0 22 * * *` = täglich 22:00). Es gilt die Zeit des Servers.
 4. **Aufbewahrung:** eine feste Anzahl oder das GFS-Prinzip mit täglichen, wöchentlichen und monatlichen Ständen. Ohne Anzahl bleiben alle Backups erhalten.

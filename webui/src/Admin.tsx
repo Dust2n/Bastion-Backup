@@ -768,6 +768,7 @@ const events: Record<string, [string, string]> = {
   user_create: ["Benutzer", "Benutzer angelegt"],
   user_role: ["Benutzer", "Rolle geändert"],
   user_delete: ["Benutzer", "Benutzer entfernt"],
+  vm_moved: ["System", "VM umgezogen"],
   backup_now: ["Backup", "Backup gestartet"],
   backup_retry: ["Backup", "Backup wiederholt"],
   job_cancel: ["Backup", "Vorgang abgebrochen"],
