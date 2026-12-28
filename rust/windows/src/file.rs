@@ -65,7 +65,8 @@ pub struct Info {
 /// 1970 in der Zählung von Windows (100 ns seit 1601).
 const EPOCH: i64 = 116_444_736_000_000_000;
 
-fn to_ns(t: i64) -> i64 {
+/// Zeit von Windows in Nanosekunden seit 1970.
+pub fn to_ns(t: i64) -> i64 {
     if t == 0 { 0 } else { (t - EPOCH).saturating_mul(100) }
 }
 
@@ -114,7 +115,11 @@ pub struct Found {
     pub attributes: u32,
     /// Art der Verknüpfung.
     pub tag: u32,
+    /// Nummer auf dem Volume, 0 für unbekannt.
+    pub id: u64,
 }
+
+const NO_MORE_FILES: i32 = 18;
 
 /// Inhalt des Ordners, ohne Reihenfolge.
 pub fn list(dir: &Path) -> io::Result<Vec<Found>> {
@@ -130,14 +135,49 @@ pub fn list(dir: &Path) -> io::Result<Vec<Found>> {
             let n = d.cFileName.iter().position(|c| *c == 0).unwrap_or(d.cFileName.len());
             let name = OsString::from_wide(&d.cFileName[..n]);
             if name != "." && name != ".." {
-                out.push(Found { name, short: text(&d.cAlternateFileName), attributes: d.dwFileAttributes, tag: d.dwReserved0 });
+                out.push(Found { name, short: text(&d.cAlternateFileName), attributes: d.dwFileAttributes, tag: d.dwReserved0, id: 0 });
             }
             if FindNextFileW(h, &mut d) == 0 {
                 let e = io::Error::last_os_error();
                 FindClose(h);
-                const NO_MORE_FILES: i32 = 18;
                 return if e.raw_os_error() == Some(NO_MORE_FILES) { Ok(out) } else { Err(e) };
             }
+        }
+    }
+}
+
+/// Wie `list`, mit der Nummer jeder Datei. Nicht jedes Dateisystem kennt sie.
+pub fn list_ids(dir: &Path) -> io::Result<Vec<Found>> {
+    let f = open(dir, LIST, SHARE_ALL, EXISTING, BACKUP)?;
+    let (mut out, mut buf) = (vec![], vec![0_u64; 8 << 10]); // passend ausgerichtet
+    let at = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+    loop {
+        // SAFETY: `buf` hat die genannte Größe
+        let r = check(unsafe {
+            GetFileInformationByHandleEx(raw(&f), FileIdBothDirectoryInfo, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32)
+        });
+        match r {
+            Err(e) if e.raw_os_error() == Some(NO_MORE_FILES) => return Ok(out),
+            r => r?,
+        }
+        let mut p: *const u8 = buf.as_ptr().cast();
+        loop {
+            // SAFETY: Windows reiht vollständige Einträge aneinander, jeder auf 8 Byte ausgerichtet
+            let (d, name) = unsafe {
+                let d = &*p.cast::<FILE_ID_BOTH_DIR_INFO>();
+                (d, std::slice::from_raw_parts(p.add(at).cast::<u16>(), d.FileNameLength as usize / 2))
+            };
+            let name = OsString::from_wide(name);
+            if name != "." && name != ".." {
+                let short = String::from_utf16_lossy(&d.ShortName[..(d.ShortNameLength.max(0) as usize / 2).min(12)]);
+                let tag = if d.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 { 0 } else { d.EaSize };
+                out.push(Found { name, short, attributes: d.FileAttributes, tag, id: d.FileId as u64 });
+            }
+            if d.NextEntryOffset == 0 {
+                break;
+            }
+            // SAFETY: Der nächste Eintrag liegt noch in `buf`
+            p = unsafe { p.add(d.NextEntryOffset as usize) };
         }
     }
 }

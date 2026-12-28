@@ -236,7 +236,11 @@ impl Run<'_> {
                 s.spawn(move || {
                     let mut ch = Chunker::default();
                     for mut j in todo {
-                        let r = content(&mut j.node, &j.place, &mut ch, up, read);
+                        let mut r = content(&mut j.node, &j.place, &mut ch, up, read);
+                        if r.is_err() && !up.failed() && j.place.other_way() {
+                            (j.node.chunks, j.node.inline, j.node.stream_size) = (vec![], None, 0);
+                            r = content(&mut j.node, &j.place, &mut ch, up, read);
+                        }
                         let _ = j.done.send((j.node, r));
                     }
                 });
@@ -303,7 +307,11 @@ impl Run<'_> {
                 show(vol, unread, &node.path);
                 tree.write(&node, up)?;
             }
-            walk.join().expect("Durchlauf abgestürzt").with_context(|| format!("Quelle {} nicht lesbar", root.display()))
+            let hint = walk.join().expect("Durchlauf abgestürzt").with_context(|| format!("Quelle {} nicht lesbar", root.display()))?;
+            if let Some(why) = hint.filter(|_| vol.fs.eq_ignore_ascii_case("ntfs")) {
+                say!(rep, "Langsamer, alles nur über Windows gelesen: {why}");
+            }
+            Ok(())
         })?;
         vol.tree = tree.finish(up)?;
         vol.errors = errors.into_inner();

@@ -66,7 +66,7 @@ Bastion ist eine selbst gehostete, zentral verwaltete Backup-Lösung für Window
 
 ```
  Rechner (Agent) ──HTTPS, Zertifikat gepinnt──► Bastion-Server ──► Speicherziel(e)
-   Windows: VSS + BackupRead                     Weboberfläche, API      Chunks (dedupliziert,
+   Windows: VSS, NTFS direkt gelesen             Weboberfläche, API      Chunks (dedupliziert,
    Linux:   LVM/btrfs-Snapshot                   Zeitplanung, Rollout    komprimiert, verschlüsselt)
                                                  SQLite-Datenbank        snapshots/*.json
                                                  PXE (optional)          server-backup/*.bsb

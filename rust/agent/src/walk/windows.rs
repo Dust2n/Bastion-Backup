@@ -2,9 +2,11 @@
 //! von `BackupRead` mit Rechten, Daten und weiteren Strömen. Auch Ordner und
 //! Verknüpfungen haben einen.
 //!
-//! Windows braucht für die Angaben zu einer Datei fast eine Millisekunde. Acht
-//! Threads holen sie im Voraus, `entry` bekommt trotzdem alles der Reihe nach.
+//! Aus einem Snapshot liest [`Raw`] Angaben und Inhalt selbst. Windows braucht
+//! allein für die Angaben zu einer Datei fast eine Millisekunde. Acht Threads
+//! holen sie im Voraus, `entry` bekommt trotzdem alles der Reihe nach.
 
+use super::raw::Raw;
 use crate::exclude::Excludes;
 use crate::system::attribute::{DIRECTORY, ENCRYPTED, REPARSE, SPARSE};
 use crate::system::verbatim;
@@ -13,6 +15,7 @@ use bastion_windows::file::{self, AUDIT, BACKUP, BackupReader, CONTROL, EXISTING
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::{io, thread};
 
 /// Von Windows komprimierte und deduplizierte Dateien liest man durch den
@@ -29,20 +32,37 @@ const AHEAD: usize = 64;
 pub struct Place {
     path: PathBuf,
     flags: u32,
+    /// Damit geht es ohne Windows.
+    raw: Option<(Arc<Raw>, u64)>,
 }
 
 impl Place {
     fn new(path: PathBuf, follow: bool) -> Self {
-        Self { path, flags: BACKUP | if follow { 0 } else { NO_FOLLOW } }
+        Self { path, flags: BACKUP | if follow { 0 } else { NO_FOLLOW }, raw: None }
     }
 
-    pub fn open(&self) -> io::Result<BackupReader> {
+    pub fn open(&self) -> io::Result<Box<dyn io::Read>> {
+        if let Some((raw, id)) = &self.raw
+            && let Ok(r) = raw.read(*id)
+        {
+            return Ok(r);
+        }
         let with = |access| file::open(&self.path, access, SHARE_ALL, EXISTING, self.flags | SEQUENTIAL);
         // Ohne das Recht dafür bleibt die Überwachungsliste weg
-        with(READ | CONTROL | AUDIT).or_else(|_| with(READ | CONTROL)).map(BackupReader::new)
+        with(READ | CONTROL | AUDIT).or_else(|_| with(READ | CONTROL)).map(|f| Box::new(BackupReader::new(f)) as _)
+    }
+
+    /// Nach einem Fehler: Gibt es noch einen Weg zum Inhalt?
+    pub fn other_way(&mut self) -> bool {
+        self.raw.take().is_some()
     }
 
     fn info(&self) -> io::Result<file::Info> {
+        if let Some((raw, id)) = &self.raw
+            && let Ok(i) = raw.info(*id)
+        {
+            return Ok(i);
+        }
         file::info(&file::open(&self.path, file::ATTRIBUTES, SHARE_ALL, EXISTING, self.flags)?)
     }
 }
@@ -78,7 +98,7 @@ enum Listing {
     Large(Vec<Found>),
 }
 
-fn items(skip: &Excludes, abs: &Path, rel: &str, all: Vec<Found>) -> Vec<Item> {
+fn items(raw: Option<&Arc<Raw>>, skip: &Excludes, abs: &Path, rel: &str, all: Vec<Found>) -> Vec<Item> {
     let one = |found: Found| {
         let name = found.name.to_string_lossy();
         let rel = if rel.is_empty() { name.into_owned() } else { format!("{rel}/{name}") };
@@ -87,7 +107,8 @@ fn items(skip: &Excludes, abs: &Path, rel: &str, all: Vec<Found>) -> Vec<Item> {
         }
         let has = |a| found.attributes & a != 0;
         let follow = has(REPARSE) && !has(DIRECTORY) && FILTERED.contains(&found.tag);
-        let place = Place::new(abs.join(&found.name), follow);
+        let mut place = Place::new(abs.join(&found.name), follow);
+        place.raw = raw.filter(|_| found.id != 0).map(|r| (r.clone(), found.id));
         let info = if has(ENCRYPTED) && !has(DIRECTORY) {
             Err(io::Error::other("EFS-verschlüsselte Datei wird nicht gesichert"))
         } else {
@@ -98,10 +119,11 @@ fn items(skip: &Excludes, abs: &Path, rel: &str, all: Vec<Found>) -> Vec<Item> {
     all.into_iter().filter_map(one).collect()
 }
 
-fn list(skip: &Excludes, abs: &Path, rel: &str) -> io::Result<Listing> {
-    let mut all = file::list(abs)?;
+fn list(raw: Option<&Arc<Raw>>, skip: &Excludes, abs: &Path, rel: &str) -> io::Result<Listing> {
+    let ids = raw.and_then(|_| file::list_ids(abs).ok());
+    let mut all = ids.map_or_else(|| file::list(abs), Ok)?;
     all.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    Ok(if all.len() > PART { Listing::Large(all) } else { Listing::Small(items(skip, abs, rel, all)) })
+    Ok(if all.len() > PART { Listing::Large(all) } else { Listing::Small(items(raw, skip, abs, rel, all)) })
 }
 
 struct Walk<F, E> {
@@ -124,7 +146,8 @@ fn node(rel: String, i: &file::Info) -> Node {
     }
 }
 
-pub fn walk<F, E>(_windows: bool, root: &Path, skip: &Excludes, mut entry: F, error: E) -> io::Result<()>
+/// Liefert, warum es nur mit Windows ging.
+pub fn walk<F, E>(_windows: bool, root: &Path, skip: &Excludes, mut entry: F, error: E) -> io::Result<Option<String>>
 where
     F: FnMut(Node, Option<Place>) -> bool,
     E: FnMut(&str, io::Error),
@@ -135,8 +158,14 @@ where
     let place = Place::new(root.clone(), false);
     let n = Node { kind: Kind::Dir, ..node(String::new(), &place.info()?) };
     if !entry(n, Some(place)) {
-        return Ok(());
+        return Ok(None);
     }
+    let (raw, why) = match Raw::of(&root) {
+        Some(Ok(r)) => (Some(Arc::new(r)), None),
+        Some(Err(e)) => (None, Some(e.to_string())),
+        None => (None, None),
+    };
+    let raw = raw.as_ref();
     let (tasks, todo) = unbounded::<Task>();
     thread::scope(|s| {
         for _ in 0..THREADS {
@@ -145,8 +174,8 @@ where
                 // Bricht der Durchlauf ab, holt niemand mehr etwas ab
                 for t in todo {
                     match t {
-                        Task::List(abs, rel, to) => _ = to.send(list(skip, &abs, &rel)),
-                        Task::Info(abs, rel, all, to) => _ = to.send(items(skip, &abs, &rel, all)),
+                        Task::List(abs, rel, to) => _ = to.send(list(raw, skip, &abs, &rel)),
+                        Task::Info(abs, rel, all, to) => _ = to.send(items(raw, skip, &abs, &rel, all)),
                     }
                 }
             });
@@ -155,7 +184,7 @@ where
         let all = w.fetch(&root, "");
         w.dir(&root, "", &all);
     });
-    Ok(())
+    Ok(why)
 }
 
 /// Die Einträge eines Ordners der Reihe nach.
@@ -265,6 +294,7 @@ where
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::Read;
 
     #[test]
     fn in_order() {
@@ -308,5 +338,98 @@ mod tests {
         walk(true, &root, &skip, stop, |_, _| ()).unwrap();
         assert_eq!(n, 500, "Abbruch hält sofort an");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Vergleicht jede Datei eines Snapshots mit dem, was Windows dazu sagt.
+    /// `BASTION_SNAPSHOT=\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\Users`
+    #[test]
+    #[ignore = "braucht einen Snapshot"]
+    fn same_as_windows() {
+        let root = std::env::var("BASTION_SNAPSHOT").unwrap();
+        let (tx, rx) = bounded::<(Node, Place)>(1000);
+        let read = |r: io::Result<Box<dyn io::Read>>| -> Result<Vec<u8>, String> {
+            let (mut b, mut h) = (vec![], vec![]);
+            let mut r = r.map_err(|e| e.to_string())?;
+            loop {
+                let n = (&mut r).take(64 << 20).read_to_end(&mut b).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    return Ok(h);
+                }
+                if n < 4096 && h.is_empty() {
+                    h.append(&mut b);
+                } else {
+                    h.extend(bastion_core::model::Id::of(&b).0);
+                    b.clear();
+                }
+            }
+        };
+        let sum = std::sync::Mutex::new((0, 0, [0.0; 4], HashMap::<String, (usize, String)>::new()));
+        thread::scope(|s| {
+            for _ in 0..THREADS {
+                let (rx, sum) = (rx.clone(), &sum);
+                s.spawn(move || {
+                    for (n, mut p) in rx {
+                        let Some((raw, id)) = p.raw.clone() else { continue };
+                        let mut took = [0.0; 4];
+                        let mut time = |i: usize, t: std::time::Instant| took[i] = t.elapsed().as_secs_f64();
+                        let t = std::time::Instant::now();
+                        let i = raw.info(id);
+                        time(0, t);
+                        let t = std::time::Instant::now();
+                        let r = read(raw.read(id).map(|r| r as _));
+                        time(1, t);
+                        p.other_way();
+                        let t = std::time::Instant::now();
+                        // Die Größe eines Ordners steht nicht im Backup
+                        let i2 = p.info().map(|i| file::Info { size: if n.kind == Kind::Dir { 0 } else { i.size }, ..i });
+                        time(2, t);
+                        let t = std::time::Instant::now();
+                        let r2 = read(p.open());
+                        time(3, t);
+                        let mut what = vec![];
+                        match (&i, &i2) {
+                            (Ok(a), Ok(b)) if format!("{a:?}") != format!("{b:?}") => what.push(format!("Angaben|{a:?} statt {b:?}")),
+                            (Err(e), _) => what.push(format!("Angaben nur über Windows|{e}")),
+                            _ => (),
+                        }
+                        match (&r, &r2) {
+                            (Ok(a), Ok(b)) if a != b => what.push(format!(
+                                "Inhalt|{} statt {} Byte {:?} statt {:?}",
+                                a.len(),
+                                b.len(),
+                                &a[..a.len().min(400)],
+                                &b[..b.len().min(400)]
+                            )),
+                            (Err(e), _) => what.push(format!("Inhalt nur über Windows: {e}|{:?}", r2.as_ref().map(Vec::len))),
+                            (Ok(_), Err(e)) => what.push(format!("Windows kann es nicht: {e}|")),
+                            _ => (),
+                        }
+                        let mut s = sum.lock().unwrap();
+                        s.0 += 1;
+                        s.1 += n.size;
+                        (0..4).for_each(|i| s.2[i] += took[i]);
+                        for w in what {
+                            let (k, more) = w.split_once('|').unwrap();
+                            let e = s.3.entry(k.into()).or_insert_with(|| (0, format!("{} {:x}: {more}", n.path, n.mode)));
+                            e.0 += 1;
+                        }
+                    }
+                });
+            }
+            drop(rx);
+            let skip = Excludes::new(true);
+            let hint =
+                walk(true, Path::new(&root), &skip, |n, p| p.is_none_or(|p| tx.send((n, p)).is_ok()), |p, e| println!("FEHLER {p}: {e}"));
+            println!("{hint:?}");
+            drop(tx);
+        });
+        let (n, bytes, took, bad) = sum.into_inner().unwrap();
+        println!(
+            "{n} Einträge, {bytes} Byte. Sekunden aller Threads: Angaben {:.1}, Inhalt {:.1}, über Windows {:.1} und {:.1}",
+            took[0], took[1], took[2], took[3]
+        );
+        for (k, (n, first)) in bad {
+            println!("{n} × {k}: {first}");
+        }
     }
 }
