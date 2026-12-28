@@ -122,6 +122,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 28.12.2026 | nach 0.8.0+rc20 | Direkt gelesenes Backup mit dem Rettungssystem zurückgespielt, daraus offline neu gesichert, dann gestartet | ✅ Windows startet, Dateisystem ohne Befund, Prüfsummen von über 130.000 Dateien gleich. Das Offline-Backup übertrug 43 MiB von 40,8 GiB neu. ❌ Dateien mit alter NTFS-Komprimierung liegen danach unkomprimiert da |
 | 28.12.2026 | nach 0.8.0+rc21 | Nächtliche Prüfung: wartet auf laufende Aufträge, liest danach jedes fällige Pack einmal, ältere Backups bekommen ihre Kurzprüfung nach | ✅ im Servertest |
 | 28.12.2026 | nach 0.8.0+rc21 | Am Host gelöschte VM ohne Backup | ✅ verschwindet sofort aus der Liste und zählt nicht als offline |
+| 28.12.2026 | nach 0.8.0+rc21 | Hyper-V: Agent beim Schreiben der Platte hart beendet | ✅ nach dem Neustart Platte gelöst, Ordner weg |
+| 28.12.2026 | nach 0.8.0+rc21 | Hyper-V: Host während der Wiederherstellung eines Systems hart zurückgesetzt | ✅ drei Sekunden nach dem Start des Agents VM, Platten und Ordner weg |
+| 28.12.2026 | nach 0.8.0+rc21 | Hyper-V: Neustart mit fertiger VM und falschem Eintrag in der Liste | ✅ VM bleibt unberührt |
+| 28.12.2026 | nach 0.8.0+rc21 | ESXi 7.0.3: wie viel er für 1 GiB auf eine mitwachsende Platte schreibt, sieben Muster | 2 GiB beim ersten Schreiben, 1 GiB beim Überschreiben. Aus der VM nicht zu umgehen |
 | 27.12.2026 | nach 0.8.0+rc18 | Dasselbe Backup mit dem neuen Rettungssystem auf ESXi, Platte auf NFS | ✅ C: in 20:41 Minuten, Windows startet |
 | 27.12.2026 | nach 0.8.0+rc18 | Ordner mit 32.784 Einträgen mit `ntfs-3g` nachgebaut, in zwei Fassungen, die `chkdsk` beanstandet | ✅ nach der Korrektur beide ohne Befund, je Abbild ein geändertes Byte |
 | 27.12.2026 | nach 0.8.0+rc18 | Windows 11 (13,1 GiB, 98.019 Dateien) auf NTFS im Arbeitsspeicher zurückgespielt, vorher und nachher | ✅ 49,9 → 33,8 Sekunden. Inhalt, Rechte, Zeiten und Attribute von rund 8.500 Einträgen gleich. Für `WinSxS\Manifests` (25.000 Einträge) meldet `chkdsk` einen Indexfehler, auch bei der alten Fassung. Keine Datei betroffen, danach behoben |

@@ -415,6 +415,8 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 
 **Arbeitsspeicher:** Der Dialog zeigt, wie viel der Host höchstens vergeben kann. Bei Hyper-V ist das weniger, als Windows frei nennt, weil Hyper-V einen Teil für den Host zurückhält.
 
+**Abgebrochen?** Scheitert die Wiederherstellung, entfernt Bastion die halb angelegte VM samt Platten. Geht ein Hyper-V-Host mittendrin aus, holt der Agent das nach seinem nächsten Start nach. Fertige VMs und Ordner, die Bastion nicht selbst angelegt hat, bleiben unberührt.
+
 Ziel ist ein Hyper-V- oder Proxmox-Host mit Agent. Auch ein gesichertes physisches System lässt sich so als VM starten. Welche Quelle zu welchem Ziel passt: [VMs und Systemabbilder](docs/WIEDERHERSTELLUNG.md).
 
 ### Exportdatei: Backup ohne Verbindung zum Server
