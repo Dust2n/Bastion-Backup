@@ -206,11 +206,12 @@ export default function RestoreWizard({
     rescued && source && oldRescue(rescue, windows && kind === "system");
   function pickHost(t: Target) {
     const nets = t.target.switches ?? t.target.bridges ?? [];
+    const fast = t.target.storages?.find((s) => s.ssd && s.free > needed);
     setVm((v) => ({
       ...v,
       agent: t.agent_id,
       network: "",
-      storage: t.target.storages?.[0]?.name ?? "",
+      storage: (fast ?? t.target.storages?.[0])?.name ?? "",
       csv: t.target.csvs?.[0]?.id ?? "",
       memory: Math.min(v.memory, Math.max(2, mostMemory(t))),
       recovery: nets[0] ?? "",
@@ -664,6 +665,8 @@ export default function RestoreWizard({
                               {host.target.storages.map((s) => (
                                 <option key={s.name} value={s.name}>
                                   {s.name}
+                                  {s.ssd !== undefined &&
+                                    ` · ${s.ssd ? "SSD" : "Festplatte"}`}
                                   {s.free ? ` · ${size(s.free)} frei` : ""}
                                 </option>
                               ))}

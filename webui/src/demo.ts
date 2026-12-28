@@ -572,7 +572,10 @@ export function demoTargets(d: Data): Target[] {
                 kind: "vmware",
                 image_vm: true,
                 bridges: ["VM Network", "Restore-Test"],
-                storages: [{ name: "vsan-01", type: "VMFS", free: 6.4e12 }],
+                storages: [
+                  { name: "vsan-01", type: "VMFS", free: 6.4e12, ssd: true },
+                  { name: "archiv", type: "VMFS", free: 9.1e12, ssd: false },
+                ],
               }
             : {
                 kind: "hyperv",

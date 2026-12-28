@@ -65,6 +65,9 @@ pub struct Storage {
     #[serde(rename = "type")]
     pub kind: String,
     pub free: i64,
+    /// SSD oder Festplatte? Nur, wenn der Host es sagt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssd: Option<bool>,
 }
 
 /// Was der Host anbietet.

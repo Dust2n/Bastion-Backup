@@ -33,7 +33,8 @@ for t in debootstrap cpio zstd grub-mkimage xorriso mformat; do command -v $t >/
 
 WORK=$(mktemp -d /tmp/bastion-rescue.XXXX)
 ROOT="$WORK/root" NETZ="$WORK/netz"
-trap 'umount "$ROOT/dev/null" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+BAU="$WORK/bau" HIER=$(cd "$(dirname "$0")" && pwd)
+trap 'umount "$ROOT/dev/null" "$BAU/dev/null" "$BAU/proc" 2>/dev/null || true; rm -rf --one-file-system "$WORK"' EXIT
 BOOT="$WORK/boot"
 mkdir -p "$OUT"
 
@@ -70,8 +71,38 @@ else
     rm "$d"
   done
   rm -rf "$ROOT"/var/cache/apt/* "$ROOT"/var/lib/apt/lists/*
+
+  # Das Paket von Debian mit seinen Sicherheitsupdates, nur mit unserem Patch
+  echo "== ntfs-3g mit Patch"
+  cp -a "$ROOT" "$BAU"
+  mount --bind /dev/null "$BAU/dev/null"
+  mount -t proc proc "$BAU/proc"
+  for q in deb deb-src; do
+    echo "$q $MIRROR $SUITE main"
+    echo "$q http://security.debian.org/debian-security $SUITE-security main"
+  done > "$BAU/etc/apt/sources.list"
+  cp "$HIER/ntfs-3g.patch" "$BAU/"
+  chroot "$BAU" sh -ec '
+    export DEBIAN_FRONTEND=noninteractive DEB_BUILD_OPTIONS="nocheck noautodbgsym parallel=$(nproc)"
+    apt-get -qq update
+    apt-get -qq install --no-install-recommends dpkg-dev patch
+    apt-get -qq build-dep --no-install-recommends ntfs-3g
+    mkdir /quelle && cd /quelle && apt-get -qq source ntfs-3g
+    cd ntfs-3g-*/ && patch -p1 < /ntfs-3g.patch
+    v=$(dpkg-parsechangelog -S Version)
+    sed -i "1s/($v)/($v+bastion1)/" debian/changelog
+    dpkg-buildpackage -b -uc -us
+    rm -rf /debs && mkdir /debs && cp ../ntfs-3g_*.deb ../libntfs-3g8*_*.deb /debs'
+  umount "$BAU/dev/null" "$BAU/proc"
+  cp "$BAU"/debs/*.deb "$ROOT/tmp/"
+  mount --bind /dev/null "$ROOT/dev/null"
+  chroot "$ROOT" sh -ec 'dpkg -i /tmp/*.deb && rm /tmp/*.deb'
+  umount "$ROOT/dev/null"
+  mkdir -p "$WORK/quellen"
+  cp "$BAU"/quelle/*.dsc "$BAU"/quelle/*.tar.* "$BAU/ntfs-3g.patch" "$WORK/quellen/"
+  rm -rf --one-file-system "$BAU"
   if [ -n "$BASIS" ]; then
-    tar --zstd -C "$WORK" --one-file-system -cpf "$BASIS.neu" root boot netz pakete
+    tar --zstd -C "$WORK" --one-file-system -cpf "$BASIS.neu" root boot netz pakete quellen
     mv "$BASIS.neu" "$BASIS"
   fi
 fi
@@ -145,6 +176,7 @@ dpkg-query --admindir="$ROOT/var/lib/dpkg" -W --showformat='${Package} ${Version
   echo "Dieses Medium enthält Pakete von Debian. Zu jedem stehen hier"
   echo "Name, Version, Quellpaket und dessen Version. Die Quellen gibt es dauerhaft unter"
   echo "https://snapshot.debian.org/package/QUELLPAKET/VERSION/"
+  echo "ntfs-3g ist mit ntfs-3g.patch geändert, sein Quelltext liegt im Ordner quellen."
   echo
   LC_ALL=C sort "$WORK/pakete"
   echo
@@ -153,6 +185,7 @@ dpkg-query --admindir="$ROOT/var/lib/dpkg" -W --showformat='${Package} ${Version
 mkdir "$WORK/doc"
 for d in "$ROOT" "$BOOT" "$NETZ"; do (cd "$d/usr/share/doc" && find . -name 'copyright*' ! -type d -exec cp --parents -L -t "$WORK/doc" {} + 2>/dev/null) || true; done
 cp -r "$ROOT/usr/share/common-licenses" "$WORK/doc/"
+cp -r "$WORK/quellen" "$ISOD/lizenzen/"
 tar -C "$WORK/doc" --sort=name --owner=0 --group=0 -czf "$ISOD/lizenzen/lizenzen.tar.gz" .
 
 echo "== Verkleinern"

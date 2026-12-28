@@ -409,7 +409,7 @@ export type Target = {
     image_vm?: boolean;
     switches?: string[];
     bridges?: string[];
-    storages?: { name: string; type: string; free: number }[];
+    storages?: { name: string; type: string; free: number; ssd?: boolean }[];
     csvs?: { id: string; path: string; free: number }[];
     memory?: number;
     memory_max?: number;

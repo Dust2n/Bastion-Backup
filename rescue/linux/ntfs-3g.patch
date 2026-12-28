@@ -1,0 +1,18 @@
+Kein Abstand zwischen neuen Dateien.
+
+ntfs-3g lässt nach jeder neuen Datei 16 MiB frei, damit sie später wachsen
+kann. Beim Zurückspielen wächst keine. Der Abstand verstreut nur kleine Dateien
+über die ganze Platte: Festplatten müssen ständig springen, und virtuelle
+Platten, die mitwachsen, belegen für jede Datei einen eigenen Block.
+
+--- a/libntfs-3g/lcnalloc.c
++++ b/libntfs-3g/lcnalloc.c
+@@ -53,7 +53,7 @@
+  * formula as the function of the number of extents (fragments, runs).
+  */
+ #define NTFS_LCNALLOC_BSIZE 4096
+-#define NTFS_LCNALLOC_SKIP  NTFS_LCNALLOC_BSIZE
++#define NTFS_LCNALLOC_SKIP  0
+ 
+ enum {
+ 	ZONE_MFT = 1,

@@ -4,11 +4,12 @@ use super::Disk;
 use super::ui::Server;
 use crate::foreign::{PsDisk, PsPart};
 use crate::report::Report;
+use crate::restore::{self, Sink};
 use crate::say;
 use crate::system::{hostname, run};
 use anyhow::{Context, Result, ensure};
 use bastion_core::layout::{self, Machine, Planned};
-use bastion_core::model::Snapshot;
+use bastion_core::model::{Snapshot, Volume};
 use bastion_core::{guid, store};
 use bastion_windows::disk::{
     self, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
@@ -469,6 +470,10 @@ pub fn partition(jobs: &[Job], _: &str) -> Result<Mounts> {
 }
 
 impl Mounts {
+    pub fn sink(&self, dir: &Path, os: &str, v: &Volume, _: &Report) -> Result<Box<dyn Sink>> {
+        restore::whole(dir, os, &v.fs)
+    }
+
     fn letter(&mut self, wish: char) -> Result<char> {
         let used = win::letters();
         let free = |l: &char| !used.contains(l) && !self.letters.contains(l) && *l != 'X';

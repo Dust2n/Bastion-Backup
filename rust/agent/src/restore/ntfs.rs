@@ -3,7 +3,10 @@
 //! Attribute an.
 //!
 //! Nur für frisch formatierte Platten im Rettungssystem: Dort gibt es nichts,
-//! das zu ersetzen oder zu erhalten wäre.
+//! das zu ersetzen oder zu erhalten wäre. Meist schreibt [`fresh`] ohne
+//! `ntfs-3g`, dieser Weg bleibt für Laufwerke, die es nicht kann.
+
+pub mod fresh;
 
 use super::{Content, Failed, Sink, below, plain};
 use crate::upload::lock;
@@ -132,14 +135,28 @@ enum State {
     },
 }
 
+/// Nimmt die Teile einer Datei entgegen.
+trait Parts {
+    /// Liefert die Kennung, unter der der Inhalt danach kommt.
+    fn begin(&mut self, id: u32, name: &[u8], size: u64) -> Result<u32>;
+    /// Der Inhalt geht an einer späteren Stelle weiter.
+    fn seek(&mut self, at: u64) -> Result<()>;
+    fn body(&mut self, id: u32, b: &[u8]) -> Result<()>;
+}
+
 /// Zerlegt den Strom, der in beliebigen Stücken kommt.
-struct Parser<'a> {
+struct Parser<T> {
+    to: T,
+    state: State,
+    held: Vec<u8>,
+}
+
+/// Schreibt die Teile in ein eingehängtes Volume.
+struct Mounted<'a> {
     path: &'a Path,
     ntfs: bool,
     file: Option<File>,
     named: Option<File>,
-    state: State,
-    held: Vec<u8>,
     extras: Extras,
     /// Kleiner Inhalt und kleine Datenströme (mit Pfad). Sie kommen zuletzt:
     /// Sonst liegen sie schon im Dateieintrag, und für die Zusatzattribute
@@ -150,25 +167,33 @@ struct Parser<'a> {
 /// So groß ist ein Dateieintrag. Größerer Inhalt liegt immer daneben.
 const RECORD: u64 = 1024;
 
-impl Parser<'_> {
-    /// Sammelt, bis `n` Bytes da sind.
-    fn take(&mut self, b: &mut &[u8], n: usize) -> Option<Vec<u8>> {
-        let part = (n - self.held.len()).min(b.len());
-        self.held.extend(&b[..part]);
-        *b = &b[part..];
-        (self.held.len() == n).then(|| std::mem::take(&mut self.held))
-    }
+/// Name eines Datenstroms, er steht als `:name:$DATA` da.
+fn stream_name(b: &[u8]) -> Result<String> {
+    let units: Vec<_> = b.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    let name = String::from_utf16(&units).context("Name eines Datenstroms")?;
+    let name = name.trim_start_matches(':').split(':').next().unwrap_or_default();
+    ensure!(plain(name), "unzulässiger Name eines Datenstroms");
+    Ok(name.into())
+}
 
-    fn begin(&mut self, id: u32, name: &[u8], size: u64) -> Result<()> {
+impl Extras {
+    fn add(&mut self, id: u32, b: &[u8]) {
+        match id {
+            RIGHTS => self.rights.extend(b),
+            EXTRA => self.extra.extend(b),
+            OBJECT => self.object.extend(b),
+            REPARSE => self.reparse.extend(b),
+            _ => {}
+        }
+    }
+}
+
+impl Parts for Mounted<'_> {
+    fn begin(&mut self, id: u32, name: &[u8], size: u64) -> Result<u32> {
         self.named = None;
         if id == NAMED && self.ntfs {
-            let units: Vec<_> = name.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-            let name = String::from_utf16(&units).context("Name eines Datenstroms")?;
-            // `:name:$DATA`
-            let name = name.trim_start_matches(':').split(':').next().unwrap_or_default();
-            ensure!(plain(name), "unzulässiger Name eines Datenstroms");
             let mut p = self.path.as_os_str().to_owned();
-            p.push(format!(":{name}"));
+            p.push(format!(":{}", stream_name(name)?));
             if size < RECORD {
                 self.small.push((Some(p.into()), vec![]));
             } else {
@@ -178,33 +203,56 @@ impl Parser<'_> {
         if id == DATA && size < RECORD {
             self.small.push((None, vec![]));
         }
-        ensure!(![RIGHTS, EXTRA, OBJECT, REPARSE].contains(&id) || size <= 1 << 20, "Datenstrom beschädigt");
-        self.state = match (id, size) {
-            (SPARSE_BLOCK, 8..) => State::Offset { left: size - 8 },
-            (_, 0) => State::Head,
-            (DATA | NAMED, ..RECORD) if id == DATA || self.ntfs => State::Body { id: SMALL, left: size },
-            _ => State::Body { id, left: size },
-        };
+        Ok(if size < RECORD && (id == DATA || id == NAMED && self.ntfs) { SMALL } else { id })
+    }
+
+    fn seek(&mut self, at: u64) -> Result<()> {
+        self.file.as_mut().context("Ordner mit Inhalt")?.seek(SeekFrom::Start(at))?;
         Ok(())
     }
 
     fn body(&mut self, id: u32, b: &[u8]) -> Result<()> {
-        let e = &mut self.extras;
         match id {
             DATA | SPARSE_BLOCK => self.file.as_mut().context("Ordner mit Inhalt")?.write_all(b)?,
             NAMED => self.named.iter_mut().try_for_each(|f| f.write_all(b))?,
             SMALL => self.small.last_mut().into_iter().for_each(|(_, s)| s.extend(b)),
-            RIGHTS => e.rights.extend(b),
-            EXTRA => e.extra.extend(b),
-            OBJECT => e.object.extend(b),
-            REPARSE => e.reparse.extend(b),
-            _ => {}
+            _ => self.extras.add(id, b),
         }
         Ok(())
     }
 }
 
-impl Content for Parser<'_> {
+impl<T: Parts> Parser<T> {
+    fn new(to: T) -> Self {
+        Self { to, state: State::Head, held: vec![] }
+    }
+
+    /// Sammelt, bis `n` Bytes da sind.
+    fn take(&mut self, b: &mut &[u8], n: usize) -> Option<Vec<u8>> {
+        let part = (n - self.held.len()).min(b.len());
+        self.held.extend(&b[..part]);
+        *b = &b[part..];
+        (self.held.len() == n).then(|| std::mem::take(&mut self.held))
+    }
+
+    fn begin(&mut self, id: u32, name: &[u8], size: u64) -> Result<()> {
+        ensure!(![RIGHTS, EXTRA, OBJECT, REPARSE].contains(&id) || size <= 1 << 20, "Datenstrom beschädigt");
+        let to = self.to.begin(id, name, size)?;
+        self.state = match (id, size) {
+            (SPARSE_BLOCK, 8..) => State::Offset { left: size - 8 },
+            (_, 0) => State::Head,
+            _ => State::Body { id: to, left: size },
+        };
+        Ok(())
+    }
+
+    fn complete(&self) -> Result<()> {
+        ensure!(matches!(self.state, State::Head) && self.held.is_empty(), "Datei im Backup unvollständig");
+        Ok(())
+    }
+}
+
+impl<T: Parts> Content for Parser<T> {
     fn write_all(&mut self, mut b: &[u8]) -> Result<()> {
         while !b.is_empty() {
             match self.state {
@@ -227,13 +275,13 @@ impl Content for Parser<'_> {
                 State::Offset { left } => {
                     let Some(o) = self.take(&mut b, 8) else { break };
                     let at = u64::from_le_bytes(o.try_into().unwrap_or_default());
-                    self.file.as_mut().context("Ordner mit Inhalt")?.seek(SeekFrom::Start(at))?;
+                    self.to.seek(at)?;
                     self.state = if left == 0 { State::Head } else { State::Body { id: SPARSE_BLOCK, left } };
                 }
                 State::Body { id, left } => {
                     let n = left.min(b.len() as u64);
                     let (now, rest) = b.split_at(n as usize);
-                    self.body(id, now)?;
+                    self.to.body(id, now)?;
                     b = rest;
                     self.state = if left == n { State::Head } else { State::Body { id, left: left - n } };
                 }
@@ -338,18 +386,10 @@ impl Disk {
 
     /// Schreibt den Inhalt und danach alles, was dazugehört.
     fn fill(&self, p: &Path, n: &Node, file: Option<File>, content: Fill) -> Result<()> {
-        let mut s = Parser {
-            path: p,
-            ntfs: self.ntfs,
-            file,
-            named: None,
-            state: State::Head,
-            held: vec![],
-            extras: Extras::default(),
-            small: vec![],
-        };
+        let mut s = Parser::new(Mounted { path: p, ntfs: self.ntfs, file, named: None, extras: Extras::default(), small: vec![] });
         content(&mut s)?;
-        ensure!(matches!(s.state, State::Head) && s.held.is_empty(), "Datei im Backup unvollständig");
+        s.complete()?;
+        let mut s = s.to;
         drop(s.named);
         let link = !s.extras.reparse.is_empty();
         let mut rest = || finish(s.file.take(), std::mem::take(&mut s.small), n.size);
@@ -595,9 +635,18 @@ mod tests {
         let var = |n: &str| std::env::var(n).unwrap();
         let r = bastion_core::bundle::Reader::open(&var("BASTION_FILE"), &var("BASTION_KEY")).unwrap();
         let v = r.snapshot.volumes.iter().max_by_key(|v| v.bytes).unwrap();
-        let mut t = Ntfs::new(Path::new(&var("BASTION_TO")), true);
+        let to = var("BASTION_TO");
+        let mut new = (!Path::new(&to).is_dir()).then(|| fresh::Fresh::new(Path::new(&to)).unwrap());
+        let mut old;
+        let t: &mut dyn Sink = match &mut new {
+            Some(n) => n,
+            None => {
+                old = Ntfs::new(Path::new(&to), true);
+                &mut old
+            }
+        };
         let (begun, mut last) = (std::time::Instant::now(), 0);
-        let st = crate::restore::volume(&|id| r.get(id), v, &mut t, &[], &Default::default(), &mut |st| {
+        let st = crate::restore::volume(&|id| r.get(id), v, t, &[], &Default::default(), &mut |st| {
             let s = begun.elapsed().as_secs();
             if s >= last + 5 {
                 last = s;
@@ -606,5 +655,9 @@ mod tests {
         })
         .unwrap();
         println!("{:.1} s, {} Dateien, {} Fehler {:?}", begun.elapsed().as_secs_f64(), st.files, st.errors, st.named.first());
+        if let Some(mut n) = new {
+            n.build().unwrap();
+            println!("{:.1} s mit Abschluss", begun.elapsed().as_secs_f64());
+        }
     }
 }

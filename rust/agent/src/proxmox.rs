@@ -213,7 +213,7 @@ impl Proxmox {
         let out = self.run("pvesm", &args)?;
         let line = |l: &str| match l.split_whitespace().collect::<Vec<_>>()[..] {
             [name, kind, state, _, _, free, ..] if name != "Name" && (content.is_none() || state == "active") => {
-                Some(Storage { name: name.into(), kind: kind.into(), free: free.parse::<i64>().unwrap_or(0) << 10 })
+                Some(Storage { name: name.into(), kind: kind.into(), free: free.parse::<i64>().unwrap_or(0) << 10, ssd: None })
             }
             _ => None,
         };

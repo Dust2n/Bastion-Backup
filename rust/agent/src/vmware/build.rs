@@ -140,7 +140,8 @@ fn nic_class(model: &str) -> &'static str {
 
 fn storage(p: &Props) -> Option<Storage> {
     let s = p.get("summary").filter(|s| s.text("accessible") == "true" && ["", "normal"].contains(&s.text("maintenanceMode")))?;
-    Some(Storage { name: s.text("name").into(), kind: s.text("type").into(), free: s.num("freeSpace") })
+    let ssd = p.get("info").and_then(|i| i.get("vmfs")).and_then(|v| v.text("ssd").parse().ok());
+    Some(Storage { name: s.text("name").into(), kind: s.text("type").into(), free: s.num("freeSpace"), ssd })
 }
 
 fn networks(s: &Session) -> Result<Vec<String>> {
@@ -156,7 +157,7 @@ impl Target for VMware {
                 // Über ein vCenter wird nur gesichert
                 return Ok(Info::default());
             }
-            let mut storages: Vec<_> = s.list("Datastore", &["summary"])?.iter().filter_map(|(_, p)| storage(p)).collect();
+            let mut storages: Vec<_> = s.list("Datastore", &["summary", "info"])?.iter().filter_map(|(_, p)| storage(p)).collect();
             storages.sort_by_key(|s| std::cmp::Reverse(s.free));
             let hosts = s.list("HostSystem", &["summary.hardware.memorySize"])?;
             let total = hosts.iter().filter_map(|(_, p)| text(p, "summary.hardware.memorySize").parse().ok()).next();
