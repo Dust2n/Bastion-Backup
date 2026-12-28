@@ -88,6 +88,7 @@ def main():
     time.sleep(1.1)  # Zeitpunkte sind auf die Sekunde genau
     want2, snap2 = p.tree(p.SRC), s.backup(plan_id)
     # Notiz schon beim Starten, auch mit Plan, und im Nachhinein
+    time.sleep(1.1)
     s.wait_job(s.call("POST", f"/api/agents/{a['id']}/backup", {"plan_id": plan_id, "note": " Vor dem Update "})["job_id"])
     assert [x["note"] for x in s.get("/api/snapshots")] == ["Vor dem Update", "", ""]
     s.call("PUT", f"/api/snapshots/{snap1}/note", {"note": "Erstes <b>Ü</b>"})
@@ -95,6 +96,7 @@ def main():
     refused(404, s, "PUT", "/api/snapshots/gibtsnicht/note", {"note": "x"})
     s.call("PUT", f"/api/snapshots/{newest(s)}/note", {"note": ""})
     rows = {x["id"]: x for x in s.get("/api/snapshots")}
+    assert s.agent()["last_size"] == rows[newest(s)]["bytes"] > 0, s.agent()
     assert (rows[snap1]["note"], rows[newest(s)]["note"]) == ("Erstes <b>Ü</b>", ""), rows
     assert rows[snap2]["new_bytes"] < rows[snap1]["new_bytes"] / 20, rows
     s.restore(snap1, want1, "zurück1")

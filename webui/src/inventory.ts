@@ -26,6 +26,7 @@ export function normalizeInventory(records: HostRecord[]) {
           online: host.online && /^(running|on|poweredon)$/i.test(vm.state),
           vmState: (host.online && vm.state) || "Unbekannt",
           last_backup: vm.last_backup,
+          last_size: vm.last_size,
         })),
       ];
     });
@@ -53,6 +54,7 @@ export const deletedVms = (records: HostRecord[]) =>
           online: false,
           gone: vm.gone,
           last_backup: vm.last_backup,
+          last_size: vm.last_size,
         })),
     );
 // VMware-Hosts haben keinen eigenen Agent, gesichert werden nur ihre VMs
@@ -109,7 +111,7 @@ export function groupSystems(
   agents: Agent[],
   query: string,
   only?: (a: Agent) => boolean,
-  // Nach Name oder letztem Backup, 1: aufsteigend, -1: absteigend
+  // Nach Name, letztem Backup oder dessen Größe, 1: aufsteigend, -1: absteigend
   sort = { head: "Name", sign: 1 },
 ) {
   const guests = new Map<string, Agent[]>();
@@ -138,15 +140,17 @@ export function groupSystems(
   // Ein Host ohne eigenes Backup steht dort, wo seine VMs stünden
   const last = (host: Agent, items: Agent[] = []) => {
     const own = [host, ...items].filter(imageable);
-    const times = (own[0] === host ? [host] : own).map(
-      (a) => a.last_backup || 0,
+    const values = (own[0] === host ? [host] : own).map((a) =>
+      sort.head === "Größe" ? a.last_size || NaN : a.last_backup || 0,
     );
-    return Math[sort.sign > 0 ? "min" : "max"](...times);
+    return Math[sort.sign > 0 ? "min" : "max"](
+      ...values.filter((v) => !isNaN(v)),
+    );
   };
   const order = (a: Agent, b: Agent, ofA?: Agent[], ofB?: Agent[]) => {
     const [x, y] = [last(a, ofA), last(b, ofB)];
     if (sort.head !== "Name" && x !== y) {
-      // Was sich nicht sichern lässt, steht immer am Ende
+      // Was sich nicht sichern lässt oder keine Größe hat, steht immer am Ende
       if (!isFinite(x) || !isFinite(y)) return isFinite(x) ? -1 : 1;
       return sort.sign * (x - y);
     }

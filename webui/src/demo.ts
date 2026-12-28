@@ -223,6 +223,8 @@ export function demo(): Data {
     verify_ok: i !== 6,
     verify_msg: i === 6 ? "Prüfsumme stimmt nicht überein" : "",
   }));
+  for (const a of agents)
+    a.last_size = snapshots.find((s) => s.agent_id === a.id)?.bytes;
   const failures = [
     "Verbindung zum Agent unterbrochen",
     "Volumeschattenkopie konnte nicht erstellt werden",

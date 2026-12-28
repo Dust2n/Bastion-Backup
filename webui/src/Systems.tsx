@@ -128,7 +128,11 @@ export default function Systems({ filter }: { filter: string }) {
     page.flatMap(({ host, items, auto }) =>
       (expansion[host.id] ?? auto) ? [host, ...items] : [host],
     );
-  const sort = useSort("Name", { Name: 1, "Letztes Backup": -1 });
+  const sort = useSort("Name", {
+    Name: 1,
+    "Letztes Backup": -1,
+    Größe: -1,
+  });
   const test = systemFilters[filter];
   const only = test && ((a: Agent) => test(d, a));
   return (
@@ -199,6 +203,7 @@ export default function Systems({ filter }: { filter: string }) {
             "Name",
             "Betriebssystem",
             "Letztes Backup",
+            "Größe",
             "Aktionen",
           ];
         }}
@@ -216,7 +221,7 @@ export default function Systems({ filter }: { filter: string }) {
           return [
             first && (
               <tr className="section" key={"section " + group.host.id}>
-                <th colSpan={5} scope="colgroup">
+                <th colSpan={6} scope="colgroup">
                   {icon ? <PlatformLabel name={icon} label={name} /> : name}
                 </th>
               </tr>
@@ -298,6 +303,7 @@ export default function Systems({ filter }: { filter: string }) {
                 <td>
                   <LastBackup a={a} />
                 </td>
+                <td>{a.last_size ? size(a.last_size) : "–"}</td>
                 <td>
                   <Menu
                     label={"Aktionen " + a.hostname}

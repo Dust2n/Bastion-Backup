@@ -4,6 +4,7 @@ export type Vm = {
   state: string;
   gone?: number;
   os?: string;
+  last_size?: number;
   last_backup?: number;
   cpus?: number;
   memory?: number;
@@ -40,6 +41,8 @@ export type Agent = {
   // Laptop, der noch nicht länger als erlaubt ohne Verbindung ist
   away?: boolean;
   last_backup?: number;
+  // Größe dieses Backups
+  last_size?: number;
   update_available?: boolean;
   imported?: boolean;
   removed?: number;

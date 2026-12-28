@@ -289,6 +289,14 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     assert.equal((await names("tbody tr.section"))[0], first[0]);
     await head("Letztes Backup").click();
     assert.equal(await dir("Letztes Backup"), "descending");
+    await head("Größe").click();
+    const sizes = (await names("tr.system td:nth-child(5)")).slice(0, 4);
+    const plain = sizes.map((s) => parseInt(s));
+    assert(plain[0] > 0, sizes.join());
+    assert.deepEqual(
+      plain,
+      [...plain].sort((a, b) => b - a),
+    );
   });
   flow("Systeme", "Systeme", async ({ p, click, menu, said }) => {
     const filter = p.getByLabel("Liste filtern");
