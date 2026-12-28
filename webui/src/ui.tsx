@@ -19,6 +19,7 @@ import {
   TriangleAlert,
   X,
   type LucideIcon,
+  ChevronUp,
 } from "lucide-react";
 import { useApp, useRun } from "./app";
 
@@ -121,6 +122,23 @@ export function Actions({ children }: { children: ReactNode }) {
   const { slot } = useApp();
   return slot && createPortal(children, slot);
 }
+/** Sortierte Spalte. `sign` ist 1 für aufsteigend und -1 für absteigend. */
+export type Sort = {
+  head: string;
+  sign: number;
+  heads: Record<string, number>;
+  by: (head: string) => void;
+};
+/** `heads` nennt je Spalte die Richtung des ersten Klicks. */
+export function useSort(first: string, heads: Record<string, number>): Sort {
+  const [{ head, sign }, set] = useState({ head: first, sign: heads[first] });
+  return {
+    head,
+    sign,
+    heads,
+    by: (h) => set({ head: h, sign: h === head ? -sign : heads[h] }),
+  };
+}
 // Tabelle mit Suche und Seitenwahl. find liefert die Treffer zur Suche.
 export function List<T>({
   heads,
@@ -129,6 +147,7 @@ export function List<T>({
   tools,
   empty = "Keine Einträge vorhanden.",
   onReset,
+  sort,
 }: {
   heads: ReactNode[] | ((page: T[]) => ReactNode[]);
   find: (q: string) => T[];
@@ -136,6 +155,7 @@ export function List<T>({
   tools?: ReactNode;
   empty?: string;
   onReset?: () => void;
+  sort?: Sort;
 }) {
   const [q, query] = useState(""),
     [index, move] = useState(0),
@@ -175,11 +195,38 @@ export function List<T>({
           <thead>
             <tr>
               {(typeof heads === "function" ? heads(page) : heads).map(
-                (h, i) => (
-                  <th key={i}>
-                    {h === "Aktionen" ? <span className="hidden">{h}</span> : h}
-                  </th>
-                ),
+                (h, i) =>
+                  sort && typeof h === "string" && h in sort.heads ? (
+                    <th
+                      key={i}
+                      aria-sort={
+                        h !== sort.head
+                          ? undefined
+                          : sort.sign > 0
+                            ? "ascending"
+                            : "descending"
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sort.by(h);
+                          move(0);
+                        }}
+                      >
+                        {h}
+                        <ChevronUp />
+                      </button>
+                    </th>
+                  ) : (
+                    <th key={i}>
+                      {h === "Aktionen" ? (
+                        <span className="hidden">{h}</span>
+                      ) : (
+                        h
+                      )}
+                    </th>
+                  ),
               )}
             </tr>
           </thead>

@@ -276,6 +276,9 @@ impl Agent {
     }
 
     pub fn poll(mut self, stop: &AtomicBool) {
+        if let Some(h) = &self.local {
+            h.target().tidy(&self.log);
+        }
         let mut pause = Duration::from_secs(5);
         while !stop.load(Relaxed) {
             let info = self.info();

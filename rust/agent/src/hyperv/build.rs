@@ -1,20 +1,21 @@
 //! Legt VMs auf Hyper-V an.
 
 use super::{HyperV, RESERVE, ask, check_memory, memory, ps};
-use crate::report::Report;
+use crate::report::{Log, Report};
 use crate::system::{private_dir, quote};
 use crate::target::{self, DiskWriter, Info, Memory, Options, Target};
-use crate::upload::Cancel;
+use crate::upload::{Cancel, lock};
 use crate::vm::{Vm, VmDisk};
 use crate::{say, system};
 use anyhow::{Context, Result, bail, ensure};
-use bastion_core::{human, store};
+use bastion_core::{hex, human, random, store};
 use bastion_windows::file::{self, EXISTING, READ, SHARE_KEEP, WRITE, WRITE_THROUGH};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -127,8 +128,9 @@ if ($vm) {
   if ((Get-VM -Id $vm.Id).State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
   Remove-VM -VM $vm -Force
 } elseif ($id) { throw 'VM wurde verschoben oder entfernt' }
-$seed = Join-Path $dir 'BastionRescue\seed.vhdx'
-if ((Test-Path -LiteralPath $seed) -and (Get-VHD -Path $seed).Attached) { Dismount-VHD -Path $seed }
+foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -Filter *.vhdx) {
+  if ((Get-VHD -Path $f.FullName).Attached) { Dismount-VHD -Path $f.FullName }
+}
 ";
 
 /// Darf das Zeichen in einem Namen stehen, der aus einer Sicherung stammt?
@@ -201,6 +203,14 @@ impl Target for HyperV {
         memory()
     }
 
+    fn tidy(&self, log: &Log) {
+        // Vor dem ersten Auftrag gelesen: Alles darin stammt von früher
+        let (all, log) = (unfinished(), log.clone());
+        if !all.is_empty() {
+            std::thread::spawn(move || tidy(all, &log));
+        }
+    }
+
     fn create<'a>(&'a self, vm: Vm, mut opt: Options, rep: &'a Report) -> Result<Box<dyn target::Build + 'a>> {
         #[derive(Deserialize)]
         struct Here {
@@ -245,7 +255,123 @@ $missing = @({}, {}) | Where-Object {{ $_ -and $there -notcontains $_ }} | Selec
         if vm.tpm {
             rep.log("Die VM hatte ein vTPM. Sein Schlüssel ist nicht im Backup, die neue VM bekommt ein neues vTPM: BitLocker im Gast fragt dann nach dem Wiederherstellungsschlüssel.");
         }
-        Ok(Box::new(Build { vm, opt, rep, base, dir, files: vec![], created: false, id: String::new() }))
+        let own = Unfinished::new(dir, opt.cluster.clone())?;
+        Ok(Box::new(Build { vm, opt, rep, base, own, files: vec![] }))
+    }
+}
+
+/// Was hier entsteht, bis es fertig ist. Geht dabei der Rechner aus, räumt der
+/// Agent es nach dem nächsten Start weg.
+#[derive(Serialize, Deserialize, Clone)]
+struct Unfinished {
+    dir: PathBuf,
+    /// Leer, solange es keine VM gibt.
+    id: String,
+    cluster: String,
+    /// Steht auch im Ordner. So trifft es nie einen, der später gleich heißt.
+    mark: String,
+}
+
+const MARK: &str = ".bastion-unfertig";
+static LIST: Mutex<()> = Mutex::new(());
+
+fn list_path() -> PathBuf {
+    system::state_dir().join("hyperv-vms.json")
+}
+
+fn unfinished() -> Vec<Unfinished> {
+    fs::read(list_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+impl Unfinished {
+    fn new(dir: PathBuf, cluster: String) -> Result<Self> {
+        let u = Self { dir, id: String::new(), cluster, mark: hex(&random::<16>()?) };
+        let kept = system::write_private(&u.dir.join(MARK), u.mark.as_bytes()).and_then(|()| u.save());
+        if kept.is_err() {
+            let _ = fs::remove_dir_all(&u.dir);
+        }
+        kept.context("neue VM vormerken")?;
+        Ok(u)
+    }
+
+    fn change(&self, f: impl FnOnce(&mut Vec<Self>)) -> Result<()> {
+        let _one = lock(&LIST);
+        let mut all = unfinished();
+        all.retain(|u| u.mark != self.mark);
+        f(&mut all);
+        system::write_private(&list_path(), &serde_json::to_vec(&all)?)
+    }
+
+    fn save(&self) -> Result<()> {
+        self.change(|all| all.push(self.clone()))
+    }
+
+    fn done(&self) -> Result<()> {
+        self.change(|_| ())?;
+        // Ohne Eintrag stört sie nicht
+        let _ = fs::remove_file(self.dir.join(MARK));
+        Ok(())
+    }
+
+    /// Ist der Ordner noch der von damals?
+    fn ours(&self) -> Result<bool> {
+        match fs::read_to_string(self.dir.join(MARK)) {
+            Ok(m) => Ok(m == self.mark),
+            // Ein Laufwerk kann nach dem Start noch fehlen
+            Err(e) if e.kind() == io::ErrorKind::NotFound && self.dir.parent().is_some_and(Path::exists) => Ok(false),
+            Err(e) => Err(e).with_context(|| self.dir.display().to_string()),
+        }
+    }
+
+    fn remove(&mut self) -> Result<()> {
+        ps(&format!("$id = {}; $dir = {}; $cluster = {}\n{REMOVE}", quote(&self.id), at(&self.dir), quote(&self.cluster)))?;
+        self.id.clear();
+        self.save()?;
+        // Hyper-V gibt die Dateien nicht immer sofort frei
+        let end = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = self.empty() {
+            if Instant::now() > end {
+                return Err(e).with_context(|| self.dir.display().to_string());
+            }
+            sleep(Duration::from_millis(500));
+        }
+        self.done()
+    }
+
+    /// Löscht den Ordner, das Kennzeichen zuletzt.
+    fn empty(&self) -> io::Result<()> {
+        for e in fs::read_dir(&self.dir)? {
+            let e = e?;
+            if e.file_type()?.is_dir() {
+                fs::remove_dir_all(e.path())?;
+            } else if e.file_name() != MARK {
+                fs::remove_file(e.path())?;
+            }
+        }
+        fs::remove_dir_all(&self.dir)
+    }
+}
+
+/// Räumt weg, was ein früherer Lauf nicht fertig bekam. Direkt nach dem Start
+/// des Rechners antwortet Hyper-V oft noch nicht.
+fn tidy(mut all: Vec<Unfinished>, log: &Log) {
+    for n in 0..10 {
+        if n > 0 {
+            sleep(Duration::from_secs(60));
+        }
+        all.retain_mut(|u| {
+            let r = u.ours().and_then(|ours| if ours { u.remove().map(|()| true) } else { u.done().map(|()| false) });
+            match &r {
+                Ok(true) => log.line(&format!("Unfertige VM {} entfernt", u.dir.display())),
+                Ok(false) => {}
+                Err(e) if n == 0 || n == 9 => log.line(&format!("Unfertige VM {} nicht entfernt: {e:#}", u.dir.display())),
+                Err(_) => {}
+            }
+            r.is_err()
+        });
+        if all.is_empty() {
+            return;
+        }
     }
 }
 
@@ -254,12 +380,9 @@ struct Build<'a> {
     opt: Options,
     rep: &'a Report,
     base: PathBuf,
-    dir: PathBuf,
+    own: Unfinished,
     /// Platte in der Sicherung → neue Datei
     files: Vec<(String, PathBuf)>,
-    /// Es kann eine VM geben.
-    created: bool,
-    id: String,
 }
 
 impl Build<'_> {
@@ -269,8 +392,8 @@ impl Build<'_> {
         let base = base_name(&d.path);
         let used = |n: &str| self.files.iter().any(|(_, f)| f.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(n)));
         let name = (1..).map(|i| if i == 1 { format!("{base}.vhdx") } else { format!("{base}_{i}.vhdx") }).find(|n| !used(n));
-        let path = self.dir.join("Virtual Hard Disks").join(name.unwrap_or_default());
-        fs::create_dir_all(path.parent().unwrap_or(&self.dir))?;
+        let path = self.own.dir.join("Virtual Hard Disks").join(name.unwrap_or_default());
+        fs::create_dir_all(path.parent().unwrap_or(&self.own.dir))?;
         ps(&format!("New-VHD -Path {} -SizeBytes {size} -Dynamic -BlockSizeBytes 1MB | Out-Null", at(&path)))
             .with_context(|| format!("Platte {} anlegen", path.display()))?;
         self.files.push((d.path.clone(), path.clone()));
@@ -301,11 +424,10 @@ impl Build<'_> {
             "secure_boot": vm.secure_boot, "template": vm.secure_boot_template, "tpm": vm.tpm && vm.generation == 2,
             "switch": opt.network, "boot": disks[0]["path"], "disks": disks, "nics": vm.nics.iter().map(nic).collect::<Vec<_>>(),
         });
-        self.created = true; // auch wenn erst ein späterer Schritt scheitert
         let made: Made = ask(&format!("$s = {} | ConvertFrom-Json\n{CREATE}", quote(&spec.to_string()))).context("VM anlegen")?;
         ensure!(!made.id.is_empty(), "VM-ID fehlt");
-        self.id = made.id;
-        Ok(())
+        self.own.id = made.id;
+        self.own.save()
     }
 
     fn state(&self) -> Result<String> {
@@ -315,35 +437,13 @@ impl Build<'_> {
         }
         let q = format!(
             "$vm = Get-VM -Id {}\n[pscustomobject]@{{ state = \"$($vm.State)/$($vm.Heartbeat)\" }} | ConvertTo-Json -Compress",
-            quote(&self.id)
+            quote(&self.own.id)
         );
         Ok(ask::<State>(&q)?.state)
     }
 
     fn rescue_dir(&self) -> PathBuf {
-        self.dir.join("BastionRescue")
-    }
-
-    fn remove(&mut self) -> Result<()> {
-        for (_, f) in &self.files {
-            let _ = ps(&format!("if ((Get-VHD -Path {0}).Attached) {{ Dismount-VHD -Path {0} }}", at(f)));
-        }
-        if self.created {
-            let (id, dir, cluster) = (quote(&self.id), at(&self.dir), quote(&self.opt.cluster));
-            ps(&format!("$id = {id}; $dir = {dir}; $cluster = {cluster}\n{REMOVE}"))?;
-            self.created = false;
-        }
-        // Hyper-V gibt die Dateien nicht immer sofort frei
-        for _ in 0..20 {
-            if fs::remove_dir_all(&self.dir).is_ok() {
-                break;
-            }
-            sleep(Duration::from_millis(500));
-        }
-        match fs::remove_dir_all(&self.dir) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e).with_context(|| self.dir.display().to_string()),
-            _ => Ok(()),
-        }
+        self.own.dir.join("BastionRescue")
     }
 }
 
@@ -392,7 +492,7 @@ if (-not $disk.IsOffline) {{ Set-Disk -Number $disk.Number -IsOffline $true }}
         ps(&format!(
             "$dir = {}; $vm = Get-VM -Id {}; $sw = {}; $vlan = {}\n{RESCUE}",
             at(&dir),
-            quote(&self.id),
+            quote(&self.own.id),
             quote(&o.recovery_switch),
             o.recovery_vlan
         ))?;
@@ -410,22 +510,25 @@ if (-not $disk.IsOffline) {{ Set-Disk -Number $disk.Number -IsOffline $true }}
             self.create_vm()?;
         } else {
             let vlan = if o.network == o.recovery_switch { o.recovery_vlan } else { 0 };
-            ps(&format!("$id = {}; $sw = {}; $vlan = {vlan}; $test = ${}\n{AFTER_RESCUE}", quote(&self.id), quote(&o.network), o.test))
+            ps(&format!("$id = {}; $sw = {}; $vlan = {vlan}; $test = ${}\n{AFTER_RESCUE}", quote(&self.own.id), quote(&o.network), o.test))
                 .context("Rettungsmedium entfernen")?;
             fs::remove_dir_all(self.rescue_dir())?;
         }
         if !o.cluster.is_empty() {
-            ps(&format!("$id = {}; $cluster = {}; $start = ${}\n{REGISTER}", quote(&self.id), quote(&o.cluster), o.start))
+            ps(&format!("$id = {}; $cluster = {}; $start = ${}\n{REGISTER}", quote(&self.own.id), quote(&o.cluster), o.start))
                 .with_context(|| format!("Clusterrolle für {}", o.name))?;
             say!(self.rep, "Clusterrolle {} auf {} registriert", o.name, o.cluster);
         }
-        let what = format!("VM {} auf Hyper-V angelegt ({})", o.name, self.dir.display());
+        if !o.test {
+            self.own.done()?;
+        }
+        let what = format!("VM {} auf Hyper-V angelegt ({})", o.name, self.own.dir.display());
         if !o.start {
             return Ok(what);
         }
         if o.cluster.is_empty() {
             // Ein Host ohne freien Speicher macht die fertige VM nicht schlecht
-            if let Err(e) = ps(&format!("Start-VM -VM (Get-VM -Id {})", quote(&self.id))) {
+            if let Err(e) = ps(&format!("Start-VM -VM (Get-VM -Id {})", quote(&self.own.id))) {
                 say!(self.rep, "VM {} bleibt aus: {e:#}", o.name);
                 return Ok(what + ", aber nicht gestartet");
             }
@@ -434,20 +537,24 @@ if (-not $disk.IsOffline) {{ Set-Disk -Number $disk.Number -IsOffline $true }}
     }
 
     fn abort(&mut self) {
-        if let Err(e) = self.remove() {
-            say!(self.rep, "Automatische Bereinigung abgebrochen, {} prüfen: {e:#}", self.dir.display());
+        if let Err(e) = self.own.remove() {
+            say!(
+                self.rep,
+                "{} nicht entfernt, der Agent versucht es nach seinem nächsten Start noch einmal: {e:#}",
+                self.own.dir.display()
+            );
         }
     }
 
     fn check_boot(&self, end: Instant, cancel: &Cancel) -> Result<()> {
-        ensure!(self.opt.test && !self.id.is_empty(), "keine Test-VM");
-        say!(self.rep, "Prüfe Netzwerkisolation und Hyper-V-Heartbeat von {}", self.id);
+        ensure!(self.opt.test && !self.own.id.is_empty(), "keine Test-VM");
+        say!(self.rep, "Prüfe Netzwerkisolation und Hyper-V-Heartbeat von {}", self.own.id);
         ps(&format!(
             "$vm = Get-VM -Id {}
 if ($vm.Name -ne {} -or @(Get-VMNetworkAdapter -VM $vm).Count -ne 0) {{ throw 'Test-VM oder Netzwerkisolation nicht bestätigt' }}
 Set-VM -VM $vm -AutomaticStartAction Nothing
 Start-VM -VM $vm",
-            quote(&self.id),
+            quote(&self.own.id),
             quote(&self.opt.name)
         ))?;
         loop {
@@ -462,7 +569,7 @@ Start-VM -VM $vm",
 
     fn remove_test(&mut self) -> Result<()> {
         ensure!(self.opt.test && self.opt.name.starts_with("btest-"), "keine Test-VM");
-        self.remove()
+        self.own.remove()
     }
 }
 

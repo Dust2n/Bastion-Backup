@@ -45,6 +45,7 @@ import {
   Online,
   State,
   Status,
+  useSort,
   type Item,
 } from "./ui";
 
@@ -127,6 +128,11 @@ export default function Systems({ filter }: { filter: string }) {
     page.flatMap(({ host, items, auto }) =>
       (expansion[host.id] ?? auto) ? [host, ...items] : [host],
     );
+  const sort = useSort("Name", {
+    Name: 1,
+    "Letztes Backup": -1,
+    Größe: -1,
+  });
   const test = systemFilters[filter];
   const only = test && ((a: Agent) => test(d, a));
   return (
@@ -142,7 +148,8 @@ export default function Systems({ filter }: { filter: string }) {
       {chosen.length > 0 && <Bulk list={chosen} clear={() => select([])} />}
       <List<Group>
         onReset={() => toggle({})}
-        find={(q) => groupSystems(systems, q, only)}
+        sort={sort}
+        find={(q) => groupSystems(systems, q, only, sort)}
         empty={
           filter
             ? "Kein System passt zu dieser Auswahl."
@@ -196,6 +203,7 @@ export default function Systems({ filter }: { filter: string }) {
             "Name",
             "Betriebssystem",
             "Letztes Backup",
+            "Größe",
             "Aktionen",
           ];
         }}
@@ -213,7 +221,7 @@ export default function Systems({ filter }: { filter: string }) {
           return [
             first && (
               <tr className="section" key={"section " + group.host.id}>
-                <th colSpan={5} scope="colgroup">
+                <th colSpan={6} scope="colgroup">
                   {icon ? <PlatformLabel name={icon} label={name} /> : name}
                 </th>
               </tr>
@@ -295,6 +303,7 @@ export default function Systems({ filter }: { filter: string }) {
                 <td>
                   <LastBackup a={a} />
                 </td>
+                <td>{a.last_size ? size(a.last_size) : "–"}</td>
                 <td>
                   <Menu
                     label={"Aktionen " + a.hostname}
@@ -628,7 +637,10 @@ export function SystemDetails({ agent }: { agent: Agent }) {
         {detail?.snapshots.slice(0, 5).map((s) => (
           <li key={s.id}>
             <span>{date(s.time)}</span>
-            <small>{size(s.bytes)}</small>
+            <small>
+              {size(s.bytes)}
+              {s.note && " · " + s.note}
+            </small>
             {can("files") && (
               <button
                 aria-label={"Wiederherstellen vom " + date(s.time)}
@@ -678,7 +690,7 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
       <Form
         label="Backup starten"
         off={!chosen.length}
-        submit={() => act.backup(chosen, current?.id ?? 0)}
+        submit={({ note }) => act.backup(chosen, current?.id ?? 0, note)}
       >
         {agents ? (
           <p>
@@ -720,6 +732,9 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
               </option>
             ))}
           </select>
+        </Field>
+        <Field label="Notiz (optional)">
+          <input name="note" maxLength={200} autoComplete="off" />
         </Field>
         <Facts
           rows={[["Speicherziel", storeOf(d, current?.storage_id)?.name]]}

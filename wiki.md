@@ -324,6 +324,8 @@ Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritt
 - Ist ein Rechner zur geplanten Zeit aus, versucht der Server **Wake-on-LAN**. Sonst läuft das Backup, sobald er online ist.
 - **Gleichzeitige Backups** (Verwaltung → Allgemein) begrenzt die Last auf dem Server.
 - Sofort sichern: **Jetzt starten** im Menü eines Auftrags oder **Backup starten** im Menü eines Systems.
+- **Sortieren:** Unter **Backups** und **Systeme** sortiert ein Klick auf den Spaltenkopf, etwa nach Name, Zeitpunkt oder Größe. Bei **Systeme** ist das die Größe des letzten Backups. Ein zweiter Klick dreht die Reihenfolge um.
+- **Notiz:** Beim Starten eines Backups oder später unter **Backups** im Menü eines Backups, zum Beispiel „Vor dem Update“. Sie steht unter dem Namen, lässt sich suchen und erscheint auch bei der Auswahl zum Wiederherstellen und im Rettungssystem.
 - Unter **Backups** nimmt **Dauerhaft aufbewahren** ein Backup von der Aufbewahrung aus.
 
 ### Laptops
@@ -414,6 +416,8 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 **Speicher auf dem Host** legt fest, auf welchem Laufwerk oder Datenspeicher die VM liegt. Bei Hyper-V steht der im Hyper-V-Manager eingestellte Ordner vorn, auf anderen Laufwerken entsteht der Ordner `Hyper-V`. Bei ESXi steht dabei, ob es eine SSD oder eine Festplatte ist, und eine SSD mit genug Platz ist vorgewählt: ESXi schreibt neue Bereiche doppelt, auf einer alten Festplatte dauert die Wiederherstellung dadurch mehr als doppelt so lange.
 
 **Arbeitsspeicher:** Der Dialog zeigt, wie viel der Host höchstens vergeben kann. Bei Hyper-V ist das weniger, als Windows frei nennt, weil Hyper-V einen Teil für den Host zurückhält.
+
+**Abgebrochen?** Scheitert die Wiederherstellung, entfernt Bastion die halb angelegte VM samt Platten. Geht ein Hyper-V-Host mittendrin aus, holt der Agent das nach seinem nächsten Start nach. Fertige VMs und Ordner, die Bastion nicht selbst angelegt hat, bleiben unberührt.
 
 Ziel ist ein Hyper-V- oder Proxmox-Host mit Agent. Auch ein gesichertes physisches System lässt sich so als VM starten. Welche Quelle zu welchem Ziel passt: [VMs und Systemabbilder](docs/WIEDERHERSTELLUNG.md).
 
@@ -561,11 +565,15 @@ Ergebnis:
 
 Starten:
 - von Hand: **Backups** → Menü des Backups → **Integrität prüfen**
-- automatisch: täglich um `verify_time` (Standard 04:30) wird das **neueste Backup jedes Rechners** geprüft, wenn dessen letzte Prüfung älter als `verify_days` (Standard 7) ist. `verify_days = 0` schaltet das ab. Beides steht unter **Verwaltung → Updates und Wartung**.
+- automatisch in zwei Teilen:
+  - **Nach jedem Backup** prüft der Server die Punkte 1 und 3 und ob alle Datenblöcke vorhanden sind. Das kostet kaum Zeit.
+  - **Jede Nacht** liest er einen Teil der gespeicherten Daten, die am längsten nicht geprüften zuerst. So wird jeder Block einmal in 90 Tagen gelesen, auch wenn ihn viele Backups brauchen. Laufende Backups und Wiederherstellungen haben Vorrang. Was bis zum Ende des Zeitfensters (Standard 04:30 bis 07:00 Uhr) nicht fertig wird, kommt in der nächsten Nacht dran. Findet er einen Schaden, kennzeichnet er alle betroffenen Backups.
 
-Dauer: etwa 1,5 Minuten für ein 13-GB-Image (abhängig von Speicherziel und CPU). Es läuft immer nur eine Prüfung gleichzeitig.
+Zeitfenster und Tage stehen unter **Verwaltung → Updates und Wartung**. War der Server in der Nacht aus, holt er die Prüfung tagsüber nicht nach. Für einen Server, der nachts immer aus ist, das Zeitfenster in den Tag legen.
 
-**Gesamten Speicher prüfen** (Verwaltung → Updates und Wartung) liest dagegen alle Chunks aller Speicherziele, unabhängig von einzelnen Backups. Täglich läuft das mit der [Einstellung](#13-einstellungen-referenz) `scrub_time`.
+Dauer: etwa 1,5 Minuten für ein 13-GB-Image (abhängig von Speicherziel und CPU). Von Hand gestartete Prüfungen laufen nacheinander.
+
+**Gesamten Speicher prüfen** (Verwaltung → Updates und Wartung) liest dagegen alle Chunks aller Speicherziele, unabhängig von einzelnen Backups.
 
 ---
 
@@ -620,7 +628,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 | Seite | Inhalt |
 |---|---|
 | Übersicht | Cluster, Nodes und Bare-Metal-Systeme mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, CPU, Arbeitsspeicher, Netzwerk und Festplatten des Servers in der letzten Stunde. Bei den Festplatten stehen Tempo, Auslastung der am stärksten beschäftigten Platte und Zugriffe je Sekunde (IO/s). Darunter die SMART-Werte |
-| Systeme | Nach Cluster gruppiert, VMs ausklappbar. Am Host gelöschte VMs stehen dort noch sieben Tage als „Gelöscht“, solange lässt sich ihr Backup von dort wiederherstellen. Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
+| Systeme | Nach Cluster gruppiert, VMs ausklappbar. Am Host gelöschte VMs mit Backups stehen dort noch sieben Tage als „Gelöscht“, solange lässt sich ihr Backup von dort wiederherstellen. Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
 | Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen. Der Filter **Wiederherstellungen** zeigt, welches Backup wann wohin zurückgespielt wurde. Ein Klick darauf nennt Quelle und Ziel mit Hardware und Seriennummer, **CSV exportieren** legt die Liste ab |
 | Aufträge | Aufträge anlegen, ändern und starten, Zeitplan |
 | Backups | Backup-Stände, Tests, Acronis-Import |
@@ -709,9 +717,9 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `ldap_insecure` | 0 | 1 = AD-Suche ohne Zertifikatsprüfung; gilt nicht für die Anmeldung |  |
 | `auto_update_agents` | 0 | 1 = nach einem Server-Update erhalten alle Agents die neue Version | Updates und Wartung |
 | `gc_time` | 03:30 | tägliche Bereinigung (nicht mehr benötigte Chunks löschen) | Updates und Wartung |
-| `scrub_time` | aus | tägliche Integritätsprüfung aller Chunks | Updates und Wartung |
-| `verify_time` | 04:30 | Uhrzeit der automatischen Restore-Prüfung | Updates und Wartung |
-| `verify_days` | 7 | Prüfabstand je Rechner, 0 = aus | Updates und Wartung |
+| `verify_time` | 04:30 | Beginn der nächtlichen Prüfung | Updates und Wartung |
+| `verify_until` | 07:00 | Ende der nächtlichen Prüfung | Updates und Wartung |
+| `check_days` | 90 | in so vielen Tagen wird jeder Block einmal gelesen, 0 = aus | Updates und Wartung |
 | `rollout_retry_minutes` | 15 | Abstand der Wiederholungen bei der Verteilung | Allgemein |
 | `rollout_retry_hours` | 24 | Zeitraum der Wiederholungen, 0 = keine | Allgemein |
 | `notify_*`, `smtp_*` | – | E-Mail-Benachrichtigung | Benachrichtigungen |

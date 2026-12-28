@@ -60,3 +60,5 @@ CREATE TABLE IF NOT EXISTS deletion_requests(
   user_id INTEGER NOT NULL, user TEXT NOT NULL, time INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'open',
   decided_by TEXT NOT NULL DEFAULT '', decided INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS deletion_requests_open ON deletion_requests(kind,ref) WHERE state='open';
+CREATE TABLE IF NOT EXISTS pack_checks(
+  storage_id INTEGER NOT NULL, pack TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(storage_id,pack)) WITHOUT ROWID;

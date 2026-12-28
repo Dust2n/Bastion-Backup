@@ -9,6 +9,7 @@ use crate::jobs::{
     space, space_verdict, storage_full,
 };
 use crate::plans::list;
+use crate::snapshots::Contents;
 use crate::state::{Server, lock};
 use crate::{imports, vmware};
 use anyhow::{Context, Result};
@@ -588,7 +589,7 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     if s.db.count("SELECT COUNT(*) FROM snapshots WHERE job_id=?", [job])? > 0 {
         return twice();
     }
-    let mut parent = String::new();
+    let (mut parent, mut note) = (String::new(), String::new());
     if typ == IMPORT {
         imports::complete(s, &mut snap, &params)?;
     } else {
@@ -596,7 +597,7 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
         snap.agent_id.clone_from(&p.agent);
         (snap.plan_id, snap.kind, snap.imported) = (plan, if b.kind.is_empty() { "image".into() } else { b.kind }, String::new());
         snap.time = jiff::Timestamp::from_second(if started > 0 { started } else { now() })?.to_string();
-        parent = b.parent;
+        (parent, note) = (b.parent, b.note);
     }
     let time = snap.time.parse::<jiff::Timestamp>()?.as_second();
 
@@ -617,7 +618,8 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     st.flush().context("Speicherort")?;
     // Blöcke unveränderter Dateien schickt der Agent nicht noch einmal. Fehlt
     // einer davon, wäre die Sicherung nicht wiederherstellbar.
-    let missing = missing_chunks(&snap, &st).context("Verzeichnisbaum nicht lesbar").code(400)?;
+    let all = Contents::of(&snap, &st).code(400)?;
+    let missing = all.missing(&st);
     if missing > 0 {
         if !parent.is_empty() {
             // Das nächste Backup liest dann alle Dateien neu
@@ -632,8 +634,8 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     let data = serde_json::to_string(&snap)?;
     // im selben Schritt noch einmal geprüft: ein Backup je Auftrag
     let n = s.db.exec(
-        "INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id,locked_until)
-         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12 WHERE NOT EXISTS (SELECT 1 FROM snapshots WHERE job_id=?11)",
+        "INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id,locked_until,note)
+         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13 WHERE NOT EXISTS (SELECT 1 FROM snapshots WHERE job_id=?11)",
         params![
             snap.id,
             snap.agent_id,
@@ -646,13 +648,17 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
             data,
             storage,
             job,
-            s.lock_until()
+            s.lock_until(),
+            note
         ],
     )?;
     if n == 0 {
         return twice();
     }
     s.save_snapshot_file(st.dir(), &snap.id, &data);
+    if let Err(e) = s.complete(&snap, &all) {
+        log!("Prüfung von {}: {e:#}", snap.id);
+    }
     let quarantine = s.db.setting_int("quarantine_at", 0);
     if quarantine > 0 && quarantine >= started {
         // Während des Laufs wurden Blöcke aussortiert: noch einmal prüfen

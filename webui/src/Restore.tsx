@@ -384,6 +384,7 @@ export default function RestoreWizard({
                       <small>
                         {size(s.bytes)} · {s.plan_name || "Ohne Auftrag"}
                       </small>
+                      {s.note && <small>{s.note}</small>}
                     </span>
                     <Verified s={s} />
                   </label>

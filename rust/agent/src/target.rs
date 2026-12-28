@@ -7,7 +7,7 @@
 use crate::VERSION;
 use crate::client::{Client, Store};
 use crate::hardware::{Hardware, HardwareDisk};
-use crate::report::{Outcome, Progress, Report};
+use crate::report::{Log, Outcome, Progress, Report};
 use crate::restore::{self, Content, Sink};
 use crate::say;
 use crate::upload::Cancel;
@@ -115,6 +115,8 @@ pub struct Csv {
 }
 
 pub trait Target {
+    /// Entfernt, was von abgebrochenen Aufträgen übrig ist, einmal beim Start.
+    fn tidy(&self, _: &Log) {}
     fn info(&self) -> Result<Info>;
     /// Arbeitsspeicher, falls er sich ohne Umweg ablesen lässt.
     fn memory(&self) -> Option<Memory> {

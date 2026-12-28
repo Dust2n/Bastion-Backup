@@ -5,6 +5,7 @@ use crate::db::now;
 use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::{self, BACKUP, BackupParams, ONLINE, UNINSTALL, UPDATE, VM};
 use crate::plans::list;
+use crate::snapshots::check_note;
 use crate::state::{Binary, Server, lock};
 use crate::vmware;
 use anyhow::{Context, Result, bail};
@@ -118,6 +119,7 @@ pub struct VmBackup {
     consistency: String,
     size: i64,
     keep: bool,
+    note: String,
     #[serde(skip)]
     pub name: String,
     #[serde(skip)]
@@ -131,7 +133,8 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
         #[serde(deserialize_with = "nullable")]
         volumes: Vec<Volume>,
     }
-    let sql = "SELECT s.agent_id,s.id,s.time,s.plan_id,COALESCE(p.name,''),s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0)
+    let sql =
+        "SELECT s.agent_id,s.id,s.time,s.plan_id,COALESCE(p.name,''),s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0),s.note
         FROM snapshots s LEFT JOIN plans p ON p.id=s.plan_id
         WHERE s.kind='vm' AND s.deleted=0 AND (?1='' OR s.agent_id=?1) ORDER BY s.time DESC, s.rowid DESC";
     let rows = s.db.rows(sql, [agent], |r| {
@@ -142,6 +145,7 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
             plan_name: r.get(4)?,
             keep: r.get(5)?,
             broken: r.get(7)?,
+            note: r.get(8)?,
             consistency: String::new(),
             size: 0,
             name: String::new(),
@@ -171,10 +175,7 @@ fn guests(s: &Server) -> Result<HashMap<String, String>> {
     Ok(all.into_iter().flat_map(|(macs, os)| macs.into_iter().map(move |m| (mac(&m), os.clone()))).collect())
 }
 
-/// So lange steht eine gelöschte VM noch bei ihrem Host.
-const SHOW_GONE: i64 = 7 * 86400;
-
-/// VMs je Host, nach Namen geordnet. Gelöschte nur eine Weile oder wenn es
+/// VMs je Host, nach Namen geordnet. Gelöschte nur, wenn es
 /// Sicherungen gibt.
 fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
     let (mut backups, guests) = (vm_backups(s, agent)?, guests(s)?);
@@ -190,15 +191,9 @@ fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
     })?;
     let mut out: HashMap<String, Vec<Value>> = HashMap::new();
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
-    // Im Cluster umgezogen: Ein anderer Host hat sie noch
-    let moved = |v: &Value| -> Result<bool> {
-        let sql = "SELECT COUNT(*) FROM vms WHERE gone=0 AND id=? AND name=? AND agent_id<>?";
-        Ok(s.db.count(sql, (text(v, "id"), text(v, "name"), text(v, "agent_id")))? > 0)
-    };
     for v in rows {
         let b = backups.remove(&(text(&v, "agent_id"), text(&v, "id"))).unwrap_or_default();
-        let gone = v["gone"].as_i64().unwrap_or(0);
-        if gone == 0 || !b.is_empty() || gone > now() - SHOW_GONE && !moved(&v)? {
+        if v["gone"] == 0 || !b.is_empty() {
             out.entry(text(&v, "agent_id")).or_default().push(with_backups(v, &b));
         }
     }
@@ -246,6 +241,7 @@ pub fn vm(s: &App, r: &Req, _: &User) -> Reply {
 fn with_backups(mut v: Value, b: &[VmBackup]) -> Value {
     v["backups"] = json!(b.len());
     v["last_backup"] = json!(b.first().map_or(0, |b| b.time));
+    v["last_size"] = json!(b.first().map_or(0, |b| b.size));
     if let Some(b) = b.first() {
         v["consistency"] = json!(b.consistency);
         v["broken"] = json!(b.broken);
@@ -311,7 +307,8 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     COALESCE((SELECT type FROM jobs WHERE agent_id=a.id AND status IN ('running','waiting') LIMIT 1),''),
     a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,''),COALESCE(a.imported,0)<>0,
     COALESCE(a.proxy,''),COALESCE((SELECT hostname FROM agents p WHERE p.id=a.proxy),CASE WHEN a.proxy='@server' THEN 'Bastion-Server' ELSE '' END),
-    COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0) FROM agents a";
+    COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0),
+    COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0) FROM agents a";
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
@@ -328,7 +325,7 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
             "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
-            "proxy": text(18)?, "proxy_host": text(19)?, "macs": list(&text(20)?), "last_image": r.get::<_, i64>(21)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
+            "proxy": text(18)?, "proxy_host": text(19)?, "macs": list(&text(20)?), "last_image": r.get::<_, i64>(21)?, "last_size": r.get::<_, i64>(22)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
             "update_available": !imported && s.update_for(&os, &arch, &version).is_some()}))
     })?)
 }
@@ -558,6 +555,7 @@ pub fn backup(s: &App, r: &Req, u: &User) -> Reply {
         #[serde(deserialize_with = "nullable")]
         vms: Vec<String>,
         guest_plan: bool,
+        note: String,
         #[serde(deserialize_with = "nullable")]
         skip_volumes: Vec<String>,
     }
@@ -588,6 +586,7 @@ pub fn backup(s: &App, r: &Req, u: &User) -> Reply {
     if os == "vmware" && b.kind != VM {
         return fail(400, "Von einem VMware-Host lassen sich nur VMs sichern (Plan mit Backup-Art „VMs“)");
     }
+    b.note = check_note(&q.note).code(400)?;
     let job = s.enqueue(id, b.plan_id, BACKUP, &json!(b), &u.name).code(409)?;
     s.db.audit(&u.name, "backup_now", &format!("{id} {what}"));
     json(&json!({"job_id": job}))

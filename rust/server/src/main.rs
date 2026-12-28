@@ -9,6 +9,7 @@ mod agents;
 mod auth;
 mod boottest;
 mod certificate;
+mod checks;
 mod clones;
 mod cron;
 mod db;
@@ -149,6 +150,7 @@ fn routes(s: App) -> Router {
         .route("/api/import-file", upload(M::POST, Admin, exports::import))
         .route("/api/snapshots", a(M::GET, Viewer, snapshots::all))
         .route("/api/snapshots/{id}", a(M::GET, Viewer, snapshots::one).merge(a(M::DELETE, Admin, deletion::delete_snapshot)))
+        .route("/api/snapshots/{id}/note", a(M::PUT, Operator, snapshots::note))
         .route("/api/snapshots/{id}/keep", a(M::POST, Operator, snapshots::keep))
         .route("/api/snapshots/{id}/restore", a(M::POST, Files, snapshots::restore_files))
         .route("/api/snapshots/{id}/verify", a(M::POST, Files, snapshots::verify))

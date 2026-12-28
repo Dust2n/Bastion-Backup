@@ -1,4 +1,4 @@
-import { now, type Agent, type Data, type Vm } from "./model";
+import { byName, now, type Agent, type Data, type Vm } from "./model";
 import { platformName } from "./Platform";
 
 type HostRecord = Agent & { vms?: Vm[] };
@@ -26,13 +26,14 @@ export function normalizeInventory(records: HostRecord[]) {
           online: host.online && /^(running|on|poweredon)$/i.test(vm.state),
           vmState: (host.online && vm.state) || "Unbekannt",
           last_backup: vm.last_backup,
+          last_size: vm.last_size,
         })),
       ];
     });
 }
 
-// VMs, die auf dem Host gelöscht wurden. Sie stehen noch sieben Tage in der
-// Liste, der Host nennt sie dem Server nicht mehr
+// VMs mit Backups, die auf dem Host gelöscht wurden. Sie stehen noch sieben
+// Tage in der Liste, der Host nennt sie dem Server nicht mehr
 export const deletedVms = (records: HostRecord[]) =>
   records
     .filter((a) => !a.removed && !a.imported)
@@ -53,6 +54,7 @@ export const deletedVms = (records: HostRecord[]) =>
           online: false,
           gone: vm.gone,
           last_backup: vm.last_backup,
+          last_size: vm.last_size,
         })),
     );
 // VMware-Hosts haben keinen eigenen Agent, gesichert werden nur ihre VMs
@@ -68,7 +70,7 @@ export const bareMetal = (a: Agent) =>
   (!!a.physical || platformName(a) === "Bare Metal");
 // Eine ausgeschaltete VM ist kein Ausfall
 export const isOffline = (a: Agent) =>
-  !!a.gone || (!a.online && !a.parentId && !a.away);
+  !a.gone && !a.online && !a.parentId && !a.away;
 // Ab diesem Zeitpunkt ist eine Sicherung aktuell. Für Laptops gilt ihre längere
 // Frist. 0 Tage schaltet die Frist ab, dann reicht irgendeine Sicherung
 export function dueSince(d: Data, a: Agent) {
@@ -109,6 +111,8 @@ export function groupSystems(
   agents: Agent[],
   query: string,
   only?: (a: Agent) => boolean,
+  // Nach Name, letztem Backup oder dessen Größe, 1: aufsteigend, -1: absteigend
+  sort = { head: "Name", sign: 1 },
 ) {
   const guests = new Map<string, Agent[]>();
   const hosts = new Set(agents.filter((a) => !a.parentId).map((a) => a.id));
@@ -133,7 +137,27 @@ export function groupSystems(
       .toLowerCase()
       .includes(term);
   }
-  const names = new Intl.Collator("de", { numeric: true });
+  // Ein Host ohne eigenes Backup steht dort, wo seine VMs stünden
+  const last = (host: Agent, items: Agent[] = []) => {
+    const own = [host, ...items].filter(imageable);
+    const values = (own[0] === host ? [host] : own).map((a) =>
+      sort.head === "Größe" ? a.last_size || NaN : a.last_backup || 0,
+    );
+    return Math[sort.sign > 0 ? "min" : "max"](
+      ...values.filter((v) => !isNaN(v)),
+    );
+  };
+  const order = (a: Agent, b: Agent, ofA?: Agent[], ofB?: Agent[]) => {
+    const [x, y] = [last(a, ofA), last(b, ofB)];
+    if (sort.head !== "Name" && x !== y) {
+      // Was sich nicht sichern lässt oder keine Größe hat, steht immer am Ende
+      if (!isFinite(x) || !isFinite(y)) return isFinite(x) ? -1 : 1;
+      return sort.sign * (x - y);
+    }
+    return (
+      (sort.head === "Name" ? sort.sign : 1) * byName(a.hostname, b.hostname)
+    );
+  };
   return roots
     .flatMap((host) => {
       const children = guests.get(host.id) ?? [];
@@ -147,7 +171,7 @@ export function groupSystems(
         ? [
             {
               host,
-              items,
+              items: items.sort((a, b) => order(a, b)),
               auto: !matched || !!only,
               section: sectionOf(host),
             },
@@ -157,7 +181,7 @@ export function groupSystems(
     .sort(
       (a, b) =>
         a.section.rank - b.section.rank ||
-        names.compare(a.section.name, b.section.name) ||
-        names.compare(a.host.hostname, b.host.hostname),
+        byName(a.section.name, b.section.name) ||
+        order(a.host, b.host, a.items, b.items),
     );
 }

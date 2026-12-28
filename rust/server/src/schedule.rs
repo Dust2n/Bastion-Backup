@@ -3,24 +3,20 @@
 use crate::cron::Cron;
 use crate::db::now;
 use crate::http::App;
-use crate::jobs::{BACKUP, CLEAN, SCRUB};
+use crate::jobs::{BACKUP, CLEAN};
 use crate::machines::LAPTOPS;
 use crate::plans::Plan;
-use crate::snapshots::{scheduled_verify, verify_block};
 use crate::state::{Server, human, lock};
 use crate::tasks::Task;
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::model::{Id, Snapshot};
-use bastion_core::store::{Missing, Store};
+use bastion_core::store::Missing;
 use jiff::civil::Time;
 use jiff::{SignedDuration, ToSpan, ZonedDateTime};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::sync::atomic::{
-    AtomicUsize,
-    Ordering::{Relaxed, SeqCst},
-};
-use std::sync::{Arc, Mutex, OnceLock, TryLockError};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, SystemTime};
 
 /// So lange wartet eine Wiederherstellung auf ihren Rechner.
@@ -47,6 +43,15 @@ fn crossed(a: &ZonedDateTime, b: &ZonedDateTime, time: &str) -> bool {
     (0..=CATCH_UP_DAYS)
         .filter_map(|d| b.date().checked_sub(d.days()).ok()?.to_datetime(time).to_zoned_datetime(b.time_zone().clone()).ok())
         .any(|t| t > *a && t <= *b)
+}
+
+/// Wann das Zeitfenster endet, in dem `cur` liegt. Es darf über Mitternacht gehen.
+fn closes(cur: &ZonedDateTime, from: &str, until: &str) -> Option<i64> {
+    let (from, until, t) = (clock(from).ok()?, clock(until).ok()?, cur.time());
+    let open = if from < until { from <= t && t < until } else { from <= t || t < until };
+    let day = if t < until { cur.date() } else { cur.date().tomorrow().ok()? };
+    let end = day.to_datetime(until).to_zoned_datetime(cur.time_zone().clone()).ok()?;
+    open.then(|| end.timestamp().as_second())
 }
 
 /// Läuft alle 30 Sekunden, in einem eigenen Thread.
@@ -93,11 +98,11 @@ fn tick(s: &Arc<Server>, last: &ZonedDateTime, cur: &ZonedDateTime) {
             prune_history(s)
         });
     }
-    if due("scrub_time", "") {
-        background("Integritätsprüfung", |s| scrub(s, "Zeitplan"));
-    }
-    if due("verify_time", "04:30") {
-        report("Restore-Prüfung", scheduled_verify(s));
+    // Tagsüber wird nichts nachgeholt, das hielte nur die Backups auf
+    let (from, until) = (s.db.setting("verify_time", "04:30"), s.db.setting("verify_until", "07:00"));
+    if let Some(end) = closes(cur, &from, &until).filter(|_| crossed(last, cur, &from)) {
+        let s = s.clone();
+        std::thread::spawn(move || report("Prüfung", crate::checks::nightly(&s, end)));
     }
     if !s.db.setting("dr_passphrase", "").is_empty() && due("dr_time", "02:15") {
         background("Server-Backup", |s| s.back_up_server("Zeitplan").map(drop));
@@ -274,7 +279,7 @@ impl Server {
     }
 
     /// Sicherungen eines Speicherorts und ob sie als beschädigt bekannt sind.
-    fn stored_snapshots(&self, storage: i64) -> Result<Vec<(Snapshot, bool)>> {
+    pub fn stored_snapshots(&self, storage: i64) -> Result<Vec<(Snapshot, bool)>> {
         let sql = "SELECT id,data,damaged FROM snapshots WHERE deleted=0 AND storage_id=?";
         let rows = self.db.rows(sql, [storage], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?)))?;
         rows.into_iter()
@@ -386,7 +391,7 @@ fn clean_storage(s: &Server, storage: i64) -> Result<(u64, u64, u64)> {
 
 /// Der Baum wird über `Read` gelesen, deshalb steckt der Grund oft in einem
 /// Ein-/Ausgabefehler.
-fn is_missing(e: &anyhow::Error) -> bool {
+pub fn is_missing(e: &anyhow::Error) -> bool {
     e.chain().any(|c| {
         let inner = c.downcast_ref::<std::io::Error>().and_then(|e| e.get_ref()).and_then(|e| e.downcast_ref::<Missing>());
         c.is::<Missing>() || inner.is_some()
@@ -415,133 +420,6 @@ pub fn update_stats(s: &Server) -> Result<()> {
     Ok(s.db.set_setting("repo_stats", &total.to_string())?)
 }
 
-// ---------- Integritätsprüfung ----------
-
-/// Entschlüsselt jeden Block und vergleicht seine Prüfsumme.
-pub fn scrub(s: &App, by: &str) -> Result<()> {
-    let _one = match s.scrubbing.try_lock() {
-        Ok(g) => g,
-        Err(TryLockError::Poisoned(p)) => p.into_inner(),
-        Err(TryLockError::WouldBlock) => return Ok(()),
-    };
-    Task::new(s, 0, SCRUB, &json!({}), by, "", "")?.run(|t| scrub_all(s, t, by)).map(drop)
-}
-
-fn scrub_all(s: &App, t: &Task, by: &str) -> Result<String> {
-    // Die Hälfte der Kerne bleibt für laufende Sicherungen
-    let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 8));
-    let (mut good, mut bad, mut hit, mut away, mut errors) = (0, 0, 0, 0, vec![]);
-    let all = s.storages()?;
-    for (i, st) in all.iter().enumerate() {
-        let store = match s.store(st.id) {
-            Ok(store) => store,
-            Err(e) => {
-                away += 1;
-                errors.push(format!("{e:#}"));
-                continue;
-            }
-        };
-        let mut ids = vec![];
-        store.walk(|c| {
-            ids.push(c.id);
-            Ok(())
-        })?;
-        let (broken, silent, ended, done) = (Mutex::new(vec![]), OnceLock::new(), OnceLock::new(), AtomicUsize::new(0));
-        let (end, done, total) = (&ended, &done, ids.len());
-        // Nach jedem Block: Pause, Abbruch, Fortschritt
-        let step = &|| -> Result<()> {
-            t.pass(0)?;
-            let n = done.fetch_add(1, Relaxed) + 1;
-            if t.due()? {
-                let percent = (i as f64 + n as f64 / total as f64) * 100.0 / all.len() as f64;
-                t.progress(percent, 0, 0, &format!("{}: {n} von {total} Blöcken", st.name))?;
-            }
-            Ok(())
-        };
-        let (store, found, gone, name) = (&*store, &broken, &silent, &st.name);
-        std::thread::scope(|threads| {
-            for part in ids.chunks(ids.len().div_ceil(workers).max(1)) {
-                threads.spawn(move || {
-                    for id in part {
-                        if gone.get().is_some() || end.get().is_some() {
-                            return;
-                        }
-                        if let Err(e) = step() {
-                            _ = end.set(e);
-                            return;
-                        }
-                        match verify_block(store, id) {
-                            Ok(Ok(())) => {}
-                            // sonst zwischen Auflisten und Prüfen von der Bereinigung gelöscht
-                            Ok(Err(e)) if !is_missing(&e) || store.has(id) => lock(found).push((*id, format!("{e:#}"))),
-                            Ok(Err(_)) => {}
-                            Err(e) => _ = gone.set(format!("{name}: {e:#}")),
-                        }
-                    }
-                });
-            }
-        });
-        // Ist der Speicherort mittendrin verschwunden, wird nichts gekennzeichnet
-        if let Some(e) = silent.into_inner() {
-            away += 1;
-            errors.push(e);
-            continue;
-        }
-        // Abgebrochen: Was bis dahin gefunden wurde, meldet die nächste Prüfung
-        if let Some(e) = ended.into_inner() {
-            return Err(e);
-        }
-        let broken = broken.into_inner().unwrap_or_default();
-        bad += broken.len();
-        good += ids.len() - broken.len();
-        if broken.is_empty() {
-            continue;
-        }
-        for (id, e) in &broken {
-            if errors.len() < 50 {
-                errors.push(e.clone());
-            }
-            report("Quarantäne", store.quarantine(id));
-        }
-        hit += damage(s, st.id, store, &broken.iter().map(|b| b.0).collect())?;
-        // Laufende Sicherungen könnten sich auf diese Blöcke beziehen
-        s.db.set_setting("quarantine_at", &now().to_string())?;
-    }
-    let mut msg = format!("{} Chunks geprüft, {bad} fehlerhaft", good + bad);
-    if bad > 0 {
-        msg += &format!(
-            " (in Quarantäne verschoben, {hit} Backups betroffen; die nächsten Backups der betroffenen Rechner lesen wieder alle Dateien und laden die Daten neu hoch)"
-        );
-    }
-    if away > 0 {
-        msg += &format!(", {away} Speicherorte nicht erreichbar und nicht geprüft");
-    }
-    let result = json!({"time": now(), "ok": good, "bad": bad, "errors": errors, "message": msg});
-    s.db.set_setting("scrub_result", &result.to_string())?;
-    s.db.audit(by, "scrub", &msg);
-    ensure!(bad == 0 && away == 0, msg);
-    Ok(msg)
-}
-
-/// Kennzeichnet Sicherungen, die einen der Blöcke brauchen. Sie sind keine
-/// Grundlage mehr, die nächste Sicherung liest wieder alles.
-fn damage(s: &Server, storage: i64, store: &Store, broken: &HashSet<Id>) -> Result<usize> {
-    let mut n = 0;
-    for (snap, _) in s.stored_snapshots(storage)? {
-        let mut hits = 0;
-        let unreadable = snap.refs(|id| store.get(id), |id| hits += usize::from(broken.contains(&id))).is_err();
-        if hits > 0 || unreadable {
-            n += 1;
-            let hits = hits.max(1);
-            s.mark_damaged(
-                &snap.id,
-                &format!("Integritätsprüfung: {hits} beschädigte Datenblöcke, Backup nur teilweise wiederherstellbar"),
-            )?;
-        }
-    }
-    Ok(n)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,6 +437,18 @@ mod tests {
         assert!(!crossed(&at("2026-12-22T00:10:00"), &at("2026-12-22T01:00:00"), "23:55"));
         for bad in ["3.30", "3:5", "24:00", "x:30", "-1:30"] {
             assert!(clock(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn window() {
+        let end = |t: &str, from, until| closes(&at(t), from, until);
+        let sec = |t: &str| Some(at(t).timestamp().as_second());
+        assert_eq!(end("2026-12-22T04:30:20", "04:30", "07:00"), sec("2026-12-22T07:00:00"));
+        assert_eq!(end("2026-12-22T22:00:00", "22:00", "05:00"), sec("2026-12-23T05:00:00"));
+        assert_eq!(end("2026-12-22T01:00:00", "22:00", "05:00"), sec("2026-12-22T05:00:00"));
+        for late in ["2026-12-22T07:00:00", "2026-12-22T12:11:00", "2026-12-22T04:29:59"] {
+            assert_eq!(end(late, "04:30", "07:00"), None, "{late}");
         }
     }
 

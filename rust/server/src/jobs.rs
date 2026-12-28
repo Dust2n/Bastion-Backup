@@ -65,6 +65,9 @@ pub struct BackupParams {
     /// Das Rettungssystem sichert, nicht der Agent.
     #[serde(skip_serializing_if = "zero")]
     pub rescue: bool,
+    /// Kommt an das fertige Backup.
+    #[serde(skip_serializing_if = "zero")]
+    pub note: String,
 }
 
 #[derive(Default)]
@@ -288,7 +291,7 @@ impl Server {
         let mut b: BackupParams = serde_json::from_str(stored).context("Ungültige Backup-Parameter")?;
         if plan != 0 {
             let p = self.plan(plan)?.with_context(|| format!("Plan {plan} existiert nicht mehr"))?;
-            b = self.plan_params(&p, &b.kind, agent)?;
+            b = BackupParams { note: b.note, ..self.plan_params(&p, &b.kind, agent)? };
         }
         if b.kind.is_empty() {
             b.kind = "image".into();
@@ -559,7 +562,7 @@ pub struct Row {
 
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Row>> {
     let sql = format!(
-        "SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE '?' END),COALESCE(a.os,''),COALESCE(a.os_version,''),
+        "SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE 'Entferntes System' END),COALESCE(a.os,''),COALESCE(a.os_version,''),
          COALESCE(a.vm_target,'')<>'',j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,COALESCE(j.message,''),j.files,j.bytes,j.total,j.snapshot_id,
          j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,
          COALESCE((SELECT id FROM jobs c WHERE c.retry_of=j.id AND c.retry_of>0),0),
@@ -671,6 +674,7 @@ fn title(s: &Server, typ: &str, agent: &str, params: &str) -> Result<String> {
         },
         "export_file" => format!("{what}{time} exportieren"),
         "import_file" => format!("Import {}", short(name)),
+        SCRUB if p["part"] == true => "Teil des Speichers prüfen".into(),
         "storage_move" => {
             let to: Option<String> = s.db.get("SELECT name FROM storages WHERE id=?", [p["to"].as_i64()])?;
             to.map(|n| format!("Backups nach {n} verschieben")).unwrap_or_default()

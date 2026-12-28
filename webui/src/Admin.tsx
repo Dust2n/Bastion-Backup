@@ -1349,21 +1349,22 @@ function Maintenance() {
             },
             {
               key: "verify_time",
-              label: "Backups prüfen um",
+              label: "Backups prüfen von",
               type: "time",
               fallback: "04:30",
             },
             {
-              key: "verify_days",
-              label: "Jedes Backup prüfen alle (Tage)",
-              type: "number",
-              fallback: "7",
+              key: "verify_until",
+              label: "Backups prüfen bis",
+              type: "time",
+              fallback: "07:00",
             },
             {
-              key: "scrub_time",
-              label: "Gesamten Speicher täglich prüfen um",
-              type: "time",
-              hint: "Leer = aus. Liest alle Daten und dauert entsprechend.",
+              key: "check_days",
+              label: "Alle Daten prüfen innerhalb von (Tagen)",
+              type: "number",
+              fallback: "90",
+              hint: "0 = aus. Laufende Backups haben Vorrang.",
             },
           ]}
           extra={

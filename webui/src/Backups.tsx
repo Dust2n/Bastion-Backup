@@ -5,13 +5,26 @@ import {
   Lock,
   LockOpen,
   ShieldCheck,
+  StickyNote,
   Trash2,
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useQuick } from "./app";
-import { date, kinds, now, size, type Snapshot } from "./model";
+import { byName, date, kinds, now, size, type Snapshot } from "./model";
 import { Verified } from "./Restore";
-import { Actions, Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
+import {
+  Actions,
+  Facts,
+  Field,
+  Form,
+  List,
+  Menu,
+  Modal,
+  Note,
+  Tabs,
+  Two,
+  useSort,
+} from "./ui";
 
 export default function Backups() {
   const { open, can, go } = useApp();
@@ -75,6 +88,11 @@ function useSnapshotActions() {
       run: () => open({ name: "export", snapshot: s }),
     },
     can("operator") && {
+      name: s.note ? "Notiz bearbeiten" : "Notiz hinzufügen",
+      icon: StickyNote,
+      run: () => open({ name: "note", snapshot: s }),
+    },
+    can("operator") && {
       name: s.keep ? "Aufbewahrung aufheben" : "Dauerhaft aufbewahren",
       icon: s.keep ? LockOpen : Lock,
       run: () => void run(() => act.keep(s, !s.keep)),
@@ -94,6 +112,7 @@ function Snapshots() {
   const { d, open } = useApp();
   const items = useSnapshotActions();
   const [state, filter] = useState("");
+  const sort = useSort("Zeitpunkt", { System: 1, Zeitpunkt: -1, Größe: -1 });
   const list = (d.snapshots ?? []).filter(
     (s) =>
       !state ||
@@ -106,10 +125,24 @@ function Snapshots() {
   return (
     <List
       heads={["System", "Zeitpunkt", "Größe", "Prüfung", "Aktionen"]}
+      sort={sort}
       find={(q) =>
-        list.filter((s) =>
-          (s.hostname + " " + s.plan_name).toLowerCase().includes(q),
-        )
+        list
+          .filter((s) =>
+            [s.hostname, s.plan_name, s.note]
+              .join(" ")
+              .toLowerCase()
+              .includes(q),
+          )
+          .sort(
+            (a, b) =>
+              sort.sign *
+                (sort.head === "System"
+                  ? byName(a.hostname, b.hostname)
+                  : sort.head === "Größe"
+                    ? a.bytes - b.bytes
+                    : a.time - b.time) || b.time - a.time,
+          )
       }
       empty="Noch keine Backups vorhanden."
       tools={
@@ -127,9 +160,14 @@ function Snapshots() {
       row={(s) => (
         <tr key={s.id}>
           <td>
-            <button onClick={() => open({ name: "snapshot", snapshot: s })}>
-              {s.hostname}
-            </button>
+            <Two
+              a={
+                <button onClick={() => open({ name: "snapshot", snapshot: s })}>
+                  {s.hostname}
+                </button>
+              }
+              b={s.note ?? ""}
+            />
           </td>
           <td>{date(s.time)}</td>
           <td>{size(s.bytes)}</td>
@@ -175,15 +213,38 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
       )}
       <Facts
         rows={[
+          !!s.note && ["Notiz", s.note],
           ["Zeitpunkt", date(s.time)],
           ["Art", kinds[s.kind] ?? s.kind],
           ["Größe", size(s.bytes)],
           ["Auftrag", s.plan_name],
           !!s.verified && ["Zuletzt geprüft", date(s.verified)],
+          !!s.verify_ok && !!s.verify_msg && ["Ergebnis", s.verify_msg],
           !!s.keep && ["Aufbewahrung", "Dauerhaft"],
           locked(s) && ["Löschen gesperrt bis", date(s.locked_until!)],
         ]}
       />
+    </Modal>
+  );
+}
+export function NoteDialog({ snapshot: s }: { snapshot: Snapshot }) {
+  const { act } = useApp();
+  return (
+    <Modal title="Notiz zum Backup">
+      <p>
+        {s.hostname} · {date(s.time)}
+      </p>
+      <Form label="Speichern" submit={({ note }) => act.note(s, note)}>
+        <Field label="Notiz">
+          <input
+            name="note"
+            defaultValue={s.note}
+            maxLength={200}
+            autoFocus
+            autoComplete="off"
+          />
+        </Field>
+      </Form>
     </Modal>
   );
 }

@@ -4,6 +4,7 @@ export type Vm = {
   state: string;
   gone?: number;
   os?: string;
+  last_size?: number;
   last_backup?: number;
   cpus?: number;
   memory?: number;
@@ -40,6 +41,8 @@ export type Agent = {
   // Laptop, der noch nicht länger als erlaubt ohne Verbindung ist
   away?: boolean;
   last_backup?: number;
+  // Größe dieses Backups
+  last_size?: number;
   update_available?: boolean;
   imported?: boolean;
   removed?: number;
@@ -166,6 +169,7 @@ export type Snapshot = {
   plan_name: string;
   kind: string;
   keep?: boolean;
+  note?: string;
   verified?: number;
   verify_ok?: boolean;
   verify_msg?: string;
@@ -633,3 +637,4 @@ export function save(name: string, text: string, type = "application/json") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+export const byName = new Intl.Collator("de", { numeric: true }).compare;

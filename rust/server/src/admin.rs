@@ -2,12 +2,13 @@
 //! und Konten.
 
 use crate::auth::{Right, User, allowed, code, hash_password, role_name, sha};
+use crate::checks::scrub;
 use crate::cron::Cron;
 use crate::db::now;
 use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::ONLINE;
 use crate::machines::LAPTOPS;
-use crate::schedule::{clock, scrub};
+use crate::schedule::clock;
 use crate::share::{Login, Share};
 use crate::state::{Server, disk_free, hostname, lock};
 use crate::tasks::background;
@@ -460,7 +461,6 @@ const SETTINGS: &[Setting] = &[
     ("max_parallel_backups", "Gleichzeitige Backups", Some((1, i64::MAX))),
     ("bandwidth_kbps", "Bandbreite pro Rechner", ANY),
     ("gc_time", "Tägliche Bereinigung um", None),
-    ("scrub_time", "Tägliche Integritätsprüfung um", None),
     ("smtp_host", "", None),
     ("smtp_port", "SMTP-Port", Some((1, 65535))),
     ("smtp_user", "", None),
@@ -474,8 +474,9 @@ const SETTINGS: &[Setting] = &[
     ("pxe_dhcp", "", None),
     ("rollout_retry_minutes", "Agent-Verteilung: neuer Versuch alle", ANY),
     ("rollout_retry_hours", "Agent-Verteilung: Versuche über", ANY),
-    ("verify_time", "Restore-Prüfung um", None),
-    ("verify_days", "Restore-Prüfung alle", ANY),
+    ("verify_time", "Backups prüfen von", None),
+    ("verify_until", "Backups prüfen bis", None),
+    ("check_days", "Alle Daten prüfen innerhalb von", Some((0, 3650))),
     ("backup_retries", "Automatische Backup-Wiederholungen", Some((0, 3))),
     ("job_stall_minutes", "Auftrag abbrechen ohne Meldung nach", ANY),
     ("keep_jobs_days", "Aufträge aufbewahren", ANY),
@@ -518,7 +519,7 @@ fn check((key, label, range): &Setting, v: &str) -> Result<()> {
         ensure!(n <= *max, "{label}: höchstens {max}");
     }
     match *key {
-        "gc_time" | "scrub_time" | "verify_time" => drop(clock(v).with_context(|| (*label).to_owned())?),
+        "gc_time" | "verify_time" | "verify_until" => drop(clock(v).with_context(|| (*label).to_owned())?),
         "monitor_token" => ensure!(v.len() >= 16, "{label}: mindestens 16 Zeichen (leer = aus)"),
         "pxe_ip" => ensure!(v.parse::<IpAddr>().is_ok(), "{label}: \"{v}\" ist keine IP-Adresse"),
         "public_url" => check_url(label, v)?,

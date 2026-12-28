@@ -236,14 +236,10 @@ def identities(s):
     wirt.poll()
     assert [y["id"] for y in seen("sid")[0]["systems"]] == ["doppelt", x["agent_id"]] and x["agent_id"] not in klone()
     assert {v["name"]: v["os"] for v in s.get("/api/agents/wirt")["vms"]} == {"Kopie": "Windows 11 Pro", "Aus": "Windows Server 2025"}
-    # Am Host gelöscht: bleibt sichtbar. Umgezogen: steht nur noch beim neuen
+    # Am Host gelöscht: Ohne Backup verschwindet sie aus der Liste
     wirt.info["vms"] = [vm]
     wirt.poll()
     gone = lambda: {v["name"]: v["gone"] > 0 for v in s.get("/api/agents/wirt")["vms"]}
-    assert gone() == {"Kopie": False, "Aus": True}, gone()
-    knoten = Agent("knoten")
-    knoten.info["vms"] = [aus]
-    knoten.poll()
     assert gone() == {"Kopie": False}, gone()
     p.step("Testsystem ohne Identität, Kopie mit eigener, Ersatz übernimmt nur nach Erfolg und nur einmal")
 

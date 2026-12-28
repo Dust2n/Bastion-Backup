@@ -253,6 +253,51 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await dialog.getByText("//nas01/backup").waitFor();
     await dialog.getByText("6 TB von 24 TB").waitFor();
   });
+  flow("Sortieren", "Backups", async ({ p }) => {
+    const head = (name) => p.locator("thead").getByRole("button", { name });
+    const names = (cells) => p.locator(cells).allInnerTexts();
+    const dir = (name) =>
+      p.getByRole("columnheader", { name }).getAttribute("aria-sort");
+    const sorted = (list, sign) =>
+      assert.deepEqual(
+        list,
+        [...list].sort(
+          (a, b) =>
+            sign * new Intl.Collator("de", { numeric: true }).compare(a, b),
+        ),
+      );
+    const backups = "tbody td:first-child button";
+    assert.equal(await dir("Zeitpunkt"), "descending");
+    const newest = await names(backups);
+    await head("Zeitpunkt").click();
+    assert.equal(await dir("Zeitpunkt"), "ascending");
+    assert.notDeepEqual(await names(backups), newest);
+    await head("System").click();
+    assert.equal(await dir("Zeitpunkt"), null);
+    sorted(await names(backups), 1);
+    await head("System").click();
+    sorted(await names(backups), -1);
+
+    await p.evaluate(() => (location.hash = "Systeme"));
+    await head("Letztes Backup").waitFor();
+    const systems = "tbody tr:not(.section) .hostname > button:first-of-type";
+    const first = await names("tbody tr.section");
+    const before = await names(systems);
+    await head("Name").click();
+    assert.notDeepEqual(await names(systems), before);
+    // Die Abschnitte bleiben, wo sie sind
+    assert.equal((await names("tbody tr.section"))[0], first[0]);
+    await head("Letztes Backup").click();
+    assert.equal(await dir("Letztes Backup"), "descending");
+    await head("Größe").click();
+    const sizes = (await names("tr.system td:nth-child(5)")).slice(0, 4);
+    const plain = sizes.map((s) => parseInt(s));
+    assert(plain[0] > 0, sizes.join());
+    assert.deepEqual(
+      plain,
+      [...plain].sort((a, b) => b - a),
+    );
+  });
   flow("Systeme", "Systeme", async ({ p, click, menu, said }) => {
     const filter = p.getByLabel("Liste filtern");
     await click("VMs von HV-CL01-01");

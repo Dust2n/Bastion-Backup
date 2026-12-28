@@ -87,7 +87,17 @@ def main():
     os.rename(p.SRC + "/ordner/002.txt", p.SRC + "/ordner/umbenannt.txt")
     time.sleep(1.1)  # Zeitpunkte sind auf die Sekunde genau
     want2, snap2 = p.tree(p.SRC), s.backup(plan_id)
+    # Notiz schon beim Starten, auch mit Plan, und im Nachhinein
+    time.sleep(1.1)
+    s.wait_job(s.call("POST", f"/api/agents/{a['id']}/backup", {"plan_id": plan_id, "note": " Vor dem Update "})["job_id"])
+    assert [x["note"] for x in s.get("/api/snapshots")] == ["Vor dem Update", "", ""]
+    s.call("PUT", f"/api/snapshots/{snap1}/note", {"note": "Erstes <b>Ü</b>"})
+    refused(400, s, "PUT", f"/api/snapshots/{snap1}/note", {"note": "x" * 201})
+    refused(404, s, "PUT", "/api/snapshots/gibtsnicht/note", {"note": "x"})
+    s.call("PUT", f"/api/snapshots/{newest(s)}/note", {"note": ""})
     rows = {x["id"]: x for x in s.get("/api/snapshots")}
+    assert s.agent()["last_size"] == rows[newest(s)]["bytes"] > 0, s.agent()
+    assert (rows[snap1]["note"], rows[newest(s)]["note"]) == ("Erstes <b>Ü</b>", ""), rows
     assert rows[snap2]["new_bytes"] < rows[snap1]["new_bytes"] / 20, rows
     s.restore(snap1, want1, "zurück1")
     s.restore(snap2, want2, "zurück2")
@@ -158,13 +168,33 @@ def main():
     s.call("PUT", f"/api/plans/{plan_id}", {**plan, "bandwidth_kbps": 6144})
     n = begin()
     assert stop(srv, signal.SIGKILL) == -signal.SIGKILL
+    # Beim nächsten Durchlauf des Zeitplans ist die nächtliche Prüfung fällig, ein Backup kennt sie noch nicht
+    clock = lambda t: time.strftime("%H:%M", time.localtime(time.time() + t))
+    for k, v in (("sched_last", int(time.time()) - 600), ("verify_time", clock(-120)), ("verify_until", clock(1800)), ("check_days", 1)):
+        sql("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", k, str(v))
+    sql("DELETE FROM pack_checks")
+    sql("UPDATE snapshots SET verified=0 WHERE id=?", healed)
     srv = start_server()
     s = p.Server()
     s.login(password)
+    # Noch während des Backups, sonst käme die Prüfung manchmal zuvor
+    sql("INSERT INTO jobs(id,agent_id,plan_id,type,params,status,created,started,updated) VALUES(9999,'',0,'restore_files','{}','running',?1,?1,?1)", int(time.time()))
     job(s, "success", n)
     want3, snap3 = p.tree(p.SRC), newest(s)
     s.restore(snap3, want3, "zurück4")
     p.step("Server mitten in der Sicherung abgeschossen, der Agent macht danach weiter")
+
+    night = lambda: next((j for j in s.get("/api/jobs?type=storage_check") if j["created_by"] == "Zeitplan"), None)
+    p.until("nächtliche Prüfung wartet", lambda: (j := night()) and "Wartet auf laufende" in j["message"], 60)
+    sql("DELETE FROM jobs WHERE id=9999")
+    j = job(s, "success", night()["id"])
+    assert j["title"] == "Teil des Speichers prüfen" and j["message"].endswith(" geprüft, 0 fehlerhaft"), j
+    packs = {f[:-5] for _, _, fs in os.walk(p.STORE + "/packs") for f in fs if f.endswith(".idx") for f in [f[:-4] + ".pack"]}
+    assert packs and {x[0] for x in sql("SELECT pack FROM pack_checks")} == packs, packs
+    rows = {x["id"]: x for x in s.get("/api/snapshots")}
+    assert all(rows[x]["verified"] and rows[x]["verify_ok"] and "alle Daten vorhanden" in rows[x]["verify_msg"] for x in (healed, snap3)), rows
+    s.call("PUT", "/api/settings", {"verify_time": "", "verify_until": "", "check_days": ""})
+    p.step(f"Nächtliche Prüfung lässt anderen den Vortritt, liest dann jedes Pack: {j['message']}")
 
     # Löschen nur zu zweit, danach räumt die Bereinigung auf
     # Allein löscht man sofort, die Freigabe greift ab dem zweiten Administrator
