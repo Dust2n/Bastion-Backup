@@ -7,13 +7,14 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { server } from "./api";
 import { useApp, useQuick } from "./app";
 import { date, kinds, now, size, type Snapshot } from "./model";
 import { Verified } from "./Restore";
-import { Actions, Facts, List, Menu, Modal, Note, Two } from "./ui";
+import { Actions, Facts, List, Menu, Modal, Note, Tabs, Two } from "./ui";
 
 export default function Backups() {
-  const { open, can } = useApp();
+  const { open, can, go } = useApp();
   return (
     <section className="panel list">
       <Actions>
@@ -33,6 +34,10 @@ export default function Backups() {
           )}
         </>
       </Actions>
+      {/* Die Reiter Tests und Acronis-Import hängt der Server an */}
+      {server && can("admin") && (
+        <Tabs tabs={["Liste"]} tab="Liste" go={() => go("Backups")} />
+      )}
       <Snapshots />
     </section>
   );

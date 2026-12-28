@@ -108,6 +108,12 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 28.12.2026 | nach 0.8.0+rc19 | Dasselbe auf der SSD desselben ESXi | ✅ Windows startet. ❌ Kein Gewinn: 2:48 bis 3:14 Minuten, vorher 2:49 bis 2:59 |
 | 28.12.2026 | nach 0.8.0+rc19 | Dasselbe auf Hyper-V (Server 2025), Platte im Arbeitsspeicher | ✅ C: in 2:23 statt 5:53 Minuten, Windows startet, `chkdsk` ohne Befund |
 | 28.12.2026 | nach 0.8.0+rc19 | Mehr Blöcke im Voraus holen, mehr Abrufe und Verbindungen gleichzeitig | ❌ kein Gewinn, auf Hyper-V 2:21 bis 2:32 statt 2:23 Minuten, auf der SSD 2:17 bis 3:43. Nicht übernommen |
+| 28.12.2026 | nach 0.8.0+rc20 | Inkrementelles Backup von Windows 11 (116.000 Dateien), Dateiangaben mit acht Threads im Voraus | ✅ C: in 27 bis 33 statt 122 Sekunden, ganzes Backup in 45 bis 53 statt 143 Sekunden |
+| 28.12.2026 | nach 0.8.0+rc20 | Alter und neuer Durchlauf über denselben Snapshot von C: (319.893 Einträge) | ✅ Reihenfolge und Angaben gleich, 40 statt 121 Sekunden |
+| 28.12.2026 | nach 0.8.0+rc20 | Vollbackup desselben Rechners mit eingeschaltetem Defender | ❌ Kaum Gewinn: 71 bis 76 MB/s, mit 32 statt 8 Lesern auch nur 87. Der Virenscanner liest jede Datei mit und braucht mehr Rechenzeit als das Backup |
+| 28.12.2026 | nach 0.8.0+rc20 | Rettungssystem mit Kernel 7.3.8: ISO unter UEFI, mit Secure Boot und im alten BIOS, dasselbe über das Netz | ✅ Alle sechs Wege |
+| 28.12.2026 | nach 0.8.0+rc20 | Damit Linux (altes BIOS) und Windows 11 (Secure Boot) gesichert, zurückgespielt und gestartet | ✅ |
+| 28.12.2026 | nach 0.8.0+rc20 | Windows 11 eines Rechners ohne PS/2 auf ESXi 7.0 U3, Bedienung über die Webkonsole ohne VMware Tools | ✅ Maus und Tastatur gehen, seit die VM einen USB-Controller bekommt. ❌ Gegenprobe ohne ihn: Die Tastatur geht, die Maus nicht |
 | 27.12.2026 | nach 0.8.0+rc18 | Dasselbe Backup mit dem neuen Rettungssystem auf ESXi, Platte auf NFS | ✅ C: in 20:41 Minuten, Windows startet |
 | 27.12.2026 | nach 0.8.0+rc18 | Ordner mit 32.784 Einträgen mit `ntfs-3g` nachgebaut, in zwei Fassungen, die `chkdsk` beanstandet | ✅ nach der Korrektur beide ohne Befund, je Abbild ein geändertes Byte |
 | 27.12.2026 | nach 0.8.0+rc18 | Windows 11 (13,1 GiB, 98.019 Dateien) auf NTFS im Arbeitsspeicher zurückgespielt, vorher und nachher | ✅ 49,9 → 33,8 Sekunden. Inhalt, Rechte, Zeiten und Attribute von rund 8.500 Einträgen gleich. Für `WinSxS\Manifests` (25.000 Einträge) meldet `chkdsk` einen Indexfehler, auch bei der alten Fassung. Keine Datei betroffen, danach behoben |

@@ -351,9 +351,11 @@ pub fn info(s: &App, r: &Req, p: &Principal) -> Reply {
     let Some(snap) = s.snapshot(&x.snapshot)? else { return fail(404, "Backup nicht gefunden") };
     let sql =
         "UPDATE jobs SET status='running',message='Wiederherstellungsumgebung verbunden' WHERE id=? AND status IN ('waiting','queued')";
-    s.db.exec(sql, [x.job])?;
-    s.append_log(x.job, &[format!("{} Wiederherstellungsumgebung verbunden von {}", local(now(), "%H:%M:%S"), r.client_ip())])?;
-    s.publish_job(x.job);
+    // Holt sich das Rettungssystem erst eine neue Fassung, fragt es zweimal
+    if s.db.exec(sql, [x.job])? > 0 {
+        s.append_log(x.job, &[format!("{} Wiederherstellungsumgebung verbunden von {}", local(now(), "%H:%M:%S"), r.client_ip())])?;
+        s.publish_job(x.job);
+    }
     json(&json!({"job_id": x.job, "token": "", "snapshot": snap, "volume": volume(s, x.job)?}))
 }
 

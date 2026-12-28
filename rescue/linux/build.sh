@@ -43,9 +43,8 @@ if [ -f "$BASIS" ]; then
   tar --zstd -C "$WORK" -xpf "$BASIS"
 else
   echo "== Basissystem ($SUITE)"
-  # firmware-…: Netzwerk- und Speicherkarten in Servern (Broadcom, QLogic, Intel, Realtek)
   debootstrap --variant=minbase --keyring="$KEYS" --components=main,non-free-firmware \
-    --include=linux-image-amd64,udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,firmware-bnx2,firmware-bnx2x,firmware-realtek,firmware-qlogic,firmware-misc-nonfree,kbd,console-setup,cifs-utils,nfs-common,ntfs-3g,cryptsetup-bin \
+    --include=udev,kmod,util-linux,fdisk,gdisk,parted,e2fsprogs,xfsprogs,btrfs-progs,dosfstools,exfatprogs,lvm2,mdadm,isc-dhcp-client,iproute2,ca-certificates,efibootmgr,procps,psmisc,busybox,zstd,firmware-linux-free,kbd,console-setup,cifs-utils,nfs-common,ntfs-3g,cryptsetup-bin \
     "$SUITE" "$ROOT" "$MIRROR"
 
   echo "== Signierter Starter"
@@ -63,13 +62,34 @@ else
   echo "== Starter für das Netz"
   echo "deb $MIRROR trixie main" > "$ROOT/etc/apt/sources.list.d/trixie.list"
   chroot "$ROOT" sh -c 'cd /tmp && apt-get -qq update && apt-get -qq download shim-signed/trixie grub-efi-amd64-signed/trixie ipxe/trixie'
-  rm "$ROOT/etc/apt/sources.list.d/trixie.list"
-  umount "$ROOT/dev/null"
   for d in "$ROOT"/tmp/*.deb; do
     dpkg-deb -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' "$d" >> "$WORK/pakete"
     dpkg-deb -x "$d" "$NETZ"
     rm "$d"
   done
+
+  # Der neueste Kernel, den Debian für Secure Boot signiert, für neue Hardware.
+  # Die Werkzeuge bleiben bei $SUITE: Neuere formatieren ext4 und XFS so, dass
+  # ein älteres Linux sein zurückgespieltes Laufwerk nicht mehr lesen kann.
+  # firmware-…: Netzwerk- und Speicherkarten (Broadcom, QLogic, Intel, Realtek)
+  echo "== Kernel"
+  echo "deb $MIRROR trixie-backports main non-free-firmware" > "$ROOT/etc/apt/sources.list.d/trixie.list"
+  chroot "$ROOT" sh -ec 'cd /tmp && apt-get -qq update
+    braucht() { apt-cache show "$1" | sed -n "/^Depends:/{s/^Depends: //;s/ ([^)]*)//g;s/, */\n/g;p;q}"; }
+    bild=$(braucht linux-image-amd64/trixie-backports | grep "^linux-image-[0-9]")
+    teile=$(braucht "$bild" | grep -E "^linux-(binary|modules)-[0-9]" || true)
+    set -- $bild $teile
+    for p in bnx2 bnx2x realtek qlogic intel-misc misc-nonfree; do set -- "$@" "firmware-$p/trixie-backports"; done
+    apt-get -qq download "$@"'
+  rm "$ROOT/etc/apt/sources.list.d/trixie.list"
+  umount "$ROOT/dev/null"
+  for d in "$ROOT"/tmp/*.deb; do
+    dpkg-deb -W --showformat='${Package} ${Version} ${source:Package} ${source:Version}\n' "$d" >> "$WORK/pakete"
+    # /lib ist ein Verweis auf /usr/lib und muss es bleiben
+    dpkg-deb --fsys-tarfile "$d" | tar -C "$ROOT" --keep-directory-symlink -xpf -
+    rm "$d"
+  done
+  chroot "$ROOT" depmod "$(ls "$ROOT/lib/modules")"
   rm -rf "$ROOT"/var/cache/apt/* "$ROOT"/var/lib/apt/lists/*
 
   # Das Paket von Debian mit seinen Sicherheitsupdates, nur mit unserem Patch
@@ -193,7 +213,7 @@ rm -rf "$ROOT"/usr/share/doc/* "$ROOT"/usr/share/man/* "$ROOT"/usr/share/info/* 
 find "$ROOT/usr/share/locale" -mindepth 1 -maxdepth 1 ! -name 'de*' ! -name 'en*' -exec rm -rf {} + 2>/dev/null || true
 
 KVER=$(ls "$ROOT/lib/modules" | head -n1)
-cp "$ROOT/boot/vmlinuz-$KVER" "$OUT/linux-vmlinuz"
+mv "$ROOT/usr/lib/modules/$KVER/vmlinuz" "$OUT/linux-vmlinuz"
 rm -rf "$ROOT/boot"/*
 
 install -Dm644 "$NETZ/usr/lib/shim/shimx64.efi.signed" "$OUT/pxe/shimx64.efi"

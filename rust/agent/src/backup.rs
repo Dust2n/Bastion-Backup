@@ -429,7 +429,7 @@ pub fn save(
         v.new_bytes = new;
     }
     store.finish(&snap).context("Backup konnte nicht abgeschlossen werden")?;
-    let mut msg = format!("{files} Dateien, {} gelesen, {} neu übertragen", human(bytes), human(new));
+    let mut msg = format!("{files} Dateien, {}, davon {} neu übertragen", human(bytes), human(new));
     let errors: i64 = snap.volumes.iter().map(|v| v.errors).sum();
     if errors > 0 {
         msg += &format!(", {errors} Dateien nicht lesbar");
