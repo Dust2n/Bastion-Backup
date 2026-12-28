@@ -9,13 +9,14 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
   - *Laufende VM:* Proxmox-Snapshot ohne RAM (`bastion<zeit>`). Ist der
     QEMU-Gast-Agent aktiviert und erreichbar, friert Proxmox die Dateisysteme im
     Gast ein (Windows: VSS) → **anwendungskonsistent**, sonst absturzkonsistent.
-    Gelesen wird aus dem Speicher-Snapshot: LVM-Thin (`snap_<lv>_<snap>`) oder
-    ZFS (`snapdev=visible` für die Dauer des Lesens).
+    Gelesen wird aus dem Speicher-Snapshot: LVM-Thin (`snap_<lv>_<snap>`),
+    ZFS (`snapdev=visible` für die Dauer des Lesens) oder Ceph (`rbd map`, nur
+    lesend).
   - *Ausgeschaltete VM:* `qm set --lock backup`, Platten direkt lesen, danach
-    `qm unlock`. Funktioniert mit allen Raw-Speichern (LVM, LVM-Thin, ZFS, `.raw`
+    `qm unlock`. Funktioniert mit allen Raw-Speichern (LVM, LVM-Thin, ZFS, Ceph/RBD, `.raw`
     auf dir/NFS/CIFS).
   - Nicht unterstützt: laufende VMs auf Speicher ohne Snapshot (z. B. `.raw` auf
-    dir), qcow2/vmdk-Platten, Ceph/RBD. Platten mit `backup=0`, CD-Laufwerke,
+    dir), qcow2/vmdk-Platten. Platten mit `backup=0`, CD-Laufwerke,
     EFI- und TPM-Zustand werden nicht gesichert (EFI wird beim Restore neu
     angelegt; vTPM-Schlüssel gehen verloren → BitLocker-Schlüssel bereithalten).
   - Reste eines abgebrochenen Backups (`bastion*`-Snapshots) werden vor dem
@@ -44,7 +45,7 @@ arbeitet dann als Hypervisor-Agent – wie der Hyper-V-Agent unter Windows:
 Das Systemabbild des Hosts enthält das Proxmox-System mit seiner
 Konfiguration, auch die der VMs. Voraussetzung ist ein Systemlaufwerk mit ext4,
 xfs oder btrfs (auch auf LVM); ein Host auf ZFS geht nicht. **Nicht enthalten**
-sind die Platten der VMs auf LVM-Thin oder ZFS: Dafür ein VM-Backup einrichten.
+sind die Platten der VMs auf LVM-Thin, ZFS oder Ceph: Dafür ein VM-Backup einrichten.
 Das Protokoll des Backups nennt jeden Speicher, der fehlt.
 
 Nach der Wiederherstellung gibt es den Thin-Pool (`local-lvm`) nicht mehr, das
@@ -56,7 +57,7 @@ als VM, alle Dienste laufen, die Dateien sind identisch.
 
 ## Getestet (13.12.2026, 0.4.1+hv13.pve1)
 
-Verschachtelter Proxmox VE 9.3.1 (VM 393 auf pve04), Speicher LVM-Thin und dir:
+Verschachtelter Proxmox VE 9.3.1, Speicher LVM-Thin und dir:
 
 | Fall | Ergebnis |
 |---|---|

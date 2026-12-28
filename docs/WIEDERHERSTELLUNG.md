@@ -90,7 +90,7 @@ fehlen der neuen VM; fstab-Einträge dafür sollten `nofail` haben.
 ## Getestet (13.12.2026, 0.4.1+hv14.vm4)
 
 Labor auf pve04: einzelner Hyper-V-Host HV01 (Server 2025), Cluster S2DCL mit
-zwei Knoten, S2D und CSV, verschachtelter Proxmox VE 9.3.1 (PVE-NEST). Quellen:
+zwei Knoten, S2D und CSV, verschachtelter Proxmox VE 9.3.1. Quellen:
 Linux-Image von `deb-run` (Debian 13, UEFI, PARTUUID in fstab), Windows-Image von
 BASTION-W01 (Server 2025, UEFI, 14,7 GiB), Hyper-V-VMs GUEST01 (Windows, Gen2)
 und `img-deb-hv` (Debian, Gen2), Proxmox-VMs `deb-run` (UEFI, 2 Platten) und

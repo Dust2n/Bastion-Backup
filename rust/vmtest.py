@@ -235,13 +235,82 @@ def identities(s):
     del aus["os_name"]
     wirt.poll()
     assert [y["id"] for y in seen("sid")[0]["systems"]] == ["doppelt", x["agent_id"]] and x["agent_id"] not in klone()
+    # Der Hinweis bleibt, auch wenn eines lange aus ist
+    sql("UPDATE agents SET last_seen=last_seen-90*86400 WHERE id='doppelt'")
+    assert seen("sid")
+    orig.poll()
     assert {v["name"]: v["os"] for v in s.get("/api/agents/wirt")["vms"]} == {"Kopie": "Windows 11 Pro", "Aus": "Windows Server 2025"}
     # Am Host gelöscht: Ohne Backup verschwindet sie aus der Liste
     wirt.info["vms"] = [vm]
     wirt.poll()
     gone = lambda: {v["name"]: v["gone"] > 0 for v in s.get("/api/agents/wirt")["vms"]}
     assert gone() == {"Kopie": False}, gone()
+    # Hosts eines Clusters stehen zusammen
+    wirt.info["vm_target"] = {"kind": "proxmox", "cluster": "labor", "cluster_id": "ab12"}
+    wirt.poll()
+    row = next(a for a in s.get("/api/agents") if a["id"] == "wirt")
+    assert (row["cluster_id"], row["cluster_name"]) == ("ab12", "labor"), row
     p.step("Testsystem ohne Identität, Kopie mit eigener, Ersatz übernimmt nur nach Erfolg und nur einmal")
+
+
+def moves(s):
+    """VMs ziehen im Cluster um, bei Proxmox und bei Hyper-V."""
+    for kind, cluster in (("proxmox", {"cluster": "c1", "cluster_id": "cd34"}), ("hyperv", {"cluster": "c2"})):
+        name = lambda n: f"{kind}{n}"
+        hosts = [Agent(name(i), vm_target="{}") for i in range(4)]
+        web, db = ({"id": f"{kind}-{n}", "name": n, "state": "Running", "disks": [{"size": GIB}]} for n in ("web", "db"))
+        for i, h in enumerate(hosts):
+            h.info["vm_target"] = {"kind": kind, **(cluster if i < 3 else {"cluster": "fremd"})}
+
+        def report(i, *vms):
+            hosts[i].info["vms"] = list(vms)
+            x = hosts[i].poll()
+            assert x is None, x
+
+        def shown(i):
+            return {v["name"]: (v["gone"] > 0, v["backups"]) for v in s.get("/api/agents/" + name(i))["vms"]}
+
+        for i, vms in enumerate([(web, db), (), (), (web,)]):
+            report(i, *vms)
+        one_vm, all_vms = (s.call("POST", "/api/plans", {"name": f"{kind} {t}", "kind": "image", "schedule": "", "keep_last": 3, "enabled": True, "targets": t})["id"]
+                           for t in ([f"vm:{name(0)}:{web['id']}"], [f"vm:{name(0)}:*", f"vm:{name(2)}:*"]))
+        targets = lambda id: {t.split(":", 1)[1] for t in next(x["plan"] for x in s.get("/api/plans") if x["plan"]["id"] == id)["targets"]}
+        snapshot(kind + "-s", name(0), "vm", volumes=[{"key": n, "root": f"{kind}-{n}", "fs": "hyperv", "size": GIB} for n in ("web", "db")])
+        sql("INSERT INTO boot_rules(source,vm,target,storage,weekday,clock) VALUES(?,?,'x','',-1,'03:00')", name(0), web["id"])
+        # Ein leerer Host wartet nur, er bekommt keinen Auftrag
+        assert s.call("POST", f"/api/plans/{all_vms}/run")["queued"] == 1
+        s.call("POST", f"/api/jobs/{one('SELECT MAX(id) FROM jobs')}/cancel")
+
+        # Solange der alte Host sie noch meldet, bleibt alles
+        report(1, web)
+        assert targets(one_vm) == {f"{name(0)}:{web['id']}"} and shown(0) == {"web": (False, 1), "db": (False, 1)}
+        report(0, db)
+        assert targets(one_vm) == {f"{name(1)}:{web['id']}"}, targets(one_vm)
+        assert targets(all_vms) == {name(0) + ":*", name(2) + ":*", f"{name(1)}:{web['id']}"}, targets(all_vms)
+        assert shown(0) == {"db": (False, 1)} and shown(1) == {"web": (False, 1)}, (shown(0), shown(1))
+        assert s.get(f"/api/agents/{name(1)}/vms/{web['id']}")["backups"][0]["snapshot_id"] == kind + "-s"
+        assert one("SELECT source FROM boot_rules WHERE vm=?", web["id"]) == name(1)
+        assert s.call("POST", f"/api/plans/{one_vm}/run")["queued"] == 1
+        j = hosts[1].job("backup")
+        assert j["params"]["paths"] == ["web"], j
+        hosts[1].result(j["id"], False)
+        # Host 0 fällt aus, Host 2 übernimmt. Dort gelten schon alle VMs
+        sql("UPDATE agents SET last_seen=last_seen-600 WHERE id=?", name(0))
+        sql("UPDATE vms SET seen=seen-600 WHERE agent_id=?", name(0))
+        report(2, db)
+        assert name(2) + ":" + db["id"] not in targets(all_vms) and shown(2) == {"db": (False, 1)} and shown(0) == {}, shown(2)
+        # Zurück: kein doppelter Eintrag neben „Alle VMs“
+        report(1)
+        report(0, web, db)
+        report(2)
+        assert targets(all_vms) == {name(0) + ":*", name(2) + ":*"} and targets(one_vm) == {f"{name(0)}:{web['id']}"}, targets(all_vms)
+        assert shown(0) == {"web": (False, 1), "db": (False, 1)} and shown(3) == {"web": (False, 0)}, shown(3)
+        # Wirklich gelöscht, gibt es sie nur noch in den Backups
+        report(0, db)
+        assert shown(0)["web"] == (True, 1) and targets(one_vm) == {f"{name(0)}:{web['id']}"}
+        for id in (one_vm, all_vms):
+            s.call("DELETE", f"/api/plans/{id}")
+    p.step("VMs ziehen im Cluster um, auch bei Ausfall eines Hosts: Auftrag, Starttest und Backups gehen mit")
 
 
 def rescue_medium(s):
@@ -631,7 +700,7 @@ def main():
     password = p.first_password()
     s = p.setup(password)
     p.step("Server gestartet")
-    for part in (stalled, new_vms, identities, rescue_medium, boot_tests, imports, vmware, rescue_system, network_boot):
+    for part in (stalled, new_vms, identities, moves, rescue_medium, boot_tests, imports, vmware, rescue_system, network_boot):
         part(s)
     planned = p.until("geplanter Starttest", lambda: one("SELECT id FROM jobs WHERE type='test_vm' AND created_by='Zeitplan'"), 130)
     check_stalled()

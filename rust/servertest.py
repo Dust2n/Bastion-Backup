@@ -7,7 +7,7 @@ ORDNER darf es noch nicht geben. Der Test legt darin alles an und beendet
 nur Programme, die er selbst gestartet hat. Mit GO-SERVER öffnet danach auch
 der Go-Server denselben Datenordner und umgekehrt.
 """
-import email.policy, json, os, signal, socketserver, sqlite3, subprocess, threading, time
+import email.policy, json, os, shutil, signal, socketserver, sqlite3, subprocess, threading, time
 
 from hilfen import *
 
@@ -389,7 +389,18 @@ def main():
     s.login(password)
     # Mit einem Schlüssel im Format von Go: Der Befehl entsteht, und curl nimmt den Prüfwert an
     load = s.call("POST", "/api/tokens", {"label": "Test", "days": 1, "uses": 1})["commands"]["linux"]
-    pin = load.split("--pinnedpubkey '")[1].split("'")[0]
+    pin = load.split('--pinnedpubkey "')[1].split('"')[0]
+    # In jeder Shell ruft der Befehl dasselbe auf und räumt danach auf
+    fake = root + "/shell"
+    os.makedirs(fake + "/tmp")
+    for name, text in (("curl", 'for o; do last=$o; done; echo "echo agent \\"\\$@\\"" > "$last"'), ("sudo", 'exec "$@"')):
+        with open(f"{fake}/{name}", "w") as f:
+            f.write("#!/bin/sh\n" + text + "\n")
+        os.chmod(f"{fake}/{name}", 0o755)
+    env = {**os.environ, "PATH": fake + ":" + os.environ["PATH"], "TMPDIR": fake + "/tmp", "HOME": fake}
+    for shell in filter(shutil.which, ("sh", "bash", "zsh", "fish")):
+        out = subprocess.run([shell, "-c", load], capture_output=True, text=True, env=env)
+        assert out.stdout.startswith("agent install --server https://") and not os.listdir(fake + "/tmp"), (shell, load, out)
     got = lambda pin: subprocess.run(["curl", "-fsSk", "--pinnedpubkey", pin, p.BASE, "-o", "/dev/null"], capture_output=True).returncode
     assert (got(pin), got("sha256//" + "A" * 43 + "=")) == (0, 90), load
     subject, text = p.until("E-Mail", lambda: next((m for m in Mail.got if "Laptop" in m[0]), None), 45)

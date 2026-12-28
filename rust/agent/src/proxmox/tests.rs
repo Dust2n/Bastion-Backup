@@ -58,7 +58,7 @@ fn fake(name: &str) -> (Proxmox, Calls, PathBuf) {
             ["listsnapshot", _] => "`-> bastion1700000000  x\n `-> vor-update  y\n `-> current".into(),
             ["status", "--content", "iso"] => "Name Type Status Total Used Available %\nlocal dir active 9 1 8 1%".into(),
             ["status", ..] => {
-                "Name Type Status Total Used Available %\nlocal dir active 99999999 1 99999999 1%\nlocal-lvm lvmthin active 9 1 99999999 1%"
+                "Name Type Status Total Used Available %\nlocal dir active 99999999 1 99999999 1%\nlocal-lvm lvmthin active 9 1 99999999 1%\nceph rbd active 9 1 99999999 1%"
                     .into()
             }
             ["get", "/cluster/nextid"] => "\"900\"".into(),
@@ -67,10 +67,16 @@ fn fake(name: &str) -> (Proxmox, Calls, PathBuf) {
                 format!("successfully created 'local-lvm:{name}'")
             }
             ["path", v] => path(v),
+            ["get", "/storage/ceph", ..] => r#"{"type":"rbd","pool":"vms","namespace":"a","username":"bk"}"#.into(),
+            ["get", "/storage/fremd", ..] => r#"{"type":"rbd","monhost":"192.0.2.1 192.0.2.2"}"#.into(),
+            ["map", image, ..] => format!("rbd: Hinweis\n{}\n", path(image.split('@').next().unwrap())),
+            ["showmapped", ..] => {
+                r#"[{"name":"vm-102-disk-0","snap":"bastion17","device":"/dev/rbd7"},{"name":"vm-102-disk-0","snap":"vor-update","device":"/dev/rbd8"},{"name":"vm-1020-disk-0","snap":"bastion17","device":"/dev/rbd9"}]"#.into()
+            }
             _ => String::new(),
         })
     };
-    (Proxmox { exec: Box::new(exec), net: dir.join("net"), meminfo: dir.join("mem") }, calls, dir)
+    (Proxmox { exec: Arc::new(exec), net: dir.join("net"), meminfo: dir.join("mem"), pve: dir.join("pve") }, calls, dir)
 }
 
 fn report() -> Report {
@@ -90,6 +96,39 @@ fn small_parts() {
     assert_eq!(build::vm_name("äöü"), "restore");
     let log = "a\nb\nkvm: cannot set up guest memory\nc\nTASK ERROR: start failed\n";
     assert_eq!(build::task_log_reason(log).unwrap(), "b; kvm: cannot set up guest memory; c");
+}
+
+#[test]
+fn ceph() {
+    let (h, calls, dir) = fake("ceph");
+    std::fs::create_dir_all(dir.join("pve/priv/ceph")).unwrap();
+    for f in ["ceph.conf", "priv/ceph/ceph.keyring"] {
+        std::fs::write(dir.join("pve").join(f), "").unwrap();
+    }
+    let pve = dir.join("pve").display().to_string();
+    // Ein Klon nennt vorn seine Vorlage. Gelöst wird das Gerät von selbst
+    let m = h.map("ceph:base-100-disk-0/vm-102-disk-0", Some("bastion17"), false).unwrap();
+    assert!(m.dev.ends_with("/vm-102-disk-0") && !called(&calls, "unmap"));
+    let dev = m.dev.clone();
+    drop(m);
+    assert!(called(&calls, &format!("rbd unmap {dev}")));
+    assert!(called(
+        &calls,
+        &format!("rbd map vms/a/vm-102-disk-0@bastion17 --id bk --conf {pve}/ceph.conf --keyring {pve}/priv/ceph/ceph.keyring --read-only")
+    ));
+    // Ein fremder Ceph-Cluster hat eigene Adressen
+    h.map("fremd:vm-1-disk-0", None, true).unwrap();
+    assert!(called(&calls, "rbd map rbd/vm-1-disk-0 --id admin --mon-host 192.0.2.1,192.0.2.2"));
+    h.unmap_old("102");
+    assert!(called(&calls, "rbd unmap /dev/rbd7") && !called(&calls, "unmap /dev/rbd8") && !called(&calls, "unmap /dev/rbd9"));
+
+    assert_eq!(h.cluster(), Default::default());
+    std::fs::write(dir.join("pve/corosync.conf"), "totem {\n  cluster_name: labor\n  version: 2\n}\n").unwrap();
+    let (name, id) = h.cluster();
+    assert_eq!((&*name, id.len()), ("labor", 16));
+    std::fs::write(dir.join("pve/pve-root-ca.pem"), "andere").unwrap();
+    assert_ne!(h.cluster().1, id);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

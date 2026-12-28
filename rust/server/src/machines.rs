@@ -10,7 +10,7 @@ use crate::state::{Binary, Server, lock};
 use crate::vmware;
 use anyhow::{Context, Result, bail};
 use bastion_core::model::{Volume, nullable};
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -22,6 +22,10 @@ const MAX_VMS: usize = 5000;
 /// VMs, die es nicht mehr gibt und die niemand mehr braucht.
 const UNUSED: &str = "gone>0 AND gone<=? AND NOT EXISTS (SELECT 1 FROM plan_targets WHERE target='vm:'||vms.agent_id||':'||vms.id)
     AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.agent_id=vms.agent_id AND s.kind='vm' AND s.deleted=0 AND instr(s.data,vms.id)>0)";
+
+/// Der Cluster eines Hosts, leer ohne.
+const CLUSTER: &str =
+    "COALESCE(NULLIF(json_extract(NULLIF(vm_target,''),'$.cluster_id'),''),json_extract(NULLIF(vm_target,''),'$.cluster'),'')";
 
 impl Binary {
     pub fn update_params(&self) -> Value {
@@ -101,7 +105,85 @@ pub fn save_vms(s: &Server, agent: &str, vms: &[Value]) -> Result<()> {
     if tx.query_row("SELECT COUNT(*) FROM vms WHERE agent_id=?", [agent], |r| r.get::<_, i64>(0))? > 2 * MAX_VMS as i64 {
         tx.execute(&format!("DELETE FROM vms WHERE {UNUSED} AND agent_id=?"), (t, agent))?;
     }
-    Ok(tx.commit()?)
+    let moved = follow(&tx, t)?;
+    tx.commit()?;
+    drop(c);
+    moved.iter().for_each(|m| s.db.audit("-", "vm_moved", m));
+    Ok(())
+}
+
+/// Zieht eine VM im Cluster auf einen anderen Host um, gehen ihre Aufträge und
+/// Starttests mit. Ein Host, der noch antwortet, meldet selbst, dass sie weg
+/// ist. Von einem ausgefallenen kommt das nie.
+fn follow(tx: &Connection, t: i64) -> Result<Vec<String>> {
+    let sql = format!(
+        "WITH m AS (SELECT id,hostname,last_seen,{CLUSTER} c FROM agents WHERE removed=0 AND imported=0)
+        SELECT o.agent_id,o.id,n.agent_id,n.name||': '||a.hostname||' → '||b.hostname
+        FROM m a JOIN m b ON b.c=a.c AND b.id<>a.id JOIN vms o ON o.agent_id=a.id JOIN vms n ON n.agent_id=b.id AND n.id=o.id
+        WHERE a.c<>'' AND n.gone=0 AND (o.gone>0 OR (a.last_seen<? AND o.seen<n.seen)) ORDER BY n.seen DESC"
+    );
+    let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?));
+    let all: Vec<_> = tx.prepare(&sql)?.query_map([t - ONLINE], row)?.collect::<Result<_, _>>()?;
+    let mut out = vec![];
+    for (old, id, new, text) in all {
+        // Bei mehreren Treffern gilt der Host, der sie zuletzt gemeldet hat
+        if tx.execute("DELETE FROM vms WHERE agent_id=? AND id=?", [&old, &id])? == 0 {
+            continue;
+        }
+        let (from, to) = (format!("vm:{old}:{id}"), format!("vm:{new}:{id}"));
+        tx.execute(
+            "INSERT OR IGNORE INTO plan_targets(plan_id,target) SELECT DISTINCT plan_id,?1 FROM plan_targets p WHERE target IN (?2,?3)
+            AND NOT EXISTS (SELECT 1 FROM plan_targets WHERE plan_id=p.plan_id AND target=?4)",
+            [&to, &from, &format!("vm:{old}:*"), &format!("vm:{new}:*")],
+        )?;
+        tx.execute("DELETE FROM plan_targets WHERE target=?", [&from])?;
+        tx.execute("UPDATE OR REPLACE boot_rules SET source=? WHERE source=? AND vm=?", [&new, &old, &id])?;
+        out.push(text);
+    }
+    Ok(out)
+}
+
+/// Wo die VMs heute laufen. Backups liegen unter dem Host, der sie gemacht hat.
+struct Homes {
+    cluster: HashMap<String, String>,
+    /// Host und VM
+    here: HashSet<(String, String)>,
+    /// Cluster und VM → Host
+    at: HashMap<(String, String), String>,
+}
+
+impl Homes {
+    fn load(s: &Server) -> Result<Self> {
+        let sql = format!("SELECT id,{CLUSTER} c FROM agents WHERE imported=0 AND c<>''");
+        let cluster: HashMap<String, String> = s.db.rows(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect();
+        let sql = "SELECT agent_id,id FROM vms WHERE gone=0 AND agent_id IN (SELECT id FROM agents WHERE removed=0) ORDER BY seen";
+        let here: Vec<(String, String)> = s.db.rows(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let at = here.iter().filter_map(|(h, id)| Some(((cluster.get(h)?.clone(), id.clone()), h.clone()))).collect();
+        Ok(Self { cluster, here: here.into_iter().collect(), at })
+    }
+
+    fn of(&self, host: String, id: &str) -> String {
+        if self.here.contains(&(host.clone(), id.to_owned())) {
+            return host;
+        }
+        let moved = self.cluster.get(&host).and_then(|c| self.at.get(&(c.clone(), id.to_owned())));
+        moved.cloned().unwrap_or(host)
+    }
+
+    /// Hosts, unter denen Backups der VMs von `host` liegen können.
+    fn sources<'a>(&'a self, host: &'a str) -> Vec<&'a str> {
+        let c = self.cluster.get(host);
+        let others = self.cluster.iter().filter(|(h, x)| Some(*x) == c && *h != host).map(|(h, _)| &**h);
+        std::iter::once(host).filter(|h| !h.is_empty()).chain(others).collect()
+    }
+}
+
+/// Hosts ohne VMs, während andere im selben Cluster welche haben.
+pub fn idle_hosts(s: &Server) -> Result<HashSet<String>> {
+    let x = Homes::load(s)?;
+    let busy: HashSet<&String> = x.here.iter().map(|h| &h.0).collect();
+    let used: HashSet<&String> = x.at.keys().map(|k| &k.0).collect();
+    Ok(x.cluster.iter().filter(|(h, c)| !busy.contains(h) && used.contains(c)).map(|(h, _)| h.clone()).collect())
 }
 
 /// Vergisst VMs, die seit 90 Tagen weg sind.
@@ -126,7 +208,8 @@ pub struct VmBackup {
     pub broken: bool,
 }
 
-/// Sicherungen je Host und VM, die neueste zuerst.
+/// Sicherungen je Host und VM, die neueste zuerst. Sie stehen dort, wo die VM
+/// heute läuft.
 pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), Vec<VmBackup>>> {
     #[derive(Deserialize)]
     struct Data {
@@ -136,8 +219,9 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
     let sql =
         "SELECT s.agent_id,s.id,s.time,s.plan_id,COALESCE(p.name,''),s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0),s.note
         FROM snapshots s LEFT JOIN plans p ON p.id=s.plan_id
-        WHERE s.kind='vm' AND s.deleted=0 AND (?1='' OR s.agent_id=?1) ORDER BY s.time DESC, s.rowid DESC";
-    let rows = s.db.rows(sql, [agent], |r| {
+        WHERE s.kind='vm' AND s.deleted=0 AND (?1='[]' OR s.agent_id IN (SELECT value FROM json_each(?1))) ORDER BY s.time DESC, s.rowid DESC";
+    let homes = Homes::load(s)?;
+    let rows = s.db.rows(sql, [json!(homes.sources(agent)).to_string()], |r| {
         let b = VmBackup {
             snapshot_id: r.get(1)?,
             time: r.get(2)?,
@@ -157,7 +241,11 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
         let Ok(d) = serde_json::from_str::<Data>(&data) else { continue };
         for v in d.volumes.into_iter().filter(|v| v.fs == "hyperv" && !v.root.is_empty()) {
             let consistency = v.snapshot.trim_start_matches("hyperv-").to_owned();
-            out.entry((host.clone(), v.root)).or_default().push(VmBackup { consistency, size: v.size, name: v.key, ..b.clone() });
+            let home = homes.of(host.clone(), &v.root);
+            if !agent.is_empty() && home != agent {
+                continue;
+            }
+            out.entry((home, v.root)).or_default().push(VmBackup { consistency, size: v.size, name: v.key, ..b.clone() });
         }
     }
     Ok(out)
@@ -308,7 +396,9 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,''),COALESCE(a.imported,0)<>0,
     COALESCE(a.proxy,''),COALESCE((SELECT hostname FROM agents p WHERE p.id=a.proxy),CASE WHEN a.proxy='@server' THEN 'Bastion-Server' ELSE '' END),
     COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0),
-    COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0) FROM agents a";
+    COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0),
+    COALESCE(NULLIF(json_extract(NULLIF(a.vm_target,''),'$.cluster_id'),''),json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),
+    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),'') FROM agents a";
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
@@ -324,7 +414,7 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
         Ok(json!({"id": id, "hostname": text(1)?, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
-            "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
+            "cluster_id": text(23)?, "cluster_name": text(24)?, "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
             "proxy": text(18)?, "proxy_host": text(19)?, "macs": list(&text(20)?), "last_image": r.get::<_, i64>(21)?, "last_size": r.get::<_, i64>(22)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
             "update_available": !imported && s.update_for(&os, &arch, &version).is_some()}))
     })?)
@@ -462,11 +552,11 @@ pub fn delete(s: &App, r: &Req, u: &User) -> Reply {
 }
 
 /// Mehrere Windows mit derselben SID. Seit den Updates vom Herbst 2025 lehnen
-/// sie Anmeldungen untereinander ab. Lange verschwundene stören nicht mehr.
+/// sie Anmeldungen untereinander ab. Das gilt, bis eines von ihnen entfernt ist.
 fn same_sids(s: &Server) -> Result<Vec<Value>> {
     let sql = "SELECT sid,id,hostname,COALESCE(hardware,'') FROM agents
-        WHERE sid<>'' AND removed=0 AND imported=0 AND last_seen>? ORDER BY sid,enrolled";
-    let all = s.db.rows(sql, [now() - 14 * 86400], |r| {
+        WHERE sid<>'' AND removed=0 AND imported=0 ORDER BY sid,enrolled";
+    let all = s.db.rows(sql, [], |r| {
         let hw = crate::restores::hardware_line(&serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default());
         Ok((r.get::<_, String>(0)?, json!({"id": r.get::<_, String>(1)?, "hostname": r.get::<_, String>(2)?, "hardware": hw})))
     })?;

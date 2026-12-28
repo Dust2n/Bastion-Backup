@@ -169,13 +169,15 @@ impl Server {
         let agents =
             self.db.rows(sql, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?)))?;
         let mut out = vec![];
+        // Im Cluster steht ein Host ohne VMs einfach bereit
+        let idle = crate::machines::idle_hosts(self)?;
         for (id, group, seen, vmware) in agents {
             let awake = seen >= cutoff || x.direct.contains(&format!("agent:{id}"));
             // ein VMware-Host hat nur VMs
-            if x.includes(&id, &group) && awake && (!vmware || p.kind == VM) {
+            if x.includes(&id, &group) && awake && (!vmware || p.kind == VM) && (p.kind != VM || !idle.contains(&id)) {
                 out.push((id.clone(), p.kind == VM));
             }
-            if x.has_guests(&id) {
+            if x.guests.get(&id).is_some_and(|g| !(idle.contains(&id) && g.iter().all(|v| v == "*"))) {
                 out.push((id, true));
             }
         }
