@@ -167,8 +167,9 @@ def main():
     srv = start_server()
     s = p.Server()
     s.login(password)
-    job(s, "success", n)
+    # Noch während des Backups, sonst käme die Prüfung manchmal zuvor
     sql("INSERT INTO jobs(id,agent_id,plan_id,type,params,status,created,started,updated) VALUES(9999,'',0,'restore_files','{}','running',?1,?1,?1)", int(time.time()))
+    job(s, "success", n)
     want3, snap3 = p.tree(p.SRC), newest(s)
     s.restore(snap3, want3, "zurück4")
     p.step("Server mitten in der Sicherung abgeschossen, der Agent macht danach weiter")
