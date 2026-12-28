@@ -589,7 +589,7 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     if s.db.count("SELECT COUNT(*) FROM snapshots WHERE job_id=?", [job])? > 0 {
         return twice();
     }
-    let mut parent = String::new();
+    let (mut parent, mut note) = (String::new(), String::new());
     if typ == IMPORT {
         imports::complete(s, &mut snap, &params)?;
     } else {
@@ -597,7 +597,7 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
         snap.agent_id.clone_from(&p.agent);
         (snap.plan_id, snap.kind, snap.imported) = (plan, if b.kind.is_empty() { "image".into() } else { b.kind }, String::new());
         snap.time = jiff::Timestamp::from_second(if started > 0 { started } else { now() })?.to_string();
-        parent = b.parent;
+        (parent, note) = (b.parent, b.note);
     }
     let time = snap.time.parse::<jiff::Timestamp>()?.as_second();
 
@@ -634,8 +634,8 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     let data = serde_json::to_string(&snap)?;
     // im selben Schritt noch einmal geprüft: ein Backup je Auftrag
     let n = s.db.exec(
-        "INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id,locked_until)
-         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12 WHERE NOT EXISTS (SELECT 1 FROM snapshots WHERE job_id=?11)",
+        "INSERT INTO snapshots(id,agent_id,plan_id,time,kind,files,bytes,new_bytes,data,storage_id,job_id,locked_until,note)
+         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13 WHERE NOT EXISTS (SELECT 1 FROM snapshots WHERE job_id=?11)",
         params![
             snap.id,
             snap.agent_id,
@@ -648,7 +648,8 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
             data,
             storage,
             job,
-            s.lock_until()
+            s.lock_until(),
+            note
         ],
     )?;
     if n == 0 {

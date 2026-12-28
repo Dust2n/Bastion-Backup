@@ -386,6 +386,7 @@ struct Row {
     time: i64,
     kind: String,
     plan_name: String,
+    note: String,
     #[serde(alias = "size")]
     bytes: i64,
 }
@@ -478,12 +479,20 @@ fn from_login(ui: &Ui, rep: &Report) -> Result<Option<Order>> {
     };
     let rows: Vec<_> = list.iter().map(row).collect();
     let left = Side { title: "Rechner und VMs", cols: &[("Name", 24), ("System", 44), ("Letztes Backup", 16)], empty: "" };
-    let cols = [("Zeitpunkt", 16), ("Größe", 11), ("Plan", 24)];
+    let cols = [("Zeitpunkt", 16), ("Größe", 11), ("Plan oder Notiz", 24)];
     let right = Side { title: "Backups von", cols: &cols, empty: "Kein Backup, das sich hier wiederherstellen lässt" };
     let mut found: HashMap<usize, Vec<Row>> = HashMap::new();
     let load = |i: usize| {
         let snaps = backups(&c, &list[i])?;
-        let plan = |s: &Row| if s.plan_name.is_empty() { "manuell".into() } else { s.plan_name.clone() };
+        let plan = |s: &Row| {
+            if !s.note.is_empty() {
+                s.note.clone()
+            } else if s.plan_name.is_empty() {
+                "manuell".into()
+            } else {
+                s.plan_name.clone()
+            }
+        };
         let rows = snaps.iter().map(|s| vec![day(s.time), human(s.bytes), plan(s)]).collect();
         found.insert(i, snaps);
         Ok(rows)

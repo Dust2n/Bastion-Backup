@@ -40,7 +40,7 @@ import {
   type App as Context,
   type Dialog,
 } from "./app";
-import Backups, { SnapshotDetails } from "./Backups";
+import Backups, { NoteDialog, SnapshotDetails } from "./Backups";
 import Dashboard from "./Dashboard";
 import { systemFilters } from "./inventory";
 import JobWizard from "./JobWizard";
@@ -494,6 +494,8 @@ function Window({
       return <PlanDetails id={x.id} />;
     case "snapshot":
       return <SnapshotDetails snapshot={x.snapshot} />;
+    case "note":
+      return <NoteDialog snapshot={x.snapshot} />;
     case "export":
       return <ExportDialog snapshot={x.snapshot} />;
     case "import":

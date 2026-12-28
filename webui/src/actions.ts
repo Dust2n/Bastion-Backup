@@ -209,7 +209,7 @@ export function createActions(
     },
 
     // ---- Systeme ----
-    async backup(list: Agent[], plan: number) {
+    async backup(list: Agent[], plan: number, note = "") {
       const done = (n: number) => count(n, "Backup", "Backups") + " eingereiht";
       if (server) {
         const hosts = new Map<string, Agent[]>();
@@ -231,7 +231,7 @@ export function createActions(
             request(
               "agents/" + encodeURIComponent(id) + "/backup",
               "POST",
-              body,
+              note ? { ...body, note } : body,
             ),
           done,
         );
@@ -326,6 +326,7 @@ export function createActions(
           vm: Vm;
           info?: { disks?: { path: string; size: number }[] };
           backups: {
+            note?: string;
             snapshot_id: string;
             time: number;
             size: number;
@@ -350,6 +351,7 @@ export function createActions(
             time: b.time,
             bytes: b.size,
             plan_name: b.plan_name,
+            note: b.note,
             kind: "vm",
           })),
           jobs: r.jobs ?? [],
@@ -732,6 +734,16 @@ export function createActions(
       change((d) => ({
         snapshots: d.snapshots?.map((x) =>
           x.id === s.id ? { ...x, keep } : x,
+        ),
+      }));
+      return text;
+    },
+    async note(s: Snapshot, note: string) {
+      const text = note ? "Notiz gespeichert" : "Notiz entfernt";
+      if (server) return send(text, `snapshots/${s.id}/note`, "PUT", { note });
+      change((d) => ({
+        snapshots: d.snapshots?.map((x) =>
+          x.id === s.id ? { ...x, note } : x,
         ),
       }));
       return text;

@@ -711,9 +711,10 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   flow("Systeme", "admin", async ({ p, click, menu, said, page, sent }) => {
     await page("Systeme");
     await menu("linux1", "Backup starten");
+    await p.locator("dialog [name=note]").fill("Vor dem Update");
     await click("Backup starten");
     await said("1 Backup eingereiht");
-    sent("POST agents/2/backup", { plan_id: 0 });
+    sent("POST agents/2/backup", { plan_id: 0, note: "Vor dem Update" });
     await click("VMs von host");
     await menu("Guest 1", "Backup starten");
     await click("Backup starten");
@@ -1260,6 +1261,11 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await item("Integrität prüfen");
       await said("Prüfung eingereiht");
       sent("POST snapshots/s1/verify");
+      await item("Notiz hinzufügen");
+      await p.locator("dialog [name=note]").fill(" Nach dem Umbau ");
+      await click("Speichern");
+      await said("Notiz gespeichert");
+      sent("PUT snapshots/s1/note", { note: "Nach dem Umbau" });
       await item("Dauerhaft aufbewahren");
       await said("dauerhaft aufbewahrt");
       sent("POST snapshots/s1/keep", { keep: true });

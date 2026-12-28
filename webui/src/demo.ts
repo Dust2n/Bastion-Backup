@@ -219,6 +219,7 @@ export function demo(): Data {
     plan_id: 1,
     plan_name: "Nacht-Backup",
     verified: i % 3 ? 0 : t - i * 320,
+    note: i === 1 ? "Vor dem Update" : "",
     verify_ok: i !== 6,
     verify_msg: i === 6 ? "Prüfsumme stimmt nicht überein" : "",
   }));

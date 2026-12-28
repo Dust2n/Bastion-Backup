@@ -628,7 +628,10 @@ export function SystemDetails({ agent }: { agent: Agent }) {
         {detail?.snapshots.slice(0, 5).map((s) => (
           <li key={s.id}>
             <span>{date(s.time)}</span>
-            <small>{size(s.bytes)}</small>
+            <small>
+              {size(s.bytes)}
+              {s.note && " · " + s.note}
+            </small>
             {can("files") && (
               <button
                 aria-label={"Wiederherstellen vom " + date(s.time)}
@@ -678,7 +681,7 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
       <Form
         label="Backup starten"
         off={!chosen.length}
-        submit={() => act.backup(chosen, current?.id ?? 0)}
+        submit={({ note }) => act.backup(chosen, current?.id ?? 0, note)}
       >
         {agents ? (
           <p>
@@ -720,6 +723,9 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
               </option>
             ))}
           </select>
+        </Field>
+        <Field label="Notiz (optional)">
+          <input name="note" maxLength={200} autoComplete="off" />
         </Field>
         <Facts
           rows={[["Speicherziel", storeOf(d, current?.storage_id)?.name]]}

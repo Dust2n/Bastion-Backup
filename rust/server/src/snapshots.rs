@@ -19,7 +19,7 @@ use std::time::Instant;
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Value>> {
     let sql = format!(
         "SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,
-         s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until
+         s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until,s.note
          FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN plans p ON p.id=s.plan_id {filter} ORDER BY s.time DESC LIMIT {limit}"
     );
     Ok(s.db.rows(&sql, args, |r| {
@@ -27,7 +27,7 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
         let int = |i| r.get::<_, i64>(i);
         Ok(json!({"id": text(0)?, "agent_id": text(1)?, "hostname": text(2)?, "plan_id": int(3)?, "plan_name": text(4)?, "time": int(5)?,
             "kind": text(6)?, "files": int(7)?, "bytes": int(8)?, "new_bytes": int(9)?, "keep": r.get::<_, bool>(10)?, "verified": int(11)?,
-            "verify_ok": r.get::<_, bool>(12)?, "verify_msg": text(13)?, "imported": text(14)?, "locked_until": int(15)?}))
+            "verify_ok": r.get::<_, bool>(12)?, "verify_msg": text(13)?, "imported": text(14)?, "locked_until": int(15)?, "note": text(16)?}))
     })?)
 }
 
@@ -64,6 +64,27 @@ pub fn keep(s: &App, r: &Req, _: &User) -> Reply {
     }
     let k: Keep = r.json()?;
     s.db.exec("UPDATE snapshots SET keep=? WHERE id=?", (k.keep, r.param("id")))?;
+    ok()
+}
+
+/// Eine Zeile, die auch in eine Liste passt.
+pub fn check_note(note: &str) -> Result<String> {
+    let note = note.trim();
+    ensure!(note.chars().count() <= 200, "Die Notiz darf höchstens 200 Zeichen lang sein");
+    ensure!(!note.chars().any(char::is_control), "Die Notiz enthält ungültige Zeichen");
+    Ok(note.into())
+}
+
+pub fn note(s: &App, r: &Req, u: &User) -> Reply {
+    #[derive(Deserialize)]
+    struct New {
+        note: String,
+    }
+    let (id, note) = (r.param("id"), check_note(&r.json::<New>()?.note).code(400)?);
+    if s.db.exec("UPDATE snapshots SET note=? WHERE id=? AND deleted=0", (&note, id))? == 0 {
+        return fail(404, "Backup nicht gefunden");
+    }
+    s.db.audit(&u.name, "snapshot_note", &format!("{id} {note}"));
     ok()
 }
 

@@ -5,6 +5,7 @@ use crate::db::now;
 use crate::http::{App, Code, Reply, Req, fail, json, ok};
 use crate::jobs::{self, BACKUP, BackupParams, ONLINE, UNINSTALL, UPDATE, VM};
 use crate::plans::list;
+use crate::snapshots::check_note;
 use crate::state::{Binary, Server, lock};
 use crate::vmware;
 use anyhow::{Context, Result, bail};
@@ -118,6 +119,7 @@ pub struct VmBackup {
     consistency: String,
     size: i64,
     keep: bool,
+    note: String,
     #[serde(skip)]
     pub name: String,
     #[serde(skip)]
@@ -131,7 +133,8 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
         #[serde(deserialize_with = "nullable")]
         volumes: Vec<Volume>,
     }
-    let sql = "SELECT s.agent_id,s.id,s.time,s.plan_id,COALESCE(p.name,''),s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0)
+    let sql =
+        "SELECT s.agent_id,s.id,s.time,s.plan_id,COALESCE(p.name,''),s.keep,s.data,s.damaged=1 OR (s.verified>0 AND s.verify_ok=0),s.note
         FROM snapshots s LEFT JOIN plans p ON p.id=s.plan_id
         WHERE s.kind='vm' AND s.deleted=0 AND (?1='' OR s.agent_id=?1) ORDER BY s.time DESC, s.rowid DESC";
     let rows = s.db.rows(sql, [agent], |r| {
@@ -142,6 +145,7 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
             plan_name: r.get(4)?,
             keep: r.get(5)?,
             broken: r.get(7)?,
+            note: r.get(8)?,
             consistency: String::new(),
             size: 0,
             name: String::new(),
@@ -549,6 +553,7 @@ pub fn backup(s: &App, r: &Req, u: &User) -> Reply {
         #[serde(deserialize_with = "nullable")]
         vms: Vec<String>,
         guest_plan: bool,
+        note: String,
         #[serde(deserialize_with = "nullable")]
         skip_volumes: Vec<String>,
     }
@@ -579,6 +584,7 @@ pub fn backup(s: &App, r: &Req, u: &User) -> Reply {
     if os == "vmware" && b.kind != VM {
         return fail(400, "Von einem VMware-Host lassen sich nur VMs sichern (Plan mit Backup-Art „VMs“)");
     }
+    b.note = check_note(&q.note).code(400)?;
     let job = s.enqueue(id, b.plan_id, BACKUP, &json!(b), &u.name).code(409)?;
     s.db.audit(&u.name, "backup_now", &format!("{id} {what}"));
     json(&json!({"job_id": job}))

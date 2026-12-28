@@ -31,6 +31,7 @@ const COLUMNS: &[(&str, &str, &str)] = &[
     ("snapshots", "verified", "INTEGER DEFAULT 0"),
     ("snapshots", "verify_ok", "INTEGER DEFAULT 0"),
     ("snapshots", "verify_msg", "TEXT DEFAULT ''"),
+    ("snapshots", "note", "TEXT NOT NULL DEFAULT ''"),
     ("snapshots", "job_id", "INTEGER DEFAULT 0"),
     ("snapshots", "damaged", "INTEGER DEFAULT 0"),
     ("agents", "replaces", "TEXT DEFAULT ''"),

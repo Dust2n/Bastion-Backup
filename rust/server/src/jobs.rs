@@ -65,6 +65,9 @@ pub struct BackupParams {
     /// Das Rettungssystem sichert, nicht der Agent.
     #[serde(skip_serializing_if = "zero")]
     pub rescue: bool,
+    /// Kommt an das fertige Backup.
+    #[serde(skip_serializing_if = "zero")]
+    pub note: String,
 }
 
 #[derive(Default)]
@@ -288,7 +291,7 @@ impl Server {
         let mut b: BackupParams = serde_json::from_str(stored).context("Ungültige Backup-Parameter")?;
         if plan != 0 {
             let p = self.plan(plan)?.with_context(|| format!("Plan {plan} existiert nicht mehr"))?;
-            b = self.plan_params(&p, &b.kind, agent)?;
+            b = BackupParams { note: b.note, ..self.plan_params(&p, &b.kind, agent)? };
         }
         if b.kind.is_empty() {
             b.kind = "image".into();

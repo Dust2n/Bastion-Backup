@@ -166,6 +166,7 @@ export type Snapshot = {
   plan_name: string;
   kind: string;
   keep?: boolean;
+  note?: string;
   verified?: number;
   verify_ok?: boolean;
   verify_msg?: string;
