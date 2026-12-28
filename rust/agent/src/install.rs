@@ -67,15 +67,22 @@ pub fn install(t: &Target, force: bool) -> Result<()> {
     let me = std::env::current_exe()?;
     let program = system::install_dir().join(PROGRAM);
     let old = Config::load().ok().filter(|c| !c.agent_id.is_empty());
+    let print = old.as_ref().map(|c| c.fingerprint.clone());
     let replace = !same_file(&me, &program);
-    let keep = old.is_some_and(|c| !force && (t.token.is_empty() || c.server == t.server));
+    let keep = old.filter(|c| !force && (t.token.is_empty() || c.server == t.server));
+    let keep = if t.token.is_empty() { keep } else { keep.and_then(|c| known(c, &t.fingerprint)) };
+    let renewed = keep.as_ref().is_some_and(|c| Some(&c.fingerprint) != print.as_ref());
+    if let Some(c) = keep.as_ref().filter(|_| renewed) {
+        c.save()?;
+    }
+    let keep = keep.is_some();
     if !keep {
         ensure!(!t.server.is_empty() && !t.token.is_empty(), "--server und --token sind für die Erstinstallation nötig");
         let c = sign_up(t).map_err(|e| diagnose(t, e)).context("Anmeldung am Server fehlgeschlagen")?;
         c.save()?;
         println!("Agent angemeldet als {}", c.agent_id);
     }
-    if replace || !keep {
+    if replace || !keep || renewed {
         // Ein laufender Dienst behielte sonst den alten Zugang
         system::stop_service();
     }
@@ -85,6 +92,20 @@ pub fn install(t: &Target, force: bool) -> Result<()> {
     system::install_service(&program).context("Dienst einrichten")?;
     println!("Bastion-Agent installiert und gestartet.");
     Ok(())
+}
+
+/// Der alte Zugang, wenn der Server ihn noch kennt. Ein neu aufgesetzter hat
+/// dieselbe Adresse, aber weder das Zertifikat noch den Agent.
+fn known(mut c: Config, print: &str) -> Option<Config> {
+    let old = std::mem::replace(&mut c.fingerprint, clean_fingerprint(print));
+    let test = c.client().and_then(|x| x.tell("/api/agent/chunks/missing", &json!([]), Duration::from_secs(30)));
+    match test.as_ref().err().map(crate::client::status) {
+        Some(Some(401)) => None,
+        // Nicht erreichbar sagt nichts über den Zugang
+        Some(None | Some(500..)) => Some(Config { fingerprint: old, ..c }),
+        // Jede andere Absage kommt erst nach der Anmeldung
+        _ => Some(c),
+    }
 }
 
 /// Sagt, woran die Anmeldung scheitert: Name, Netz oder Zertifikat.
