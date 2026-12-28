@@ -4,11 +4,11 @@
   rust/pvetest.py ORDNER SERVER AGENT LAUFENDE-VM STEHENDE-VM SPEICHER
 
 Die VMs werden mit ihrer Nummer angegeben. Die laufende braucht den
-QEMU-Gastagenten und Platten auf LVM-Thin oder ZFS, die stehende eine Platte
-als Raw-Datei. Kopien kommen auf SPEICHER, der Test entfernt sie wieder. An
+QEMU-Gastagenten und Platten auf LVM-Thin, ZFS oder Ceph, die stehende Platten
+im Format Raw. Kopien kommen auf SPEICHER, der Test entfernt sie wieder. An
 den VMs selbst ändert er nur eine Datei in der laufenden.
 """
-import json, time
+import json, shutil, time
 
 from hilfen import *
 
@@ -39,6 +39,17 @@ def ids():
     return {l.split()[0] for l in qm("list").splitlines()[1:]}
 
 
+def path(volume):
+    at = p.sh("pvesm", "path", volume).strip()
+    # Mit KRBD hat die Platte einer ausgeschalteten VM kein Gerät
+    return "rbd:" + "/".join(at.split("/")[-2:]) + ":conf=/etc/pve/ceph.conf" if at.startswith("/dev/rbd") else at
+
+
+def mapped():
+    """Als Gerät eingebundene Platten auf Ceph."""
+    return p.sh("rbd", "showmapped") if shutil.which("rbd") else ""
+
+
 def disks(c):
     out = []
     for k, v in c.items():
@@ -49,7 +60,7 @@ def disks(c):
 
 def main():
     p.until("Gastagent", lambda: answers(runs), 120)
-    run_conf, off_conf, before = conf(runs), conf(off), ids()
+    run_conf, off_conf, before, devices = conf(runs), conf(off), ids(), mapped()
     start_server()
     password = p.first_password()
     s = p.setup(password)
@@ -69,6 +80,10 @@ def main():
     guest(runs, f"head -c 20000000 /dev/urandom > /root/probe.bin; echo {mark} > /root/probe.txt")  # absichtlich ohne sync
     want = guest(runs, "sha256sum /root/probe.bin /root/probe.txt")
     qm("snapshot", runs, "bastion1700000000")
+    first = disks(run_conf)[0][1]
+    if path(first).startswith("rbd:"):
+        # Den Rest hatte der Agent noch eingebunden
+        p.sh("rbd", "map", "--read-only", path(first).split(":")[1] + "@bastion1700000000")
     qm("snapshot", runs, "eigener")
     plan = {"name": "VMs", "kind": "vm", "paths": [run_name, off_name.upper()], "schedule": "0 3 * * *", "keep_last": 9, "enabled": True,
             "storage_id": store, "targets": ["agent:" + a["id"]]}
@@ -84,6 +99,7 @@ def main():
         j, log = backup()
         left = qm("listsnapshot", runs)
         assert "bastion" not in left and "eigener" in left, left
+        assert mapped() == devices, mapped()
     finally:
         qm("delsnapshot", runs, "eigener")
     assert "anwendungskonsistent" in log and "ausgeschaltet" in log, log
@@ -112,7 +128,8 @@ def main():
         assert new.get(k, off_conf.get(k)) == off_conf.get(k, new.get(k)), (k, new, off_conf)
     assert [k for k, _ in disks(new)] == [k for k, _ in disks(off_conf)] and "link_down=1" in new["net0"], new
     for (_, x), (_, y) in zip(disks(off_conf), disks(new)):
-        p.sh("cmp", p.sh("pvesm", "path", x).strip(), p.sh("pvesm", "path", y).strip())
+        # Öffnet auch Platten auf Ceph, die kein Gerät haben
+        p.sh("qemu-img", "compare", "-f", "raw", "-F", "raw", path(x), path(y))
     p.step(f"Stehende VM zurück, Platten Byte für Byte gleich: {j['message']}")
 
     # Die laufende startet mit dem Stand, den der Gast beim Sichern hatte
@@ -145,6 +162,7 @@ def main():
     job(s, "canceled", n)
     p.until("Aufgeräumt", lambda: ids() == old, 60)
     assert ids() == before
+    assert mapped() == devices, mapped()
     p.step("Abgebrochene Wiederherstellung hinterlässt nichts. Fertig, alles bestanden")
 
 

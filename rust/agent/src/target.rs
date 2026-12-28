@@ -87,6 +87,9 @@ pub struct Info {
     pub path: String,
     #[serde(skip_serializing_if = "zero")]
     pub cluster: String,
+    /// Unterscheidet Cluster mit demselben Namen.
+    #[serde(skip_serializing_if = "zero")]
+    pub cluster_id: String,
     #[serde(skip_serializing_if = "zero")]
     pub csvs: Vec<Csv>,
     #[serde(skip_serializing_if = "zero")]

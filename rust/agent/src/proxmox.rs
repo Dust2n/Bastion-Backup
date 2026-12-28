@@ -13,10 +13,12 @@ use crate::target::{Info, Memory, Options, Storage, Target};
 use crate::vm::{Checkpoint, DiskReader, Host, Vm, VmDisk, VmNic};
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::human;
+use bastion_core::model::Id;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -27,16 +29,18 @@ const RESERVE: i64 = 1 << 30;
 type Exec = dyn Fn(&str, &[&str]) -> Result<String> + Send + Sync;
 
 pub struct Proxmox {
-    exec: Box<Exec>,
+    exec: Arc<Exec>,
     net: PathBuf,
     meminfo: PathBuf,
+    /// Einstellungen des Clusters, `/etc/pve`.
+    pve: PathBuf,
 }
 
 /// Speicher, deren Volumes sich als Datei oder Gerät beschreiben lassen:
 /// Dateien? Lesen sich neue Volumes als Nullen?
 fn storage_kind(kind: &str) -> Option<(bool, bool)> {
     match kind {
-        "lvmthin" | "zfspool" => Some((false, true)),
+        "lvmthin" | "zfspool" | "rbd" => Some((false, true)),
         "lvm" => Some((false, false)),
         "dir" | "nfs" | "cifs" | "btrfs" => Some((true, true)),
         _ => None,
@@ -186,7 +190,12 @@ impl Proxmox {
     /// Der Host, auf dem der Agent läuft, falls es einer ist.
     pub fn here() -> Option<Self> {
         let is = Path::new("/usr/sbin/qm").exists() && Path::new("/etc/pve").exists();
-        is.then(|| Self { exec: Box::new(system::run), net: "/sys/class/net".into(), meminfo: "/proc/meminfo".into() })
+        is.then(|| Self {
+            exec: Arc::new(system::run),
+            net: "/sys/class/net".into(),
+            meminfo: "/proc/meminfo".into(),
+            pve: "/etc/pve".into(),
+        })
     }
 
     fn run(&self, name: &str, args: &[&str]) -> Result<String> {
@@ -222,6 +231,65 @@ impl Proxmox {
 
     fn vm_storages(&self) -> Result<Vec<Storage>> {
         Ok(self.storages(Some("images"))?.into_iter().filter(|s| storage_kind(&s.kind).is_some()).collect())
+    }
+
+    /// Name des Clusters und eine Kennung, die nur er hat. Ohne Cluster leer.
+    fn cluster(&self) -> (String, String) {
+        let text = |f: &str| std::fs::read_to_string(self.pve.join(f)).unwrap_or_default();
+        let conf = text("corosync.conf");
+        let name = conf.lines().find_map(|l| l.trim().strip_prefix("cluster_name:")).map(str::trim).unwrap_or_default();
+        if name.is_empty() {
+            return Default::default();
+        }
+        // Alle Hosts eines Clusters haben dieselbe Zertifizierungsstelle
+        (name.into(), Id::of(text("pve-root-ca.pem").as_bytes()).to_string()[..16].into())
+    }
+
+    /// Bindet eine Platte auf Ceph als Gerät ein. QEMU spricht Ceph selbst an,
+    /// deshalb gibt es sonst oft keins.
+    fn map(&self, volume: &str, snap: Option<&str>, write: bool) -> Result<Mapped> {
+        let (store, name) = volume.split_once(':').context("Name der Platte nicht lesbar")?;
+        let c: serde_json::Value =
+            serde_json::from_str(&self.run("pvesh", &["get", &format!("/storage/{store}"), "--output-format", "json"])?)?;
+        let text = |k: &str| c[k].as_str().filter(|v| !v.is_empty());
+        let mut image = text("pool").unwrap_or("rbd").to_owned();
+        for part in text("namespace").into_iter().chain(name.rsplit('/').next()) {
+            image += &format!("/{part}");
+        }
+        image += &snap.map_or(String::new(), |s| format!("@{s}"));
+        // Dieselben Angaben, mit denen Proxmox selbst zugreift
+        let mut args = vec!["map".to_owned(), image, "--id".into(), text("username").unwrap_or("admin").into()];
+        let private = |end: &str| self.pve.join(format!("priv/ceph/{store}.{end}"));
+        let (hosts, own) = (text("monhost"), self.pve.join("ceph.conf"));
+        let conf = if hosts.is_none() && own.exists() { own } else { private("conf") };
+        for (option, file) in [("--conf", conf), ("--keyring", private("keyring"))] {
+            if file.exists() {
+                args.extend([option.into(), file.to_string_lossy().into_owned()]);
+            }
+        }
+        if let Some(h) = hosts {
+            let list: Vec<_> = h.split([' ', ',', ';']).filter(|h| !h.is_empty()).collect();
+            args.extend(["--mon-host".into(), list.join(",")]);
+        }
+        if !write {
+            args.push("--read-only".into());
+        }
+        let out = self.run("rbd", &args.iter().map(|a| &**a).collect::<Vec<_>>()).with_context(|| format!("{volume} einbinden"))?;
+        let dev = out.lines().map(str::trim).rfind(|l| l.starts_with('/')).context("rbd nennt kein Gerät")?;
+        Ok(Mapped { exec: self.exec.clone(), dev: dev.into() })
+    }
+
+    /// Löst Snapshots von Ceph-Platten, die eine abgebrochene Sicherung noch
+    /// eingebunden hat.
+    fn unmap_old(&self, id: &str) {
+        let list: serde_json::Value =
+            self.run("rbd", &["showmapped", "--format", "json"]).ok().and_then(|o| serde_json::from_str(&o).ok()).unwrap_or_default();
+        for m in list.as_array().into_iter().flatten() {
+            let text = |k: &str| m[k].as_str().unwrap_or_default();
+            if our_snapshot(text("snap")) && ["vm", "base"].iter().any(|p| text("name").starts_with(&format!("{p}-{id}-"))) {
+                drop(Mapped { exec: self.exec.clone(), dev: text("device").into() });
+            }
+        }
     }
 
     fn iso_storage(&self) -> Result<String> {
@@ -266,13 +334,44 @@ impl Proxmox {
     /// Entfernt Snapshots einer abgebrochenen Sicherung.
     fn remove_old_snapshots(&self, id: &str, rep: &Report) {
         let out = self.qm(&["listsnapshot", id]).unwrap_or_default();
-        let ours = |w: &&str| w.strip_prefix(PREFIX).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        for name in out.split_whitespace().filter(ours) {
+        for name in out.split_whitespace().filter(|w| our_snapshot(w)) {
             match self.qm(&["delsnapshot", id, name]) {
                 Ok(_) => say!(rep, "alten Snapshot {name} eines abgebrochenen Backups gelöscht"),
                 Err(e) => say!(rep, "alten Snapshot {name} nicht gelöscht: {e:#}"),
             }
         }
+    }
+}
+
+fn our_snapshot(name: &str) -> bool {
+    name.strip_prefix(PREFIX).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Als Gerät eingebundene Platte auf Ceph. Verschwindet mit diesem Wert.
+struct Mapped {
+    exec: Arc<Exec>,
+    dev: String,
+}
+
+impl Mapped {
+    /// Direkt nach dem Schließen hält udev das Gerät manchmal noch fest.
+    fn unmap(&mut self) -> Result<()> {
+        let dev = std::mem::take(&mut self.dev);
+        let mut n = 0;
+        while !dev.is_empty() {
+            match (self.exec)("rbd", &["unmap", &dev]) {
+                Err(_) if n < 25 => n += 1,
+                r => return r.map(drop).with_context(|| format!("{dev} lösen")),
+            }
+            sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        let _ = self.unmap();
     }
 }
 
@@ -313,14 +412,17 @@ impl Host for Proxmox {
         let (c, status) = (self.config(id)?, self.status(id)?);
         let now = vm_of(id, &status, &c);
         ensure!(!now.disks.is_empty(), "die VM hat keine Platte, die gesichert werden kann");
-        self.remove_old_snapshots(id, rep);
         let storages = self.storages(None)?;
+        if storages.iter().any(|s| s.kind == "rbd") {
+            self.unmap_old(id);
+        }
+        self.remove_old_snapshots(id, rep);
         let mut kinds = HashMap::new();
         for d in &now.disks {
             let (storage, name) = d.path.split_once(':').unwrap_or_default();
             let kind = storages.iter().find(|s| s.name == storage).with_context(|| format!("Speicher {storage} nicht gefunden"))?;
             if let Some(ext) = ["qcow2", "vmdk"].iter().find(|e| name.ends_with(&format!(".{e}"))) {
-                bail!("Platte {} ist .{ext}: es werden nur Raw-Platten (LVM, LVM-Thin, ZFS, .raw) gesichert", d.path);
+                bail!("Platte {} ist .{ext}: es werden nur Raw-Platten (LVM, LVM-Thin, ZFS, Ceph, .raw) gesichert", d.path);
             }
             kinds.insert(d.path.clone(), kind.kind.clone());
         }
@@ -330,11 +432,11 @@ impl Host for Proxmox {
             cp.locked = true;
             return Ok(Box::new(cp));
         }
-        if let Some((p, kind)) = cp.kinds.iter().find(|(_, k)| !["lvmthin", "zfspool"].contains(&&***k)) {
+        if let Some((p, kind)) = cp.kinds.iter().find(|(_, k)| !["lvmthin", "zfspool", "rbd"].contains(&&***k)) {
             let storage = p.split(':').next().unwrap_or_default();
             bail!(
                 "die VM läuft und Platte {p} liegt auf {storage} ({kind}): ohne Speicher-Snapshot ist sie nicht konsistent lesbar. \
-                 VM für das Backup ausschalten oder auf LVM-Thin/ZFS verschieben"
+                 VM für das Backup ausschalten oder auf LVM-Thin, ZFS oder Ceph verschieben"
             );
         }
         cp.how = "crash";
@@ -375,6 +477,10 @@ impl Checkpoint for Frozen<'_> {
     }
 
     fn open(&mut self, d: &VmDisk) -> Result<Box<dyn DiskReader>> {
+        if self.kinds[&d.path] == "rbd" {
+            let map = self.host.map(&d.path, self.snap.as_deref(), false)?;
+            return Raw::open(&map.dev.clone(), Some(map));
+        }
         let mut path = self.host.run("pvesm", &["path", &d.path])?.trim().to_owned();
         let name = |n| path.rsplit('/').nth(n).unwrap_or_default();
         let (vg, lv) = (name(1), name(0));
@@ -396,10 +502,7 @@ impl Checkpoint for Frozen<'_> {
             }
             _ => {}
         }
-        use std::io::{Seek, SeekFrom};
-        let mut f = open_soon(Path::new(&path), false)?;
-        let size = f.seek(SeekFrom::End(0))?;
-        Ok(Box::new(Raw { f, size }))
+        Raw::open(&path, None)
     }
 
     fn release(&mut self) -> Result<()> {
@@ -418,9 +521,20 @@ impl Checkpoint for Frozen<'_> {
     }
 }
 
+/// `f` steht vorn: Erst danach lässt sich das Gerät lösen.
 struct Raw {
     f: File,
     size: u64,
+    _map: Option<Mapped>,
+}
+
+impl Raw {
+    fn open(path: &str, map: Option<Mapped>) -> Result<Box<dyn DiskReader>> {
+        use std::io::{Seek, SeekFrom};
+        let mut f = open_soon(Path::new(path), false)?;
+        let size = f.seek(SeekFrom::End(0))?;
+        Ok(Box::new(Self { f, size, _map: map }))
+    }
 }
 
 impl DiskReader for Raw {
@@ -437,6 +551,7 @@ impl Target for Proxmox {
     fn info(&self) -> Result<Info> {
         // Aus einem Image wird eine VM über die Rettungs-CD
         let iso = self.iso_storage().is_ok();
+        let (cluster, cluster_id) = self.cluster();
         Ok(Info {
             kind: "proxmox",
             boot_test: true,
@@ -445,6 +560,8 @@ impl Target for Proxmox {
             storages: self.vm_storages()?,
             bridges: self.bridges(),
             memory: self.memory(),
+            cluster,
+            cluster_id,
             ..Info::default()
         })
     }

@@ -4,7 +4,7 @@
 //! Treiber startet: Windows SATA und e1000, Linux VirtIO. Eine VM von
 //! Proxmox bekommt ihre eigene Hardware zurück.
 
-use super::{Proxmox, RESERVE, open_soon, options, storage_kind};
+use super::{Mapped, Proxmox, RESERVE, open_soon, options, storage_kind};
 use crate::report::Report;
 use crate::say;
 use crate::system;
@@ -70,9 +70,11 @@ fn mbr(size: i64) -> Result<[u8; 512]> {
     Ok(b)
 }
 
+/// `f` steht vorn: Erst danach lässt sich das Gerät lösen.
 struct Disk {
     f: File,
     zeroed: bool,
+    map: Option<Mapped>,
 }
 
 impl DiskWriter for Disk {
@@ -85,7 +87,10 @@ impl DiskWriter for Disk {
     }
 
     fn close(self: Box<Self>) -> Result<()> {
-        Ok(self.f.sync_all()?)
+        let Self { f, map, .. } = *self;
+        f.sync_all()?;
+        drop(f);
+        map.map_or(Ok(()), |mut m| m.unmap())
     }
 }
 
@@ -273,7 +278,7 @@ impl<'a> Build<'a> {
         let drop = ["size", "backup", "replicate", "import-from"];
         let all = d.options.split(',').filter(|o| keep && !o.is_empty() && !drop.contains(&o.split('=').next().unwrap_or(o)));
         let own = all.fold(String::new(), |s, o| s + "," + o);
-        let trim = self.windows() || ["lvmthin", "zfspool"].contains(&&*self.storage.kind);
+        let trim = self.windows() || ["lvmthin", "zfspool", "rbd"].contains(&&*self.storage.kind);
         if own.is_empty() && trim { ",discard=on".into() } else { own }
     }
 
@@ -300,9 +305,13 @@ impl<'a> Build<'a> {
         bail!("kein freier Name für die Platte gefunden")
     }
 
-    fn open(&self, volume: &str) -> Result<(File, String)> {
+    fn open(&self, volume: &str) -> Result<(File, String, Option<Mapped>)> {
+        if self.storage.kind == "rbd" {
+            let map = self.host.map(volume, None, true)?;
+            return Ok((open_soon(Path::new(&map.dev), true)?, map.dev.clone(), Some(map)));
+        }
         let path = self.host.run("pvesm", &["path", volume])?.trim().to_owned();
-        Ok((open_soon(Path::new(&path), true)?, path))
+        Ok((open_soon(Path::new(&path), true)?, path, None))
     }
 
     /// `qm` nennt bei einem Fehlstart nicht den Grund, er steht im
@@ -361,13 +370,16 @@ impl<'a> Build<'a> {
         let volume = self.alloc(TICKET_DISK)?;
         // Zuerst anschließen: So verschwindet sie auch mit der VM
         self.host.qm(&["set", &self.id, "--ide3", &volume])?;
-        let (f, path) = self.open(&volume)?;
+        let (f, path, map) = self.open(&volume)?;
         f.write_all_at(&mbr(TICKET_DISK)?, 0)?;
         f.write_all_at(&[0; 1 << 20], 1 << 20)?; // kein altes Dateisystem
         f.sync_all()?;
         drop(f);
         let kib = ((TICKET_DISK - (1 << 20)) >> 10).to_string();
-        self.host.run("mkfs.vfat", &["-F", "32", "-n", "BASTION", "--offset", "2048", &path, &kib]).context("Ticketplatte formatieren")?;
+        // -I: Auf Ceph kennt der Kernel die Partition schon als eigenes Gerät
+        self.host
+            .run("mkfs.vfat", &["-I", "-F", "32", "-n", "BASTION", "--offset", "2048", &path, &kib])
+            .context("Ticketplatte formatieren")?;
         let dir = Path::new("/run/bastion").join(format!("ticket-{}", self.id));
         fs::create_dir_all(&dir)?;
         let at = dir.to_string_lossy();
@@ -375,7 +387,8 @@ impl<'a> Build<'a> {
         let wrote = system::write_private(&dir.join("bastion-vm.json"), ticket);
         self.host.run("umount", &[&at]).context("Ticketplatte aushängen")?;
         let _ = fs::remove_dir(&dir);
-        wrote
+        wrote?;
+        map.map_or(Ok(()), |mut m| m.unmap())
     }
 
     /// Eine Test-VM hat keine Netzwerkkarte und trägt noch unseren Namen.
@@ -408,9 +421,9 @@ impl target::Build for Build<'_> {
             return Err(e);
         }
         self.made.push(d.path.clone());
-        let (f, _) = self.open(&volume)?;
+        let (f, _, map) = self.open(&volume)?;
         say!(self.rep, "Platte {volume} ({}) als {slot} angelegt", human(size));
-        Ok(Box::new(Disk { f, zeroed: storage_kind(&self.storage.kind).is_some_and(|k| k.1) }))
+        Ok(Box::new(Disk { f, map, zeroed: storage_kind(&self.storage.kind).is_some_and(|k| k.1) }))
     }
 
     fn boot_rescue(&mut self, iso: &mut dyn Read, ticket: &[u8]) -> Result<()> {
