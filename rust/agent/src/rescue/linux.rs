@@ -3,12 +3,14 @@
 use super::Disk;
 use super::ui::Server;
 use crate::report::Report;
+use crate::restore::ntfs::fresh::Fresh;
+use crate::restore::{self, Content, Sink};
 use crate::say;
 use crate::system::{keep_modes, mkfs, run, uefi};
 use crate::walk::mft::complete_indexes;
 use anyhow::{Context, Result, bail, ensure};
 use bastion_core::layout::{self, Machine, Partition, Planned};
-use bastion_core::model::{Snapshot, nullable};
+use bastion_core::model::{Node, Snapshot, Volume as Saved, nullable};
 use crossbeam_channel::{Receiver, unbounded};
 use rustix::fs::{FallocateFlags, OFlags, fallocate, syncfs};
 use rustix::io::Errno;
@@ -582,8 +584,11 @@ pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
             fs::create_dir_all(&dir)?;
             let esp = v.part.role == "esp";
             // Datenströme heißen dann wie unter Windows `datei:name`
-            let (kind, options) = if esp { ("vfat", "rw") } else { ("ntfs-3g", "rw,noatime,big_writes,streams_interface=windows") };
-            run("mount", &["-t", kind, "-o", options, &v.dev, &dir.to_string_lossy()])?;
+            if esp {
+                run("mount", &["-t", "vfat", &v.dev, &dir.to_string_lossy()])?;
+            } else {
+                mount_ntfs(&v.dev, &dir)?;
+            }
             m.order.push(dir.clone());
             if !esp {
                 m.ntfs.push(v.dev.clone());
@@ -611,7 +616,75 @@ pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
     Ok(m)
 }
 
+/// Datenströme heißen dann wie unter Windows `datei:name`.
+fn mount_ntfs(dev: &str, dir: &Path) -> Result<()> {
+    run("mount", &["-t", "ntfs-3g", "-o", "rw,noatime,big_writes,streams_interface=windows", dev, &dir.to_string_lossy()]).map(drop)
+}
+
+/// Füllt ein NTFS, solange es nicht eingehängt ist.
+struct Direct {
+    to: Fresh,
+    dev: String,
+    dir: PathBuf,
+}
+
+impl Sink for Direct {
+    fn write(&mut self, n: &Node, content: &mut dyn FnMut(&mut dyn Content) -> Result<()>) -> Result<()> {
+        self.to.write(n, content)
+    }
+
+    fn close(&mut self) -> Result<()> {
+        self.to.build()?;
+        mount_ntfs(&self.dev, &self.dir)
+    }
+}
+
+/// So viel Arbeitsspeicher braucht `Fresh` höchstens für eine Datei.
+const PER_FILE: u64 = 3 << 10;
+
+/// Reicht der Arbeitsspeicher für die Verzeichnisse? Die Hälfte bleibt frei.
+fn room(files: i64) -> bool {
+    files.max(0) as u64 * PER_FILE < free_memory() / 2
+}
+
+fn free_memory() -> u64 {
+    let text = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let free = text.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok());
+    free.unwrap_or(0) << 10
+}
+
+/// Lässt den Kernel so große Aufträge an die Platte geben, wie sie annimmt.
+/// Auf Festplatten und VMFS zählt das am meisten. Klappt es nicht, wird es nur
+/// langsamer.
+fn large_pieces(dev: &str) {
+    let _ = fs::write("/sys/kernel/mm/transparent_hugepage/enabled", "always");
+    let name = dev.rsplit('/').next().unwrap_or_default();
+    let Ok(part) = fs::canonicalize(format!("/sys/class/block/{name}")) else { return };
+    for queue in [part.join("queue"), part.join("../queue")] {
+        if let Ok(most) = fs::read_to_string(queue.join("max_hw_sectors_kb")) {
+            let most = most.trim().parse::<u32>().unwrap_or(0).min(4096);
+            let _ = fs::write(queue.join("max_sectors_kb"), most.to_string());
+        }
+    }
+}
+
 impl Mounts {
+    /// Der schnelle Weg geht an `ntfs-3g` vorbei. Passt dafür etwas nicht,
+    /// bleibt es beim eingehängten Laufwerk.
+    pub fn sink(&self, dir: &Path, os: &str, v: &Saved, rep: &Report) -> Result<Box<dyn Sink>> {
+        let dev = self.devices.get(&v.key).filter(|_| os == "windows" && v.fs.eq_ignore_ascii_case("ntfs"));
+        if let Some(dev) = dev.filter(|_| room(v.files)) {
+            run("umount", &[&dir.to_string_lossy()])?;
+            large_pieces(dev);
+            match Fresh::new(Path::new(dev)) {
+                Ok(to) => return Ok(Box::new(Direct { to, dev: dev.clone(), dir: dir.into() })),
+                Err(e) => say!(rep, "{} wird über ntfs-3g geschrieben: {e:#}", v.key),
+            }
+            mount_ntfs(dev, dir)?;
+        }
+        restore::whole(dir, os, &v.fs)
+    }
+
     /// Bis dahin gibt es die letzten Dateien nur im Arbeitsspeicher.
     pub fn flush(&self) -> Result<()> {
         self.dirs

@@ -7,7 +7,7 @@ mod os;
 pub use os::Target;
 
 #[cfg(unix)]
-mod ntfs;
+pub mod ntfs;
 
 use crate::upload::{Cancel, lock};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -92,6 +92,10 @@ pub trait Sink {
     /// Ab jetzt kommen Nachzügler, für die der Baum schon vorbei ist.
     fn late(&mut self) {}
     fn finish(&mut self) {}
+    /// Schließt das Laufwerk ab. Vorher ist nichts davon brauchbar.
+    fn close(&mut self) -> Result<()> {
+        Ok(())
+    }
     /// Was seit dem letzten Aufruf im Hintergrund schiefging.
     fn failed(&mut self) -> Vec<Failed> {
         vec![]

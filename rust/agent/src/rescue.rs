@@ -621,11 +621,12 @@ impl Session<'_> {
                 continue;
             };
             meter.step(done, &format!("Stelle {} wieder her ({})", v.key, human(v.bytes)));
-            let mut target = restore::whole(dir, &order.snap.os, &v.fs)?;
+            let mut target = mounts.sink(dir, &order.snap.os, v, rep)?;
             let st = restore::volume(&get, v, &mut *target, &[], &rep.cancel, &mut |st| {
                 meter.show(&format!("{} · {} Dateien", v.key, st.files), files + st.files, done + st.bytes);
             })
             .with_context(|| v.key.clone())?;
+            target.close().with_context(|| format!("{} abschließen", v.key))?;
             done += v.bytes;
             files += st.files;
             meter.step(done, &format!("{}: {} Dateien, {}", v.key, st.files, human(st.bytes)));
