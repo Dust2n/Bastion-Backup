@@ -73,9 +73,11 @@ export const Two = ({ a, b }: { a: ReactNode; b: ReactNode }) => (
 );
 export function Note({
   tone = "info",
+  onClose,
   children,
 }: {
   tone?: "info" | "warn" | "bad";
+  onClose?: () => void;
   children: ReactNode;
 }) {
   const Icon = tone === "info" ? Info : TriangleAlert;
@@ -83,6 +85,11 @@ export function Note({
     <div className={"note " + tone}>
       <Icon />
       <div>{children}</div>
+      {onClose && (
+        <button type="button" aria-label="Hinweis schließen" onClick={onClose}>
+          <X />
+        </button>
+      )}
     </div>
   );
 }

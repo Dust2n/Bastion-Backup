@@ -308,7 +308,9 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     a.removed,a.machine_type,COALESCE(a.vm_target,'')<>'',COALESCE(a.layout,''),COALESCE(a.imported,0)<>0,
     COALESCE(a.proxy,''),COALESCE((SELECT hostname FROM agents p WHERE p.id=a.proxy),CASE WHEN a.proxy='@server' THEN 'Bastion-Server' ELSE '' END),
     COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0),
-    COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0) FROM agents a";
+    COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0),
+    COALESCE(NULLIF(json_extract(NULLIF(a.vm_target,''),'$.cluster_id'),''),json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),
+    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),'') FROM agents a";
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
@@ -324,7 +326,7 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
         Ok(json!({"id": id, "hostname": text(1)?, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
-            "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
+            "cluster_id": text(23)?, "cluster_name": text(24)?, "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
             "proxy": text(18)?, "proxy_host": text(19)?, "macs": list(&text(20)?), "last_image": r.get::<_, i64>(21)?, "last_size": r.get::<_, i64>(22)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
             "update_available": !imported && s.update_for(&os, &arch, &version).is_some()}))
     })?)
@@ -462,11 +464,11 @@ pub fn delete(s: &App, r: &Req, u: &User) -> Reply {
 }
 
 /// Mehrere Windows mit derselben SID. Seit den Updates vom Herbst 2025 lehnen
-/// sie Anmeldungen untereinander ab. Lange verschwundene stören nicht mehr.
+/// sie Anmeldungen untereinander ab. Das gilt, bis eines von ihnen entfernt ist.
 fn same_sids(s: &Server) -> Result<Vec<Value>> {
     let sql = "SELECT sid,id,hostname,COALESCE(hardware,'') FROM agents
-        WHERE sid<>'' AND removed=0 AND imported=0 AND last_seen>? ORDER BY sid,enrolled";
-    let all = s.db.rows(sql, [now() - 14 * 86400], |r| {
+        WHERE sid<>'' AND removed=0 AND imported=0 ORDER BY sid,enrolled";
+    let all = s.db.rows(sql, [], |r| {
         let hw = crate::restores::hardware_line(&serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default());
         Ok((r.get::<_, String>(0)?, json!({"id": r.get::<_, String>(1)?, "hostname": r.get::<_, String>(2)?, "hardware": hw})))
     })?;

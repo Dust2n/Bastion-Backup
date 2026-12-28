@@ -1093,6 +1093,19 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await click("Übernehmen");
       await said("Verlauf übernommen");
       sent("POST agents/2/merge", {});
+      // Der SID-Hinweis lässt sich schließen, in den Details bleibt er
+      const sid = p.locator(".notices").getByText("Dieselbe Windows-SID");
+      await click("Hinweis schließen");
+      await sid.waitFor({ state: "detached" });
+      await p.reload();
+      await p.locator(".notices .note").first().waitFor();
+      assert.equal(await sid.count(), 0);
+      await p.locator("tr.system").getByText("host", { exact: true }).click();
+      const detail = p.locator("dialog .note");
+      await detail.getByText("Dieselbe Windows-SID haben auch").waitFor();
+      assert.match(await detail.innerText(), /linux1|kopie/);
+      await detail.getByRole("button", { name: "kopie" }).click();
+      await detail.getByRole("button", { name: "host" }).waitFor();
     },
     {
       agents: [
@@ -1126,8 +1139,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           id: "1",
           hostname: "host",
           sid: "S-1-5-21-1-2-3",
-          systems: ["host", "kopie"].map((n) => ({
-            id: n,
+          systems: ["host", "kopie"].map((n, i) => ({
+            id: String(i + 1),
             hostname: n,
             hardware: "Muster AG VM",
           })),

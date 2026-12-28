@@ -235,12 +235,21 @@ def identities(s):
     del aus["os_name"]
     wirt.poll()
     assert [y["id"] for y in seen("sid")[0]["systems"]] == ["doppelt", x["agent_id"]] and x["agent_id"] not in klone()
+    # Der Hinweis bleibt, auch wenn eines lange aus ist
+    sql("UPDATE agents SET last_seen=last_seen-90*86400 WHERE id='doppelt'")
+    assert seen("sid")
+    orig.poll()
     assert {v["name"]: v["os"] for v in s.get("/api/agents/wirt")["vms"]} == {"Kopie": "Windows 11 Pro", "Aus": "Windows Server 2025"}
     # Am Host gelöscht: Ohne Backup verschwindet sie aus der Liste
     wirt.info["vms"] = [vm]
     wirt.poll()
     gone = lambda: {v["name"]: v["gone"] > 0 for v in s.get("/api/agents/wirt")["vms"]}
     assert gone() == {"Kopie": False}, gone()
+    # Hosts eines Clusters stehen zusammen
+    wirt.info["vm_target"] = {"kind": "proxmox", "cluster": "labor", "cluster_id": "ab12"}
+    wirt.poll()
+    row = next(a for a in s.get("/api/agents") if a["id"] == "wirt")
+    assert (row["cluster_id"], row["cluster_name"]) == ("ab12", "labor"), row
     p.step("Testsystem ohne Identität, Kopie mit eigener, Ersatz übernimmt nur nach Erfolg und nur einmal")
 
 
