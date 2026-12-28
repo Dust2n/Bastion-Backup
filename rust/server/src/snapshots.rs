@@ -8,13 +8,12 @@ use crate::state::{Server, lock};
 use crate::tasks::Task;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::layout::{self, image_disks};
-use bastion_core::model::{ChunkReader, Id, nullable, read_tree};
+use bastion_core::model::{ChunkReader, Id, Snapshot, nullable, read_tree};
 use bastion_core::store::{self, Store};
 use rusqlite::ToSql;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::time::Instant;
 
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Value>> {
@@ -163,11 +162,90 @@ pub fn start_verify(s: &App, snapshot: &str, by: &str, source: &str, scope: &str
         // Ein Abbruch oder ein stummes NAS sagt nichts über die Sicherung
         let away = r.as_ref().is_err_and(|e| e.is::<Away>());
         if !away && t.check().is_ok() {
-            let msg = r.as_ref().map_or_else(|e| format!("{e:#}"), Clone::clone);
-            s.db.exec("UPDATE snapshots SET verified=?,verify_ok=?,verify_msg=? WHERE id=?", (now(), r.is_ok(), msg, &snapshot))?;
+            s.checked(&snapshot, &r)?;
         }
         r
     }))
+}
+
+/// Was in den Dateilisten einer Sicherung steht.
+pub struct Contents {
+    pub ids: HashSet<Id>,
+    boot: HashMap<String, i64>,
+}
+
+impl Contents {
+    pub fn of(snap: &Snapshot, store: &Store) -> Result<Self> {
+        let mut all = Self { ids: HashSet::new(), boot: HashMap::new() };
+        for v in &snap.volumes {
+            all.ids.extend(&v.tree);
+            let read = read_tree(ChunkReader::new(&v.tree, |id| store.get(id)), |n| {
+                all.ids.extend(&n.chunks);
+                let path = n.path.to_lowercase();
+                if boot_file(&path) {
+                    all.boot.insert(path, n.size);
+                }
+                Ok(())
+            });
+            if read.is_err() {
+                there(store)?;
+            }
+            read.with_context(|| format!("Verzeichnisbaum von {} nicht lesbar", v.key))?;
+        }
+        Ok(all)
+    }
+
+    /// Wie viele Blöcke nicht im Speicher sind.
+    pub fn missing(&self, store: &Store) -> usize {
+        self.ids.iter().filter(|id| !store.has(id)).count()
+    }
+
+    /// Würde ein ganzes System starten?
+    fn bootable(&self, snap: &Snapshot) -> Result<()> {
+        if snap.kind != "image" {
+            return Ok(());
+        }
+        ensure!(snap.layout.is_some(), "Image ohne Datenträger-Layout – Wiederherstellung auf leere Festplatte nicht möglich");
+        boot_check(&snap.os, &self.boot)
+    }
+}
+
+impl Server {
+    fn checked(&self, snapshot: &str, r: &Result<String>) -> Result<()> {
+        let msg = r.as_ref().map_or_else(|e| format!("{e:#}"), Clone::clone);
+        self.db.exec("UPDATE snapshots SET verified=?,verify_ok=?,verify_msg=? WHERE id=?", (now(), r.is_ok(), msg, snapshot))?;
+        Ok(())
+    }
+
+    /// Hält fest, dass alle Daten da sind und ob das System starten könnte.
+    /// Ob sie auch lesbar sind, prüft nach und nach `checks::nightly`.
+    pub fn complete(&self, snap: &Snapshot, all: &Contents) -> Result<()> {
+        let r = all.bootable(snap).map(|()| "Vollständig, alle Daten vorhanden".to_owned());
+        self.checked(&snap.id, &r)?;
+        let Err(e) = r else { return Ok(()) };
+        if self.db.setting("notify_failure", "1") != "1" {
+            return Ok(());
+        }
+        let body = format!("Das Backup {} von {} ist nicht vollständig:\n\n{e:#}\n\n{}\n", snap.id, snap.hostname, self.public_url());
+        self.mail(&format!("[Bastion] Backup von {} nicht vollständig", snap.hostname), &body)
+    }
+
+    /// Holt das für eine Sicherung nach, die noch nie geprüft wurde.
+    pub fn look_over(&self, snapshot: &str) -> Result<()> {
+        let Some(snap) = self.snapshot(snapshot)? else { return Ok(()) };
+        let store = self.store(self.snapshot_storage(snapshot)?).context(Away)?;
+        let all = match Contents::of(&snap, &store) {
+            Err(e) if e.is::<Away>() => return Err(e),
+            Err(e) => return self.mark_damaged(snapshot, &format!("{e:#}")),
+            Ok(all) => all,
+        };
+        let missing = all.missing(&store);
+        if missing > 0 {
+            there(&store)?;
+            return self.mark_damaged(snapshot, &format!("{missing} Datenblöcke fehlen, Backup nur teilweise wiederherstellbar"));
+        }
+        self.complete(&snap, &all)
+    }
 }
 
 fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
@@ -178,23 +256,8 @@ fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
     t.log(&format!("Prüfe Backup {snapshot} von {host} ({}, {})", snap.kind, local(s.snapshot_time(snapshot)?, "%d.%m.%Y %H:%M")))?;
 
     // 1. Dateilisten lesbar?
-    let mut ids: HashSet<Id> = HashSet::new();
-    let mut boot = HashMap::new();
-    for v in &snap.volumes {
-        ids.extend(&v.tree);
-        let read = read_tree(ChunkReader::new(&v.tree, |id| store.get(id)), |n| {
-            ids.extend(&n.chunks);
-            let path = n.path.to_lowercase();
-            if boot_file(&path) {
-                boot.insert(path, n.size);
-            }
-            Ok(())
-        });
-        if read.is_err() {
-            there(&store)?;
-        }
-        read.with_context(|| format!("Verzeichnisbaum von {} nicht lesbar", v.key))?;
-    }
+    let all = Contents::of(&snap, &store)?;
+    let ids = &all.ids;
     t.log(&format!("{} Datenblöcke zu prüfen", ids.len()))?;
 
     // 2. Jeder Block entschlüsselbar und unverändert?
@@ -219,9 +282,8 @@ fn check(s: &Server, t: &Task, snapshot: &str, host: &str) -> Result<String> {
     }
 
     // 3. Würde ein ganzes System starten?
+    all.bootable(&snap)?;
     if snap.kind == "image" {
-        ensure!(snap.layout.is_some(), "Image ohne Datenträger-Layout – Wiederherstellung auf leere Festplatte nicht möglich");
-        boot_check(&snap.os, &boot)?;
         t.log("Startdateien vorhanden, Datenträger-Layout vollständig")?;
     }
     Ok(format!("Backup vollständig wiederherstellbar: {} Datenblöcke geprüft in {}s", ids.len(), start.elapsed().as_secs()))
@@ -251,20 +313,6 @@ fn boot_check(os: &str, files: &HashMap<String, i64>) -> Result<()> {
     }
     ensure!(has("etc/fstab"), "Linux-Systemdateien fehlen im Backup (etc/fstab)");
     ensure!(files.iter().any(|(p, size)| linux_kernel(p) && *size > 0), "Linux-Kernel fehlt im Backup (/boot/vmlinuz*)");
-    Ok(())
-}
-
-/// Prüft von jedem Rechner die neueste Sicherung, wenn es lange her ist.
-pub fn scheduled_verify(s: &Arc<Server>) -> Result<()> {
-    let days = s.db.setting_int("verify_days", 7);
-    if days <= 0 {
-        return Ok(());
-    }
-    let sql = "SELECT s.id FROM snapshots s WHERE s.deleted=0 AND s.time=(SELECT MAX(time) FROM snapshots WHERE agent_id=s.agent_id AND deleted=0)
-        AND NOT EXISTS (SELECT 1 FROM snapshots v WHERE v.agent_id=s.agent_id AND v.deleted=0 AND v.verified>?)";
-    for id in s.db.column::<String>(sql, [now() - days * 86400])? {
-        start_verify(s, &id, "Zeitplan", "", "")?;
-    }
     Ok(())
 }
 

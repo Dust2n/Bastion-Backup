@@ -9,6 +9,7 @@ mod agents;
 mod auth;
 mod boottest;
 mod certificate;
+mod checks;
 mod clones;
 mod cron;
 mod db;

@@ -110,6 +110,13 @@ pub struct CompactStats {
     pub repacked: u64,
 }
 
+/// Ein fertiges Pack.
+pub struct PackInfo {
+    pub name: String,
+    pub size: u64,
+    pub written: SystemTime,
+}
+
 pub struct ChunkInfo {
     pub id: Id,
     pub size: u64,
@@ -752,6 +759,36 @@ impl Store {
         drop(st);
         all.sort_unstable_by_key(|x| x.0);
         all.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Alle fertigen Packs.
+    pub fn packs(&self) -> Vec<PackInfo> {
+        let done: Vec<_> = self.read().packs.iter().filter(|p| p.state == PackState::Done).map(|p| (p.id, p.size)).collect();
+        done.into_iter()
+            .filter_map(|(id, size)| {
+                let written = fs::metadata(self.pack_file(&id, "pack")).and_then(|m| m.modified()).ok()?;
+                Some(PackInfo { name: hex(&id), size, written })
+            })
+            .collect()
+    }
+
+    /// Die Blöcke dieser Packs, je Pack in der Reihenfolge auf der Platte.
+    pub fn blocks_in(&self, names: &HashSet<String>) -> HashMap<String, Vec<Id>> {
+        let st = self.read();
+        let wanted: HashMap<u32, String> =
+            st.packs.iter().zip(0..).map(|(p, n)| (n, hex(&p.id))).filter(|(_, name)| names.contains(name)).collect();
+        let mut all: HashMap<&String, Vec<(u32, Id)>> = HashMap::new();
+        for (id, l) in &st.idx {
+            if let Some(name) = wanted.get(&l.pack) {
+                all.entry(name).or_default().push((l.off, *id));
+            }
+        }
+        all.into_iter()
+            .map(|(name, mut ids)| {
+                ids.sort_unstable_by_key(|x| x.0);
+                (name.clone(), ids.into_iter().map(|x| x.1).collect())
+            })
+            .collect()
     }
 
     /// Kopiert einen Block unverändert, also noch verschlüsselt. Beide Speicher

@@ -9,6 +9,7 @@ use crate::jobs::{
     space, space_verdict, storage_full,
 };
 use crate::plans::list;
+use crate::snapshots::Contents;
 use crate::state::{Server, lock};
 use crate::{imports, vmware};
 use anyhow::{Context, Result};
@@ -617,7 +618,8 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
     st.flush().context("Speicherort")?;
     // Blöcke unveränderter Dateien schickt der Agent nicht noch einmal. Fehlt
     // einer davon, wäre die Sicherung nicht wiederherstellbar.
-    let missing = missing_chunks(&snap, &st).context("Verzeichnisbaum nicht lesbar").code(400)?;
+    let all = Contents::of(&snap, &st).code(400)?;
+    let missing = all.missing(&st);
     if missing > 0 {
         if !parent.is_empty() {
             // Das nächste Backup liest dann alle Dateien neu
@@ -653,6 +655,9 @@ pub fn post_snapshot(s: &App, r: &Req, p: &Principal) -> Reply {
         return twice();
     }
     s.save_snapshot_file(st.dir(), &snap.id, &data);
+    if let Err(e) = s.complete(&snap, &all) {
+        log!("Prüfung von {}: {e:#}", snap.id);
+    }
     let quarantine = s.db.setting_int("quarantine_at", 0);
     if quarantine > 0 && quarantine >= started {
         // Während des Laufs wurden Blöcke aussortiert: noch einmal prüfen

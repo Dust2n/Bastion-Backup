@@ -561,11 +561,15 @@ Ergebnis:
 
 Starten:
 - von Hand: **Backups** → Menü des Backups → **Integrität prüfen**
-- automatisch: täglich um `verify_time` (Standard 04:30) wird das **neueste Backup jedes Rechners** geprüft, wenn dessen letzte Prüfung älter als `verify_days` (Standard 7) ist. `verify_days = 0` schaltet das ab. Beides steht unter **Verwaltung → Updates und Wartung**.
+- automatisch in zwei Teilen:
+  - **Nach jedem Backup** prüft der Server die Punkte 1 und 3 und ob alle Datenblöcke vorhanden sind. Das kostet kaum Zeit.
+  - **Jede Nacht** liest er einen Teil der gespeicherten Daten, die am längsten nicht geprüften zuerst. So wird jeder Block einmal in 90 Tagen gelesen, auch wenn ihn viele Backups brauchen. Laufende Backups und Wiederherstellungen haben Vorrang. Was bis zum Ende des Zeitfensters (Standard 04:30 bis 07:00 Uhr) nicht fertig wird, kommt in der nächsten Nacht dran. Findet er einen Schaden, kennzeichnet er alle betroffenen Backups.
 
-Dauer: etwa 1,5 Minuten für ein 13-GB-Image (abhängig von Speicherziel und CPU). Es läuft immer nur eine Prüfung gleichzeitig.
+Zeitfenster und Tage stehen unter **Verwaltung → Updates und Wartung**. War der Server in der Nacht aus, holt er die Prüfung tagsüber nicht nach. Für einen Server, der nachts immer aus ist, das Zeitfenster in den Tag legen.
 
-**Gesamten Speicher prüfen** (Verwaltung → Updates und Wartung) liest dagegen alle Chunks aller Speicherziele, unabhängig von einzelnen Backups. Täglich läuft das mit der [Einstellung](#13-einstellungen-referenz) `scrub_time`.
+Dauer: etwa 1,5 Minuten für ein 13-GB-Image (abhängig von Speicherziel und CPU). Von Hand gestartete Prüfungen laufen nacheinander.
+
+**Gesamten Speicher prüfen** (Verwaltung → Updates und Wartung) liest dagegen alle Chunks aller Speicherziele, unabhängig von einzelnen Backups.
 
 ---
 
@@ -709,9 +713,9 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `ldap_insecure` | 0 | 1 = AD-Suche ohne Zertifikatsprüfung; gilt nicht für die Anmeldung |  |
 | `auto_update_agents` | 0 | 1 = nach einem Server-Update erhalten alle Agents die neue Version | Updates und Wartung |
 | `gc_time` | 03:30 | tägliche Bereinigung (nicht mehr benötigte Chunks löschen) | Updates und Wartung |
-| `scrub_time` | aus | tägliche Integritätsprüfung aller Chunks | Updates und Wartung |
-| `verify_time` | 04:30 | Uhrzeit der automatischen Restore-Prüfung | Updates und Wartung |
-| `verify_days` | 7 | Prüfabstand je Rechner, 0 = aus | Updates und Wartung |
+| `verify_time` | 04:30 | Beginn der nächtlichen Prüfung | Updates und Wartung |
+| `verify_until` | 07:00 | Ende der nächtlichen Prüfung | Updates und Wartung |
+| `check_days` | 90 | in so vielen Tagen wird jeder Block einmal gelesen, 0 = aus | Updates und Wartung |
 | `rollout_retry_minutes` | 15 | Abstand der Wiederholungen bei der Verteilung | Allgemein |
 | `rollout_retry_hours` | 24 | Zeitraum der Wiederholungen, 0 = keine | Allgemein |
 | `notify_*`, `smtp_*` | – | E-Mail-Benachrichtigung | Benachrichtigungen |

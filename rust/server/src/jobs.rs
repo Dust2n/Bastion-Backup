@@ -671,6 +671,7 @@ fn title(s: &Server, typ: &str, agent: &str, params: &str) -> Result<String> {
         },
         "export_file" => format!("{what}{time} exportieren"),
         "import_file" => format!("Import {}", short(name)),
+        SCRUB if p["part"] == true => "Teil des Speichers prüfen".into(),
         "storage_move" => {
             let to: Option<String> = s.db.get("SELECT name FROM storages WHERE id=?", [p["to"].as_i64()])?;
             to.map(|n| format!("Backups nach {n} verschieben")).unwrap_or_default()

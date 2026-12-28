@@ -180,6 +180,7 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
           ["Größe", size(s.bytes)],
           ["Auftrag", s.plan_name],
           !!s.verified && ["Zuletzt geprüft", date(s.verified)],
+          !!s.verify_ok && !!s.verify_msg && ["Ergebnis", s.verify_msg],
           !!s.keep && ["Aufbewahrung", "Dauerhaft"],
           locked(s) && ["Löschen gesperrt bis", date(s.locked_until!)],
         ]}
