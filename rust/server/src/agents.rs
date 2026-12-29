@@ -137,6 +137,8 @@ pub struct Info {
     pub vm_memory: Option<Value>,
     /// Nach einer Wiederherstellung: welcher Auftrag das war.
     pub restored: Option<Value>,
+    /// Der betreute VMware-Host antwortet nicht. Dass jemand für ihn fragt, ist kein Lebenszeichen.
+    pub unreachable: bool,
 }
 
 pub async fn poll(State(s): State<App>, req: Request) -> Result<Response, Fail> {
@@ -152,7 +154,12 @@ pub async fn poll(State(s): State<App>, req: Request) -> Result<Response, Fail> 
     read_body(&mut req, body, 4 << 20).await?;
     let s1 = s.clone();
     let agent = p.agent.clone();
-    if let Some(r) = blocking(move || arrived(&s1, &p.agent, &req.json()?)).await? {
+    let (clone, reachable) = blocking(move || {
+        let i: Info = req.json()?;
+        Ok((arrived(&s1, &p.agent, &i)?, !i.unreachable))
+    })
+    .await?;
+    if let Some(r) = clone {
         return Ok(r);
     }
     let waiter = s.waiter(&agent);
@@ -169,7 +176,9 @@ pub async fn poll(State(s): State<App>, req: Request) -> Result<Response, Fail> 
             return json(&job);
         }
         if Instant::now() >= end || s.stopping() {
-            blocking(move || Ok(s.db.exec("UPDATE agents SET last_seen=? WHERE id=?", (now(), agent))?)).await?;
+            if reachable {
+                blocking(move || Ok(s.db.exec("UPDATE agents SET last_seen=? WHERE id=?", (now(), agent))?)).await?;
+            }
             return empty();
         }
         let _ = tokio::time::timeout_at(end.min(Instant::now() + Duration::from_secs(5)), waiter.notified()).await;
@@ -183,7 +192,7 @@ fn arrived(s: &Server, agent: &str, i: &Info) -> Result<Option<Response>, Fail> 
         return Ok(Some(r));
     }
     let seen = s.db.count("SELECT last_seen FROM agents WHERE id=?", [agent])?;
-    if now() - seen >= ONLINE {
+    if now() - seen >= ONLINE && !i.unreachable {
         s.publish("agent", &json!({"id": agent, "online": true}));
     }
     let text = |v: &Option<Value>| v.as_ref().map(Value::to_string);
@@ -198,7 +207,7 @@ fn arrived(s: &Server, agent: &str, i: &Info) -> Result<Option<Response>, Fail> 
             i.version,
             json!(i.ips).to_string(),
             json!(i.macs).to_string(),
-            now(),
+            if i.unreachable { seen } else { now() },
             text(&i.layout),
             text(&i.vm_target),
             text(&i.hardware),

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useRun } from "./app";
+import { imageable } from "./inventory";
 import type { Volumes } from "./actions";
 import {
   date,
@@ -59,17 +60,20 @@ export default function RestoreWizard({
   const { d, act, can, close, go } = useApp();
   const { busy, error, run } = useRun();
   const sources = [
-    ...d.agents,
+    ...d.agents.filter(imageable),
     ...(d.deleted ?? []).filter((a) => a.last_backup),
   ];
   // Sicherungen eines gelöschten Systems haben keinen Eintrag mehr in der Liste
   const first =
     agent ??
     sources.find(
-      (a) => a.id === snapshot?.agent_id || a.hostname === snapshot?.hostname,
+      (a) =>
+        a.id === snapshot?.agent_id ||
+        a.parentId === (snapshot?.agent_id ?? "") ||
+        a.hostname === snapshot?.hostname,
     ) ??
-    d.agents.find((a) => a.last_backup) ??
-    d.agents[0];
+    sources.find((a) => a.last_backup) ??
+    sources[0];
   const [step, next] = useState(snapshot ? 1 : 0),
     [id, pick] = useState(first?.id ?? ""),
     [list, load] = useState<Snapshot[]>(),

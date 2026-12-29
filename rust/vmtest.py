@@ -474,6 +474,7 @@ def vmware(s):
     proxy.result(x["id"], vmware={"about": "VMware ESXi", "thumbprint": "ab12"})
     esx = Agent.__new__(Agent)
     esx.auth, esx.info = f"agent:{r['id']}:{q['secret']}", {"hostname": "esx1", "os": "vmware", "version": "9.9.9"}
+    assert esx.poll(unreachable=True) is None and not s.get("/api/vmware")[0]["online"], "der Proxy fragt, der Host ist aus"
     assert esx.poll() is None
     row = s.get("/api/vmware")[0]
     assert row["about"] == "VMware ESXi" and row["online"] and row["proxy_host"] == "PRX" and row["attach_status"] == "success", row

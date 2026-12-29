@@ -60,6 +60,10 @@ export function systemActions(
   const restore = can("files") && {
     name: "Wiederherstellung starten",
     icon: History,
+    off:
+      !a.gone &&
+      !imageable(a) &&
+      "Von VMware-Hosts werden nur die VMs gesichert",
     run: () => open({ name: "restore", agent: a }),
   };
   if (a.gone) return [!!a.last_backup && restore];

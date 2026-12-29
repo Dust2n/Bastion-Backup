@@ -83,6 +83,8 @@ pub struct Agent {
     /// Gesetzt, wenn er für einen VMware-Host fragt.
     remote: Option<(Remote, VMware)>,
     about: String,
+    /// Der betreute Host antwortete beim letzten Mal nicht.
+    unreachable: bool,
     /// Betreute Hosts und das Zeichen, das ihren Thread beendet.
     remotes: Remotes,
 }
@@ -121,6 +123,7 @@ impl Agent {
             restored: restored(),
             remote: None,
             about: String::new(),
+            unreachable: false,
             remotes: Remotes::default(),
         })
     }
@@ -141,6 +144,7 @@ impl Agent {
             glance: None,
             restored: None,
             about: String::new(),
+            unreachable: false,
             remotes: Remotes::default(),
             remote: Some((r.clone(), VMware::new(r.vmware))),
         })
@@ -207,21 +211,30 @@ impl Agent {
         if self.vms.is_none_or(|t| t <= Instant::now()) || self.changed() {
             let begun = Instant::now();
             match self.host().map(|h| h.list()) {
-                Some(Ok(vms)) => v["vms"] = json!(vms),
-                Some(Err(e)) => self.log.line(&format!("VMs des Hosts: {e:#}")),
+                Some(Ok(vms)) => {
+                    v["vms"] = json!(vms);
+                    self.unreachable = false;
+                }
+                Some(Err(e)) => {
+                    self.log.line(&format!("VMs des Hosts: {e:#}"));
+                    self.unreachable = self.remote.is_some();
+                }
                 None => {}
             }
-            match self.target().map(|t| t.info()) {
+            match self.target().filter(|_| !self.unreachable).map(|t| t.info()) {
                 Some(Ok(i)) => v["vm_target"] = json!(i),
                 Some(Err(e)) => self.log.line(&format!("VM-Ziel: {e:#}")),
                 None => {}
             }
-            self.vms = Some(Instant::now() + (begun.elapsed() * 20).clamp(VMS_EVERY[0], VMS_EVERY[1]));
+            // Ein ausgefallener Host soll bald wieder als online gelten
+            let pause = if self.unreachable { VMS_EVERY[0] } else { (begun.elapsed() * 20).clamp(VMS_EVERY[0], VMS_EVERY[1]) };
+            self.vms = Some(Instant::now() + pause);
         }
         // Ändert sich mit jeder VM, die startet
         if let Some(m) = self.target().and_then(|t| t.memory()) {
             v["vm_memory"] = json!(m);
         }
+        v["unreachable"] = json!(self.unreachable);
         v
     }
 

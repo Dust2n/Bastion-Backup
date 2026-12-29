@@ -154,11 +154,13 @@ export function ImportDialog() {
         <Field label="System">
           <select name="target">
             <option value="">Automatisch zuordnen</option>
-            {d.agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.hostname}
-              </option>
-            ))}
+            {d.agents
+              .filter((a) => !a.parentId)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.hostname}
+                </option>
+              ))}
           </select>
         </Field>
         {percent >= 0 && (
