@@ -183,10 +183,20 @@ impl Target for VMware {
             }
             let mut storages: Vec<_> = s.list("Datastore", &["summary", "info"])?.iter().filter_map(|(_, p)| storage(p)).collect();
             storages.sort_by_key(|s| std::cmp::Reverse(s.free));
-            let hosts = s.list("HostSystem", &["summary.hardware.memorySize"])?;
+            let hosts = s.list("HostSystem", &["summary.hardware.memorySize", "summary.managementServerIp"])?;
             let total = hosts.iter().filter_map(|(_, p)| text(p, "summary.hardware.memorySize").parse().ok()).next();
             let memory = total.map(|total| Memory { total, most: total });
-            Ok(Info { kind: "vmware", boot_test: true, image_vm: true, storages, bridges: networks(s)?, memory, ..Info::default() })
+            let vcenter = hosts.iter().map(|(_, p)| text(p, "summary.managementServerIp").to_owned()).next().unwrap_or_default();
+            Ok(Info {
+                kind: "vmware",
+                boot_test: true,
+                image_vm: true,
+                storages,
+                bridges: networks(s)?,
+                vcenter,
+                memory,
+                ..Info::default()
+            })
         })
     }
 

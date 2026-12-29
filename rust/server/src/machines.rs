@@ -23,9 +23,15 @@ const MAX_VMS: usize = 5000;
 const UNUSED: &str = "gone>0 AND gone<=? AND NOT EXISTS (SELECT 1 FROM plan_targets WHERE target='vm:'||vms.agent_id||':'||vms.id)
     AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.agent_id=vms.agent_id AND s.kind='vm' AND s.deleted=0 AND instr(s.data,vms.id)>0)";
 
-/// Der Cluster eines Hosts, leer ohne.
-const CLUSTER: &str =
-    "COALESCE(NULLIF(json_extract(NULLIF(vm_target,''),'$.cluster_id'),''),json_extract(NULLIF(vm_target,''),'$.cluster'),'')";
+/// Der Cluster eines Hosts, leer ohne. Bei ESXi sind es die Hosts eines vCenters.
+const CLUSTER: &str = "COALESCE(NULLIF(json_extract(NULLIF(vm_target,''),'$.cluster_id'),''),
+    NULLIF(json_extract(NULLIF(vm_target,''),'$.cluster'),''),'vcenter '||NULLIF(json_extract(NULLIF(vm_target,''),'$.vcenter'),''),'')";
+
+/// Hosts, zwischen denen eine VM umziehen kann. Einem ESXi-Host ist nicht immer
+/// anzusehen, wer zu ihm gehört, aber die Kennung einer VM ist dort eindeutig.
+fn realm() -> String {
+    format!("CASE WHEN json_extract(NULLIF(vm_target,''),'$.kind')='vmware' THEN 'vmware' ELSE {CLUSTER} END")
+}
 
 impl Binary {
     pub fn update_params(&self) -> Value {
@@ -114,13 +120,15 @@ pub fn save_vms(s: &Server, agent: &str, vms: &[Value]) -> Result<()> {
 
 /// Zieht eine VM im Cluster auf einen anderen Host um, gehen ihre Aufträge und
 /// Starttests mit. Ein Host, der noch antwortet, meldet selbst, dass sie weg
-/// ist. Von einem ausgefallenen kommt das nie.
+/// ist. Von einem ausgefallenen kommt das nie, dann muss der Cluster stimmen:
+/// Sonst könnte es auch eine Kopie sein.
 fn follow(tx: &Connection, t: i64) -> Result<Vec<String>> {
     let sql = format!(
-        "WITH m AS (SELECT id,hostname,last_seen,{CLUSTER} c FROM agents WHERE removed=0 AND imported=0)
+        "WITH m AS (SELECT id,hostname,last_seen,{CLUSTER} c,{} realm FROM agents WHERE removed=0 AND imported=0)
         SELECT o.agent_id,o.id,n.agent_id,n.name||': '||a.hostname||' → '||b.hostname
-        FROM m a JOIN m b ON b.c=a.c AND b.id<>a.id JOIN vms o ON o.agent_id=a.id JOIN vms n ON n.agent_id=b.id AND n.id=o.id
-        WHERE a.c<>'' AND n.gone=0 AND (o.gone>0 OR (a.last_seen<? AND o.seen<n.seen)) ORDER BY n.seen DESC"
+        FROM m a JOIN m b ON b.realm=a.realm AND b.id<>a.id JOIN vms o ON o.agent_id=a.id JOIN vms n ON n.agent_id=b.id AND n.id=o.id
+        WHERE a.realm<>'' AND n.gone=0 AND (o.gone>0 OR (a.c<>'' AND b.c=a.c AND a.last_seen<? AND o.seen<n.seen)) ORDER BY n.seen DESC",
+        realm()
     );
     let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?));
     let all: Vec<_> = tx.prepare(&sql)?.query_map([t - ONLINE], row)?.collect::<Result<_, _>>()?;
@@ -145,45 +153,48 @@ fn follow(tx: &Connection, t: i64) -> Result<Vec<String>> {
 
 /// Wo die VMs heute laufen. Backups liegen unter dem Host, der sie gemacht hat.
 struct Homes {
-    cluster: HashMap<String, String>,
+    /// Host → `realm()`
+    realm: HashMap<String, String>,
     /// Host und VM
     here: HashSet<(String, String)>,
-    /// Cluster und VM → Host
+    /// `realm()` und VM → Host
     at: HashMap<(String, String), String>,
 }
 
 impl Homes {
     fn load(s: &Server) -> Result<Self> {
-        let sql = format!("SELECT id,{CLUSTER} c FROM agents WHERE imported=0 AND c<>''");
-        let cluster: HashMap<String, String> = s.db.rows(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect();
+        let sql = format!("SELECT id,{} r FROM agents WHERE imported=0 AND r<>''", realm());
+        let realm: HashMap<String, String> = s.db.rows(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect();
         let sql = "SELECT agent_id,id FROM vms WHERE gone=0 AND agent_id IN (SELECT id FROM agents WHERE removed=0) ORDER BY seen";
         let here: Vec<(String, String)> = s.db.rows(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let at = here.iter().filter_map(|(h, id)| Some(((cluster.get(h)?.clone(), id.clone()), h.clone()))).collect();
-        Ok(Self { cluster, here: here.into_iter().collect(), at })
+        let at = here.iter().filter_map(|(h, id)| Some(((realm.get(h)?.clone(), id.clone()), h.clone()))).collect();
+        Ok(Self { realm, here: here.into_iter().collect(), at })
     }
 
     fn of(&self, host: String, id: &str) -> String {
         if self.here.contains(&(host.clone(), id.to_owned())) {
             return host;
         }
-        let moved = self.cluster.get(&host).and_then(|c| self.at.get(&(c.clone(), id.to_owned())));
+        let moved = self.realm.get(&host).and_then(|c| self.at.get(&(c.clone(), id.to_owned())));
         moved.cloned().unwrap_or(host)
     }
 
     /// Hosts, unter denen Backups der VMs von `host` liegen können.
     fn sources<'a>(&'a self, host: &'a str) -> Vec<&'a str> {
-        let c = self.cluster.get(host);
-        let others = self.cluster.iter().filter(|(h, x)| Some(*x) == c && *h != host).map(|(h, _)| &**h);
+        let c = self.realm.get(host);
+        let others = self.realm.iter().filter(|(h, x)| Some(*x) == c && *h != host).map(|(h, _)| &**h);
         std::iter::once(host).filter(|h| !h.is_empty()).chain(others).collect()
     }
 }
 
 /// Hosts ohne VMs, während andere im selben Cluster welche haben.
 pub fn idle_hosts(s: &Server) -> Result<HashSet<String>> {
-    let x = Homes::load(s)?;
-    let busy: HashSet<&String> = x.here.iter().map(|h| &h.0).collect();
-    let used: HashSet<&String> = x.at.keys().map(|k| &k.0).collect();
-    Ok(x.cluster.iter().filter(|(h, c)| !busy.contains(h) && used.contains(c)).map(|(h, _)| h.clone()).collect())
+    let sql = format!(
+        "WITH m AS (SELECT id,{CLUSTER} c,EXISTS(SELECT 1 FROM vms WHERE agent_id=agents.id AND gone=0) busy
+            FROM agents WHERE removed=0 AND imported=0)
+        SELECT id FROM m WHERE NOT busy AND c<>'' AND c IN (SELECT c FROM m WHERE busy)"
+    );
+    Ok(s.db.column::<String>(&sql, [])?.into_iter().collect())
 }
 
 /// Vergisst VMs, die seit 90 Tagen weg sind.
