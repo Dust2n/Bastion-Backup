@@ -310,7 +310,7 @@ Inhalt eines Speicherziels:
 
 Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritte:
 
-1. **Systeme:** Name vergeben, ganze Systeme oder einzelne Ordner wählen und Systeme oder einzelne VMs auswählen. Bei einem Host nimmt **Alle VMs, auch künftige** jede neue VM von selbst auf. Zieht eine VM im Cluster auf einen anderen Host um, bleibt sie im Auftrag. Den Host selbst nur auswählen, wenn auch sein eigenes System gesichert werden soll. Das enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
+1. **Systeme:** Name vergeben, ganze Systeme oder einzelne Ordner wählen und Systeme oder einzelne VMs auswählen. Bei einem Host nimmt **Alle VMs, auch künftige** jede neue VM von selbst auf. Zieht eine VM im Cluster auf einen anderen Host um, bleibt sie im Auftrag. Das gilt auch zwischen einzeln eingebundenen ESXi-Hosts. Den Host selbst nur auswählen, wenn auch sein eigenes System gesichert werden soll. Das enthält seine Volumes mit Laufwerksbuchstaben, nicht den gemeinsamen Cluster-Speicher (CSV).
 2. **Speicherziel:** Wohin gesichert wird.
 3. **Zeitplan:** manuell, einmalig, stündlich bis monatlich, nach einem anderen Auftrag oder als Cron-Ausdruck (`0 22 * * *` = täglich 22:00). Es gilt die Zeit des Servers.
 4. **Aufbewahrung:** eine feste Anzahl oder das GFS-Prinzip mit täglichen, wöchentlichen und monatlichen Ständen. Ohne Anzahl bleiben alle Backups erhalten.

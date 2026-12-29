@@ -254,13 +254,14 @@ def identities(s):
 
 
 def moves(s):
-    """VMs ziehen im Cluster um, bei Proxmox und bei Hyper-V."""
-    for kind, cluster in (("proxmox", {"cluster": "c1", "cluster_id": "cd34"}), ("hyperv", {"cluster": "c2"})):
+    """VMs ziehen im Cluster um, bei Proxmox, Hyper-V und ESXi mit vCenter."""
+    for kind, cluster in (("proxmox", {"cluster": "c1", "cluster_id": "cd34"}), ("hyperv", {"cluster": "c2"}), ("vmware", {"vcenter": "192.0.2.9"})):
+        web_there = kind != "vmware"  # fremder Cluster, dieselbe Kennung
         name = lambda n: f"{kind}{n}"
-        hosts = [Agent(name(i), vm_target="{}") for i in range(4)]
+        hosts = [Agent(name(i), os="linux" if web_there else "vmware", vm_target="{}") for i in range(4)]
         web, db = ({"id": f"{kind}-{n}", "name": n, "state": "Running", "disks": [{"size": GIB}]} for n in ("web", "db"))
         for i, h in enumerate(hosts):
-            h.info["vm_target"] = {"kind": kind, **(cluster if i < 3 else {"cluster": "fremd"})}
+            h.info["vm_target"] = {"kind": kind, **(cluster if i < 3 else {"cluster": "fremd"} if web_there else {})}
 
         def report(i, *vms):
             hosts[i].info["vms"] = list(vms)
@@ -270,7 +271,7 @@ def moves(s):
         def shown(i):
             return {v["name"]: (v["gone"] > 0, v["backups"]) for v in s.get("/api/agents/" + name(i))["vms"]}
 
-        for i, vms in enumerate([(web, db), (), (), (web,)]):
+        for i, vms in enumerate([(web, db), (), (), (web,) if web_there else ()]):
             report(i, *vms)
         one_vm, all_vms = (s.call("POST", "/api/plans", {"name": f"{kind} {t}", "kind": "image", "schedule": "", "keep_last": 3, "enabled": True, "targets": t})["id"]
                            for t in ([f"vm:{name(0)}:{web['id']}"], [f"vm:{name(0)}:*", f"vm:{name(2)}:*"]))
@@ -304,10 +305,19 @@ def moves(s):
         report(0, web, db)
         report(2)
         assert targets(all_vms) == {name(0) + ":*", name(2) + ":*"} and targets(one_vm) == {f"{name(0)}:{web['id']}"}, targets(all_vms)
-        assert shown(0) == {"web": (False, 1), "db": (False, 1)} and shown(3) == {"web": (False, 0)}, shown(3)
+        assert shown(0) == {"web": (False, 1), "db": (False, 1)} and shown(3) == ({"web": (False, 0)} if web_there else {}), shown(3)
         # Wirklich gelöscht, gibt es sie nur noch in den Backups
         report(0, db)
         assert shown(0)["web"] == (True, 1) and targets(one_vm) == {f"{name(0)}:{web['id']}"}
+        if not web_there:
+            # Ohne vCenter: Ein Ausfall sagt nichts, es könnte eine Kopie sein. Erst wenn sie weg ist, ist sie umgezogen
+            sql("UPDATE agents SET last_seen=last_seen-600 WHERE id=?", name(0))
+            sql("UPDATE vms SET seen=seen-600 WHERE agent_id=?", name(0))
+            report(3, db)
+            assert shown(0)["db"] == (False, 1) and shown(3) == {"db": (False, 0)}, shown(3)
+            report(0)
+            report(3, db, web)
+            assert shown(0) == {} and shown(3) == {"db": (False, 1), "web": (False, 1)} and targets(one_vm) == {f"{name(3)}:{web['id']}"}, shown(3)
         for id in (one_vm, all_vms):
             s.call("DELETE", f"/api/plans/{id}")
     p.step("VMs ziehen im Cluster um, auch bei Ausfall eines Hosts: Auftrag, Starttest und Backups gehen mit")

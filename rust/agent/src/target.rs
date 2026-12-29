@@ -90,6 +90,9 @@ pub struct Info {
     /// Unterscheidet Cluster mit demselben Namen.
     #[serde(skip_serializing_if = "zero")]
     pub cluster_id: String,
+    /// Adresse des vCenters, das einen ESXi-Host verwaltet.
+    #[serde(skip_serializing_if = "zero")]
+    pub vcenter: String,
     #[serde(skip_serializing_if = "zero")]
     pub csvs: Vec<Csv>,
     #[serde(skip_serializing_if = "zero")]

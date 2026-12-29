@@ -56,6 +56,13 @@ Die VMs in einem [Backup-Auftrag](../wiki.md#6-backup-aufträge) auswählen oder
 - Reste eines abgebrochenen Backups (Hilfs-VMs, `bastion-*`-Snapshots und Kopien
   in `bastion-tmp`) werden vor dem nächsten Backup der VM entfernt.
 
+## Umzug auf einen anderen ESXi-Host
+
+Sind beide Hosts einzeln eingebunden, erkennt Bastion die VM an ihrer Kennung
+(`uuid.bios`): Auftrag, Starttest und Backups gehen mit. Fällt ein Host aus und
+läuft die VM woanders weiter, gilt das nur, wenn dasselbe vCenter beide verwaltet.
+Bei einem eingebundenen vCenter ändert ein Umzug nichts.
+
 ## Zurückspielen auf ESXi
 
 Der Host ist ein Ziel wie Hyper-V und Proxmox, für VMs und für Systemabbilder. Was
