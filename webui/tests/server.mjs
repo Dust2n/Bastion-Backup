@@ -1292,7 +1292,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await words("etwas anderes");
       await click("Exportieren");
       await p.getByText("stimmen nicht überein").waitFor();
-      await p.getByLabel("Ziel").selectOption("folder");
+      await p.locator("dialog").getByLabel("Ziel").selectOption("folder");
       await p.locator("[name=folder]").fill("/mnt/usb");
       await words(secret);
       await click("Exportieren");
@@ -2089,5 +2089,74 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       assert.equal(await p.getByLabel("Server-Update (.deb)").count(), 0);
     },
     { "server-update": update },
+  );
+  const twins = ["10.0.0.7", "10.0.0.8"].map((ip, i) => ({
+    ...answers.agents[1],
+    id: "t" + i,
+    hostname: "zwilling",
+    ips: [ip],
+    last_backup: old,
+  }));
+  flow(
+    "Gleichnamige Systeme, Backups je Speicherziel und Meldung mit Reiter",
+    "admin",
+    async ({ p, page, click, menu }) => {
+      await page("Backups");
+      // Auswahl und Liste nennen bei gleichem Namen die Adresse
+      await p.getByRole("button", { name: "zwilling · 10.0.0.8" }).waitFor();
+      await click("Wiederherstellen");
+      const names = await p
+        .locator("dialog select option")
+        .evaluateAll((all) => all.map((o) => o.textContent));
+      assert.ok(names.includes("zwilling · 10.0.0.7"), names.join());
+      assert.ok(names.includes("linux1"), names.join());
+      await p.keyboard.press("Escape");
+      await page("Speicher");
+      await menu("Ziel 2", "Backups anzeigen");
+      await p.getByRole("button", { name: "zwilling · 10.0.0.8" }).waitFor();
+      assert.equal(await p.locator("tbody tr").count(), 1);
+      await p.getByLabel("Speicherziel").selectOption("1");
+      await p.getByRole("button", { name: "linux1", exact: true }).waitFor();
+      assert.equal(await p.locator("tbody tr").count(), 1);
+      await p.getByLabel("Speicherziel").selectOption("");
+      await p.locator("tbody tr").nth(1).waitFor();
+      await p.getByLabel("Prüfstatus").selectOption("keep");
+      await p.getByText("Keine Treffer.").waitFor();
+      await page("Verwaltung/Zu erledigen");
+      await p.getByText(/Server-Backup ist nicht eingerichtet/).click();
+      await p.getByRole("heading", { name: "Server-Backup" }).waitFor();
+    },
+    {
+      agents: [...answers.agents, ...twins],
+      snapshots: [
+        { ...snapshot, storage_id: 1 },
+        {
+          ...snapshot,
+          id: "s2",
+          agent_id: "t1",
+          hostname: "zwilling",
+          storage_id: 2,
+        },
+      ],
+      dashboard: {
+        ...answers.dashboard,
+        warnings: [
+          "Das Server-Backup ist nicht eingerichtet. Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.",
+        ],
+      },
+    },
+  );
+  flow(
+    "Ohne Verbindung eine deutsche Meldung",
+    "admin",
+    async ({ p, page, menu }) => {
+      await page("Aufträge");
+      await p.route("**/api/plans/4", (route) => route.abort());
+      await menu("Nachts", "Zeitplan anhalten");
+      await p
+        .getByRole("status")
+        .getByText("Keine Verbindung zum Server.")
+        .waitFor();
+    },
   );
 });

@@ -3,7 +3,7 @@ import { ArrowLeft, Copy, Network } from "lucide-react";
 import { ApiError, server } from "./api";
 import { vmwareState } from "./actions";
 import { useApp, useRun } from "./app";
-import type { Agent, VmwareHost } from "./model";
+import { distinct, type Agent, type VmwareHost } from "./model";
 import { Check, Field, Form, Modal, Note } from "./ui";
 
 const choices = [
@@ -390,7 +390,7 @@ function VmwareFields({ row }: { row?: VmwareHost }) {
               value={a.id}
               disabled={!a.online && a.id !== row?.proxy}
             >
-              {a.hostname}
+              {distinct(a, d.agents)}
               {a.online ? "" : " (offline)"}
             </option>
           ))}

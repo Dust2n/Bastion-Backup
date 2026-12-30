@@ -12,6 +12,7 @@ import {
   type DiskList,
   type Portal,
   date,
+  from,
   now,
   roles,
   type Rescue,
@@ -768,7 +769,7 @@ export function createActions(
       ask({
         kind: "snapshot",
         snapshot_id: s.id,
-        title: `Backup von ${s.hostname} vom ${date(s.time)} löschen`,
+        title: `Backup von ${s.hostname} ${from(s.time)} löschen`,
       });
       return asked;
     },

@@ -16,6 +16,8 @@ import { imageable } from "./inventory";
 import type { Volumes } from "./actions";
 import {
   date,
+  distinct,
+  from,
   number,
   oldRescue,
   size,
@@ -332,7 +334,7 @@ export default function RestoreWizard({
   }
   const overwritten =
     kind === "system"
-      ? `Alle Daten auf ${chosen?.hostname} werden durch den Stand vom ${date(chosen?.time)} ersetzt.`
+      ? `Alle Daten auf ${chosen?.hostname} werden durch den Stand ${from(chosen?.time)} ersetzt.`
       : kind === "vm"
         ? `${vmName} übernimmt die Identität von ${chosen?.hostname}. Das Original muss ausgeschaltet bleiben.`
         : `Vorhandene Dateien auf ${receiver?.hostname} werden überschrieben.`;
@@ -360,7 +362,7 @@ export default function RestoreWizard({
                 <select value={id} onChange={(e) => pick(e.target.value)}>
                   {sources.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.hostname + (a.gone ? " (gelöscht)" : "")}
+                      {distinct(a, sources) + (a.gone ? " (gelöscht)" : "")}
                     </option>
                   ))}
                 </select>
@@ -490,7 +492,7 @@ export default function RestoreWizard({
                     >
                       {writable.map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.hostname}
+                          {distinct(a, d.agents)}
                         </option>
                       ))}
                     </select>
@@ -814,7 +816,7 @@ export default function RestoreWizard({
                   [
                     "Ziel",
                     kind === "files"
-                      ? receiver?.hostname +
+                      ? (receiver && distinct(receiver, d.agents)) +
                         (files.other
                           ? " · " + files.target
                           : " · ursprünglicher Ort")

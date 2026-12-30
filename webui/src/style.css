@@ -328,6 +328,7 @@ header > div > button:hover {
 }
 header .latest {
   display: grid;
+  overflow: hidden;
   grid-template-columns: minmax(0, auto);
   align-content: center;
   justify-items: start;
@@ -2311,6 +2312,9 @@ legend {
   :root {
     --side: 13.5rem;
     --edge: 1.25rem;
+  }
+  .search {
+    width: 11rem;
   }
   .panel.list.areas {
     grid-template-columns: 12.5rem minmax(0, 1fr);

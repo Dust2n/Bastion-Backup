@@ -1,6 +1,7 @@
 import { date, now, number, share, warnAt, type Data } from "./model";
 import { isOffline } from "./inventory";
 import type { Tone } from "./ui";
+import { adminTabs } from "./Admin";
 
 type Alert = {
   id: string;
@@ -82,7 +83,16 @@ export function alerts(d: Data): Alert[] {
       page: ["Systeme", "Offline"],
     });
   for (const text of s.warnings ?? [])
-    list.push({ id: text, tone: "warn", text, page: ["Verwaltung"] });
+    list.push({
+      id: text,
+      tone: "warn",
+      text,
+      // Der Text nennt den Reiter, in dem es weitergeht
+      page: [
+        "Verwaltung",
+        adminTabs.find((t) => text.includes("Verwaltung → " + t)),
+      ],
+    });
   const c = d.certificate;
   if (c?.expires && c.expires - now() < 30 * 86400)
     list.push({
