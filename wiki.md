@@ -402,6 +402,8 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 
 **Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst. Im alten BIOS-Modus startet Windows nur von Platten mit MBR, dort bleibt alles über 2 TB frei.
 
+**Linux:** War bei LVM vorher Platz in der Volume-Gruppe frei, bleibt auch danach genug für Snapshots. Auslagerungsdateien sind nicht im Backup. Auf ext4 und xfs legt Bastion sie neu an, mit höchstens 2 GB.
+
 **Mehrere Platten:** Am Rettungsmedium fragt Bastion nach der Systemplatte zu jeder weiteren Platte des Backups, auf welchen Datenträger sie soll. Mit Esc bleibt sie weg, und die übrigen Datenträger bleiben unverändert. Startet die Wiederherstellung aus dem laufenden System, wird nur die Systemplatte geschrieben. Was fehlt, lässt sich danach als Dateien zurückholen.
 
 **Windows-Reparaturumgebung (WinRE):** Die Wiederherstellungspartition von Windows wird nicht mit angelegt. Windows läuft ohne sie, bei Startproblemen hilft das Rettungssystem.
