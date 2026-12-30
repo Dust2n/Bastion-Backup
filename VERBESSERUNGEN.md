@@ -59,10 +59,12 @@ Verhaltensänderung: Ein neu installierter Rechner startet ohne alten Verlauf, b
 
 - **Ungeprüfte Abfragen in Handlern.** An mehreren Stellen steht `rows, _ := s.db.Query(...)`, danach wird `rows` ohne Prüfung benutzt (z. B. `getPlan`, `planAgents`, `handleTokens`, `handleUsers`, `handleAudit`). Liefert die Datenbank einen Fehler, ist `rows` nil und der Aufruf panict; im Zeitplaner-Goroutine beendet das den ganzen Server.
 - **Ignorierte Fehler.** Viele `s.db.Exec`-Aufrufe und das Schreiben der Snapshot-JSON-Dateien in `handlePostSnapshot` prüfen den Fehler nicht. Bei gesperrter Datenbank gehen Zustandsänderungen still verloren.
+- **Fehler 343 unter Windows 11.** Beim ersten Backup im Testlabor waren zwei komprimierte Dateien von Edge und Copilot nicht lesbar („external backing provider is not recognized“), beim nächsten nicht mehr. Ursache ungeklärt.
 
 ## Offen: Performance
 
 - **Einsträngige Restore-Prüfung.** `runVerify` liest mit einem Worker.
+- **Backups von Windows 11 und Server 2025.** Im Testlabor dauerten sie auch bei wenig neuen Daten 10 bis 18 Minuten. Verdacht: Der Windows Defender liest jede Datei mit. Eine Messung mit einer Ausnahme für den Agent fehlt.
 
 ## Offen: größere Bauabschnitte
 

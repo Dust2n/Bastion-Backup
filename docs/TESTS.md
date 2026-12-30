@@ -225,4 +225,5 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Rückweg einer Exportdatei von Band
 - Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)
 - iSCSI mit einem echten NAS
+- Hinweis auf zu wenig freien Speicher beim Wiederherstellen auf einem echten Proxmox-Host
 - Dauerbetrieb über mehrere Wochen
