@@ -34,6 +34,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 30.12.2026 | nach 0.8.0+rc24 | Echter Proxmox-Cluster: VM auf Ceph wiederhergestellt, 77,5 GiB in 10 Minuten | ✅ |
+| 30.12.2026 | nach 0.8.0+rc24 | Echter Proxmox-Cluster: Umzug einer VM auf einen anderen Knoten | ✅ richtig erkannt |
 | 27.12.2026 | nach 0.8.0+rc18 | Systemabbild Windows 11 (14,2 GiB) mit dem Linux-Rettungssystem als neue VM auf ESXi und Hyper-V | ✅ Rettungssystem nach 17 und 20 Sekunden verbunden, Windows startet auf beiden |
 | 27.12.2026 | nach 0.8.0+rc18 | ESXi: die entstehende VM 40 Sekunden lang immer wieder von außen eingeschaltet (57-mal) | ✅ Bastion schaltet sie aus und macht weiter, Windows startet |
 | 24.12.2026 | nach 0.8.0+rc2 | ESXi, Proxmox und Hyper-V nur mit Adresse, Benutzer und Passwort angebunden, in 2, 4 und 33 Sekunden | ✅ |
@@ -52,6 +54,12 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 30.12.2026 | nach 0.8.0+rc24 | Linux-Medium, KVM, UEFI: dieselbe Wiederherstellung von Ubuntu 24.04 auf LVM noch einmal | ✅ `/swap.img` neu angelegt (2 GiB), das System meldet `running`, 10 GiB in der Volume-Gruppe frei, LVM-Snapshot lässt sich anlegen |
+| 30.12.2026 | nach 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Windows Server 2025 und Windows 11 25H2 mit Code auf eine leere Platte | ✅ startet, Testdateien gleich |
+| 30.12.2026 | 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Ubuntu 24.04 auf LVM mit Code auf eine größere leere Platte mit anderem Controller, 2,6 GiB in 56 Sekunden | ✅ startet, Testdateien gleich. ❌ `/swap.img` fehlte, das System meldete `degraded`. ❌ Die Volume-Gruppe war danach voll, ohne Platz für Snapshots. Beides für rc25 behoben, siehe oben |
+| 30.12.2026 | 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Windows Server 2022 (8,5 GiB) mit Code auf eine leere Platte, 71 Sekunden | ✅ startet, Testdateien gleich |
+| 30.12.2026 | 0.8.0+rc24 | Linux-Medium, KVM, alter BIOS-Modus: Windows Server 2016 mit Code auf eine leere Platte | ✅ startet, Testdateien gleich |
+| 30.12.2026 | 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Windows Server 2019 und Windows 10 22H2 mit Code auf eine leere Platte | ✅ startet, Testdateien gleich |
 | 27.12.2026 | nach 0.8.0+rc14 | `rettungstest.py` vollständig mit dem neuen Explorer (18 Minuten) | ✅ |
 | 27.12.2026 | nach 0.8.0+rc14 | Linux-Medium, Backup auswählen: Server mit 200 gespielten Rechnern, 30 VMs und über 3000 Backups. Der Rechner erkennt sein eigenes Backup und zeigt es oben, Suche nach Name, VM, Host und Datum, Konsole mit 160 und mit 80 Spalten | ✅ |
 | 27.12.2026 | nach 0.8.0+rc14 | Linux-Medium: Hinweis auf die Feststelltaste beim Passwort, erscheint und verschwindet beim Umschalten | ✅ |
@@ -84,6 +92,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 30.12.2026 | 0.8.0+rc24 | Testlabor mit KVM: Agent über SSH und WinRM verteilt, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04 (LVM), Windows Server 2016 und 2022 | ✅ LVM-Snapshot, VSS mit Writern, Prüfsummen gleich |
+| 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2019 und Windows 10 22H2 | ✅ |
+| 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2025 und Windows 11 25H2 | ❌ Die Datenprüfung meldete zu Unrecht, `winload.efi` fehle. In Windows 11 waren zwei Dateien von Edge und Copilot nicht lesbar (Fehler 343) |
+| 30.12.2026 | nach 0.8.0+rc24 | Windows Server 2025 und Windows 11 25H2 mit neuem Server: alte Backups erneut geprüft, neu gesichert, geprüft und Dateien zurückgeholt | ✅ Prüfsummen gleich, Fehler 343 trat nicht wieder auf. Das zweite Backup von Server 2025 dauerte 18 Minuten bei nur 39 MiB neuen Daten, der Windows Defender brauchte dabei viel Rechenzeit |
 | 27.12.2026 | nach 0.8.0+rc15 | `servertest.py`: Rolle nachträglich ändern, ein beförderter Administrator kann ältere Löschanträge nicht genehmigen. Als einziger Administrator direkt löschen, Freigabe ab dem zweiten | ✅ |
 | 27.12.2026 | nach 0.8.0+rc15 | `servertest.py`: Speicherort mit gelöschten, noch nicht bereinigten Backups entfernen. Bereinigung und Prüfung des ganzen Speichers stehen mit Ergebnis bei den Aktivitäten | ✅ |
 | 27.12.2026 | nach 0.8.0+rc15 | `iscsitest.py`: eine von Hand eingehängte Platte wird angeboten und als Speicherziel verwendet, ohne sie zu löschen | ✅ |
@@ -205,7 +217,7 @@ Hier stehen die Ergebnisse im Einzelnen:
 
 - BitLocker auf echter Hardware
 - Windows mit dem Linux-Rettungssystem auf echter Hardware sichern und zurückspielen
-- Windows Server mit dem Linux-Rettungssystem
+- Windows Server mit dem Linux-Rettungssystem auf echter Hardware
 - Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
