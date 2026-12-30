@@ -1,4 +1,4 @@
-//! Platten und Partitionen eines Rechners, gleich mit `internal/layout`.
+//! Platten und Partitionen eines Rechners.
 
 use crate::human;
 use crate::model::{Snapshot, nullable, zero};

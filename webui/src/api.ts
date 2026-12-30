@@ -101,7 +101,7 @@ export const upload = (
 export const login = (name: string, password: string) =>
   request("login", "POST", { name, password });
 export const logout = () => request("logout", "POST");
-// Wer was darf, wie im Server (rights in auth.go)
+// Wer was darf, wie im Server (rights in auth.rs)
 const rights = {
   files: ["restore", "operator", "admin", "super"],
   operator: ["operator", "admin", "super"],

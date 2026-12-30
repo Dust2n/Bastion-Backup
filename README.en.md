@@ -44,7 +44,7 @@ Run Bastion on your own server. Schedule backups, spot missing recovery points a
 
 ## Quick start
 
-**Debian or Ubuntu** · Download the stable DEB for your architecture and its `SHA256SUMS.txt` into the same directory. Run these commands there.
+**Debian or Ubuntu** · Download the stable AMD64 DEB and its `SHA256SUMS.txt` into the same directory. Run these commands there.
 
 ```bash
 pkg=$(ls bastion-server_*_"$(dpkg --print-architecture)".deb | sort -V | tail -1)
@@ -53,6 +53,8 @@ awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
 ```
 
 **Other Linux systems** (glibc 2.28 or later) · Extract the ZIP file and install the service. The server runs on Linux, Windows machines are backed up through the agent.
+
+**ARM64 and a server on Windows** are only available up to [0.7.0](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.7.0), the last version written in Go.
 
 ```bash
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
@@ -94,6 +96,8 @@ Passed in the lab:
 Still pending:
 
 - [ ] Long-term operation over several weeks and restores to physical hardware.
+
+The web interface needs a screen about 1100 pixels wide. A phone layout is not planned.
 
 ## Documentation in German
 

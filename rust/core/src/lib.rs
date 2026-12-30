@@ -1,4 +1,4 @@
-//! Datenformate und Blockspeicher von Bastion, gleich mit dem Go-Code.
+//! Datenformate und Blockspeicher von Bastion.
 
 pub mod bundle;
 pub mod chunker;

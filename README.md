@@ -45,7 +45,7 @@ Die **Datenprüfung** liest und entschlüsselt alle Blöcke eines Backups und ve
 
 ## Schnellstart
 
-**Debian oder Ubuntu** · Lade das stabile DEB-Paket für deine Architektur und die zugehörige Datei `SHA256SUMS.txt` in dasselbe Verzeichnis. Führe dort die folgenden Befehle aus.
+**Debian oder Ubuntu** · Lade das stabile DEB-Paket für AMD64 und die zugehörige Datei `SHA256SUMS.txt` in dasselbe Verzeichnis. Führe dort die folgenden Befehle aus.
 
 ```bash
 pkg=$(ls bastion-server_*_"$(dpkg --print-architecture)".deb | sort -V | tail -1)
@@ -54,6 +54,8 @@ awk -v file="$pkg" '$2 == file' SHA256SUMS.txt | sha256sum -c - &&
 ```
 
 **Andere Linux-Systeme** (ab glibc 2.28) · Entpacke die ZIP-Datei und richte den Dienst ein. Der Server läuft unter Linux, Windows-Rechner sicherst du über den Agent.
+
+**ARM64 oder Server unter Windows** gibt es nur bis [0.7.0](https://github.com/Dust2n/Bastion-Backup/releases/tag/v0.7.0), der letzten Version in Go.
 
 ```bash
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
@@ -267,23 +269,6 @@ Wer Bastion selbst baut, erzeugt das Medium mit [`rescue/linux/build.sh`](rescue
 
 ## Entwicklung
 
-```powershell
-go test ./...
-go vet ./...
-```
-
-| Verzeichnis | Inhalt |
-|---|---|
-| `internal/chunker` | FastCDC (inhaltsabhängige Blöcke) |
-| `internal/repo` | Chunk-Speicher, Snapshot- und Verzeichnisbaum-Format |
-| `internal/bundle` | Exportdatei `*.bastion` |
-| `internal/layout` | Partitionslayout und Skalierung auf andere Plattengrößen |
-| `internal/fsx` | Dateisystem lesen/schreiben mit allen Metadaten |
-| `internal/platform` | VSS, LVM, btrfs, Layout-Erfassung |
-| `internal/transfer` | Upload mit Deduplizierung, paralleler Download |
-| `internal/agent` | Agent-Dienst, Backup, Wiederherstellung, Image-Staging |
-| `internal/rescue` | Programm in der Rettungsumgebung |
-| `internal/server` | API, Weboberfläche, Zeitplanung, Rollout, PXE |
-| [`webui`](webui/README.md) | Quellcode der Weboberfläche (React, TypeScript) |
+Server und Agent sind in Rust geschrieben: [Aufbau und Prüfungen](rust/README.md), [Bauen und Veröffentlichen](docs/ENTWICKLUNG.md).
 
 </details>

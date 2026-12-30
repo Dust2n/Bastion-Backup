@@ -1,4 +1,4 @@
-//! Beschreibung einer Sicherung, als JSON gleich mit `internal/repo`.
+//! Beschreibung einer Sicherung, als JSON gleich mit der Go-Version 0.7.0.
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};

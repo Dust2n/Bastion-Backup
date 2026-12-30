@@ -1,4 +1,4 @@
-//! Schnittstelle für die Agents, gleich mit dem Go-Server.
+//! Schnittstelle für die Agents.
 
 use crate::auth::{Principal, agent_id, sha, token};
 use crate::clones::{check_identity, check_machine};
