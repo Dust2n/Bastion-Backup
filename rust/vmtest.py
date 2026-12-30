@@ -131,7 +131,7 @@ def new_vms(s):
     # Speicher und Arbeitsspeicher, wie sie ein einzelner Host meldet
     host = {**HYPERV, "cluster": "", "csvs": [], "storages": [{"name": "D:\\Hyper-V", "type": "NTFS", "free": 1 << 40}], "memory": 8 * GIB, "memory_max": 4 * GIB}
     sql("UPDATE agents SET vm_target=? WHERE id='hv'", json.dumps(host))
-    assert "höchstens 4096 MiB" in refused(400, s, "POST", url, on_hv)
+    assert "höchstens 4096 MB" in refused(400, s, "POST", url, on_hv)
     refused(400, s, "POST", url, {**on_hv, "memory_mib": 4096, "storage": "E:\\Hyper-V"})
     s.call("POST", url, {**on_hv, "memory_mib": 4096, "storage": "D:\\Hyper-V"})
     params = hv.job("restore_vm")["params"]
@@ -474,6 +474,7 @@ def vmware(s):
     proxy.result(x["id"], vmware={"about": "VMware ESXi", "thumbprint": "ab12"})
     esx = Agent.__new__(Agent)
     esx.auth, esx.info = f"agent:{r['id']}:{q['secret']}", {"hostname": "esx1", "os": "vmware", "version": "9.9.9"}
+    assert esx.poll(unreachable=True) is None and not s.get("/api/vmware")[0]["online"], "der Proxy fragt, der Host ist aus"
     assert esx.poll() is None
     row = s.get("/api/vmware")[0]
     assert row["about"] == "VMware ESXi" and row["online"] and row["proxy_host"] == "PRX" and row["attach_status"] == "success", row

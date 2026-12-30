@@ -43,7 +43,7 @@ def fill(store, plan):
         db.executemany("INSERT INTO agents(id,hostname,os,os_version,arch,version,ips,macs,secret_hash,enrolled,last_seen,layout,hardware,machine_id) "
                        "VALUES(?,?,'windows','Windows 11 Pro','amd64','1.0','[\"192.0.2.1\"]','[]',?,?,?,?,'{\"model\":\"Modell 1\"}',?)",
                        [(f"g{i}", f"PC-{i:04}", secret, now - days * DAY, now - DAY, layout, f"m{i}") for i in range(devices)])
-        job, log = 1000, "12:00:00 C: 123456 Dateien, 40.7 GiB gelesen, 1.2 GiB neu\n" * 12
+        job, log = 1000, "12:00:00 C: 123456 Dateien, 43,7 GB gelesen, 1,3 GB neu\n" * 12
         # GFS: 7 Tage, 4 Wochen, 6 Monate
         kept = {*range(7), *range(7, 35, 7), *range(35, days, 30)}
         jobs, snaps, audit = [], [], []
@@ -52,7 +52,7 @@ def fill(store, plan):
                 job += 1
                 at, good = now - d * DAY + rnd.randrange(3 * 3600), rnd.random() > 0.03
                 snap = f"s{job}" if good else ""
-                jobs.append((job, f"g{i}", plan, '{"plan_id":1,"kind":"image","paths":[]}', "success" if good else "failed", "40.7 GiB gelesen", log, 40 << 30, 40 << 30,
+                jobs.append((job, f"g{i}", plan, '{"plan_id":1,"kind":"image","paths":[]}', "success" if good else "failed", "43,7 GB gelesen", log, 40 << 30, 40 << 30,
                              snap, at, at, at + 600, "Zeitplan", store))
                 if good and d - 1 in kept:
                     data = {"id": snap, "agent_id": f"g{i}", "hostname": f"PC-{i:04}", "kind": "image", "os": "windows", "plan_id": plan, "layout": json.loads(layout),

@@ -1,7 +1,7 @@
 // node --test internal/server/webext.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bytes, when, scheduleText, testKind, testHosts, networks, collectArchives, placeFor, parseTargets, newer, route } from './webext/logic.js';
+import { bytes, when, scheduleText, testKind, testHosts, networks, collectArchives, placeFor, parseTargets, newer, route, distinct } from './webext/logic.js';
 
 test('sizes and times read like the rest of the web UI', () => {
   assert.equal(bytes(0), '0 B');
@@ -64,4 +64,14 @@ test('targets are trimmed and unique, the hash gives page and tab', () => {
 test('rescue media are outdated only when their agent is older', () => {
   const order = ['0.7.0', '0.7.0+dev202612200900.gabc', '0.7.1', '0.8.0+rc1', '0.8.0+rc2', '0.8.0+rc10', '0.8.0', '0.10.0'];
   order.forEach((a, i) => order.forEach((b, j) => assert.equal(newer(a, b), i > j, `${a} > ${b}`)));
+});
+
+test('systems of the same name are told apart by address or last contact', () => {
+  const all = [
+    { id: '1', hostname: 'pc', ips: ['10.0.0.1'], last_seen: 1 }, { id: '2', hostname: 'pc', ips: ['10.0.0.2'] },
+    { id: '3', hostname: 'srv', ips: ['10.0.0.3'], last_seen: 1 }, { id: '4', hostname: 'srv', ips: ['10.0.0.3'], last_seen: 90000 }, { id: '5', hostname: 'nas', ips: null },
+  ];
+  assert.equal(distinct(all[0], all), 'pc · 10.0.0.1');
+  assert.equal(distinct(all[4], all), 'nas');
+  assert.match(distinct(all[2], all), /^srv · 10\.0\.0\.3 · zuletzt /);
 });

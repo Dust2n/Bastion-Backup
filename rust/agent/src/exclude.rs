@@ -1,4 +1,4 @@
-//! Ausschlüsse eines Plans. Die Regeln sind gleich mit `internal/fsx`.
+//! Ausschlüsse eines Plans.
 
 use std::borrow::Cow;
 

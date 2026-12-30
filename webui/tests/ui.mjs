@@ -590,6 +590,15 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   flow("Dateien", "Backups", async ({ p, click, said }) => {
     await click("Wiederherstellen");
     const next = p.locator("dialog").getByText("Weiter", { exact: true });
+    // Ein VMware-Host hat keine eigenen Backups, seine VMs schon
+    const names = await p
+      .locator("dialog select")
+      .first()
+      .locator("option")
+      .allTextContents();
+    assert.ok(
+      names.includes("PVE-CL01-01") && !names.some((x) => /^VC-CL/.test(x)),
+    );
     await p.locator("dialog select").first().selectOption({
       label: "SRV-005",
     });

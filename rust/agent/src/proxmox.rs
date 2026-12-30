@@ -12,7 +12,7 @@ use crate::system;
 use crate::target::{Info, Memory, Options, Storage, Target};
 use crate::vm::{Checkpoint, DiskReader, Host, Vm, VmDisk, VmNic};
 use anyhow::{Context, Result, bail, ensure};
-use bastion_core::human;
+use bastion_core::memory;
 use bastion_core::model::Id;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -321,12 +321,12 @@ impl Proxmox {
         let (total, free) = self.host_memory().context("freier Arbeitsspeicher nicht ermittelbar")?;
         ensure!(
             ram + RESERVE <= free,
-            "zu wenig Arbeitsspeicher auf dem Proxmox-Host: die VM braucht {}, frei sind {} von {} und 1 GiB bleibt für den Host. \
+            "zu wenig Arbeitsspeicher auf dem Proxmox-Host: die VM braucht {}, frei sind {} von {} und 1 GB bleibt für den Host. \
              Arbeitsspeicher der VM auf höchstens {} verringern oder andere VMs auf dem Host stoppen",
-            human(ram),
-            human(free),
-            human(total),
-            human((free - RESERVE).max(0) >> 20 << 20)
+            memory(ram),
+            memory(free),
+            memory(total),
+            memory((free - RESERVE).max(0) >> 20 << 20)
         );
         Ok(())
     }

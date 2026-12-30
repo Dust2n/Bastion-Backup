@@ -1,5 +1,4 @@
-//! Verwaltungsserver von Bastion in Rust. Schnittstelle, Datenbank und
-//! Speicherorte sind gleich mit dem Go-Server.
+//! Verwaltungsserver von Bastion.
 
 #[macro_use]
 mod logfile;

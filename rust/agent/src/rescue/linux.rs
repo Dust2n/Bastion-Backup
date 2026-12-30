@@ -9,10 +9,11 @@ use crate::say;
 use crate::system::{keep_modes, mkfs, run, uefi};
 use crate::walk::mft::complete_indexes;
 use anyhow::{Context, Result, bail, ensure};
+use bastion_core::human;
 use bastion_core::layout::{self, Machine, Partition, Planned};
 use bastion_core::model::{Node, Snapshot, Volume as Saved, nullable};
 use crossbeam_channel::{Receiver, unbounded};
-use rustix::fs::{FallocateFlags, OFlags, fallocate, syncfs};
+use rustix::fs::{FallocateFlags, OFlags, fallocate, statfs, syncfs};
 use rustix::io::Errno;
 use rustix::system::{RebootCommand, reboot as restart};
 use rustix::termios::{InputModes, LocalModes, OptionalActions, SpecialCodeIndex, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr};
@@ -731,6 +732,7 @@ pub fn make_bootable(job: &Job, m: &mut Mounts, rep: &Report, snap: &Snapshot, m
     }
     ensure!(m.dirs.contains_key("/"), "Root-Dateisystem nicht eingehängt");
     fix_fstab(machine, &m.dirs).context("/etc/fstab anpassen")?;
+    make_swap(rep);
     for d in ["dev", "proc", "sys", "run"] {
         let dir = Path::new(ROOT).join(d);
         fs::create_dir_all(&dir)?;
@@ -815,6 +817,50 @@ fn fix_fstab(m: &Machine, dirs: &HashMap<String, PathBuf>) -> Result<()> {
         fs::write(path, new)?;
     }
     Ok(())
+}
+
+/// Auslagerungsdateien aus der fstab. Sie fehlen in jedem Backup.
+fn swap_files(fstab: &str) -> Vec<&str> {
+    let file = |l| {
+        let f: Vec<_> = str::split_whitespace(l).collect();
+        let [what, _, "swap", ..] = f[..] else { return None };
+        (what.starts_with('/') && !what.starts_with("/dev/") && !what.split('/').any(|p| p == "..")).then_some(what)
+    };
+    fstab.lines().filter_map(file).collect()
+}
+
+/// Legt sie neu an, sonst meldet das System bei jedem Start einen Fehler. Die
+/// alte Größe kennt das Backup nicht.
+fn make_swap(rep: &Report) {
+    let fstab = fs::read_to_string(Path::new(ROOT).join("etc/fstab")).unwrap_or_default();
+    for name in swap_files(&fstab) {
+        let path = Path::new(ROOT).join(name.trim_start_matches('/'));
+        if path.symlink_metadata().is_ok() {
+            continue;
+        }
+        match swap_file(&path) {
+            Ok(size) => say!(rep, "Auslagerungsdatei {name} neu angelegt ({})", human(size)),
+            Err(e) => {
+                let _ = fs::remove_file(&path);
+                say!(rep, "Warnung: Auslagerungsdatei {name} fehlt, bitte neu anlegen: {e:#}");
+            }
+        }
+    }
+}
+
+fn swap_file(path: &Path) -> Result<i64> {
+    const EXT4: u64 = 0xef53;
+    const XFS: u64 = 0x5846_5342;
+    let fs = statfs(path.parent().context("kein Ordner")?)?;
+    // btrfs braucht dafür ein eigenes Subvolume ohne Prüfsummen
+    ensure!([EXT4, XFS].contains(&(fs.f_type as u64)), "geht nur auf ext4 und xfs");
+    let size = (fs.f_bavail * fs.f_bsize as u64 / 10).min(2 << 30) >> 20 << 20;
+    ensure!(size >= 256 << 20, "zu wenig Platz");
+    let f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+    fallocate(&f, FallocateFlags::empty(), 0, size)?;
+    f.sync_all()?;
+    run("mkswap", &[&path.to_string_lossy()])?;
+    Ok(size as i64)
 }
 
 fn rewrite_fstab(fstab: &str, ids: &BTreeMap<&str, &str>, missing: &BTreeSet<&str>) -> String {
@@ -938,6 +984,13 @@ mod tests {
         let new = "# /etc/fstab\nUUID=0b1c / ext4 rw,discard 0 1\nPARTUUID=083b /boot/efi vfat umask=077,nofail 0 2\n\
                    LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw,nofail 0 0\n";
         assert_eq!(rewrite_fstab(old, &ids, &BTreeSet::from(["/boot/efi", "/daten"])), new);
+    }
+
+    #[test]
+    fn swap_in_fstab() {
+        let fstab = "/swap.img\tnone\tswap\tsw\t0\t0\n#/alt none swap sw 0 0\n/dev/sda3 none swap sw 0 0\n\
+                     UUID=1 / ext4 defaults 0 1\n/a/../b none swap sw 0 0\n/var/swapfile none swap defaults\n";
+        assert_eq!(swap_files(fstab), ["/swap.img", "/var/swapfile"]);
     }
 
     #[test]

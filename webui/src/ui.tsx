@@ -510,6 +510,7 @@ export function Form({
   danger,
   off,
   extra,
+  back = "Abbrechen",
   children,
 }: {
   label: string;
@@ -517,6 +518,7 @@ export function Form({
   danger?: boolean;
   off?: boolean;
   extra?: ReactNode;
+  back?: string;
   children: ReactNode;
 }) {
   const { close } = useApp();
@@ -536,7 +538,7 @@ export function Form({
       <div className="actions">
         {extra}
         <button type="button" onClick={close}>
-          Abbrechen
+          {back}
         </button>
         <button
           className={danger ? "primary danger" : "primary"}
@@ -553,17 +555,19 @@ export function Confirm({
   text,
   label,
   danger,
+  back,
   run,
 }: {
   title: string;
   text: string;
   label: string;
   danger?: boolean;
+  back?: string;
   run: () => Promise<string>;
 }) {
   return (
     <Modal title={title}>
-      <Form label={label} danger={danger} submit={run}>
+      <Form label={label} danger={danger} back={back} submit={run}>
         <p>{text}</p>
       </Form>
     </Modal>

@@ -1,4 +1,4 @@
-//! Datenformate und Blockspeicher von Bastion, gleich mit dem Go-Code.
+//! Datenformate und Blockspeicher von Bastion.
 
 pub mod bundle;
 pub mod chunker;
@@ -51,11 +51,39 @@ pub fn guid(b: &[u8], windows: bool) -> String {
     [part(0..4), part(4..6), part(6..8), part(8..10), part(10..16)].join("-")
 }
 
+/// Datenmenge wie in der Weboberfläche: Schritte von 1000, Komma, ab 100
+/// ohne Nachkommastelle.
 pub fn human(n: i64) -> String {
+    scaled(n, 1000.0)
+}
+
+/// Arbeitsspeicher, wie üblich in Schritten von 1024.
+pub fn memory(n: i64) -> String {
+    scaled(n, 1024.0)
+}
+
+fn scaled(n: i64, step: f64) -> String {
     let (mut f, mut i) = (n as f64, 0);
-    while f >= 1024.0 && i < 4 {
-        f /= 1024.0;
+    while f >= step && i < 4 {
+        f /= step;
         i += 1;
     }
-    format!("{f:.1} {}", ["B", "KiB", "MiB", "GiB", "TiB"][i]).replace(".0 ", " ")
+    let digits = usize::from(f < 100.0);
+    format!("{f:.digits$} {}", ["B", "KB", "MB", "GB", "TB"][i]).replace(".0 ", " ").replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{human, memory};
+
+    #[test]
+    fn sizes_read_like_the_web_ui() {
+        assert_eq!(human(0), "0 B");
+        assert_eq!(human(999), "999 B");
+        assert_eq!(human(14_761_914_073), "14,8 GB");
+        assert_eq!(human(50_000_000), "50 MB");
+        assert_eq!(human(128_900_000_000), "129 GB");
+        assert_eq!(memory(4 << 30), "4 GB");
+        assert_eq!(memory(3 << 29), "1,5 GB");
+    }
 }

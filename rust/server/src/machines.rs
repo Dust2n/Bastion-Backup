@@ -486,12 +486,15 @@ pub fn one(s: &App, r: &Req, _: &User) -> Reply {
 /// Von welchem Rechner dieser kopiert wurde und welche von ihm.
 fn clones(s: &Server, id: &str) -> Result<Value> {
     let mut out = json!({});
-    let sql = "SELECT COALESCE(o.id,''),COALESCE(o.hostname,''),COALESCE(a.clone_seen,0),COALESCE(a.clone_info,'')
+    let sql = "SELECT COALESCE(o.id,''),COALESCE(o.hostname,''),COALESCE(a.clone_seen,0),COALESCE(a.clone_info,''),COALESCE(o.hardware,'')
         FROM agents a LEFT JOIN agents o ON o.id=a.clone_of WHERE a.id=?";
-    let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?));
-    let (original, host, seen, info) = s.db.row(sql, [id], row)?.unwrap_or_default();
+    let row = |r: &rusqlite::Row| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))
+    };
+    let (original, host, seen, info, hardware) = s.db.row(sql, [id], row)?.unwrap_or_default();
     if !original.is_empty() {
-        out["clone_of"] = json!({"id": original, "hostname": host});
+        let hw = crate::restores::hardware_line(&serde_json::from_str(&hardware).unwrap_or_default());
+        out["clone_of"] = json!({"id": original, "hostname": host, "hardware": hw});
     }
     if now() - seen < 86400 {
         out["unsplit"] = json!({"seen": seen, "info": serde_json::from_str::<Value>(&info).unwrap_or_default()});

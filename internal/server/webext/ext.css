@@ -2,7 +2,6 @@
    Variablen der Weboberfläche und folgen damit hell und dunkel. */
 section[data-ext]>:not(h2,.tabs,.ext){display:none!important}
 section[data-ext]>h2>button{display:none}
-.tabs[data-ext] button[aria-selected=true]:not([data-tab]){background:none;box-shadow:none;font-weight:500}
 .ext.blocks{flex:1 1 auto}
 .ext .block>:is(table,.card,.ext-scroll){max-width:none}
 .ext-scroll{overflow:auto;max-height:517px;margin-inline:-25px}

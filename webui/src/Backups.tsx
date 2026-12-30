@@ -10,7 +10,16 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useQuick } from "./app";
-import { byName, date, kinds, now, size, type Snapshot } from "./model";
+import {
+  byName,
+  date,
+  distinct,
+  from,
+  kinds,
+  now,
+  size,
+  type Snapshot,
+} from "./model";
 import { Verified } from "./Restore";
 import {
   Actions,
@@ -26,7 +35,10 @@ import {
   useSort,
 } from "./ui";
 
-export default function Backups() {
+// Adresse der Liste mit den Backups eines Speicherziels
+const prefix = "Speicherziel ";
+export const storeTab = (id: number) => prefix + id;
+export default function Backups({ tab }: { tab: string }) {
   const { open, can, go } = useApp();
   return (
     <section className="panel list">
@@ -51,7 +63,7 @@ export default function Backups() {
       {server && can("admin") && (
         <Tabs tabs={["Liste"]} tab="Liste" go={() => go("Backups")} />
       )}
-      <Snapshots />
+      <Snapshots store={Number(tab.slice(prefix.length)) || 0} />
     </section>
   );
 }
@@ -65,8 +77,8 @@ function useSnapshotActions() {
       name: "confirm",
       title: approval ? "Löschung beantragen" : "Backup löschen",
       text: approval
-        ? `Löschung des Backups von ${s.hostname} vom ${date(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
-        : `Backup von ${s.hostname} vom ${date(s.time)} endgültig löschen? Es lässt sich danach nicht wiederherstellen.`,
+        ? `Löschung des Backups von ${s.hostname} ${from(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
+        : `Backup von ${s.hostname} ${from(s.time)} endgültig löschen? Es lässt sich danach nicht wiederherstellen.`,
       label: approval ? "Löschung beantragen" : "Endgültig löschen",
       danger: true,
       run: () => act.drop(s),
@@ -108,20 +120,27 @@ function useSnapshotActions() {
     },
   ];
 }
-function Snapshots() {
-  const { d, open } = useApp();
+function Snapshots({ store }: { store: number }) {
+  const { d, open, go } = useApp();
   const items = useSnapshotActions();
   const [state, filter] = useState("");
   const sort = useSort("Zeitpunkt", { System: 1, Zeitpunkt: -1, Größe: -1 });
   const list = (d.snapshots ?? []).filter(
     (s) =>
-      !state ||
-      (state === "keep"
-        ? s.keep
-        : state === "bad"
-          ? !!s.verified && !s.verify_ok
-          : !s.verified),
+      (!store || s.storage_id === store) &&
+      (!state ||
+        (state === "keep"
+          ? s.keep
+          : state === "bad"
+            ? !!s.verified && !s.verify_ok
+            : !s.verified)),
   );
+  const name = (s: Snapshot) => {
+    const agent = d.agents.find((a) => a.id === s.agent_id);
+    return agent?.hostname === s.hostname
+      ? distinct(agent, d.agents)
+      : s.hostname;
+  };
   return (
     <List
       heads={["System", "Zeitpunkt", "Größe", "Prüfung", "Aktionen"]}
@@ -144,18 +163,38 @@ function Snapshots() {
                     : a.time - b.time) || b.time - a.time,
           )
       }
-      empty="Noch keine Backups vorhanden."
+      empty={
+        state || store ? "Keine Treffer." : "Noch keine Backups vorhanden."
+      }
       tools={
-        <select
-          aria-label="Prüfstatus"
-          value={state}
-          onChange={(e) => filter(e.target.value)}
-        >
-          <option value="">Alle Backups</option>
-          <option value="keep">Dauerhaft aufbewahrt</option>
-          <option value="open">Nicht geprüft</option>
-          <option value="bad">Beschädigt</option>
-        </select>
+        <>
+          <select
+            aria-label="Prüfstatus"
+            value={state}
+            onChange={(e) => filter(e.target.value)}
+          >
+            <option value="">Alle Backups</option>
+            <option value="keep">Dauerhaft aufbewahrt</option>
+            <option value="open">Nicht geprüft</option>
+            <option value="bad">Beschädigt</option>
+          </select>
+          {(d.stores.length > 1 || store > 0) && (
+            <select
+              aria-label="Speicherziel"
+              value={store || ""}
+              onChange={(e) =>
+                go("Backups", e.target.value && storeTab(+e.target.value))
+              }
+            >
+              <option value="">Alle Speicherziele</option>
+              {d.stores.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </>
       }
       row={(s) => (
         <tr key={s.id}>
@@ -163,7 +202,7 @@ function Snapshots() {
             <Two
               a={
                 <button onClick={() => open({ name: "snapshot", snapshot: s })}>
-                  {s.hostname}
+                  {name(s)}
                 </button>
               }
               b={s.note ?? ""}

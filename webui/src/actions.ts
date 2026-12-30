@@ -12,6 +12,7 @@ import {
   type DiskList,
   type Portal,
   date,
+  from,
   now,
   roles,
   type Rescue,
@@ -370,6 +371,7 @@ export function createActions(
         } | null;
         layout: Layout | null;
         macs: string[] | null;
+        clones?: Detail["clones"];
         enrolled: number;
         snapshots: Snapshot[];
         jobs: Job[];
@@ -390,6 +392,7 @@ export function createActions(
             .reduce((n, v) => n + (v.used ?? 0), 0),
         })),
         macs: r.macs ?? [],
+        clones: r.clones,
         enrolled: r.enrolled,
         snapshots: r.snapshots ?? [],
         jobs: r.jobs ?? [],
@@ -766,7 +769,7 @@ export function createActions(
       ask({
         kind: "snapshot",
         snapshot_id: s.id,
-        title: `Backup von ${s.hostname} vom ${date(s.time)} löschen`,
+        title: `Backup von ${s.hostname} ${from(s.time)} löschen`,
       });
       return asked;
     },

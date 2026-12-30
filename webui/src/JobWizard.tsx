@@ -2,6 +2,7 @@ import { useState } from "react";
 import { server } from "./api";
 import { useApp, useRun } from "./app";
 import {
+  distinct,
   kinds,
   share,
   warnAt,
@@ -674,9 +675,8 @@ function label(agents: Agent[], t: string) {
       "Alle VMs auf " +
       (agents.find((a) => a.id === t.slice(3, -2))?.hostname ?? "?")
     );
-  return (
-    agents.find((a) => targetOf(a) === t)?.hostname ?? "Nicht mehr vorhanden"
-  );
+  const agent = agents.find((a) => targetOf(a) === t);
+  return agent ? distinct(agent, agents) : "Nicht mehr vorhanden";
 }
 const summary = (agents: Agent[], targets: string[]) =>
   targets
@@ -762,8 +762,8 @@ function Picker({
               disabled={covered(a) || (!imageable(a) && kind !== "vm")}
               onChange={() => flip(targetOf(a))}
             >
-              {a.hostname}
-              <small>{platformName(a)}</small>
+              {distinct(a, d.agents)}
+              {platformName(a) !== "–" && <small>{platformName(a)}</small>}
             </Check>
             {kind === "image" && a.hypervisor && (
               <Check

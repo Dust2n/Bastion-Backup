@@ -14,7 +14,6 @@ use crate::target::{Csv, Info, Memory, Storage};
 use crate::upload::lock;
 use crate::vm::{Checkpoint, DiskReader, Host, Vm, VmDisk};
 use anyhow::{Context, Result, ensure};
-use bastion_core::human;
 use bastion_core::model::nullable;
 use bastion_windows::disk::Virtual;
 use serde::de::DeserializeOwned;
@@ -246,9 +245,9 @@ fn check_memory(ram: i64) -> Result<()> {
         ram <= most,
         "zu wenig Arbeitsspeicher auf dem Hyper-V-Host: die VM braucht {}, möglich sind höchstens {} von {}. \
          Arbeitsspeicher der VM verringern oder andere VMs auf dem Host stoppen",
-        human(ram),
-        human(most),
-        human(total)
+        bastion_core::memory(ram),
+        bastion_core::memory(most),
+        bastion_core::memory(total)
     );
     Ok(())
 }

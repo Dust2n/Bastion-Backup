@@ -16,6 +16,7 @@ use crate::say;
 use crate::upload::Cancel;
 use crate::vm::{Checkpoint, DiskReader, Vm, VmDisk};
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use bastion_core::human;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::thread;
@@ -204,14 +205,14 @@ impl Frozen {
             let f = &self.files[&path];
             let used = areas.as_ref().map_or(f.size, |a| a.iter().map(|(from, to)| to - from).sum()) as i64;
             if direct {
-                say!(rep, "VM {name} ist aus: lese {path} direkt ({} MiB belegt)", used >> 20);
+                say!(rep, "VM {name} ist aus: lese {path} direkt ({} belegt)", human(used));
                 self.files.entry(path).and_modify(|f| f.areas = areas);
                 continue;
             }
             let store = split(&path).map_or("", |(d, _)| d);
             self.check_space(&f.store, store, used)?;
             let copy = format!("[{store}] {TMP}/{PREFIX}{}-{stamp}-{i}.vmdk", self.tag);
-            say!(rep, "VM {name}: kopiere {path} ({} MiB belegt) für das Lesen", used >> 20);
+            say!(rep, "VM {name}: kopiere {path} ({} belegt) für das Lesen", human(used));
             self.files.entry(path.clone()).and_modify(|f| (f.areas, f.copy) = (areas, Some(copy.clone())));
             self.copy(&path, &copy, store, rep).with_context(|| format!("Platte {path} kopieren"))?;
         }
@@ -323,9 +324,9 @@ impl Frozen {
         let free = sum.num("freeSpace");
         ensure!(
             free - need >= sum.num("capacity") / 20,
-            "auf dem Datastore {name} ist zu wenig Platz für die Kopie zum Lesen ({} GiB frei, {} GiB nötig plus Reserve)",
-            free >> 30,
-            need >> 30
+            "auf dem Datastore {name} ist zu wenig Platz für die Kopie zum Lesen ({} frei, {} nötig plus Reserve)",
+            human(free),
+            human(need)
         );
         Ok(())
     }

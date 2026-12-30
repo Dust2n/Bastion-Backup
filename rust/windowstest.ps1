@@ -1,7 +1,7 @@
 ﻿# Sichert auf einem Windows-Rechner einen Ordner mit allem, was NTFS kann, und
-# spielt ihn zurück. Go und Rust lesen dabei gegenseitig ihre Exportdateien.
-# Als Administrator: windowstest.ps1 -Rust bastion-agent.exe -Go go-agent.exe -GoZurueck go-restore.exe
-param([string]$Rust, [string]$Go, [string]$GoZurueck, [string]$Ordner = "$env:SystemDrive\bastion-test-$PID")
+# spielt ihn zurück.
+# Als Administrator: windowstest.ps1 -Agent bastion-agent.exe
+param([string]$Agent, [string]$Ordner = "$env:SystemDrive\bastion-test-$PID")
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $env:BASTION_FILE_PASSPHRASE = 'Nur-fuer-den-Test'
@@ -22,7 +22,7 @@ function Bestand($wurzel) {
     foreach ($e in $alle) {
         $name = $e.FullName.Substring($lang.Length)
         $verweis = [bool]($e.Attributes -band [IO.FileAttributes]::ReparsePoint)
-        # Archivbit und Indexbit setzt Windows selbst, Go lässt Gepacktes ungepackt
+        # Archivbit und Indexbit setzt Windows selbst
         $attr = [int]$e.Attributes -band 0x4207
         $acl = (New-Object Security.AccessControl.DirectorySecurity).GetSecurityDescriptorSddlForm('All')
         $acl = [IO.File]::GetAccessControl($e.FullName).GetSecurityDescriptorSddlForm('Owner,Group,Access')
@@ -32,7 +32,7 @@ function Bestand($wurzel) {
             })
             "$($e.Length) $((Get-FileHash -LiteralPath $e.FullName).Hash) $($s -join ' ')"
         }
-        # Im Verzeichnis selbst stehen Zeiten verspätet. Die von Verweisen setzt der Go-Agent nicht
+        # Im Verzeichnis selbst stehen Zeiten verspätet
         $zeit = if ($verweis) { '' } else { "$([IO.File]::GetLastWriteTimeUtc($e.FullName).Ticks) $($e.CreationTimeUtc.Ticks)" }
         "$name|$('{0:x}' -f $attr)|$zeit|$acl|$inhalt"
     }
@@ -70,37 +70,29 @@ try {
     $soll = Bestand $q
     Schritt "$($soll.Count) Einträge angelegt"
 
-    $exe = @{ Rust = $Rust; Go = $Go }
-    foreach ($a in 'Rust', 'Go') {
-        $aus = "$Ordner\von-$a"
-        New-Item -ItemType Directory $aus | Out-Null
-        Aufruf $exe[$a] @('backup-file', '--to', $aus, '--path', $q) | Out-Null
-        $datei = (Get-ChildItem "$aus\*.bastion").FullName
-        if ((Get-Item $datei).Length -gt 20MB) { throw "Löcher wurden mitgesichert: $((Get-Item $datei).Length) Byte" }
-        foreach ($b in 'Rust', 'Go') {
-            Aufruf $exe[$b] @('check-file', $datei) | Out-Null
-            foreach ($voll in $true, $false) {
-                $ziel = "$Ordner\$a-$b-$voll"
-                if ($b -eq 'Rust') { Aufruf $Rust (@('restore-file', $datei, '--to', $ziel) + @(if ($voll) { '--full' })) | Out-Null }
-                elseif ($voll) { Aufruf $GoZurueck @($datei, $ziel, "alle-Rechte") | Out-Null } else { continue }
-                Gleich "$a gesichert, $b zurückgespielt" $soll (Bestand $ziel) -ohneRechte:(!$voll)
-                if ($b -eq 'Rust') {
-                    if ((fsutil.exe hardlink list "$ziel\gross.bin").Count -ne 2) { throw 'Harter Link fehlt' }
-                    if ((fsutil.exe sparse queryflag "$ziel\loecher.dat") -match 'NOT|nicht') { throw 'Datei ohne Löcher' }
-                    if (!((Get-Item "$ziel\gepackt.txt").Attributes -band 0x800)) { throw 'Datei nicht mehr gepackt' }
-                }
-            }
-            Schritt "$a gesichert, $b geprüft und zurückgespielt"
-        }
+    $aus = "$Ordner\datei"
+    New-Item -ItemType Directory $aus | Out-Null
+    Aufruf $Agent @('backup-file', '--to', $aus, '--path', $q) | Out-Null
+    $datei = (Get-ChildItem "$aus\*.bastion").FullName
+    if ((Get-Item $datei).Length -gt 20MB) { throw "Löcher wurden mitgesichert: $((Get-Item $datei).Length) Byte" }
+    Aufruf $Agent @('check-file', $datei) | Out-Null
+    foreach ($voll in $true, $false) {
+        $ziel = "$Ordner\zurück-$voll"
+        Aufruf $Agent (@('restore-file', $datei, '--to', $ziel) + @(if ($voll) { '--full' })) | Out-Null
+        Gleich 'Zurückgespielt' $soll (Bestand $ziel) -ohneRechte:(!$voll)
+        if ((fsutil.exe hardlink list "$ziel\gross.bin").Count -ne 2) { throw 'Harter Link fehlt' }
+        if ((fsutil.exe sparse queryflag "$ziel\loecher.dat") -match 'NOT|nicht') { throw 'Datei ohne Löcher' }
+        if (!((Get-Item "$ziel\gepackt.txt").Attributes -band 0x800)) { throw 'Datei nicht mehr gepackt' }
     }
+    Schritt 'Gesichert, geprüft und zurückgespielt'
 
     # Über Vorhandenes, auch wenn eine Datei gerade benutzt wird
-    $ziel = "$Ordner\Rust-Rust-True"; $datei = (Get-ChildItem "$Ordner\von-Rust\*.bastion").FullName
+    $ziel = "$Ordner\zurück-True"
     [IO.File]::WriteAllText("$ziel\gepackt.txt", 'verändert')
     $offen = [IO.File]::Open("$ziel\gross.bin", 'Open', 'Read', 'Read, Delete')
     $sitzung = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
     $vorher = (Get-ItemProperty $sitzung).PendingFileRenameOperations
-    try { $aus = Aufruf $Rust @('restore-file', $datei, '--to', $ziel, '--full') } finally {
+    try { $aus = Aufruf $Agent @('restore-file', $datei, '--to', $ziel, '--full') } finally {
         $offen.Close()
         if ($vorher) { Set-ItemProperty $sitzung PendingFileRenameOperations $vorher } else { Remove-ItemProperty $sitzung PendingFileRenameOperations -ErrorAction Ignore }
     }

@@ -182,7 +182,7 @@ pub fn save(s: &App, r: &Req, u: &User) -> Reply {
     if !r.tls {
         return fail(400, "Import nur über den HTTPS-Port von Bastion möglich");
     }
-    let bad = "Ungültige Anfrage oder PFX größer als 1 MiB";
+    let bad = "Ungültige Anfrage oder PFX größer als 1 MB";
     let Ok(q) = r.json::<New>() else { return fail(400, bad) };
     let Some(pfx) = STANDARD.decode(&q.pfx).ok().filter(|p| p.len() <= 1 << 20) else { return fail(400, bad) };
     let host = q.host.trim().to_lowercase();

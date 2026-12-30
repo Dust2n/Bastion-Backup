@@ -197,12 +197,12 @@ def main():
             found = [l for l in m.screen().splitlines() if "QEMU HARDDISK" in l]
             return len(found) == 2 and found
         rows = p.until("beide Platten in der Liste", both, 20)
-        down = {size: "\x1b[B" * next(i for i, l in enumerate(rows) if size in l) + "\r" for size in ("1 GiB", "4 GiB")}
-        m.keys(down["1 GiB"])
+        down = {size: "\x1b[B" * next(i for i, l in enumerate(rows) if size in l) + "\r" for size in ("1,1 GB", "4,3 GB")}
+        m.keys(down["1,1 GB"])
         m.see("Zu klein")
         m.keys("\r")
         m.see("Zieldatenträger wählen")
-        m.keys(down["4 GiB"])
+        m.keys(down["4,3 GB"])
         m.see("ALLE DATEN")
         assert os.stat(target).st_blocks == 0, "vor der Bestätigung geschrieben"
         # Zum Prüfen dieses Hinweises Server und Agent verschieden benennen (BASTION_VERSION)
