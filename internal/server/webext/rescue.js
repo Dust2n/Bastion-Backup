@@ -46,7 +46,9 @@ function upload(reload) {
     };
     x.onload = () => {
       if (x.status !== 200) return fail(x.responseText.trim() || 'API-Fehler ' + x.status);
-      toast(JSON.parse(x.responseText).ok);
+      let answer;
+      try { answer = JSON.parse(x.responseText); } catch { return fail('Unerwartete Antwort des Servers. Bitte prüfen, ob das Archiv übernommen wurde.'); }
+      toast(answer.ok);
       resolve();
       reload();
     };

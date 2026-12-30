@@ -1,6 +1,7 @@
 import { start, titled } from "./app.mjs";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 let app, browser, origin;
 before(async () => {
@@ -374,6 +375,73 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         { ...event, id: 43, hostname: "NEUER", percent: 5 },
         { ...event, percent: 10 },
       ],
+    },
+  );
+  flow(
+    "Zusatzseiten: genau ein Reiter ist ausgewählt",
+    "admin",
+    async ({ p, page }) => {
+      // Die Zusatzseiten bindet sonst der Server ein
+      await p.route("**/ext/*", async (route) => {
+        const name = new URL(route.request().url()).pathname.slice(5);
+        const file = new URL(
+          "../../internal/server/webext/" + name,
+          import.meta.url,
+        );
+        await route.fulfill({
+          contentType: name.endsWith(".css") ? "text/css" : "text/javascript",
+          body: await readFile(file),
+        });
+      });
+      await p.addStyleTag({ url: "/ext/ext.css" });
+      await p.addScriptTag({ url: "/ext/main.js", type: "module" });
+      const chosen = async (name) => {
+        await p
+          .locator('.tabs [aria-selected="true"]', { hasText: titled(name) })
+          .waitFor();
+        assert.deepEqual(
+          await p.locator('.tabs [aria-selected="true"]').allInnerTexts(),
+          [name],
+        );
+      };
+      const open = (name) => p.getByRole("tab", { name: titled(name) }).click();
+      await page("Backups");
+      for (const name of ["Tests", "Acronis-Import", "Liste", "Tests"]) {
+        await open(name);
+        await chosen(name);
+      }
+      await page("Verwaltung");
+      for (const name of [
+        "Agent-Verteilung",
+        "Allgemein",
+        "Netzwerk",
+        "Rettungssysteme",
+        "Netzwerk",
+        "Agent-Verteilung",
+        "Rettungssysteme",
+      ]) {
+        await open(name);
+        await chosen(name);
+      }
+      // Eine unlesbare Antwort darf das Formular nicht sperren
+      await p.route("**/api/rescue/upload", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<html>" }),
+      );
+      const form = p.locator(".ext form", {
+        has: p.locator('input[type="file"]'),
+      });
+      await form.locator("input").setInputFiles({
+        name: "a.zip",
+        mimeType: "application/zip",
+        buffer: Buffer.from("PK"),
+      });
+      const send = form.getByRole("button", { name: "Hochladen" });
+      await send.click();
+      await form.getByText("Unerwartete Antwort des Servers").waitFor();
+      assert.ok(await send.isEnabled());
+    },
+    {
+      "rescue-status": { ...answers["rescue-status"], data_dir: "/var/lib/b" },
     },
   );
   flow(

@@ -16,9 +16,12 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+/// Name des gesicherten Systems. Ist es aus Bastion entfernt, steht er noch im Backup.
+pub const HOST: &str = "COALESCE(NULLIF(a.hostname,''),NULLIF(json_extract(s.data,'$.hostname'),''),'?')";
+
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Value>> {
     let sql = format!(
-        "SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,
+        "SELECT s.id,s.agent_id,{HOST},s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,
          s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until,s.note
          FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN plans p ON p.id=s.plan_id {filter} ORDER BY s.time DESC LIMIT {limit}"
     );
@@ -171,8 +174,8 @@ pub fn verify(s: &App, r: &Req, u: &User) -> Reply {
 /// Liest eine Sicherung ganz, wie eine Wiederherstellung es täte. Bei einem
 /// geplanten Test stehen Rechner und Umfang dabei.
 pub fn start_verify(s: &App, snapshot: &str, by: &str, source: &str, scope: &str) -> Result<i64> {
-    let sql = "SELECT COALESCE(a.hostname,'?') FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0";
-    let host: String = s.db.get(sql, [snapshot])?.context("Backup nicht gefunden")?;
+    let sql = format!("SELECT {HOST} FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0");
+    let host: String = s.db.get(&sql, [snapshot])?.context("Backup nicht gefunden")?;
     let params = json!({"snapshot": snapshot, "hostname": host, "source": source, "vm": scope});
     let task = Task::new(s, 0, "verify", &params, by, &format!("Prüfung von {host} wartet"), snapshot)?;
     let (s, snapshot) = (s.clone(), snapshot.to_owned());
@@ -365,6 +368,20 @@ mod tests {
         assert!(boot_check("windows", &files(&[HIVE, LOADER[0]])).unwrap_err().to_string().contains("ntoskrnl"));
         assert!(boot_check("linux", &files(&["etc/fstab", "vmlinuz-6.1"])).is_ok());
         assert!(boot_check("linux", &files(&["etc/fstab"])).is_err());
+    }
+
+    #[test]
+    fn host_of_removed_system() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            r#"CREATE TABLE agents(id TEXT, hostname TEXT); CREATE TABLE snapshots(id INTEGER, agent_id TEXT, data TEXT);
+            INSERT INTO agents VALUES('a','neu'),('b','');
+            INSERT INTO snapshots VALUES(1,'a','{"hostname":"alt"}'),(2,'weg','{"hostname":"pc7"}'),(3,'b','{"hostname":"pc8"}'),(4,'weg','{}');"#,
+        )
+        .unwrap();
+        let sql = format!("SELECT {HOST} FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id ORDER BY s.id");
+        let names: Vec<String> = c.prepare(&sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(names, ["neu", "pc7", "pc8", "?"]);
     }
 
     #[test]
