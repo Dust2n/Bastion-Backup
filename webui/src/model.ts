@@ -398,6 +398,10 @@ export type Detail = {
   firmware?: string;
   disks: { name: string; size: number; used?: number }[];
   macs: string[];
+  clones?: {
+    clone_of?: { id: string; hostname: string; hardware?: string };
+    clones?: { id: string; hostname: string; hardware?: string }[];
+  } | null;
   enrolled?: number;
   snapshots: Snapshot[];
   jobs: Job[];

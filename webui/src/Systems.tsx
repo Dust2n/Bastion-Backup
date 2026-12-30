@@ -418,12 +418,16 @@ function Notices({ list }: { list: Notice[] }) {
     if (error) notify(error);
   }, [error]);
   // Geschlossen gilt nur für genau diese Systeme. Kommt eines dazu, steht der
-  // Hinweis wieder da. In den Details der Systeme bleibt er immer
+  // Hinweis wieder da. In den Details der Systeme bleibt er stehen
   const [closed, close] = useState<string[]>(() =>
     JSON.parse(localStorage.closedNotices ?? "[]"),
   );
   const key = (n: Notice) =>
-    n.kind === "sid" ? n.systems.map((s) => s.id).join() : "";
+    n.kind === "sid"
+      ? n.systems.map((s) => s.id).join()
+      : n.kind === "clone"
+        ? "clone:" + n.id
+        : "";
   const shown = list.filter((n) => !closed.includes(key(n)));
   if (!shown.length) return null;
   return (
@@ -433,7 +437,7 @@ function Notices({ list }: { list: Notice[] }) {
           key={n.kind + n.id}
           tone={n.kind === "clone" ? "info" : "warn"}
           onClose={
-            n.kind === "sid"
+            key(n)
               ? () => {
                   const all = [...closed, key(n)];
                   localStorage.closedNotices = JSON.stringify(all);
@@ -450,37 +454,69 @@ function Notices({ list }: { list: Notice[] }) {
 }
 const sidEffect =
   "Windows lehnt deshalb Anmeldungen zwischen ihnen ab, zum Beispiel an Freigaben und über Remotedesktop.";
-// Steht in den Details, bis eines der Systeme entfernt ist
-function SameSid({ a }: { a: Agent }) {
+type Other = { id: string; hostname: string; hardware?: string };
+function Others({ list }: { list: Other[] }) {
   const { d, open } = useApp();
-  const others = d.notices
-    ?.flatMap((n) => (n.kind === "sid" ? [n.systems] : []))
-    .find((all) => all.some((s) => s.id === a.id))
-    ?.filter((s) => s.id !== a.id);
-  if (!others) return null;
   return (
-    <Note tone="warn">
-      Dieselbe Windows-SID haben auch:
-      <ul>
-        {others.map((s) => {
-          const agent = d.agents.find((x) => x.id === s.id);
-          return (
-            <li key={s.id}>
-              {agent ? (
-                <button onClick={() => open({ name: "system", agent })}>
-                  {s.hostname}
-                </button>
-              ) : (
-                <b>{s.hostname}</b>
-              )}
-              {s.hardware && ` (${s.hardware})`}
-            </li>
-          );
-        })}
-      </ul>
-      {sidEffect} Der Hinweis verschwindet, sobald nur noch eines dieser Systeme
-      in Bastion steht.
-    </Note>
+    <ul>
+      {list.map((s) => {
+        const agent = d.agents.find((x) => x.id === s.id);
+        return (
+          <li key={s.id}>
+            {agent ? (
+              <button onClick={() => open({ name: "system", agent })}>
+                {s.hostname}
+              </button>
+            ) : (
+              <b>{s.hostname}</b>
+            )}
+            {s.hardware && ` (${s.hardware})`}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+// Steht in den Details, bis die anderen Systeme entfernt sind
+function Related({ a, detail }: { a: Agent; detail?: Detail }) {
+  const { d } = useApp();
+  const same =
+    d.notices
+      ?.flatMap((n) => (n.kind === "sid" ? [n.systems] : []))
+      .find((all) => all.some((s) => s.id === a.id))
+      ?.filter((s) => s.id !== a.id) ?? [];
+  // Was schon wegen der SID dasteht, braucht keinen zweiten Hinweis
+  const rest = (list: Other[] = []) =>
+    list.filter(
+      (s) =>
+        d.agents.some((x) => x.id === s.id) && !same.some((x) => x.id === s.id),
+    );
+  const { clone_of, clones } = detail?.clones ?? {};
+  const from = rest(clone_of && [clone_of]);
+  const copies = rest(clones);
+  return (
+    <>
+      {same.length > 0 && (
+        <Note tone="warn">
+          Dieselbe Windows-SID haben auch:
+          <Others list={same} />
+          {sidEffect} Der Hinweis verschwindet, sobald nur noch eines dieser
+          Systeme in Bastion steht.
+        </Note>
+      )}
+      {from.length > 0 && (
+        <Note>
+          Dieses System ist eine Kopie von:
+          <Others list={from} />
+        </Note>
+      )}
+      {copies.length > 0 && (
+        <Note>
+          Kopien dieses Systems:
+          <Others list={copies} />
+        </Note>
+      )}
+    </>
   );
 }
 const presence = (a: Agent) =>
@@ -648,7 +684,7 @@ export function SystemDetails({ agent }: { agent: Agent }) {
         </div>
       )}
       {error && <Note tone="bad">{error}</Note>}
-      <SameSid a={a} />
+      <Related a={a} detail={detail} />
       <h4>Allgemein</h4>
       <Facts
         rows={[
