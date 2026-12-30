@@ -1,4 +1,16 @@
-//! Die Exportdatei (`*.bastion`). Aufbau siehe `internal/bundle/bundle.go`.
+//! Die Exportdatei (`*.bastion`): ein Backup mit allen Daten in einer
+//! verschlüsselten Datei. Aufbau der Reihe nach:
+//!
+//! - Kopf: Kennung, Salz für scrypt, verschlüsselter Dateischlüssel
+//! - `Info` als JSON, damit ein Leser früh weiß, was drin ist
+//! - Blöcke: Länge, Kennung, komprimierte Daten; Länge 0 beendet die Liste
+//! - Beschreibung des Backups als JSON
+//! - Verzeichnis: Kennung, Position und Länge jedes Blocks
+//! - Ende: Positionen von Beschreibung und Verzeichnis, Endmarke
+//!
+//! Geschrieben und importiert wird am Stück, eine Wiederherstellung liest
+//! einzelne Blöcke über das Verzeichnis. Alles außer dem Kopf ist mit
+//! AES-256-GCM unter einem eigenen Zufallsschlüssel versiegelt.
 
 use crate::model::{ChunkReader, Id, Info, Node, Snapshot, read_tree};
 use crate::store::read_at;

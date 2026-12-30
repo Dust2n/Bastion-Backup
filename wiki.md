@@ -110,12 +110,9 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 ## 3. Installation des Servers
 
 ### Einrichten
-```powershell
-# Windows (als Administrator)
-.\bastion-server.exe -install-service -data C:\BastionData -listen :8443
-```
+Der Server läuft unter Linux auf AMD64, ab glibc 2.28 (zum Beispiel Debian 10 oder Ubuntu 20.04).
+
 ```bash
-# Linux
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
@@ -604,18 +601,18 @@ Danach wird täglich in **jedes** Speicherziel unter `server-backup\` geschriebe
 
 ### Notfall: Server neu aufbauen
 1. Neuen Server installieren, möglichst mit **derselben IP-Adresse bzw. demselben DNS-Namen**.
-2. Speicherziele erreichbar machen (NAS-Freigabe, Laufwerke unter denselben Pfaden/Laufwerksbuchstaben).
-3. `bastion-server.exe` kopieren und als Administrator ausführen:
-   ```powershell
-   bastion-server.exe restore -from "\\NAS\Backups\Bastion" -data C:\BastionData
+2. Speicherziele unter denselben Pfaden erreichbar machen.
+3. Als root ausführen. Beim Debian-Paket vorher den Dienst anhalten (`sudo systemctl stop bastion-server`) und `-force` anhängen, denn die Installation hat schon eine leere Datenbank angelegt:
+   ```bash
+   bastion-server restore -from /mnt/nas/bastion -data /var/lib/bastion-server
    ```
    - `-from`: Ordner eines Speicherziels (das neueste Backup wird gewählt) oder eine `.bsb`-Datei
    - Passwort wird abgefragt (oder Umgebungsvariable `BASTION_RESTORE_PASSPHRASE`)
    - `-force`: vorhandene Daten überschreiben (alte Dateien werden in `*.before-restore-*` umbenannt)
    - Netzwerkfreigaben vorher einhängen
-4. Dienst einrichten:
-   ```powershell
-   bastion-server.exe -install-service -data C:\BastionData
+4. Dienst starten: beim Debian-Paket `sudo systemctl start bastion-server`, sonst einrichten:
+   ```bash
+   bastion-server -install-service -data /var/lib/bastion-server
    ```
 5. Beim ersten Start übernimmt der Server automatisch alle Backups, die **nach** dem Server-Backup entstanden sind (aus `snapshots\*.json` der Speicherziele, nur wenn alle Datenblöcke vorhanden sind).
 6. Agent-Programme bereitstellen, Rettungssystem neu herunterladen und WinPE neu bauen. Das Debian-Paket bringt die Agent-Programme mit, sonst übernimmt sie `bastion-server update` ([Kapitel 17](#17-wartung-und-updates)).

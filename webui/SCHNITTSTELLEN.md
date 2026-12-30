@@ -1,6 +1,6 @@
-# Bastion-Backup · Schnittstelle zwischen WebUI und Go-Server
+# Bastion-Backup · Schnittstelle zwischen WebUI und Server
 
-Vertragsstand 4, Grundlage ist der Go-Server nach 0.6.0. Neue optionale Felder bleiben abwärtskompatibel. Umbenennungen und Einheitenwechsel vorher auf beiden Seiten abstimmen.
+Vertragsstand 4, Neue optionale Felder bleiben abwärtskompatibel. Umbenennungen und Einheitenwechsel vorher auf beiden Seiten abstimmen.
 
 ## Grundregeln
 

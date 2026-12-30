@@ -1,4 +1,4 @@
-//! Inhaltsabhängige Blöcke (FastCDC), bitgleich mit `internal/chunker`.
+//! Inhaltsabhängige Blöcke (FastCDC), bitgleich mit der Go-Version 0.7.0.
 
 use std::io::{self, Read};
 

@@ -1,5 +1,4 @@
-//! Datenbank. Aufbau gleich mit dem Go-Server, damit beide denselben
-//! Datenordner öffnen können.
+//! Datenbank. Sie übernimmt die der Go-Version 0.7.0.
 
 use anyhow::{Context, Result};
 use rusqlite::types::FromSql;
