@@ -1163,21 +1163,53 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       sent("POST agents/2/merge", {});
       // Der SID-Hinweis lässt sich schließen, in den Details bleibt er
       const sid = p.locator(".notices").getByText("Dieselbe Windows-SID");
-      await click("Hinweis schließen");
+      const closeOf = (note) =>
+        notes
+          .filter({ has: note })
+          .getByRole("button", { name: "Hinweis schließen" })
+          .click();
+      await closeOf(p.getByText("Dieselbe Windows-SID"));
       await sid.waitFor({ state: "detached" });
       await p.reload();
       await p.locator(".notices .note").first().waitFor();
       assert.equal(await sid.count(), 0);
+      // Ebenso der Hinweis auf eine Kopie, auch bei gleichem Namen
+      const copy = p.locator(".notices").getByText("ist eine Kopie von alt");
+      await closeOf(p.getByText("ist eine Kopie von alt"));
+      await copy.waitFor({ state: "detached" });
+      await p.reload();
+      await p.locator(".notices .note").first().waitFor();
+      assert.equal(await copy.count(), 0);
       await p.locator("tr.system").getByText("host", { exact: true }).click();
       const detail = p.locator("dialog .note");
       await detail.getByText("Dieselbe Windows-SID haben auch").waitFor();
-      assert.match(await detail.innerText(), /linux1|kopie/);
+      assert.match(await detail.first().innerText(), /kopie/);
       await detail.getByRole("button", { name: "kopie" }).click();
       await detail.getByRole("button", { name: "host" }).waitFor();
+      await p.keyboard.press("Escape");
+      await p.locator("tr.system").getByText("alt", { exact: true }).click();
+      await detail.getByText("Kopien dieses Systems").waitFor();
+      await detail.getByRole("button", { name: "host" }).click();
+      await detail.getByText("Dieses System ist eine Kopie von").waitFor();
+      // Die Kopie mit derselben SID steht nur im Hinweis zur SID
+      assert.equal(await detail.count(), 2);
+      await detail.getByRole("button", { name: "alt" }).waitFor();
     },
     {
+      "agents/1": {
+        ...answers["agents/1"],
+        clones: {
+          clone_of: { id: "8", hostname: "alt", hardware: "Muster AG" },
+          clones: [{ id: "2", hostname: "kopie", hardware: "" }],
+        },
+      },
+      "agents/8": {
+        ...answers["agents/1"],
+        clones: { clones: [{ id: "1", hostname: "host", hardware: "" }] },
+      },
       agents: [
         ...answers.agents,
+        { id: "8", hostname: "alt", os: "linux", online: true, ips: [] },
         {
           id: "9",
           hostname: "esx",
