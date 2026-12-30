@@ -127,6 +127,9 @@ impl<'a> Build<'a> {
             human(storage.free),
             human(need)
         );
+        if need > storage.free {
+            say!(rep, "Hinweis: Die Platten können auf {} wachsen, frei sind {}", human(need), human(storage.free));
+        }
         let id = if opt.vmid == 0 {
             let id = host.run("pvesh", &["get", "/cluster/nextid"])?.trim().trim_matches('"').to_owned();
             ensure!(id.parse::<u32>().is_ok(), "nächste freie VM-ID nicht lesbar: {id:?}");
