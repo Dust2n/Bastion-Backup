@@ -17,6 +17,15 @@ export class ApiError extends Error {
     super(message);
   }
 }
+// Der Browser meldet Verbindungsfehler auf Englisch
+const reach = (url: string, options: RequestInit) =>
+  fetch(url, options).catch((e) => {
+    throw Error(
+      e?.name === "TimeoutError"
+        ? "Der Server antwortet nicht."
+        : "Keine Verbindung zum Server.",
+    );
+  });
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export async function request<T>(
   path: string,
@@ -28,7 +37,7 @@ export async function request<T>(
     ? { "X-Bastion-Active": "1" }
     : {};
   active = false;
-  const res = await fetch("/api/" + path, {
+  const res = await reach("/api/" + path, {
     method,
     credentials: "same-origin",
     cache: "no-store",

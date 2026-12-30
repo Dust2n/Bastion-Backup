@@ -36,7 +36,9 @@ export function icon(name) {
 
 export async function api(path, method = 'GET', body) {
   const r = await fetch('/api/' + path, { method, cache: 'no-store', headers: method === 'GET' ? {} : { 'X-Bastion': '1', 'Content-Type': 'application/json' },
-    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
+    body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) })
+    // Der Browser meldet Verbindungsfehler auf Englisch
+    .catch(() => { throw new Error('Keine Verbindung zum Server.'); });
   if (!r.ok) {
     const text = (await r.text()).trim().slice(0, 600);
     throw new Error(text ? text[0].toUpperCase() + text.slice(1) : 'API-Fehler ' + r.status);

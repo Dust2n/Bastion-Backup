@@ -15,6 +15,8 @@ import { freshness, groupSystems, imageable, systemFilters } from "./inventory";
 import {
   ago,
   date,
+  distinct,
+  from,
   gigabytes,
   machine,
   number,
@@ -739,7 +741,7 @@ export function SystemDetails({ agent }: { agent: Agent }) {
             </small>
             {can("files") && (
               <button
-                aria-label={"Wiederherstellen vom " + date(s.time)}
+                aria-label={"Wiederherstellen " + from(s.time)}
                 onClick={() => open({ name: "restore", agent: a, snapshot: s })}
               >
                 Öffnen
@@ -791,7 +793,7 @@ export function BackupDialog({ agents }: { agents?: Agent[] }) {
         {agents ? (
           <p>
             {agents.length === 1
-              ? agents[0].hostname
+              ? distinct(agents[0], d.agents)
               : agents.length + " Systeme ausgewählt"}
           </p>
         ) : (
@@ -871,14 +873,14 @@ export function AssignDialog({ agents }: { agents: Agent[] }) {
           });
           return (
             (agents.length === 1
-              ? agents[0].hostname
+              ? distinct(agents[0], d.agents)
               : agents.length + " Systeme") + " zugewiesen"
           );
         }}
       >
         <p>
           {agents.length === 1
-            ? agents[0].hostname
+            ? distinct(agents[0], d.agents)
             : agents.length + " Systeme ausgewählt"}
         </p>
         {plans.length ? (
@@ -947,7 +949,7 @@ export function RemoveDialog({ agent: a }: { agent: Agent }) {
   const [uninstall, pick] = useState(a.online && !a.parentId),
     [drop, choose] = useState(false);
   return (
-    <Modal title={a.hostname + " entfernen"}>
+    <Modal title={distinct(a, d.agents) + " entfernen"}>
       <Form
         danger
         label="Entfernen"

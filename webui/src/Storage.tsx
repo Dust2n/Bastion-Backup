@@ -17,6 +17,7 @@ import {
   size,
   used,
   warnAt,
+  type Data,
   type Portal,
   type Volume,
 } from "./model";
@@ -34,7 +35,14 @@ import {
   Online,
   Two,
 } from "./ui";
+import { storeTab } from "./Backups";
 
+function plansOn(d: Data, store: Volume) {
+  const fallback = d.stores.find((s) => s.is_default) ?? d.stores[0];
+  return d.plans.filter(
+    (p) => (p.plan.storage_id || fallback?.id) === store.id,
+  );
+}
 function useStoreActions() {
   const { d, act, can, open, go } = useApp();
   const run = useQuick();
@@ -48,7 +56,7 @@ function useStoreActions() {
     {
       name: "Backups anzeigen",
       icon: FolderSearch,
-      run: () => go("Backups"),
+      run: () => go("Backups", storeTab(v.id)),
     },
     admin && {
       name: "Bearbeiten",
@@ -64,7 +72,12 @@ function useStoreActions() {
     admin && {
       name: "Backups verschieben",
       icon: ArrowRightLeft,
-      off: d.stores.length < 2 && "Kein weiteres Speicherziel",
+      off:
+        d.stores.length < 2
+          ? "Kein weiteres Speicherziel"
+          : !plansOn(d, v).length &&
+            !v.unplanned &&
+            "Kein Auftrag verwendet dieses Speicherziel",
       run: () => open({ name: "move", store: v }),
     },
     admin && {
@@ -355,10 +368,7 @@ function Folders({ path, pick }: { path: string; pick: (p: string) => void }) {
 }
 export function MoveDialog({ store }: { store: Volume }) {
   const { d, act } = useApp();
-  const fallback = d.stores.find((s) => s.is_default) ?? d.stores[0];
-  const plans = d.plans.filter(
-    (p) => (p.plan.storage_id || fallback?.id) === store.id,
-  );
+  const plans = plansOn(d, store);
   const others = d.stores.filter((s) => s.id !== store.id);
   // Backups ohne Auftrag verschiebt der Server nur gesammelt
   const loose = !!store.unplanned;

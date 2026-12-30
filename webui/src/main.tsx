@@ -40,11 +40,11 @@ import {
   type App as Context,
   type Dialog,
 } from "./app";
-import Backups, { NoteDialog, SnapshotDetails } from "./Backups";
+import Backups, { storeTab, NoteDialog, SnapshotDetails } from "./Backups";
 import Dashboard from "./Dashboard";
 import { systemFilters } from "./inventory";
 import JobWizard from "./JobWizard";
-import { roles, type Data } from "./model";
+import { distinct, roles, type Data } from "./model";
 import Manual from "./Manual";
 import Plans, { PlanDetails, planTabs } from "./Plans";
 import RestoreWizard from "./Restore";
@@ -123,6 +123,10 @@ function readPlace(): Place {
   const page = pages.includes(name) ? name : pages[0];
   // Im Handbuch ist der Reiter die Sprungmarke
   if (page === "Handbuch") return { page, tab: tab ?? "" };
+  // Backups eines Speicherziels, siehe „Backups anzeigen“ unter Speicher
+  const store = Number(/\d+$/.exec(tab ?? "")?.[0]);
+  if (page === "Backups" && store && tab === storeTab(store))
+    return { page, tab };
   return { page, tab: tabs[page]?.find((t) => t === tab) ?? "" };
 }
 const Brand = () => (
@@ -299,7 +303,7 @@ function App() {
       .filter((a) => match(a.hostname + " " + a.ips?.join(" ")))
       .slice(0, 7)
       .map((a) => ({
-        name: a.hostname,
+        name: distinct(a, d.agents),
         run: () => {
           query("");
           open({ name: "system", agent: a });
@@ -428,7 +432,7 @@ function App() {
           ) : page === "Aufträge" ? (
             <Plans tab={tab || planTabs[0]} />
           ) : page === "Backups" ? (
-            <Backups />
+            <Backups tab={tab} />
           ) : page === "Speicher" ? (
             <Storage />
           ) : page === "Verwaltung" ? (
@@ -537,6 +541,7 @@ function Window({
           text={x.text}
           label={x.label}
           danger={x.danger}
+          back={x.back}
           run={x.run}
         />
       );

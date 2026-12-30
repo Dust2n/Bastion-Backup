@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { server } from "./api";
 import { useApp, useRun } from "./app";
 import type { Volumes } from "./actions";
-import { date, size, type Snapshot } from "./model";
+import { date, distinct, size, type Snapshot } from "./model";
 import { Field, Form, Modal, Note } from "./ui";
 
 // Eine Sicherung als verschlüsselte Datei: für Rechner ohne Verbindung zum
@@ -158,7 +158,7 @@ export function ImportDialog() {
               .filter((a) => !a.parentId)
               .map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.hostname}
+                  {distinct(a, d.agents)}
                 </option>
               ))}
           </select>

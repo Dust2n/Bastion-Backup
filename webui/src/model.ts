@@ -167,6 +167,7 @@ export type Snapshot = {
   bytes: number;
   plan_id?: number;
   plan_name: string;
+  storage_id?: number;
   kind: string;
   keep?: boolean;
   note?: string;
@@ -461,6 +462,9 @@ export const date = (n?: number | null) => {
     " Uhr"
   );
 };
+// Im Satz: „vom 30.12.2026, 14:32 Uhr“, aber „von heute, 14:32 Uhr“
+export const from = (n?: number | null) =>
+  ("vom " + date(n)).replace("vom Heute", "von heute");
 // Zeitabstand in Worten, das genaue Datum steht daneben als Hinweis
 export const ago = (n: number) => {
   const m = Math.floor((now() - n) / 60);
@@ -640,5 +644,18 @@ export function save(name: string, text: string, type = "application/json") {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+// Name in Auswahllisten. Heißen mehrere Systeme gleich, steht dabei, was sie
+// unterscheidet: Host oder Adresse, notfalls der letzte Kontakt
+export function distinct(a: Agent, all: Agent[]) {
+  const twins = all.filter((x) => x.hostname === a.hostname && x.id !== a.id);
+  if (!twins.length) return a.hostname;
+  const place = (x: Agent) =>
+    x.parentId ? all.find((h) => h.id === x.parentId)?.hostname : x.ips?.[0];
+  const own = place(a);
+  const parts = [a.hostname, own];
+  if ((!own || twins.some((x) => place(x) === own)) && a.last_seen)
+    parts.push("zuletzt " + date(a.last_seen).replace("Heute", "heute"));
+  return parts.filter(Boolean).join(" · ");
 }
 export const byName = new Intl.Collator("de", { numeric: true }).compare;
