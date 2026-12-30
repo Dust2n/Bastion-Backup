@@ -12,9 +12,12 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useRun } from "./app";
+import { imageable } from "./inventory";
 import type { Volumes } from "./actions";
 import {
   date,
+  distinct,
+  from,
   number,
   oldRescue,
   size,
@@ -59,17 +62,20 @@ export default function RestoreWizard({
   const { d, act, can, close, go } = useApp();
   const { busy, error, run } = useRun();
   const sources = [
-    ...d.agents,
+    ...d.agents.filter(imageable),
     ...(d.deleted ?? []).filter((a) => a.last_backup),
   ];
   // Sicherungen eines gelöschten Systems haben keinen Eintrag mehr in der Liste
   const first =
     agent ??
     sources.find(
-      (a) => a.id === snapshot?.agent_id || a.hostname === snapshot?.hostname,
+      (a) =>
+        a.id === snapshot?.agent_id ||
+        a.parentId === (snapshot?.agent_id ?? "") ||
+        a.hostname === snapshot?.hostname,
     ) ??
-    d.agents.find((a) => a.last_backup) ??
-    d.agents[0];
+    sources.find((a) => a.last_backup) ??
+    sources[0];
   const [step, next] = useState(snapshot ? 1 : 0),
     [id, pick] = useState(first?.id ?? ""),
     [list, load] = useState<Snapshot[]>(),
@@ -328,7 +334,7 @@ export default function RestoreWizard({
   }
   const overwritten =
     kind === "system"
-      ? `Alle Daten auf ${chosen?.hostname} werden durch den Stand vom ${date(chosen?.time)} ersetzt.`
+      ? `Alle Daten auf ${chosen?.hostname} werden durch den Stand ${from(chosen?.time)} ersetzt.`
       : kind === "vm"
         ? `${vmName} übernimmt die Identität von ${chosen?.hostname}. Das Original muss ausgeschaltet bleiben.`
         : `Vorhandene Dateien auf ${receiver?.hostname} werden überschrieben.`;
@@ -356,7 +362,7 @@ export default function RestoreWizard({
                 <select value={id} onChange={(e) => pick(e.target.value)}>
                   {sources.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.hostname + (a.gone ? " (gelöscht)" : "")}
+                      {distinct(a, sources) + (a.gone ? " (gelöscht)" : "")}
                     </option>
                   ))}
                 </select>
@@ -486,7 +492,7 @@ export default function RestoreWizard({
                     >
                       {writable.map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.hostname}
+                          {distinct(a, d.agents)}
                         </option>
                       ))}
                     </select>
@@ -810,7 +816,7 @@ export default function RestoreWizard({
                   [
                     "Ziel",
                     kind === "files"
-                      ? receiver?.hostname +
+                      ? (receiver && distinct(receiver, d.agents)) +
                         (files.other
                           ? " · " + files.target
                           : " · ursprünglicher Ort")

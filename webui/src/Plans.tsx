@@ -167,8 +167,14 @@ function Calendar() {
         </button>
         <button onClick={() => move(shift + 1)}>Nächste Woche</button>
         <b>
-          {days[0].toLocaleDateString("de-DE", short)} –{" "}
-          {last.toLocaleDateString("de-DE", { ...short, year: "numeric" })}
+          {days[0].toLocaleDateString(
+            "de-DE",
+            // Über den Jahreswechsel steht das Jahr an beiden Enden
+            days[0].getFullYear() === last.getFullYear()
+              ? short
+              : { ...short, year: "numeric" },
+          )}{" "}
+          – {last.toLocaleDateString("de-DE", { ...short, year: "numeric" })}
         </b>
         {d.zone && <small>Serverzeit ({d.zone})</small>}
       </div>

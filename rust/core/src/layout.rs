@@ -1,4 +1,4 @@
-//! Platten und Partitionen eines Rechners, gleich mit `internal/layout`.
+//! Platten und Partitionen eines Rechners.
 
 use crate::human;
 use crate::model::{Snapshot, nullable, zero};
@@ -156,9 +156,22 @@ fn distribute(parts: Vec<&Partition>, usable: i64) -> Result<Vec<Planned<'_>>> {
 }
 
 impl Partition {
-    /// Verteilt die logischen Laufwerke auf ein LVM dieser Größe.
+    /// Verteilt die logischen Laufwerke auf ein LVM dieser Größe. Was vorher
+    /// frei war, bleibt es im gleichen Verhältnis, höchstens so viel, wie ein
+    /// Snapshot braucht: ein Fünftel der Laufwerke.
     pub fn plan(&self, size: i64) -> Result<Vec<Planned<'_>>> {
-        distribute(self.children.iter().collect(), (size - 62 * MIB) / MIB * MIB)
+        let usable = (size - 62 * MIB) / MIB * MIB;
+        let before = self.size - 62 * MIB;
+        let free = before - self.children.iter().map(|c| c.size).sum::<i64>();
+        let want = |c: &Self| match c.need() {
+            Need::Nothing => 0,
+            Need::Fixed(n) => align(n),
+            Need::AtLeast(n) => align(c.size).max(n),
+        };
+        let left = usable - self.children.iter().map(want).sum::<i64>();
+        let part = if free > 0 { (usable as f64 * (free as f64 / before as f64)) as i64 } else { 0 };
+        let spare = part.min(usable / 6 + 64 * MIB).min(left).max(0) / MIB * MIB;
+        distribute(self.children.iter().collect(), usable - spare)
     }
 
     /// Ohne diese Partition startet das System nicht.
@@ -405,6 +418,26 @@ mod tests {
             {"role": "system", "volume": "/", "size": 30 * GIB, "used": GIB}, {"role": "swap", "size": GIB}]}))
         .unwrap();
         assert!(matches!(pv.need(), Need::AtLeast(n) if pv.plan(n).is_ok()));
+    }
+
+    #[test]
+    fn room_for_snapshots() {
+        let pv = |size: i64| -> Partition {
+            serde_json::from_value(json!({"role": "lvm", "size": size, "children": [
+                {"role": "system", "volume": "/", "size": 11 * GIB, "used": 5 * GIB}]}))
+            .unwrap()
+        };
+        let root = |pv: &Partition, size: i64| pv.plan(size).unwrap()[0].size;
+        let half = pv(22 * GIB);
+        for size in [22 * GIB, 29 * GIB, 500 * GIB] {
+            let n = root(&half, size);
+            assert!(n >= 11 * GIB && size - n >= n / 5 + 62 * MIB, "{size}: {n}");
+        }
+        // Eng: Erst kommt das Laufwerk, dann der freie Platz
+        assert_eq!(root(&half, 11 * GIB + 62 * MIB), 11 * GIB);
+        assert!(root(&half, 8 * GIB) < 8 * GIB);
+        // Vorher war nichts frei
+        assert_eq!(root(&pv(11 * GIB + 62 * MIB), 29 * GIB), 29 * GIB - 62 * MIB);
     }
 
     #[test]

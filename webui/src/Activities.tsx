@@ -80,8 +80,13 @@ function useJobActions() {
           open({
             name: "confirm",
             title: "Vorgang abbrechen",
-            text: `${title(j)} für ${machine(j)} abbrechen? Bereits übertragene Daten ergeben keinen Backup-Stand.`,
+            text:
+              `${title(j)} für ${machine(j)} abbrechen?` +
+              (j.type === "backup"
+                ? " Bereits übertragene Daten ergeben keinen Backup-Stand."
+                : ""),
             label: "Vorgang abbrechen",
+            back: "Nicht abbrechen",
             danger: true,
             run: () => act.cancel(j),
           }),
@@ -186,8 +191,8 @@ const step = (j: Job) =>
     .split(" · ")
     .filter(
       (x) =>
-        !(j.total && /^[\d.]+ [KMGT]?i?B von [\d.]+ [KMGT]?i?B$/.test(x)) &&
-        !(j.speed && /^[\d.]+ [KMGT]?i?B\/s$/.test(x)),
+        !(j.total && /^[\d.,]+ [KMGT]?i?B von [\d.,]+ [KMGT]?i?B$/.test(x)) &&
+        !(j.speed && /^[\d.,]+ [KMGT]?i?B\/s$/.test(x)),
     )
     .join(" · ");
 // Was gerade gelesen wird: Ordner und Dateiname, gekürzt wird der Ordner
@@ -375,7 +380,11 @@ function Past() {
             .includes(q),
         )
       }
-      empty="Noch keine abgeschlossenen Vorgänge."
+      empty={
+        kind || state
+          ? "Keine Treffer."
+          : "Noch keine abgeschlossenen Vorgänge."
+      }
       tools={
         <>
           <select

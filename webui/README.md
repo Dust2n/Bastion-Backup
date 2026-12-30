@@ -1,6 +1,6 @@
 # Bastion-Backup · WebUI
 
-Weboberfläche in React und TypeScript. Sie läuft als Demo mit Beispieldaten oder angebunden an den Go-Server.
+Weboberfläche in React und TypeScript. Sie läuft als Demo mit Beispieldaten oder angebunden an den Server.
 
 [Schnittstelle zum Server](SCHNITTSTELLEN.md)
 
@@ -58,7 +58,7 @@ Funktionen, die der Server noch nicht kennt, sind im Serverbetrieb gekennzeichne
 - `npm run build` erzeugt die Demo in `dist/`.
 - `npm run build:server` erzeugt die Version für den Server in `dist-server/`.
 
-Der Go-Server bettet `internal/server/web` ein. Nach jeder Änderung den Inhalt dieses Ordners vollständig durch `dist-server/` ersetzen und mit einchecken; die CI vergleicht beide. Einige Seiten liegen noch als einfache Module in `internal/server/webext`, der Server bindet sie beim Ausliefern ein. `go build` selbst braucht kein Node.
+Der Server bettet `internal/server/web` ein. Nach jeder Änderung den Inhalt dieses Ordners vollständig durch `dist-server/` ersetzen und mit einchecken; die CI vergleicht beide. Einige Seiten liegen noch als einfache Module in `internal/server/webext`, der Server bindet sie beim Ausliefern ein. `cargo build` selbst braucht kein Node.
 
 ## Tests
 

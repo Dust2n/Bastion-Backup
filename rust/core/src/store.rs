@@ -1,4 +1,4 @@
-//! Der Blockspeicher eines Speicherorts, gleich mit `internal/repo`.
+//! Der Blockspeicher eines Speicherorts, gleich mit der Go-Version 0.7.0.
 //!
 //! Ein Block liegt als `BSC1 | Nonce | AES-256-GCM(zstd(Inhalt))` in einem
 //! Pack. Seine Nummer geht in die Prüfsumme ein, deshalb lässt sich kein

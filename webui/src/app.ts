@@ -43,6 +43,8 @@ export type Dialog =
       text: string;
       label: string;
       danger?: boolean;
+      // Aufschrift statt „Abbrechen“
+      back?: string;
       run: () => Promise<string>;
     };
 export type App = {

@@ -17,6 +17,15 @@ export class ApiError extends Error {
     super(message);
   }
 }
+// Der Browser meldet Verbindungsfehler auf Englisch
+const reach = (url: string, options: RequestInit) =>
+  fetch(url, options).catch((e) => {
+    throw Error(
+      e?.name === "TimeoutError"
+        ? "Der Server antwortet nicht."
+        : "Keine Verbindung zum Server.",
+    );
+  });
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export async function request<T>(
   path: string,
@@ -28,7 +37,7 @@ export async function request<T>(
     ? { "X-Bastion-Active": "1" }
     : {};
   active = false;
-  const res = await fetch("/api/" + path, {
+  const res = await reach("/api/" + path, {
     method,
     credentials: "same-origin",
     cache: "no-store",
@@ -92,7 +101,7 @@ export const upload = (
 export const login = (name: string, password: string) =>
   request("login", "POST", { name, password });
 export const logout = () => request("logout", "POST");
-// Wer was darf, wie im Server (rights in auth.go)
+// Wer was darf, wie im Server (rights in auth.rs)
 const rights = {
   files: ["restore", "operator", "admin", "super"],
   operator: ["operator", "admin", "super"],

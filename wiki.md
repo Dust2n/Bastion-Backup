@@ -110,12 +110,9 @@ Beim Restore wird die Zielplatte neu partitioniert (auf die neue Größe skalier
 ## 3. Installation des Servers
 
 ### Einrichten
-```powershell
-# Windows (als Administrator)
-.\bastion-server.exe -install-service -data C:\BastionData -listen :8443
-```
+Der Server läuft unter Linux auf AMD64, ab glibc 2.28 (zum Beispiel Debian 10 oder Ubuntu 20.04).
+
 ```bash
-# Linux
 sudo ./bastion-server -install-service -data /var/lib/bastion-server -listen :8443
 ```
 
@@ -149,7 +146,7 @@ Danach:
 
 1. Einen eigenen DNS-Namen wie `backup.firma.local` auf die Server-IP zeigen lassen. Für Agents und Rettungsmedien die bisherige Adresse beibehalten.
 2. Ein Zertifikat für Serverauthentifizierung mit diesem DNS-Namen im SAN ausstellen lassen. Als PFX oder P12 mit privatem Schlüssel und Zwischenzertifikaten exportieren. Die Clients müssen der ausstellenden CA vertrauen.
-3. Über eine geprüfte HTTPS-Verbindung am Bastion-Server als Administrator anmelden. Unter **Verwaltung → Zertifikate** den Namen ohne Port eingeben, Datei auswählen (maximal 1 MiB) und Passwort eingeben. **Zertifikat prüfen** zeigt die Vorschau. Nach **Zertifikat übernehmen** gilt es für neue Verbindungen zu diesem Namen, etwa `https://backup.firma.local:8443`.
+3. Über eine geprüfte HTTPS-Verbindung am Bastion-Server als Administrator anmelden. Unter **Verwaltung → Zertifikate** den Namen ohne Port eingeben, Datei auswählen (maximal 1 MB) und Passwort eingeben. **Zertifikat prüfen** zeigt die Vorschau. Nach **Zertifikat übernehmen** gilt es für neue Verbindungen zu diesem Namen, etwa `https://backup.firma.local:8443`.
 4. Das Webzertifikat lässt sich dort ersetzen und entfernen. Bastion speichert den privaten Schlüssel verschlüsselt in der Datenbank. Das Importpasswort wird verworfen. Bei TLS-Terminierung an einem Reverse Proxy verwaltet der Proxy das sichtbare Zertifikat.
 
 Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP und andere Namen aktiv. Bereits verteilte Agents prüfen dessen Fingerabdruck.
@@ -215,7 +212,7 @@ Der Agent meldet sich dabei beim Server ab. Das System nimmt an keinen Aufträge
 
 ### Neu installierte und geklonte Systeme
 
-Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Liste unter **Systeme** ein Hinweis. Bei einer Neuinstallation übernimmt **Verlauf übernehmen** Backups, Aufträge und Gruppe des bisherigen Eintrags.
+Erkennt Bastion ein neu installiertes oder geklontes System, steht über der Liste unter **Systeme** ein Hinweis. Bei einer Neuinstallation übernimmt **Verlauf übernehmen** Backups, Aufträge und Gruppe des bisherigen Eintrags. Eine Kopie führt Bastion als eigenes System. Der Hinweis darauf lässt sich schließen, in den Details der Kopie und des Originals bleibt er stehen, solange beide in Bastion sind.
 
 Haben mehrere Windows-Systeme dieselbe SID, etwa nach der Wiederherstellung als zusätzliche VM, steht auch das dort. Windows 11 ab 24H2 und Windows Server 2025 lehnen mit den Updates seit Herbst 2025 Anmeldungen zwischen solchen Systemen ab. Domänencontroller sind ausgenommen, sie haben die SID ihrer Domäne. Über der Liste lässt sich der Hinweis schließen. In den Details der betroffenen Systeme steht er, bis nur noch eines davon in Bastion steht.
 
@@ -401,6 +398,8 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 5. Partitionieren, Image einspielen, bootfähig machen, Neustart. Fortschritt live in der Weboberfläche.
 
 **Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst. Im alten BIOS-Modus startet Windows nur von Platten mit MBR, dort bleibt alles über 2 TB frei.
+
+**Linux:** War bei LVM vorher Platz in der Volume-Gruppe frei, bleibt auch danach genug für Snapshots. Auslagerungsdateien sind nicht im Backup. Auf ext4 und xfs legt Bastion sie neu an, mit höchstens 2 GB.
 
 **Mehrere Platten:** Am Rettungsmedium fragt Bastion nach der Systemplatte zu jeder weiteren Platte des Backups, auf welchen Datenträger sie soll. Mit Esc bleibt sie weg, und die übrigen Datenträger bleiben unverändert. Startet die Wiederherstellung aus dem laufenden System, wird nur die Systemplatte geschrieben. Was fehlt, lässt sich danach als Dateien zurückholen.
 
@@ -602,18 +601,18 @@ Danach wird täglich in **jedes** Speicherziel unter `server-backup\` geschriebe
 
 ### Notfall: Server neu aufbauen
 1. Neuen Server installieren, möglichst mit **derselben IP-Adresse bzw. demselben DNS-Namen**.
-2. Speicherziele erreichbar machen (NAS-Freigabe, Laufwerke unter denselben Pfaden/Laufwerksbuchstaben).
-3. `bastion-server.exe` kopieren und als Administrator ausführen:
-   ```powershell
-   bastion-server.exe restore -from "\\NAS\Backups\Bastion" -data C:\BastionData
+2. Speicherziele unter denselben Pfaden erreichbar machen.
+3. Als root ausführen. Beim Debian-Paket vorher den Dienst anhalten (`sudo systemctl stop bastion-server`) und `-force` anhängen, denn die Installation hat schon eine leere Datenbank angelegt:
+   ```bash
+   bastion-server restore -from /mnt/nas/bastion -data /var/lib/bastion-server
    ```
    - `-from`: Ordner eines Speicherziels (das neueste Backup wird gewählt) oder eine `.bsb`-Datei
    - Passwort wird abgefragt (oder Umgebungsvariable `BASTION_RESTORE_PASSPHRASE`)
    - `-force`: vorhandene Daten überschreiben (alte Dateien werden in `*.before-restore-*` umbenannt)
    - Netzwerkfreigaben vorher einhängen
-4. Dienst einrichten:
-   ```powershell
-   bastion-server.exe -install-service -data C:\BastionData
+4. Dienst starten: beim Debian-Paket `sudo systemctl start bastion-server`, sonst einrichten:
+   ```bash
+   bastion-server -install-service -data /var/lib/bastion-server
    ```
 5. Beim ersten Start übernimmt der Server automatisch alle Backups, die **nach** dem Server-Backup entstanden sind (aus `snapshots\*.json` der Speicherziele, nur wenn alle Datenblöcke vorhanden sind).
 6. Agent-Programme bereitstellen, Rettungssystem neu herunterladen und WinPE neu bauen. Das Debian-Paket bringt die Agent-Programme mit, sonst übernimmt sie `bastion-server update` ([Kapitel 17](#17-wartung-und-updates)).
@@ -682,14 +681,14 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 Unter **Backups → Tests** wählen Administratoren System und Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest das neueste Backup der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Backups steht der Starttest am jeweiligen Gast zur Verfügung.
 
-Für **Systemabbild starten** benötigt der Testhost zusätzlich ein Rettungsnetz mit DHCP und Zugriff auf Bastion sowie das passende Rettungsmedium. Nur während der Wiederherstellung hat das Rettungssystem Netzwerkzugriff. Vor dem Start des wiederhergestellten Systems entfernt der Agent das Rettungsmedium und alle Netzwerkkarten. Die Testkopie bekommt zwei CPUs und 2 GiB RAM für Linux oder 4 GiB für Windows.
+Für **Systemabbild starten** benötigt der Testhost zusätzlich ein Rettungsnetz mit DHCP und Zugriff auf Bastion sowie das passende Rettungsmedium. Nur während der Wiederherstellung hat das Rettungssystem Netzwerkzugriff. Vor dem Start des wiederhergestellten Systems entfernt der Agent das Rettungsmedium und alle Netzwerkkarten. Die Testkopie bekommt zwei CPUs und 2 GB RAM für Linux oder 4 GB für Windows.
 
 ### Isolierter VM-Starttest
 
 Unter **Backups → Tests** („VM starten“) können Administratoren das neueste Backup eines Gasts einmalig, täglich oder an einem Wochentag prüfen. Die Uhrzeit gilt in der angezeigten Serverzeitzone. Der Test folgt der VM-ID auch nach Umbenennungen.
 
 1. Einen Online-Testhost mit aktualisiertem Agent auswählen. Für Proxmox zusätzlich den Plattenspeicher festlegen. Hyper-V verwendet den lokalen Standardpfad ohne Clusterrolle.
-2. **Jetzt testen** oder **Zeitplan anlegen** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GiB Reserve.
+2. **Jetzt testen** oder **Zeitplan anlegen** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GB Reserve.
 3. Der Agent stellt die gesicherten Platten in einer neuen VM mit zufälligem Namen unter `btest-` ohne Netzwerkkarten wieder her. Nach dem Start wartet er höchstens fünf Minuten auf eine Antwort des QEMU-Gastagenten oder den Hyper-V-Heartbeat. Ein fehlender Gastdienst kann auch bei einem laufenden Betriebssystem zu einem negativen Ergebnis führen. Anwendungen und Netzwerkdienste werden dabei nicht geprüft.
 4. Der Agent entfernt die Testkopie nach dem Versuch auch bei Abbruch oder Fehler. Nach einem Ausfall des Hosts oder des Agents den im Protokoll genannten Namen und die Testplatten kontrollieren. Status und Protokoll stehen unter **Aktivitäten**.
 
@@ -868,6 +867,7 @@ Protokolle:
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
 - **EFS-Dateien** und Dateien, die nur in der Cloud liegen (OneDrive), werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
+- **Weboberfläche:** für Bildschirme ab etwa 1100 Pixel Breite. Eine Ansicht für Handys ist nicht geplant.
 - **Speicherziele:** Ordner und eingehängte Freigaben; kein S3 / unveränderlicher Speicher.
 - **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).
 - Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk, also etwa 1 GB je 10 TB Repository bei 1 MB mittlerer Chunk-Größe). Die SQLite-Datenbank genügt auch für viele Rechner: Mit 200 Rechnern und einem halben Jahr Verlauf antwortet jede Abfrage der Oberfläche in unter 0,1 Sekunden, mit 1000 meist in unter 0,5 Sekunden (gemessen mit gespielten Rechnern).

@@ -143,12 +143,12 @@ pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
         let host = t.online && t.can("image_vm") && t.has_network(&x.recovery_switch) && o.volume.is_empty() && !x.keep_mac;
         ensure!(
             host && (1..=64).contains(&x.cpus) && (2048..=1 << 20).contains(&x.memory_mib),
-            "Image-VM benötigt ein Wiederherstellungsnetz des Zielhosts, 1–64 CPUs und 2048–1048576 MiB RAM"
+            "Image-VM benötigt ein Wiederherstellungsnetz des Zielhosts, 1–64 CPUs und 2048–1048576 MB RAM"
         );
         check_vlan(x.recovery_vlan)?;
         ensure!(x.recovery_vlan == 0 || !t.is("vmware"), "Bei ESXi legt die Portgruppe das VLAN fest");
         if let Some(most) = t.most_memory() {
-            ensure!(x.memory_mib <= most, "Auf {} sind höchstens {} MiB Arbeitsspeicher für die VM möglich", t.host, most);
+            ensure!(x.memory_mib <= most, "Auf {} sind höchstens {} MB Arbeitsspeicher für die VM möglich", t.host, most);
         }
     } else {
         ensure!(x.recovery_switch.is_empty() && x.recovery_vlan == 0, "Wiederherstellungsnetz nur für Images");

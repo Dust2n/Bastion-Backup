@@ -218,6 +218,7 @@ export function demo(): Data {
     kind: "image",
     plan_id: 1,
     plan_name: "Nacht-Backup",
+    storage_id: 2,
     verified: i % 3 ? 0 : t - i * 320,
     note: i === 1 ? "Vor dem Update" : "",
     verify_ok: i !== 6,

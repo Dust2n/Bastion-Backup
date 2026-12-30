@@ -1,6 +1,7 @@
 import { start, titled } from "./app.mjs";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 let app, browser, origin;
 before(async () => {
@@ -377,6 +378,73 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
+    "Zusatzseiten: genau ein Reiter ist ausgewählt",
+    "admin",
+    async ({ p, page }) => {
+      // Die Zusatzseiten bindet sonst der Server ein
+      await p.route("**/ext/*", async (route) => {
+        const name = new URL(route.request().url()).pathname.slice(5);
+        const file = new URL(
+          "../../internal/server/webext/" + name,
+          import.meta.url,
+        );
+        await route.fulfill({
+          contentType: name.endsWith(".css") ? "text/css" : "text/javascript",
+          body: await readFile(file),
+        });
+      });
+      await p.addStyleTag({ url: "/ext/ext.css" });
+      await p.addScriptTag({ url: "/ext/main.js", type: "module" });
+      const chosen = async (name) => {
+        await p
+          .locator('.tabs [aria-selected="true"]', { hasText: titled(name) })
+          .waitFor();
+        assert.deepEqual(
+          await p.locator('.tabs [aria-selected="true"]').allInnerTexts(),
+          [name],
+        );
+      };
+      const open = (name) => p.getByRole("tab", { name: titled(name) }).click();
+      await page("Backups");
+      for (const name of ["Tests", "Acronis-Import", "Liste", "Tests"]) {
+        await open(name);
+        await chosen(name);
+      }
+      await page("Verwaltung");
+      for (const name of [
+        "Agent-Verteilung",
+        "Allgemein",
+        "Netzwerk",
+        "Rettungssysteme",
+        "Netzwerk",
+        "Agent-Verteilung",
+        "Rettungssysteme",
+      ]) {
+        await open(name);
+        await chosen(name);
+      }
+      // Eine unlesbare Antwort darf das Formular nicht sperren
+      await p.route("**/api/rescue/upload", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<html>" }),
+      );
+      const form = p.locator(".ext form", {
+        has: p.locator('input[type="file"]'),
+      });
+      await form.locator("input").setInputFiles({
+        name: "a.zip",
+        mimeType: "application/zip",
+        buffer: Buffer.from("PK"),
+      });
+      const send = form.getByRole("button", { name: "Hochladen" });
+      await send.click();
+      await form.getByText("Unerwartete Antwort des Servers").waitFor();
+      assert.ok(await send.isEnabled());
+    },
+    {
+      "rescue-status": { ...answers["rescue-status"], data_dir: "/var/lib/b" },
+    },
+  );
+  flow(
     "Auf dem Host gelöschte VM: sichtbar, ohne Backup-Aktionen",
     "admin",
     async ({ p, click, page }) => {
@@ -431,27 +499,32 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       ],
     },
   );
-  flow(
-    "Die Zeile unter dem Balken wiederholt keine Werte der Tabelle",
-    "operator",
-    async ({ p, page }) => {
-      await page("Aktivitäten");
-      await p.getByRole("button", { name: "TEST-SSE" }).first().click();
-      const line = p.locator("dialog .current");
-      await line.waitFor();
-      assert.equal(await line.innerText(), "C: · 47000 Dateien");
-    },
-    {
-      event: {
-        ...event,
-        type: "restore_vm",
-        bytes: 11.3 * 2 ** 30,
-        total: 14.2 * 2 ** 30,
-        speed: 5e6,
-        message: "C: · 47000 Dateien · 11.3 GiB von 14.2 GiB · 18.5 MiB/s",
+  // Ältere Agents melden GiB mit Punkt
+  for (const [agent, sizes] of [
+    ["neuer Agent", "12,1 GB von 15,2 GB · 19,4 MB/s"],
+    ["älterer Agent", "11.3 GiB von 14.2 GiB · 18.5 MiB/s"],
+  ])
+    flow(
+      "Die Zeile unter dem Balken wiederholt keine Werte der Tabelle: " + agent,
+      "operator",
+      async ({ p, page }) => {
+        await page("Aktivitäten");
+        await p.getByRole("button", { name: "TEST-SSE" }).first().click();
+        const line = p.locator("dialog .current");
+        await line.waitFor();
+        assert.equal(await line.innerText(), "C: · 47000 Dateien");
       },
-    },
-  );
+      {
+        event: {
+          ...event,
+          type: "restore_vm",
+          bytes: 11.3 * 2 ** 30,
+          total: 14.2 * 2 ** 30,
+          speed: 5e6,
+          message: "C: · 47000 Dateien · " + sizes,
+        },
+      },
+    );
   flow(
     "Anzeige und Rechte eines Auditors",
     "viewer",
@@ -1095,21 +1168,53 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       sent("POST agents/2/merge", {});
       // Der SID-Hinweis lässt sich schließen, in den Details bleibt er
       const sid = p.locator(".notices").getByText("Dieselbe Windows-SID");
-      await click("Hinweis schließen");
+      const closeOf = (note) =>
+        notes
+          .filter({ has: note })
+          .getByRole("button", { name: "Hinweis schließen" })
+          .click();
+      await closeOf(p.getByText("Dieselbe Windows-SID"));
       await sid.waitFor({ state: "detached" });
       await p.reload();
       await p.locator(".notices .note").first().waitFor();
       assert.equal(await sid.count(), 0);
+      // Ebenso der Hinweis auf eine Kopie, auch bei gleichem Namen
+      const copy = p.locator(".notices").getByText("ist eine Kopie von alt");
+      await closeOf(p.getByText("ist eine Kopie von alt"));
+      await copy.waitFor({ state: "detached" });
+      await p.reload();
+      await p.locator(".notices .note").first().waitFor();
+      assert.equal(await copy.count(), 0);
       await p.locator("tr.system").getByText("host", { exact: true }).click();
       const detail = p.locator("dialog .note");
       await detail.getByText("Dieselbe Windows-SID haben auch").waitFor();
-      assert.match(await detail.innerText(), /linux1|kopie/);
+      assert.match(await detail.first().innerText(), /kopie/);
       await detail.getByRole("button", { name: "kopie" }).click();
       await detail.getByRole("button", { name: "host" }).waitFor();
+      await p.keyboard.press("Escape");
+      await p.locator("tr.system").getByText("alt", { exact: true }).click();
+      await detail.getByText("Kopien dieses Systems").waitFor();
+      await detail.getByRole("button", { name: "host" }).click();
+      await detail.getByText("Dieses System ist eine Kopie von").waitFor();
+      // Die Kopie mit derselben SID steht nur im Hinweis zur SID
+      assert.equal(await detail.count(), 2);
+      await detail.getByRole("button", { name: "alt" }).waitFor();
     },
     {
+      "agents/1": {
+        ...answers["agents/1"],
+        clones: {
+          clone_of: { id: "8", hostname: "alt", hardware: "Muster AG" },
+          clones: [{ id: "2", hostname: "kopie", hardware: "" }],
+        },
+      },
+      "agents/8": {
+        ...answers["agents/1"],
+        clones: { clones: [{ id: "1", hostname: "host", hardware: "" }] },
+      },
       agents: [
         ...answers.agents,
+        { id: "8", hostname: "alt", os: "linux", online: true, ips: [] },
         {
           id: "9",
           hostname: "esx",
@@ -1192,7 +1297,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await words("etwas anderes");
       await click("Exportieren");
       await p.getByText("stimmen nicht überein").waitFor();
-      await p.getByLabel("Ziel").selectOption("folder");
+      await p.locator("dialog").getByLabel("Ziel").selectOption("folder");
       await p.locator("[name=folder]").fill("/mnt/usb");
       await words(secret);
       await click("Exportieren");
@@ -1989,5 +2094,74 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       assert.equal(await p.getByLabel("Server-Update (.deb)").count(), 0);
     },
     { "server-update": update },
+  );
+  const twins = ["10.0.0.7", "10.0.0.8"].map((ip, i) => ({
+    ...answers.agents[1],
+    id: "t" + i,
+    hostname: "zwilling",
+    ips: [ip],
+    last_backup: old,
+  }));
+  flow(
+    "Gleichnamige Systeme, Backups je Speicherziel und Meldung mit Reiter",
+    "admin",
+    async ({ p, page, click, menu }) => {
+      await page("Backups");
+      // Auswahl und Liste nennen bei gleichem Namen die Adresse
+      await p.getByRole("button", { name: "zwilling · 10.0.0.8" }).waitFor();
+      await click("Wiederherstellen");
+      const names = await p
+        .locator("dialog select option")
+        .evaluateAll((all) => all.map((o) => o.textContent));
+      assert.ok(names.includes("zwilling · 10.0.0.7"), names.join());
+      assert.ok(names.includes("linux1"), names.join());
+      await p.keyboard.press("Escape");
+      await page("Speicher");
+      await menu("Ziel 2", "Backups anzeigen");
+      await p.getByRole("button", { name: "zwilling · 10.0.0.8" }).waitFor();
+      assert.equal(await p.locator("tbody tr").count(), 1);
+      await p.getByLabel("Speicherziel").selectOption("1");
+      await p.getByRole("button", { name: "linux1", exact: true }).waitFor();
+      assert.equal(await p.locator("tbody tr").count(), 1);
+      await p.getByLabel("Speicherziel").selectOption("");
+      await p.locator("tbody tr").nth(1).waitFor();
+      await p.getByLabel("Prüfstatus").selectOption("keep");
+      await p.getByText("Keine Treffer.").waitFor();
+      await page("Verwaltung/Zu erledigen");
+      await p.getByText(/Server-Backup ist nicht eingerichtet/).click();
+      await p.getByRole("heading", { name: "Server-Backup" }).waitFor();
+    },
+    {
+      agents: [...answers.agents, ...twins],
+      snapshots: [
+        { ...snapshot, storage_id: 1 },
+        {
+          ...snapshot,
+          id: "s2",
+          agent_id: "t1",
+          hostname: "zwilling",
+          storage_id: 2,
+        },
+      ],
+      dashboard: {
+        ...answers.dashboard,
+        warnings: [
+          "Das Server-Backup ist nicht eingerichtet. Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.",
+        ],
+      },
+    },
+  );
+  flow(
+    "Ohne Verbindung eine deutsche Meldung",
+    "admin",
+    async ({ p, page, menu }) => {
+      await page("Aufträge");
+      await p.route("**/api/plans/4", (route) => route.abort());
+      await menu("Nachts", "Zeitplan anhalten");
+      await p
+        .getByRole("status")
+        .getByText("Keine Verbindung zum Server.")
+        .waitFor();
+    },
   );
 });

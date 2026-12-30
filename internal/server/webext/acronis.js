@@ -1,10 +1,10 @@
 // Backups › Acronis-Import: Speicherorte mit .tibx-Archiven
 // durchsuchen und einzelne Zeitpunkte als Backup oder neue VM übernehmen.
 import { h, api, state, note, field, check, block, fold, actions, grid, options, jobState, openJob, table, button, dialog, confirm, form, toast } from './ui.js';
-import { bytes, when, networks, volumesText, collectArchives, placeFor } from './logic.js';
+import { bytes, when, networks, volumesText, collectArchives, placeFor, distinct } from './logic.js';
 
 const kinds = { full: 'Vollständig', incremental: 'Inkrementell', differential: 'Differenziell' };
-const hostname = (a) => a.hostname + (a.online ? '' : ' (offline)');
+const hostname = (a, all) => distinct(a, all) + (a.online ? '' : ' (offline)');
 const byName = (a, b) => (a.hostname || '').localeCompare(b.hostname || '', 'de');
 const machines = (agents) => agents.filter((a) => !a.removed && !a.vm && !a.proxy).sort(byName);
 
@@ -17,7 +17,7 @@ function sourceDialog(s, readers, reload) {
   const d = dialog(s ? 'Speicherort bearbeiten' : 'Speicherort hinzufügen', form([
     field('Ordner oder Freigabe', h('input', { name: 'path', required: true, value: s?.path || '', placeholder: '\\\\nas\\acronis' }), 'Hier liegen die .tibx-Archive. Unterordner werden mit durchsucht.'),
     field('Name', h('input', { name: 'name', value: s?.name || '', placeholder: 'z. B. Acronis-NAS' })),
-    field('Gelesen von', h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a)]), s?.agent_id)), 'Windows-System mit Bastion-Agent und Acronis-Agent (Cyber Protect).'),
+    field('Gelesen von', h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a, readers)]), s?.agent_id)), 'Windows-System mit Bastion-Agent und Acronis-Agent (Cyber Protect).'),
     access,
   ], s ? 'Speichern' : 'Hinzufügen und durchsuchen', async (v) => {
     await api(s ? 'acronis/' + s.id : 'acronis', s ? 'PUT' : 'POST', v);
@@ -40,10 +40,10 @@ function fileDialog(agents, readers) {
   sync();
   const name = h('input', { name: 'hostname', placeholder: 'Leer = Name aus dem Backup' });
   const nameField = field('Name', name);
-  const target = h('select', { name: 'target', onchange: () => { nameField.hidden = !!target.value; } }, options([['', 'Neues System'], ...machines(agents).map((a) => [a.id, a.hostname])]));
+  const target = h('select', { name: 'target', onchange: () => { nameField.hidden = !!target.value; } }, options([['', 'Neues System'], ...machines(agents).map((a) => [a.id, distinct(a, agents)])]));
   const d = dialog('Einzelne Datei importieren', form([
     field('Quelle', mode), tibx, vhdx,
-    field('Gelesen von', h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a)])))),
+    field('Gelesen von', h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a, readers)])))),
     grid(field('Gehört zu', target), nameField),
     field('Zeitpunkt des Backups', h('input', { type: 'datetime-local', name: 'time' }), 'Leer = Zeitpunkt aus dem Archiv, bei VHDX jetzt.'),
   ], 'Importieren', async (v) => {
@@ -88,7 +88,7 @@ async function importDialog(e, agents) {
   const name = h('input', { name: 'hostname', required: true, value: e.name });
   const nameField = field('Name', name);
   const target = h('select', { name: 'target', onchange: () => { nameField.hidden = !!target.value; name.required = !target.value; } },
-    options([['', 'Neues System'], ...machines(agents).map((a) => [a.id, a.hostname + (a.imported ? ' (importiert)' : '')])], e.target));
+    options([['', 'Neues System'], ...machines(agents).map((a) => [a.id, distinct(a, agents) + (a.imported ? ' (importiert)' : '')])], e.target));
   nameField.hidden = !!target.value;
   name.required = !target.value;
   const vm = vmFields(e.name, targets);

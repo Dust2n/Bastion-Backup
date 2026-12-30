@@ -8,7 +8,7 @@ use crate::state::{Server, lock};
 use crate::tasks::Task;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::layout::{self, image_disks};
-use bastion_core::model::{ChunkReader, Id, Snapshot, nullable, read_tree};
+use bastion_core::model::{ChunkReader, Id, Kind, Snapshot, nullable, read_tree};
 use bastion_core::store::{self, Store};
 use rusqlite::ToSql;
 use serde::Deserialize;
@@ -16,18 +16,25 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+/// Name des gesicherten Systems. Ist es aus Bastion entfernt, steht er noch im Backup.
+pub const HOST: &str = "COALESCE(NULLIF(a.hostname,''),NULLIF(json_extract(s.data,'$.hostname'),''),'?')";
+
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Value>> {
     let sql = format!(
-        "SELECT s.id,s.agent_id,COALESCE(a.hostname,'?'),s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,
-         s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until,s.note
+        "SELECT s.id,s.agent_id,{HOST},s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,
+         s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until,s.note,s.storage_id
          FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN plans p ON p.id=s.plan_id {filter} ORDER BY s.time DESC LIMIT {limit}"
     );
+    // 0 heißt: auf dem Standardziel
+    let standard = s.default_storage().unwrap_or(0);
     Ok(s.db.rows(&sql, args, |r| {
         let text = |i| r.get::<_, String>(i);
         let int = |i| r.get::<_, i64>(i);
+        let storage = Some(int(17)?).filter(|id| *id != 0).unwrap_or(standard);
         Ok(json!({"id": text(0)?, "agent_id": text(1)?, "hostname": text(2)?, "plan_id": int(3)?, "plan_name": text(4)?, "time": int(5)?,
             "kind": text(6)?, "files": int(7)?, "bytes": int(8)?, "new_bytes": int(9)?, "keep": r.get::<_, bool>(10)?, "verified": int(11)?,
-            "verify_ok": r.get::<_, bool>(12)?, "verify_msg": text(13)?, "imported": text(14)?, "locked_until": int(15)?, "note": text(16)?}))
+            "verify_ok": r.get::<_, bool>(12)?, "verify_msg": text(13)?, "imported": text(14)?, "locked_until": int(15)?, "note": text(16)?,
+            "storage_id": storage}))
     })?)
 }
 
@@ -171,8 +178,8 @@ pub fn verify(s: &App, r: &Req, u: &User) -> Reply {
 /// Liest eine Sicherung ganz, wie eine Wiederherstellung es täte. Bei einem
 /// geplanten Test stehen Rechner und Umfang dabei.
 pub fn start_verify(s: &App, snapshot: &str, by: &str, source: &str, scope: &str) -> Result<i64> {
-    let sql = "SELECT COALESCE(a.hostname,'?') FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0";
-    let host: String = s.db.get(sql, [snapshot])?.context("Backup nicht gefunden")?;
+    let sql = format!("SELECT {HOST} FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0");
+    let host: String = s.db.get(&sql, [snapshot])?.context("Backup nicht gefunden")?;
     let params = json!({"snapshot": snapshot, "hostname": host, "source": source, "vm": scope});
     let task = Task::new(s, 0, "verify", &params, by, &format!("Prüfung von {host} wartet"), snapshot)?;
     let (s, snapshot) = (s.clone(), snapshot.to_owned());
@@ -200,14 +207,30 @@ impl Contents {
         let mut all = Self { ids: HashSet::new(), boot: HashMap::new() };
         for v in &snap.volumes {
             all.ids.extend(&v.tree);
-            let read = read_tree(ChunkReader::new(&v.tree, |id| store.get(id)), |n| {
+            let tree = || ChunkReader::new(&v.tree, |id| store.get(id));
+            let mut links: HashMap<String, Vec<String>> = HashMap::new();
+            let mut read = read_tree(tree(), |n| {
                 all.ids.extend(&n.chunks);
                 let path = n.path.to_lowercase();
                 if boot_file(&path) {
-                    all.boot.insert(path, n.size);
+                    if n.kind == Kind::Hardlink {
+                        links.entry(n.link).or_default().push(path);
+                    } else {
+                        all.boot.insert(path, n.size);
+                    }
                 }
                 Ok(())
             });
+            // Windows 11 25H2 und Server 2025 verknüpfen winload.efi. Die
+            // Größe steht nur bei der Datei, auf die der Eintrag zeigt.
+            if read.is_ok() && !links.is_empty() {
+                read = read_tree(tree(), |n| {
+                    if n.kind == Kind::File {
+                        all.boot.extend(links.remove(&n.path).into_iter().flatten().map(|path| (path, n.size)));
+                    }
+                    Ok(())
+                });
+            }
             if read.is_err() {
                 there(store)?;
             }
@@ -340,6 +363,7 @@ fn boot_check(os: &str, files: &HashMap<String, i64>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bastion_core::model::Volume;
 
     #[test]
     fn boot_files() {
@@ -348,6 +372,41 @@ mod tests {
         assert!(boot_check("windows", &files(&[HIVE, LOADER[0]])).unwrap_err().to_string().contains("ntoskrnl"));
         assert!(boot_check("linux", &files(&["etc/fstab", "vmlinuz-6.1"])).is_ok());
         assert!(boot_check("linux", &files(&["etc/fstab"])).is_err());
+    }
+
+    #[test]
+    fn host_of_removed_system() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            r#"CREATE TABLE agents(id TEXT, hostname TEXT); CREATE TABLE snapshots(id INTEGER, agent_id TEXT, data TEXT);
+            INSERT INTO agents VALUES('a','neu'),('b','');
+            INSERT INTO snapshots VALUES(1,'a','{"hostname":"alt"}'),(2,'weg','{"hostname":"pc7"}'),(3,'b','{"hostname":"pc8"}'),(4,'weg','{}');"#,
+        )
+        .unwrap();
+        let sql = format!("SELECT {HOST} FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id ORDER BY s.id");
+        let names: Vec<String> = c.prepare(&sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(names, ["neu", "pc7", "pc8", "?"]);
+    }
+
+    #[test]
+    fn linked_boot_files() {
+        let dir = std::env::temp_dir().join(format!("bastion-links-{}", std::process::id()));
+        let store = Store::open(&dir, &[7; 32]).unwrap();
+        let check = |target: &str| {
+            let tree = [
+                json!({"p": "Windows/System32/Boot/winload.efi", "t": "f", "s": 9}),
+                json!({"p": "Windows/System32/config/SYSTEM", "t": "f", "s": 9}),
+                json!({"p": "Windows/System32/ntoskrnl.exe", "t": "f", "s": 9}),
+                json!({"p": "Windows/System32/winload.efi", "t": "h", "l": target}),
+            ];
+            let id = store.put(tree.map(|n| format!("{n}\n")).concat().as_bytes()).unwrap();
+            let volumes = vec![Volume { key: "C:".into(), tree: vec![id], ..Volume::default() }];
+            let snap = Snapshot { volumes, ..Snapshot::default() };
+            boot_check("windows", &Contents::of(&snap, &store).unwrap().boot)
+        };
+        assert!(check("Windows/System32/Boot/winload.efi").is_ok());
+        assert!(check("Windows/fehlt").unwrap_err().to_string().contains("winload"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

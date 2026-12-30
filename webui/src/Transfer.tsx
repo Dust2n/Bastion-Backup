@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { server } from "./api";
 import { useApp, useRun } from "./app";
 import type { Volumes } from "./actions";
-import { date, size, type Snapshot } from "./model";
+import { date, distinct, size, type Snapshot } from "./model";
 import { Field, Form, Modal, Note } from "./ui";
 
 // Eine Sicherung als verschlüsselte Datei: für Rechner ohne Verbindung zum
@@ -154,11 +154,13 @@ export function ImportDialog() {
         <Field label="System">
           <select name="target">
             <option value="">Automatisch zuordnen</option>
-            {d.agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.hostname}
-              </option>
-            ))}
+            {d.agents
+              .filter((a) => !a.parentId)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {distinct(a, d.agents)}
+                </option>
+              ))}
           </select>
         </Field>
         {percent >= 0 && (

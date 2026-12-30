@@ -98,3 +98,14 @@ export function route(hash) {
   const [page, tab = ''] = t.split('/');
   return { page, tab };
 }
+
+// Name in Auswahllisten. Heißen mehrere Systeme gleich, steht die Adresse
+// dabei, bei gleicher Adresse der letzte Kontakt (wie distinct() in model.ts)
+export function distinct(a, all) {
+  const twins = all.filter((x) => x.hostname === a.hostname && x.id !== a.id);
+  if (!twins.length) return a.hostname;
+  const own = a.ips?.[0];
+  const parts = [a.hostname, own];
+  if ((!own || twins.some((x) => x.ips?.[0] === own)) && a.last_seen) parts.push('zuletzt ' + when(a.last_seen));
+  return parts.filter(Boolean).join(' · ');
+}

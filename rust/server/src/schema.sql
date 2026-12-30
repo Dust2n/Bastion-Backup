@@ -1,4 +1,4 @@
--- Gleich mit internal/server/db.go: Beide Server lesen dieselbe Datenbank.
+-- Baut auf der Datenbank der Go-Version 0.7.0 auf, sie wird übernommen.
 CREATE TABLE IF NOT EXISTS agents(
   id TEXT PRIMARY KEY, hostname TEXT, os TEXT, os_version TEXT DEFAULT '', arch TEXT, version TEXT,
   ips TEXT DEFAULT '[]', macs TEXT DEFAULT '[]', secret_hash TEXT, grp TEXT DEFAULT '', layout TEXT DEFAULT '',
