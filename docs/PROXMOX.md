@@ -49,7 +49,7 @@ sind die Platten der VMs auf LVM-Thin, ZFS oder Ceph: Dafür ein VM-Backup einri
 Das Protokoll des Backups nennt jeden Speicher, der fehlt.
 
 Nach der Wiederherstellung gibt es den Thin-Pool (`local-lvm`) nicht mehr, das
-Wurzeldateisystem belegt den freien Platz. Die VMs deshalb auf `local` oder
+Wurzeldateisystem belegt den Platz, bis auf ein Sechstel für Snapshots. Die VMs deshalb auf `local` oder
 einen neu angelegten Speicher wiederherstellen.
 
 Getestet (22.12.2026, 0.6.0) mit Proxmox VE 9.3 auf ext4/LVM: Das Abbild startet
