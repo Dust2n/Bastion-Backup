@@ -73,6 +73,9 @@ const LATER: &[&str] = &[
     "UPDATE jobs SET message='Wartet auf Rettungsmedium' WHERE type='restore_image' AND message LIKE 'Wartet auf Rettungsmedium (Code %'",
     // Bis 0.8.0+rc9 galt ein Backup als fehlerhaft, wenn bei der Prüfung nur sein Speicherort fehlte
     "UPDATE snapshots SET verified=0,verify_msg='' WHERE verify_ok=0 AND damaged=0 AND verify_msg LIKE 'Speicherort nicht verfügbar%'",
+    // Bis 0.8.0+rc24 galt winload.efi als harte Verknüpfung (Windows 11 25H2, Server 2025) als fehlend
+    "UPDATE snapshots SET verified=0,verify_msg='' WHERE verify_ok=0 AND damaged=0
+     AND verify_msg='Windows-Startdateien fehlen im Backup: windows/system32/winload.efi'",
     // Bis 0.8.0+rc21 las die Prüfung jede Woche das neueste Backup jedes Rechners ganz
     "INSERT OR IGNORE INTO settings(key,value) SELECT 'check_days','0' FROM settings WHERE key='verify_days' AND value='0'",
     "DELETE FROM settings WHERE key IN ('verify_days','scrub_time')",

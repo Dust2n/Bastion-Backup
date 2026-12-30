@@ -8,7 +8,7 @@ use crate::state::{Server, lock};
 use crate::tasks::Task;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::layout::{self, image_disks};
-use bastion_core::model::{ChunkReader, Id, Snapshot, nullable, read_tree};
+use bastion_core::model::{ChunkReader, Id, Kind, Snapshot, nullable, read_tree};
 use bastion_core::store::{self, Store};
 use rusqlite::ToSql;
 use serde::Deserialize;
@@ -200,14 +200,30 @@ impl Contents {
         let mut all = Self { ids: HashSet::new(), boot: HashMap::new() };
         for v in &snap.volumes {
             all.ids.extend(&v.tree);
-            let read = read_tree(ChunkReader::new(&v.tree, |id| store.get(id)), |n| {
+            let tree = || ChunkReader::new(&v.tree, |id| store.get(id));
+            let mut links: HashMap<String, Vec<String>> = HashMap::new();
+            let mut read = read_tree(tree(), |n| {
                 all.ids.extend(&n.chunks);
                 let path = n.path.to_lowercase();
                 if boot_file(&path) {
-                    all.boot.insert(path, n.size);
+                    if n.kind == Kind::Hardlink {
+                        links.entry(n.link).or_default().push(path);
+                    } else {
+                        all.boot.insert(path, n.size);
+                    }
                 }
                 Ok(())
             });
+            // Windows 11 25H2 und Server 2025 verknüpfen winload.efi. Die
+            // Größe steht nur bei der Datei, auf die der Eintrag zeigt.
+            if read.is_ok() && !links.is_empty() {
+                read = read_tree(tree(), |n| {
+                    if n.kind == Kind::File {
+                        all.boot.extend(links.remove(&n.path).into_iter().flatten().map(|path| (path, n.size)));
+                    }
+                    Ok(())
+                });
+            }
             if read.is_err() {
                 there(store)?;
             }
@@ -340,6 +356,7 @@ fn boot_check(os: &str, files: &HashMap<String, i64>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bastion_core::model::Volume;
 
     #[test]
     fn boot_files() {
@@ -348,6 +365,27 @@ mod tests {
         assert!(boot_check("windows", &files(&[HIVE, LOADER[0]])).unwrap_err().to_string().contains("ntoskrnl"));
         assert!(boot_check("linux", &files(&["etc/fstab", "vmlinuz-6.1"])).is_ok());
         assert!(boot_check("linux", &files(&["etc/fstab"])).is_err());
+    }
+
+    #[test]
+    fn linked_boot_files() {
+        let dir = std::env::temp_dir().join(format!("bastion-links-{}", std::process::id()));
+        let store = Store::open(&dir, &[7; 32]).unwrap();
+        let check = |target: &str| {
+            let tree = [
+                json!({"p": "Windows/System32/Boot/winload.efi", "t": "f", "s": 9}),
+                json!({"p": "Windows/System32/config/SYSTEM", "t": "f", "s": 9}),
+                json!({"p": "Windows/System32/ntoskrnl.exe", "t": "f", "s": 9}),
+                json!({"p": "Windows/System32/winload.efi", "t": "h", "l": target}),
+            ];
+            let id = store.put(tree.map(|n| format!("{n}\n")).concat().as_bytes()).unwrap();
+            let volumes = vec![Volume { key: "C:".into(), tree: vec![id], ..Volume::default() }];
+            let snap = Snapshot { volumes, ..Snapshot::default() };
+            boot_check("windows", &Contents::of(&snap, &store).unwrap().boot)
+        };
+        assert!(check("Windows/System32/Boot/winload.efi").is_ok());
+        assert!(check("Windows/fehlt").unwrap_err().to_string().contains("winload"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
