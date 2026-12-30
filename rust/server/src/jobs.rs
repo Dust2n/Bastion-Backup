@@ -792,7 +792,7 @@ pub fn control(s: &App, r: &Req, u: &User) -> Reply {
             return fail(400, "Ungültige Bandbreite");
         }
         s.db.exec("UPDATE jobs SET kbps=? WHERE id=?", (k, id))?;
-        s.db.audit(&u.name, "job_limit", &format!("{id}: {k} KiB/s"));
+        s.db.audit(&u.name, "job_limit", &format!("{id}: {}/s", human(k * 1024)));
     }
     s.publish_job(id);
     ok()
@@ -824,7 +824,7 @@ mod tests {
         assert_eq!(last_part("C:\\Daten\\Büro\\"), "Büro");
         assert_eq!(last_part("/srv/daten"), "daten");
         assert_eq!(short(&"ä".repeat(40)).chars().count(), 32);
-        assert_eq!(human(5 << 30), "5 GiB");
+        assert_eq!(human(5 << 30), "5,4 GB");
         assert_eq!(parse_mac("00-1a:2B-3c-4d-5e"), Some([0, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e]));
         assert_eq!(parse_mac("00:11:22"), None);
     }

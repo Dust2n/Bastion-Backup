@@ -149,7 +149,7 @@ Danach:
 
 1. Einen eigenen DNS-Namen wie `backup.firma.local` auf die Server-IP zeigen lassen. Für Agents und Rettungsmedien die bisherige Adresse beibehalten.
 2. Ein Zertifikat für Serverauthentifizierung mit diesem DNS-Namen im SAN ausstellen lassen. Als PFX oder P12 mit privatem Schlüssel und Zwischenzertifikaten exportieren. Die Clients müssen der ausstellenden CA vertrauen.
-3. Über eine geprüfte HTTPS-Verbindung am Bastion-Server als Administrator anmelden. Unter **Verwaltung → Zertifikate** den Namen ohne Port eingeben, Datei auswählen (maximal 1 MiB) und Passwort eingeben. **Zertifikat prüfen** zeigt die Vorschau. Nach **Zertifikat übernehmen** gilt es für neue Verbindungen zu diesem Namen, etwa `https://backup.firma.local:8443`.
+3. Über eine geprüfte HTTPS-Verbindung am Bastion-Server als Administrator anmelden. Unter **Verwaltung → Zertifikate** den Namen ohne Port eingeben, Datei auswählen (maximal 1 MB) und Passwort eingeben. **Zertifikat prüfen** zeigt die Vorschau. Nach **Zertifikat übernehmen** gilt es für neue Verbindungen zu diesem Namen, etwa `https://backup.firma.local:8443`.
 4. Das Webzertifikat lässt sich dort ersetzen und entfernen. Bastion speichert den privaten Schlüssel verschlüsselt in der Datenbank. Das Importpasswort wird verworfen. Bei TLS-Terminierung an einem Reverse Proxy verwaltet der Proxy das sichtbare Zertifikat.
 
 Das Standardzertifikat in `tls/cert.pem` und `tls/key.pem` bleibt für die IP und andere Namen aktiv. Bereits verteilte Agents prüfen dessen Fingerabdruck.
@@ -684,14 +684,14 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 
 Unter **Backups → Tests** wählen Administratoren System und Testart. Jede Testart hat einen eigenen Verlauf und Zeitplan. Die Datenprüfung liest das neueste Backup der gewählten Art vollständig und prüft die Prüfsummen auf dem Bastion-Server. Sie schreibt keine Dateien zurück und bestätigt keinen Systemstart. Bei Host-Backups steht der Starttest am jeweiligen Gast zur Verfügung.
 
-Für **Systemabbild starten** benötigt der Testhost zusätzlich ein Rettungsnetz mit DHCP und Zugriff auf Bastion sowie das passende Rettungsmedium. Nur während der Wiederherstellung hat das Rettungssystem Netzwerkzugriff. Vor dem Start des wiederhergestellten Systems entfernt der Agent das Rettungsmedium und alle Netzwerkkarten. Die Testkopie bekommt zwei CPUs und 2 GiB RAM für Linux oder 4 GiB für Windows.
+Für **Systemabbild starten** benötigt der Testhost zusätzlich ein Rettungsnetz mit DHCP und Zugriff auf Bastion sowie das passende Rettungsmedium. Nur während der Wiederherstellung hat das Rettungssystem Netzwerkzugriff. Vor dem Start des wiederhergestellten Systems entfernt der Agent das Rettungsmedium und alle Netzwerkkarten. Die Testkopie bekommt zwei CPUs und 2 GB RAM für Linux oder 4 GB für Windows.
 
 ### Isolierter VM-Starttest
 
 Unter **Backups → Tests** („VM starten“) können Administratoren das neueste Backup eines Gasts einmalig, täglich oder an einem Wochentag prüfen. Die Uhrzeit gilt in der angezeigten Serverzeitzone. Der Test folgt der VM-ID auch nach Umbenennungen.
 
 1. Einen Online-Testhost mit aktualisiertem Agent auswählen. Für Proxmox zusätzlich den Plattenspeicher festlegen. Hyper-V verwendet den lokalen Standardpfad ohne Clusterrolle.
-2. **Jetzt testen** oder **Zeitplan anlegen** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GiB Reserve.
+2. **Jetzt testen** oder **Zeitplan anlegen** wählen. Prüfen, ob genug Platz für den virtuellen Umfang der Testplatten und den Startspeicher der VM verfügbar ist. Der Agent verlangt jeweils 1 GB Reserve.
 3. Der Agent stellt die gesicherten Platten in einer neuen VM mit zufälligem Namen unter `btest-` ohne Netzwerkkarten wieder her. Nach dem Start wartet er höchstens fünf Minuten auf eine Antwort des QEMU-Gastagenten oder den Hyper-V-Heartbeat. Ein fehlender Gastdienst kann auch bei einem laufenden Betriebssystem zu einem negativen Ergebnis führen. Anwendungen und Netzwerkdienste werden dabei nicht geprüft.
 4. Der Agent entfernt die Testkopie nach dem Versuch auch bei Abbruch oder Fehler. Nach einem Ausfall des Hosts oder des Agents den im Protokoll genannten Namen und die Testplatten kontrollieren. Status und Protokoll stehen unter **Aktivitäten**.
 
@@ -870,6 +870,7 @@ Protokolle:
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
 - **EFS-Dateien** und Dateien, die nur in der Cloud liegen (OneDrive), werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
 - **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
+- **Weboberfläche:** für Bildschirme ab etwa 1100 Pixel Breite. Eine Ansicht für Handys ist nicht geplant.
 - **Speicherziele:** Ordner und eingehängte Freigaben; kein S3 / unveränderlicher Speicher.
 - **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).
 - Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk, also etwa 1 GB je 10 TB Repository bei 1 MB mittlerer Chunk-Größe). Die SQLite-Datenbank genügt auch für viele Rechner: Mit 200 Rechnern und einem halben Jahr Verlauf antwortet jede Abfrage der Oberfläche in unter 0,1 Sekunden, mit 1000 meist in unter 0,5 Sekunden (gemessen mit gespielten Rechnern).

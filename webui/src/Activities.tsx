@@ -191,8 +191,8 @@ const step = (j: Job) =>
     .split(" · ")
     .filter(
       (x) =>
-        !(j.total && /^[\d.]+ [KMGT]?i?B von [\d.]+ [KMGT]?i?B$/.test(x)) &&
-        !(j.speed && /^[\d.]+ [KMGT]?i?B\/s$/.test(x)),
+        !(j.total && /^[\d.,]+ [KMGT]?i?B von [\d.,]+ [KMGT]?i?B$/.test(x)) &&
+        !(j.speed && /^[\d.,]+ [KMGT]?i?B\/s$/.test(x)),
     )
     .join(" · ");
 // Was gerade gelesen wird: Ordner und Dateiname, gekürzt wird der Ordner

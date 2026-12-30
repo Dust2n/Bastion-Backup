@@ -109,8 +109,9 @@ impl<'a> Build<'a> {
             let need = vm.disks.iter().map(part).sum::<i64>() + RESERVE;
             ensure!(
                 need > RESERVE && storage.free >= need,
-                "nicht genug Platz für die Testplatten: {} nötig mit 1 GiB Reserve, {} frei",
+                "nicht genug Platz für die Testplatten: {} nötig mit {} Reserve, {} frei",
                 human(need),
+                human(RESERVE),
                 human(storage.free)
             );
             host.check_memory(vm.memory_startup.max(1 << 30)).context("Test-VM")?;

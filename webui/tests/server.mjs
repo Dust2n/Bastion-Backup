@@ -499,27 +499,32 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       ],
     },
   );
-  flow(
-    "Die Zeile unter dem Balken wiederholt keine Werte der Tabelle",
-    "operator",
-    async ({ p, page }) => {
-      await page("Aktivitäten");
-      await p.getByRole("button", { name: "TEST-SSE" }).first().click();
-      const line = p.locator("dialog .current");
-      await line.waitFor();
-      assert.equal(await line.innerText(), "C: · 47000 Dateien");
-    },
-    {
-      event: {
-        ...event,
-        type: "restore_vm",
-        bytes: 11.3 * 2 ** 30,
-        total: 14.2 * 2 ** 30,
-        speed: 5e6,
-        message: "C: · 47000 Dateien · 11.3 GiB von 14.2 GiB · 18.5 MiB/s",
+  // Ältere Agents melden GiB mit Punkt
+  for (const [agent, sizes] of [
+    ["neuer Agent", "12,1 GB von 15,2 GB · 19,4 MB/s"],
+    ["älterer Agent", "11.3 GiB von 14.2 GiB · 18.5 MiB/s"],
+  ])
+    flow(
+      "Die Zeile unter dem Balken wiederholt keine Werte der Tabelle: " + agent,
+      "operator",
+      async ({ p, page }) => {
+        await page("Aktivitäten");
+        await p.getByRole("button", { name: "TEST-SSE" }).first().click();
+        const line = p.locator("dialog .current");
+        await line.waitFor();
+        assert.equal(await line.innerText(), "C: · 47000 Dateien");
       },
-    },
-  );
+      {
+        event: {
+          ...event,
+          type: "restore_vm",
+          bytes: 11.3 * 2 ** 30,
+          total: 14.2 * 2 ** 30,
+          speed: 5e6,
+          message: "C: · 47000 Dateien · " + sizes,
+        },
+      },
+    );
   flow(
     "Anzeige und Rechte eines Auditors",
     "viewer",
