@@ -72,7 +72,20 @@ function syncTabs(section, page, active) {
     const on = String(name === active);
     if (b.getAttribute('aria-selected') !== on) b.setAttribute('aria-selected', on);
   }
-  if (bar.hasAttribute('data-ext') !== !!active) bar.toggleAttribute('data-ext', !!active);
+  // Die Oberfläche hält bei einer Seite von hier ihren ersten Reiter für
+  // gewählt. Beim Zurückwechseln setzt sie ihn nicht neu, sie kennt ihn ja so.
+  const own = '[role=tab]:not([data-tab])';
+  const chosen = bar.querySelector(own + '[aria-selected=true]');
+  const before = bar.querySelector(own + '[data-before]');
+  if (active) {
+    if (!chosen) return;
+    before?.removeAttribute('data-before');
+    chosen.setAttribute('data-before', '');
+    chosen.setAttribute('aria-selected', 'false');
+  } else if (before) {
+    before.removeAttribute('data-before');
+    if (!chosen) before.setAttribute('aria-selected', 'true');
+  }
 }
 
 function sync() {

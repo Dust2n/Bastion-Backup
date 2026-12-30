@@ -108,9 +108,11 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
         request(s, "approval_off", "", "Freigabe durch eine zweite Person abschalten", u).code(409)?;
         return ok();
     }
-    let sql = "SELECT COALESCE(a.hostname,'?'),s.time,s.locked_until FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id
-        WHERE s.id=? AND s.deleted=0";
-    let row = s.db.row(sql, [&q.snapshot_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+    let sql = format!(
+        "SELECT {},s.time,s.locked_until FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND s.deleted=0",
+        crate::snapshots::HOST
+    );
+    let row = s.db.row(&sql, [&q.snapshot_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
     let Some((host, time, until)) = row else { return fail(404, "Backup nicht gefunden") };
     check_lock(until)?;
     let title = format!("Backup von {host} vom {} löschen", local(time, DATE));
