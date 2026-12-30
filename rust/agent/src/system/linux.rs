@@ -688,7 +688,7 @@ mod tests {
         let lvm = &d.partitions[2];
         assert_eq!((&*lvm.vg, &*lvm.children[0].label, &*lvm.children[0].role, lvm.children[0].used), ("vg", "root", "system", 7));
         assert_eq!((&*lvm.children[1].role, &*lvm.children[1].volume), ("swap", ""));
-        assert_eq!(m.not_included, ["LVM-Thin-Pool vg-pool (40 B)", "ZFS auf /dev/sdz4 (1 GiB)"]);
+        assert_eq!(m.not_included, ["LVM-Thin-Pool vg-pool (40 B)", "ZFS auf /dev/sdz4 (1,1 GB)"]);
         let keys: Vec<_> = super::super::sources(&m).into_iter().map(|s| s.key).collect();
         assert_eq!(keys, ["/boot/efi", "/"]);
     }

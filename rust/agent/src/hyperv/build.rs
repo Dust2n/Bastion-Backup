@@ -242,7 +242,7 @@ $missing = @({}, {}) | Where-Object {{ $_ -and $there -notcontains $_ }} | Selec
             let need: i64 = vm.disks.iter().map(|d| if d.data > 0 { d.data.min(d.size) } else { d.size }).sum();
             ensure!(need > 0, "Plattengröße fehlt");
             let (_, free) = file::space(&base)?;
-            ensure!(free as i64 >= need + RESERVE, "Speicher für Testplatten einschließlich 1 GiB Reserve fehlt");
+            ensure!(free as i64 >= need + RESERVE, "Speicher für Testplatten einschließlich {} Reserve fehlt", human(RESERVE));
             check_memory(vm.memory_startup)?;
         } else if !opt.recovery_switch.is_empty() {
             check_memory(vm.memory_startup)?;

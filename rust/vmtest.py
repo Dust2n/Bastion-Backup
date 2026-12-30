@@ -131,7 +131,7 @@ def new_vms(s):
     # Speicher und Arbeitsspeicher, wie sie ein einzelner Host meldet
     host = {**HYPERV, "cluster": "", "csvs": [], "storages": [{"name": "D:\\Hyper-V", "type": "NTFS", "free": 1 << 40}], "memory": 8 * GIB, "memory_max": 4 * GIB}
     sql("UPDATE agents SET vm_target=? WHERE id='hv'", json.dumps(host))
-    assert "höchstens 4096 MiB" in refused(400, s, "POST", url, on_hv)
+    assert "höchstens 4096 MB" in refused(400, s, "POST", url, on_hv)
     refused(400, s, "POST", url, {**on_hv, "memory_mib": 4096, "storage": "E:\\Hyper-V"})
     s.call("POST", url, {**on_hv, "memory_mib": 4096, "storage": "D:\\Hyper-V"})
     params = hv.job("restore_vm")["params"]
