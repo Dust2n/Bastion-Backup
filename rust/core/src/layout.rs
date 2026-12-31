@@ -19,6 +19,10 @@ pub struct Machine {
     /// Speicher, den ein Image nie enthält (LVM-Thin, ZFS), für das Protokoll.
     #[serde(skip)]
     pub not_included: Vec<String>,
+    /// Eingehängte Laufwerke, die nicht im Image sind. Ein wiederhergestelltes
+    /// System muss ohne sie starten.
+    #[serde(skip_serializing_if = "zero", deserialize_with = "nullable")]
+    pub missing: Vec<String>,
 }
 
 /// Bringt `/data/` und `f:\` in eine vergleichbare Form.
@@ -223,6 +227,19 @@ impl Disk {
         distribute(parts, size / MIB * MIB - table * MIB)
     }
 
+    /// Lag ein LVM auf mehreren Platten, sind hier alle seine Laufwerke auf
+    /// einer. Die neue soll sie in voller Größe aufnehmen.
+    fn grow(&mut self) {
+        for p in self.partitions.iter_mut().filter(|p| p.role == "lvm") {
+            let want = p.children.iter().filter(|c| !matches!(c.need(), Need::Nothing)).map(|c| align(c.size)).sum::<i64>() + 64 * MIB;
+            let more = want - p.size;
+            if more > 0 && p.children.iter().any(|c| !c.volume.is_empty()) {
+                p.size += more;
+                self.size += more;
+            }
+        }
+    }
+
     /// Kleinste Platte, auf die alles passt.
     pub fn required(&self) -> i64 {
         let need = |p: &Partition| match p.need() {
@@ -286,6 +303,7 @@ pub fn image_disks(s: &Snapshot) -> Result<Vec<Disk>> {
     for src in &layout.disks {
         let mut d = src.with_sizes(&sizes);
         d.system = false;
+        d.grow();
         let (mut included, mut esp) = (false, false);
         for p in src.partitions.iter().flat_map(Partition::all) {
             let odd = [&p.fs, &p.label, &p.typ].iter().any(|t| t.contains(['\r', '\n'])) || p.volume.contains("..");
@@ -374,6 +392,20 @@ mod tests {
         let s = snap("linux", &[("/", 0)], json!({"firmware": "bios", "disks": [{"style": "mbr", "size": 32 * GIB, "partitions": [pv]}]}));
         let d = image_disks(&s).unwrap();
         assert!(d.len() == 1 && d[0].system && d[0].size == 32 * GIB);
+    }
+
+    #[test]
+    fn lvm_from_two_disks() {
+        let lvs = json!([{"role": "system", "volume": "/", "size": 60 * GIB}, {"role": "data", "volume": "/srv", "size": 60 * GIB}]);
+        let pv = json!({"role": "lvm", "vg": "vg", "size": 31 * GIB, "children": lvs});
+        let s = snap(
+            "linux",
+            &[("/", 0), ("/srv", 0)],
+            json!({"firmware": "bios", "disks": [{"style": "mbr", "size": 32 * GIB, "partitions": [pv]}]}),
+        );
+        let d = &image_disks(&s).unwrap()[0];
+        let pv = &d.plan(d.size).unwrap()[0];
+        assert!(d.size >= 121 * GIB && pv.source.plan(pv.size).unwrap().iter().all(|lv| lv.size >= 60 * GIB));
     }
 
     #[test]

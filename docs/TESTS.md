@@ -34,6 +34,29 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 als VM von einem Hyper-V-Host, laufend gesichert, zurück nach Hyper-V und ESXi | ✅ anwendungskonsistent, 201 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Starttest auf ESXi: ESXi-VM | ✅ Antwort nach 15 Sekunden, Testkopie entfernt |
+| 31.12.2026 | 0.9.0 (Vorstand) | Starttest auf Hyper-V: ESXi-VM und Linux-Systemabbild | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi-VM mit eigenem Snapshot | ✅ klar abgelehnt, Snapshot unberührt |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 (UEFI, Secure Boot) als VM aus Proxmox nach ESXi und Hyper-V | ✅ startet, 201 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows mit BIOS und MBR, Systemabbild als VM nach ESXi und auf ein Hyper-V-Cluster (Generation 1) | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows mit UEFI und NVMe, Systemabbild als VM nach Proxmox | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM aus Proxmox nach Proxmox (mit MAC-Adresse) und Hyper-V | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM aus Proxmox mit dem Cloud-Kernel von Debian nach ESXi | ❌ startet, aber ohne Netz: Dem Kernel fehlt e1000e. Linux bekommt jetzt VMXNET3, danach ✅ auch als Systemabbild, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi: „Original ersetzen“ auf einem anderen Host mit MAC-Adresse, bei laufendem Original, Abbruch mitten im Zurückspielen | ✅ ersetzt, bei laufendem Original abgelehnt, nach dem Abbruch bleibt nichts zurück |
+| 31.12.2026 | 0.9.0 (Vorstand) | Debian 13 mit BIOS, MBR und LVM, Systemabbild als VM nach ESXi, Proxmox und auf ein Hyper-V-Cluster | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster, Nachtest: gedrosseltes Backup, Live-Migration nach 40 Sekunden, der alte Knoten las danach noch über 5 Minuten | ✅ Der Checkpoint blieb bis zum Ende des Lesens und war 25 Sekunden später weg. Zurückgespielt, Prüfsummen gleich. Ein von Hand angelegter Wiederherstellungsprüfpunkt blieb unangetastet und steht als Warnung am Backup |
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster: Backup direkt nach der Live-Migration | ✅ Nach 43 Sekunden lief es von selbst auf dem neuen Knoten |
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V: Agent mitten im Backup beendet | ✅ Checkpoint 17 Sekunden nach dem Neustart entfernt, Auftrag wiederholt |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi 7.0 U3 ohne vCenter: laufende VM voll und inkrementell gesichert, auf einen anderen Host zurück, Systemabbild als neue VM | ✅ Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi-Host mitten im Backup hart ausgeschaltet | ✅ Der Auftrag scheitert mit Ursache, das nächste Backup räumt Hilfs-VM und Snapshot weg. Bis zur Meldung vergehen 275 Sekunden, als offline gilt der Host nach 395 |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi nach Hyper-V-Cluster, ESXi nach Proxmox, Hyper-V nach Proxmox | ✅ Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 als Systemabbild, als hochverfügbare VM direkt auf ein CSV | ✅ 201 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Ubuntu mit ext4 direkt auf einer zweiten Platte, Systemabbild als VM nach Proxmox und ESXi | ✅ Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster aus drei Knoten (Windows Server 2025, S2D): VM voll und inkrementell gesichert, live umgezogen, als hochverfügbare VM auf das CSV zurückgespielt | ✅ Kette läuft auf dem neuen Knoten weiter, Clusterrolle online, 203 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe, Live-Migration mitten im Backup | ❌ Der Checkpoint blieb auf dem neuen Knoten stehen, das Backup meldete Erfolg. Behoben, Nachtest siehe oben |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe, Backup in den ersten 30 Sekunden nach der Live-Migration | ❌ Schlug auf dem alten Knoten fehl. Jetzt reiht der Server die VM auf dem neuen ein, mit `vmtest.py` ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Systemabbild als hochverfügbare VM direkt auf ein CSV, Rettungsnetz an einem Trunk-Switch mit VLAN | ✅ 1,1 GB in 2,5 Minuten, Live-Migration in 9 Sekunden, 201 Prüfsummen gleich |
 | 30.12.2026 | nach 0.8.0+rc24 | Echter Proxmox-Cluster: VM auf Ceph wiederhergestellt, 77,5 GiB in 10 Minuten | ✅ |
 | 30.12.2026 | nach 0.8.0+rc24 | Echter Proxmox-Cluster: Umzug einer VM auf einen anderen Knoten | ✅ richtig erkannt |
 | 27.12.2026 | nach 0.8.0+rc18 | Systemabbild Windows 11 (14,2 GiB) mit dem Linux-Rettungssystem als neue VM auf ESXi und Hyper-V | ✅ Rettungssystem nach 17 und 20 Sekunden verbunden, Windows startet auf beiden |
@@ -54,6 +77,18 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Windows über den Agent mit WinPE zurückgesetzt | ✅ 5:01 Minuten, 201 Prüfsummen gleich, keine Reste |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium ohne Netz: Rechner als Datei auf eine USB-Platte gesichert und auf eine leere Platte zurück | ✅ 58 Sekunden, startet, 201 Prüfsummen gleich, falsches Passwort gemeldet |
+| 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Debian 13 (BIOS, LVM) über den Agent zurückgesetzt | ✅ gelöschte Dateien wieder da, neue weg, keine Reste |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows mit BIOS und MBR auf eine kleinere Platte (120 auf 40 GB) | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows Server 2025 (UEFI, 100 GB) auf einen Rechner mit UEFI, Secure Boot und NVMe mit 32 GB | ✅ 5:46 Minuten, startet sofort, 201 Prüfsummen gleich, danach erneut gesichert |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit BIOS und SATA mit 120 GB | ✅ 5:30 Minuten, startet sofort mit MBR, 201 Prüfsummen gleich, C: nutzt die ganze Platte |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Ubuntu 24.04 mit ext4 direkt auf einer zweiten Platte und einem LVM über zwei Platten, zurück auf zwei leere Platten | ❌ Beide Datenplatten fehlten im Systemabbild ohne Hinweis. Behoben, danach ✅ Prüfsummen gleich, das System meldet `running`. Ein RAID nennt das Backup als nicht enthalten, der Start wartet nicht darauf |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Debian 13 mit BIOS, MBR und LVM auf einen Rechner mit BIOS und kleinerer Platte (20 auf 12 GB) | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit UEFI | ❌ scheiterte erst beim Bootloader, die Platte war schon gelöscht. Jetzt lehnt das Rettungssystem den Firmware-Wechsel bei Linux vorher ab, nachgetestet in beide Richtungen ✅ Platte unverändert |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Auf einer zweiten Platte liegt noch ein Teil der alten Volume-Gruppe | ✅ bricht ab, bevor etwas gelöscht wird, beide Platten unverändert |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM: Ubuntu 24.04 auf LVM, Windows 10, Windows 11, Windows Server 2016 (BIOS), 2019, 2022 und 2025 mit Code auf eine leere Platte | ✅ alle starten, Testdateien gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | `pxetest.py`: Start über das Netz mit BIOS, UEFI und Secure Boot | ✅ |
 | 30.12.2026 | nach 0.8.0+rc24 | Linux-Medium, KVM, UEFI: dieselbe Wiederherstellung von Ubuntu 24.04 auf LVM noch einmal | ✅ `/swap.img` neu angelegt (2 GiB), das System meldet `running`, 10 GiB in der Volume-Gruppe frei, LVM-Snapshot lässt sich anlegen |
 | 30.12.2026 | nach 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Windows Server 2025 und Windows 11 25H2 mit Code auf eine leere Platte | ✅ startet, Testdateien gleich |
 | 30.12.2026 | 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Ubuntu 24.04 auf LVM mit Code auf eine größere leere Platte mit anderem Controller, 2,6 GiB in 56 Sekunden | ✅ startet, Testdateien gleich. ❌ `/swap.img` fehlte, das System meldete `degraded`. ❌ Die Volume-Gruppe war danach voll, ohne Platz für Snapshots. Beides für rc25 behoben, siehe oben |
@@ -94,6 +129,18 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 |---|---|---|---|
 | 31.12.2026 | nach 0.8.0+rc24 | Verlauf und Protokoll seitenweise vom Server: `lasttest.py` mit 200 Geräten (36.000 Vorgänge) höchstens 138 ms je Seite, mit 1000 Geräten (180.000 Vorgänge) höchstens 723 ms. Dazu `servertest.py` mit Wechsel zum Go-Server und zurück | ✅ |
 | 31.12.2026 | nach 0.8.0+rc24 | Weboberfläche in Chromium am echten Server mit 6000 Vorgängen und 7100 Protokolleinträgen: blättern, suchen, vollständiger CSV-Export, Rückfrage bei ungespeicherten Eingaben, Fokus, Suche mit der Tastatur | ✅ Dabei gefunden und behoben: Handbuch-Treffer ragten aus der Liste, unter Zusatzreitern blieben verworfene Eingaben stehen |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dateien vom neu aufgesetzten Server zurück: anderer Ordner, behalten, beide behalten, überschreiben | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | `sqltest.ps1` mit SQL Server 2022 Express, Protokoll auf einer zweiten Platte, Runde 1 und 2 | ✅ 64.533 und 192.550 Transaktionen, keine halb, Datenbanken fehlerfrei. Runde 3 fiel aus, die Laborplatte war voll |
+| 31.12.2026 | 0.9.0 (Vorstand) | Anmeldung über ein Active Directory mit selbstsigniertem Zertifikat, verschachtelte Gruppen, Entzug der Gruppe, Ausfall des Controllers | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | Update vom Paket 0.7.0 mit `apt install` | ✅ Benutzer, Rollen, Pläne, Backups, Adresse und Zertifikat bleiben, der alte Agent sichert weiter und lässt sich aktualisieren |
+| 31.12.2026 | 0.9.0 (Vorstand) | Server auf einer frischen Systemplatte aus dem Server-Backup neu aufgesetzt | ✅ Agent von selbst verbunden, ein neueres Backup übernommen. ❌ `restore -force` lief auch bei laufendem Server, spätere Änderungen gingen verloren. Jetzt lehnt der Befehl das ab |
+| 31.12.2026 | 0.9.0 (Vorstand) | `plattentest.py` mit vier SATA-Platten in KVM: einzelne Platte, RAID 1 mit Ausfall und Ersatz, RAID 5, 6 und 10, XFS und Btrfs | ❌ Btrfs im RAID ließ sich nicht einrichten, wenn auf den Platten vorher ein RAID mit XFS lag. Behoben, danach ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | Testlabor mit KVM: Agent aktualisiert, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04, Windows 10, Windows 11, Windows Server 2016, 2019, 2022 und 2025 | ✅ Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | `servertest.py`, auch mit dem Agent 0.7.0, `dateitest.py`, `vmtest.py`, `pausetest.py`, `netztest.py`, `kleintest.py`, `freigabetest.py` (SMB und NFS), `installtest.py` | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | `lasttest.py` mit 200 gespielten Geräten und 90 Tagen Verlauf | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | `dauertest.py` 20 Minuten: 398 Backups, 187 Rückspielungen, 39 Prüfungen, 40 harte Abstürze | ✅ jede Datei gleich. Der erste Lauf brach ab: Der Test verwechselte zwei Backups derselben Sekunde |
+| 31.12.2026 | 0.9.0 (Vorstand) | `iscsitest.py` | ✅ dreimal. Beim allerersten Lauf hieß es einmal „Die Platte sda ist nicht mehr da“, das ließ sich nicht wiederholen |
+| 31.12.2026 | 0.9.0 (Vorstand) | `windowstest.ps1` auf Windows Server 2025 | ✅ |
 | 30.12.2026 | 0.8.0+rc24 | Testlabor mit KVM: Agent über SSH und WinRM verteilt, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04 (LVM), Windows Server 2016 und 2022 | ✅ LVM-Snapshot, VSS mit Writern, Prüfsummen gleich |
 | 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2019 und Windows 10 22H2 | ✅ |
 | 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2025 und Windows 11 25H2 | ❌ Die Datenprüfung meldete zu Unrecht, `winload.efi` fehle. In Windows 11 waren zwei Dateien von Edge und Copilot nicht lesbar (Fehler 343) |
@@ -223,9 +270,8 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
-- Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
-- Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)
+- Umzug und Ausfall von Hosts mit einem vCenter
 - iSCSI mit einem echten NAS
 - Hinweis auf zu wenig freien Speicher beim Wiederherstellen auf einem echten Proxmox-Host
 - Dauerbetrieb über mehrere Wochen

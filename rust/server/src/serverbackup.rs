@@ -256,6 +256,22 @@ pub fn restore(mut args: impl Iterator<Item = String>) -> Result<()> {
     Ok(())
 }
 
+/// Ob ein Server die Datenbank offen hat. Er schriebe sonst in die beiseite
+/// gelegte weiter. SQLite verlässt WAL nur, wenn sonst niemand verbunden ist.
+/// Eine beschädigte Datenbank hält nicht auf.
+fn in_use(db: &Path) -> bool {
+    use rusqlite::{Connection, ErrorCode, OpenFlags};
+    let leave = || {
+        let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        c.busy_timeout(std::time::Duration::from_secs(1))?;
+        c.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get::<_, String>(0))
+    };
+    match leave() {
+        Ok(mode) => mode == "wal",
+        Err(e) => matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)),
+    }
+}
+
 fn unpack(file: &[u8], data: &Path, pass: &str, force: bool) -> Result<()> {
     let mut z = zip::ZipArchive::new(Cursor::new(decrypt(file, pass)?)).context("Inhalt beschädigt")?;
     let mut files = BTreeMap::new();
@@ -275,6 +291,7 @@ fn unpack(file: &[u8], data: &Path, pass: &str, force: bool) -> Result<()> {
         "{} enthält bereits eine Datenbank – mit -force überschreiben (der bisherige Stand wird nach *.before-restore umbenannt)",
         data.display()
     );
+    ensure!(!in_use(&db), "der Server läuft noch. Bitte erst anhalten, beim Debian-Paket mit: systemctl stop bastion-server");
     let time: jiff::Timestamp = m.time.parse().context("Inhalt beschädigt (manifest.json)")?;
     println!("Backup vom {}, Server {} (Version {})", local(time.as_second(), "%d.%m.%Y %H:%M"), m.hostname, m.version);
     let stamp = local(now(), "%Y%m%d-%H%M%S");
@@ -290,6 +307,8 @@ fn unpack(file: &[u8], data: &Path, pass: &str, force: bool) -> Result<()> {
         write_private(&to, &files[name])?;
         println!("  {name}");
     }
+    // Das Passwort darin gehört zur bisherigen Datenbank
+    aside(&data.join("initial-admin-password.txt"))?;
     let db = Db::open(&db).context("wiederhergestellte Datenbank")?;
     db.set_setting("restore_import_after", &time.as_second().to_string())?;
     println!("Speicherorte (müssen unter diesen Pfaden erreichbar sein):");
@@ -343,6 +362,22 @@ pub fn import_newer(s: &Server) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_server() {
+        let dir = std::env::temp_dir().join(format!("bastion-in-use-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("bastion.db");
+        assert!(!in_use(&file) && !file.exists());
+        let db = Db::open(&file).unwrap();
+        db.set_setting("x", "1").unwrap();
+        assert!(in_use(&file));
+        drop(db);
+        assert!(!in_use(&file));
+        fs::write(&file, "keine Datenbank").unwrap();
+        assert!(!in_use(&file));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn encrypted_with_password() {

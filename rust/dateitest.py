@@ -177,6 +177,11 @@ def main():
     s.agent()
     p.until("neuere Sicherung übernommen", lambda: later in [x["id"] for x in s.get("/api/snapshots")])
     s.restore(later, tree2, "zurück2")
+    # Der laufende Server schriebe sonst in die beiseite gelegte Datenbank weiter
+    cmd = [server, "restore", "-force", "-from", root + "/speicher2", "-data", p.DATA]
+    busy = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    assert busy.returncode and "läuft noch" in busy.stderr, busy
+    assert not [f for f in os.listdir(p.DATA) if "before-restore" in f] and s.get("/api/snapshots")
     p.step("Server aus dem Speicherort neu aufgesetzt, Agent verbunden, neuere Sicherung übernommen")
 
     # Neu installierter Rechner übernimmt die Geschichte des alten

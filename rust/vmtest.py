@@ -295,6 +295,20 @@ def moves(s):
         j = hosts[1].job("backup")
         assert j["params"]["paths"] == ["web"], j
         hosts[1].result(j["id"], False)
+        # Der alte Host sucht sie noch, wenn sie schon weg ist: Dann sichert der neue
+        assert s.call("POST", f"/api/plans/{one_vm}/run")["queued"] == 1
+        j = hosts[1].job("backup")
+        hosts[1].result(j["id"], False, missing=["web"])
+        report(2, web)
+        assert targets(one_vm) == {f"{name(1)}:{web['id']}"}, targets(one_vm)
+        report(1)
+        new = hosts[2].job("backup")
+        assert targets(one_vm) == {f"{name(2)}:{web['id']}"} and new["params"]["paths"] == new["params"]["only"] == ["web"], new
+        assert f"Auftrag {new['id']} sichert" in s.get(f"/api/jobs/{j['id']}")["log"]
+        hosts[2].result(new["id"], False)
+        hosts[2].info["vms"] = []
+        report(1, web)
+        report(2)
         # Host 0 fällt aus, Host 2 übernimmt. Dort gelten schon alle VMs
         sql("UPDATE agents SET last_seen=last_seen-600 WHERE id=?", name(0))
         sql("UPDATE vms SET seen=seen-600 WHERE agent_id=?", name(0))

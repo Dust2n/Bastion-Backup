@@ -2,6 +2,7 @@
 //! die Registrierung über den Rechner sagt.
 
 use bastion_core::guid;
+use bastion_core::human;
 use bastion_core::layout::{Disk, Machine, Partition};
 use bastion_core::model::nullable;
 use serde::Deserialize;
@@ -101,7 +102,19 @@ pub fn machine(disks: &[PsDisk], system: &str) -> Machine {
         system: d.system,
         partitions: d.partitions.iter().map(|p| partition(d, p)).collect(),
     };
-    Machine { os: "windows".into(), disks: disks.iter().map(disk).collect(), ..Machine::default() }
+    let mut m = Machine { os: "windows".into(), disks: disks.iter().map(disk).collect(), ..Machine::default() };
+    for p in m.disks.iter().flat_map(|d| &d.partitions).filter(|p| p.volume.is_empty() && !p.fs.is_empty()) {
+        let what = format!("({}, {})", p.fs.to_uppercase(), human(p.size));
+        match &*p.role {
+            "data" => {
+                m.missing.push(p.mount.clone());
+                m.not_included.push(format!("{} {what}", p.mount));
+            }
+            "other" if ["ntfs", "refs"].contains(&&*p.fs) => m.not_included.push(format!("Volume ohne Laufwerksbuchstaben {what}")),
+            _ => {}
+        }
+    }
+    m
 }
 
 /// Was die Registrierung im Image über den Rechner sagt.
