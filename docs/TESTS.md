@@ -34,7 +34,12 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
-| 31.12.2026 | 0.9.0 (Vorstand) | Debian 13 mit BIOS, Systemabbild als VM nach ESXi und Proxmox | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows mit BIOS und MBR, Systemabbild als VM nach ESXi und auf ein Hyper-V-Cluster (Generation 1) | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows mit UEFI und NVMe, Systemabbild als VM nach Proxmox | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM aus Proxmox nach Proxmox (mit MAC-Adresse) und Hyper-V | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM aus Proxmox mit dem Cloud-Kernel von Debian nach ESXi | ❌ startet, aber ohne Netz: Dem Kernel fehlt e1000e. Linux bekommt jetzt VMXNET3, mit von Hand getauschter Karte ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi: „Original ersetzen“ auf einem anderen Host mit MAC-Adresse, bei laufendem Original, Abbruch mitten im Zurückspielen | ✅ ersetzt, bei laufendem Original abgelehnt, nach dem Abbruch bleibt nichts zurück |
+| 31.12.2026 | 0.9.0 (Vorstand) | Debian 13 mit BIOS, MBR und LVM, Systemabbild als VM nach ESXi, Proxmox und auf ein Hyper-V-Cluster | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster, Nachtest: gedrosseltes Backup, Live-Migration nach 40 Sekunden, der alte Knoten las danach noch über 5 Minuten | ✅ Der Checkpoint blieb bis zum Ende des Lesens und war 25 Sekunden später weg. Zurückgespielt, Prüfsummen gleich. Ein von Hand angelegter Wiederherstellungsprüfpunkt blieb unangetastet und steht als Warnung am Backup |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster: Backup direkt nach der Live-Migration | ✅ Nach 43 Sekunden lief es von selbst auf dem neuen Knoten |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V: Agent mitten im Backup beendet | ✅ Checkpoint 17 Sekunden nach dem Neustart entfernt, Auftrag wiederholt |
@@ -67,11 +72,13 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Debian 13 (BIOS, LVM) über den Agent zurückgesetzt | ✅ gelöschte Dateien wieder da, neue weg, keine Reste |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows mit BIOS und MBR auf eine kleinere Platte (120 auf 40 GB) | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows Server 2025 (UEFI, 100 GB) auf einen Rechner mit UEFI, Secure Boot und NVMe mit 32 GB | ✅ 5:46 Minuten, startet sofort, 201 Prüfsummen gleich, danach erneut gesichert |
 | 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit BIOS und SATA mit 120 GB | ✅ 5:30 Minuten, startet sofort mit MBR, 201 Prüfsummen gleich, C: nutzt die ganze Platte |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Ubuntu 24.04 mit ext4 direkt auf einer zweiten Platte und einem LVM über zwei Platten, zurück auf zwei leere Platten | ❌ Beide Datenplatten fehlten im Systemabbild ohne Hinweis. Behoben, danach ✅ Prüfsummen gleich, das System meldet `running`. Ein RAID nennt das Backup als nicht enthalten, der Start wartet nicht darauf |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Debian 13 mit BIOS, MBR und LVM auf einen Rechner mit BIOS und kleinerer Platte (20 auf 12 GB) | ✅ startet, Prüfsummen gleich |
-| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit UEFI | ❌ scheiterte erst beim Bootloader, die Platte war schon gelöscht. Jetzt lehnt das Rettungssystem den Firmware-Wechsel bei Linux vorher ab, nachgetestet mit Ubuntu von UEFI auf BIOS ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit UEFI | ❌ scheiterte erst beim Bootloader, die Platte war schon gelöscht. Jetzt lehnt das Rettungssystem den Firmware-Wechsel bei Linux vorher ab, nachgetestet in beide Richtungen ✅ Platte unverändert |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Auf einer zweiten Platte liegt noch ein Teil der alten Volume-Gruppe | ✅ bricht ab, bevor etwas gelöscht wird, beide Platten unverändert |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM: Ubuntu 24.04 auf LVM, Windows 10, Windows 11, Windows Server 2016 (BIOS), 2019, 2022 und 2025 mit Code auf eine leere Platte | ✅ alle starten, Testdateien gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | `pxetest.py`: Start über das Netz mit BIOS, UEFI und Secure Boot | ✅ |

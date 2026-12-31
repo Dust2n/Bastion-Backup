@@ -567,7 +567,7 @@ impl Drop for Mounts {
 /// Reichte eine Volume-Gruppe über mehrere Platten, liegt auf einer, die bleiben
 /// soll, noch ein Teil davon. Zwei mit demselben Namen gehen nicht, und das muss
 /// auffallen, solange noch nichts gelöscht ist.
-fn foreign_group(jobs: &[Job]) -> Result<()> {
+pub fn check_rest(jobs: &[Job]) -> Result<()> {
     let new: BTreeSet<_> = jobs.iter().flat_map(|j| &j.plan).map(|p| &*p.source.vg).filter(|vg| !vg.is_empty()).collect();
     if new.is_empty() {
         return Ok(());
@@ -579,7 +579,7 @@ fn foreign_group(jobs: &[Job]) -> Result<()> {
         ensure!(
             below.iter().all(|d| jobs.iter().any(|j| j.disk.path == *d)),
             "auf {pv} liegt noch ein Teil der alten Volume-Gruppe {vg}, die im Backup vollständig enthalten ist. \
-             Diese Platte bitte abziehen oder leeren und neu starten. Es wurde nichts verändert"
+             Diese Platte bitte abziehen oder leeren und neu starten"
         );
     }
     Ok(())
@@ -591,7 +591,6 @@ pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
     let fits = |j: &Job| j.source.style == "gpt" || j.plan.len() <= 4;
     ensure!(jobs.iter().all(fits), "MBR mit mehr als 4 Partitionen wird nicht unterstützt");
     release();
-    foreign_group(jobs)?;
     // Zuerst alle leeren: Eine alte Volume-Gruppe auf der zweiten Platte kann
     // so heißen wie die neue auf der ersten
     for j in jobs {
