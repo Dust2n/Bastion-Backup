@@ -34,10 +34,11 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 (UEFI, Secure Boot) als VM aus Proxmox nach ESXi und Hyper-V | ✅ startet, 201 Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Windows mit BIOS und MBR, Systemabbild als VM nach ESXi und auf ein Hyper-V-Cluster (Generation 1) | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Windows mit UEFI und NVMe, Systemabbild als VM nach Proxmox | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM aus Proxmox nach Proxmox (mit MAC-Adresse) und Hyper-V | ✅ startet, Prüfsummen gleich |
-| 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM aus Proxmox mit dem Cloud-Kernel von Debian nach ESXi | ❌ startet, aber ohne Netz: Dem Kernel fehlt e1000e. Linux bekommt jetzt VMXNET3, mit von Hand getauschter Karte ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM aus Proxmox mit dem Cloud-Kernel von Debian nach ESXi | ❌ startet, aber ohne Netz: Dem Kernel fehlt e1000e. Linux bekommt jetzt VMXNET3, danach ✅ auch als Systemabbild, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | ESXi: „Original ersetzen“ auf einem anderen Host mit MAC-Adresse, bei laufendem Original, Abbruch mitten im Zurückspielen | ✅ ersetzt, bei laufendem Original abgelehnt, nach dem Abbruch bleibt nichts zurück |
 | 31.12.2026 | 0.9.0 (Vorstand) | Debian 13 mit BIOS, MBR und LVM, Systemabbild als VM nach ESXi, Proxmox und auf ein Hyper-V-Cluster | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster, Nachtest: gedrosseltes Backup, Live-Migration nach 40 Sekunden, der alte Knoten las danach noch über 5 Minuten | ✅ Der Checkpoint blieb bis zum Ende des Lesens und war 25 Sekunden später weg. Zurückgespielt, Prüfsummen gleich. Ein von Hand angelegter Wiederherstellungsprüfpunkt blieb unangetastet und steht als Warnung am Backup |
@@ -72,6 +73,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium ohne Netz: Rechner als Datei auf eine USB-Platte gesichert und auf eine leere Platte zurück | ✅ 58 Sekunden, startet, 201 Prüfsummen gleich, falsches Passwort gemeldet |
 | 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Debian 13 (BIOS, LVM) über den Agent zurückgesetzt | ✅ gelöschte Dateien wieder da, neue weg, keine Reste |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows mit BIOS und MBR auf eine kleinere Platte (120 auf 40 GB) | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows Server 2025 (UEFI, 100 GB) auf einen Rechner mit UEFI, Secure Boot und NVMe mit 32 GB | ✅ 5:46 Minuten, startet sofort, 201 Prüfsummen gleich, danach erneut gesichert |
@@ -120,6 +122,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Update vom Paket 0.7.0 mit `apt install` | ✅ Benutzer, Rollen, Pläne, Backups, Adresse und Zertifikat bleiben, der alte Agent sichert weiter und lässt sich aktualisieren |
+| 31.12.2026 | 0.9.0 (Vorstand) | Server auf einer frischen Systemplatte aus dem Server-Backup neu aufgesetzt | ✅ Agent von selbst verbunden, ein neueres Backup übernommen. ❌ `restore -force` lief auch bei laufendem Server, spätere Änderungen gingen verloren. Jetzt lehnt der Befehl das ab |
 | 31.12.2026 | 0.9.0 (Vorstand) | `plattentest.py` mit vier SATA-Platten in KVM: einzelne Platte, RAID 1 mit Ausfall und Ersatz, RAID 5, 6 und 10, XFS und Btrfs | ❌ Btrfs im RAID ließ sich nicht einrichten, wenn auf den Platten vorher ein RAID mit XFS lag. Behoben, danach ✅ |
 | 31.12.2026 | 0.9.0 (Vorstand) | Testlabor mit KVM: Agent aktualisiert, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04, Windows 10, Windows 11, Windows Server 2016, 2019, 2022 und 2025 | ✅ Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | `servertest.py`, auch mit dem Agent 0.7.0, `dateitest.py`, `vmtest.py`, `pausetest.py`, `netztest.py`, `kleintest.py`, `freigabetest.py` (SMB und NFS), `installtest.py` | ✅ |

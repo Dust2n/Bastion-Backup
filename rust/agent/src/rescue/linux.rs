@@ -8,7 +8,7 @@ use crate::restore::{self, Content, Sink};
 use crate::say;
 use crate::system::{keep_modes, mkfs, run, uefi};
 use crate::walk::mft::complete_indexes;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::human;
 use bastion_core::layout::{self, Machine, Partition, Planned};
 use bastion_core::model::{Node, Snapshot, Volume as Saved, nullable};
@@ -159,7 +159,8 @@ pub fn set_dhcp(card: &str) -> Result<()> {
     let _ = run("ip", &["addr", "flush", "dev", card]);
     run("ip", &["link", "set", card, "up"])?;
     // dhclient hat selbst keine Grenze für die Dauer
-    run("timeout", &["30", "dhclient", "-1", card]).map(drop)
+    let r = run("timeout", &["30", "dhclient", "-1", card]);
+    r.map(drop).map_err(|_| anyhow!("keine Antwort von einem DHCP-Server, bitte das Netzwerkkabel prüfen"))
 }
 
 pub fn set_address(card: &str, ip: Ipv4Addr, bits: u32, gateway: Option<Ipv4Addr>, dns: &[Ipv4Addr]) -> Result<()> {
