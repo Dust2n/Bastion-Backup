@@ -34,6 +34,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 als VM von einem Hyper-V-Host, laufend gesichert, zurück nach Hyper-V und ESXi | ✅ anwendungskonsistent, 201 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Starttest auf ESXi: ESXi-VM | ✅ Antwort nach 15 Sekunden, Testkopie entfernt |
+| 31.12.2026 | 0.9.0 (Vorstand) | Starttest auf Hyper-V: ESXi-VM und Linux-Systemabbild | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi-VM mit eigenem Snapshot | ✅ klar abgelehnt, Snapshot unberührt |
 | 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 (UEFI, Secure Boot) als VM aus Proxmox nach ESXi und Hyper-V | ✅ startet, 201 Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Windows mit BIOS und MBR, Systemabbild als VM nach ESXi und auf ein Hyper-V-Cluster (Generation 1) | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Windows mit UEFI und NVMe, Systemabbild als VM nach Proxmox | ✅ startet, Prüfsummen gleich |
@@ -73,6 +77,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Windows über den Agent mit WinPE zurückgesetzt | ✅ 5:01 Minuten, 201 Prüfsummen gleich, keine Reste |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium ohne Netz: Rechner als Datei auf eine USB-Platte gesichert und auf eine leere Platte zurück | ✅ 58 Sekunden, startet, 201 Prüfsummen gleich, falsches Passwort gemeldet |
 | 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Debian 13 (BIOS, LVM) über den Agent zurückgesetzt | ✅ gelöschte Dateien wieder da, neue weg, keine Reste |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows mit BIOS und MBR auf eine kleinere Platte (120 auf 40 GB) | ✅ startet, Prüfsummen gleich |
@@ -122,6 +127,9 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Dateien vom neu aufgesetzten Server zurück: anderer Ordner, behalten, beide behalten, überschreiben | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | `sqltest.ps1` mit SQL Server 2022 Express, Protokoll auf einer zweiten Platte, Runde 1 und 2 | ✅ 64.533 und 192.550 Transaktionen, keine halb, Datenbanken fehlerfrei. Runde 3 fiel aus, die Laborplatte war voll |
+| 31.12.2026 | 0.9.0 (Vorstand) | Anmeldung über ein Active Directory mit selbstsigniertem Zertifikat, verschachtelte Gruppen, Entzug der Gruppe, Ausfall des Controllers | ✅ |
 | 31.12.2026 | 0.9.0 (Vorstand) | Update vom Paket 0.7.0 mit `apt install` | ✅ Benutzer, Rollen, Pläne, Backups, Adresse und Zertifikat bleiben, der alte Agent sichert weiter und lässt sich aktualisieren |
 | 31.12.2026 | 0.9.0 (Vorstand) | Server auf einer frischen Systemplatte aus dem Server-Backup neu aufgesetzt | ✅ Agent von selbst verbunden, ein neueres Backup übernommen. ❌ `restore -force` lief auch bei laufendem Server, spätere Änderungen gingen verloren. Jetzt lehnt der Befehl das ab |
 | 31.12.2026 | 0.9.0 (Vorstand) | `plattentest.py` mit vier SATA-Platten in KVM: einzelne Platte, RAID 1 mit Ausfall und Ersatz, RAID 5, 6 und 10, XFS und Btrfs | ❌ Btrfs im RAID ließ sich nicht einrichten, wenn auf den Platten vorher ein RAID mit XFS lag. Behoben, danach ✅ |
@@ -260,7 +268,6 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Automatische Erkennung eines Laptops auf echter Hardware
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
-- Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
 - Umzug und Ausfall von Hosts mit einem vCenter
 - iSCSI mit einem echten NAS

@@ -472,23 +472,9 @@ struct Known {
     os_version: String,
     last_backup: i64,
     removed: i64,
+    /// Modell und Seriennummer, fehlt bei älteren Servern.
     #[serde(deserialize_with = "bastion_core::model::nullable")]
-    hardware: Device,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct Device {
-    model: String,
-    serial: String,
-}
-
-impl Known {
-    /// Unterscheidet gleichnamige Systeme.
-    fn device(&self) -> String {
-        let h = &self.hardware;
-        [&*h.model, &*h.serial].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
-    }
+    device: String,
 }
 
 fn to_server(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {
@@ -499,7 +485,7 @@ fn to_server(ui: &Ui, rep: &Report, src: &Offline) -> Result<bool> {
     let mut agent = String::new();
     if !known.is_empty() {
         let last = |k: &Known| if k.last_backup > 0 { day(k.last_backup) } else { "–".into() };
-        let mut rows: Vec<_> = known.iter().map(|k| vec![k.hostname.clone(), k.device(), k.os_version.clone(), last(k)]).collect();
+        let mut rows: Vec<_> = known.iter().map(|k| vec![k.hostname.clone(), k.device.clone(), k.os_version.clone(), last(k)]).collect();
         rows.push(vec!["Neues System".into(), "eigener Eintrag".into(), String::new(), String::new()]);
         let lines = ["Ein System mit diesem Namen gibt es schon. Gehört das Backup dazu?".into()];
         let cols = [("System", 20), ("Gerät", 36), ("Betriebssystem", 30), ("Letztes Backup", 16)];
