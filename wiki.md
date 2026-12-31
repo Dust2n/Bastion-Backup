@@ -602,7 +602,7 @@ Danach wird täglich in **jedes** Speicherziel unter `server-backup\` geschriebe
 ### Notfall: Server neu aufbauen
 1. Neuen Server installieren, möglichst mit **derselben IP-Adresse bzw. demselben DNS-Namen**.
 2. Speicherziele unter denselben Pfaden erreichbar machen.
-3. Als root ausführen. Beim Debian-Paket vorher den Dienst anhalten (`sudo systemctl stop bastion-server`) und `-force` anhängen, denn die Installation hat schon eine leere Datenbank angelegt:
+3. Als root ausführen. Beim Debian-Paket vorher den Dienst anhalten (`sudo systemctl stop bastion-server`) und `-force` anhängen, denn die Installation hat schon eine leere Datenbank angelegt. Solange der Server läuft, lehnt der Befehl ab:
    ```bash
    bastion-server restore -from /mnt/nas/bastion -data /var/lib/bastion-server
    ```
