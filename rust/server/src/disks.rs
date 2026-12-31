@@ -414,6 +414,9 @@ fn supported(kind: &str) -> Result<()> {
 
 /// Neuere Eigenschaften bleiben aus, damit auch ältere Server die Platten lesen.
 fn format(kind: &str, dev: &str) -> Result<()> {
+    // Aus denselben Platten taucht im neuen Verbund auf, was früher in einem
+    // anderen lag. Mit zwei Kennungen erkennt blkid keines der Dateisysteme
+    run("wipefs", &["-a", "-f", dev])?;
     match kind {
         "xfs" => {
             // Zeitstempel nach 2038 versteht Linux erst ab 5.10

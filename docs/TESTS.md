@@ -34,8 +34,16 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster, Nachtest: gedrosseltes Backup, Live-Migration nach 40 Sekunden, der alte Knoten las danach noch über 5 Minuten | ✅ Der Checkpoint blieb bis zum Ende des Lesens und war 25 Sekunden später weg. Zurückgespielt, Prüfsummen gleich. Ein von Hand angelegter Wiederherstellungsprüfpunkt blieb unangetastet und steht als Warnung am Backup |
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster: Backup direkt nach der Live-Migration | ✅ Nach 43 Sekunden lief es von selbst auf dem neuen Knoten |
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V: Agent mitten im Backup beendet | ✅ Checkpoint 17 Sekunden nach dem Neustart entfernt, Auftrag wiederholt |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi 7.0 U3 ohne vCenter: laufende VM voll und inkrementell gesichert, auf einen anderen Host zurück, Systemabbild als neue VM | ✅ Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi-Host mitten im Backup hart ausgeschaltet | ✅ Der Auftrag scheitert mit Ursache, das nächste Backup räumt Hilfs-VM und Snapshot weg. Bis zur Meldung vergehen 275 Sekunden, als offline gilt der Host nach 395 |
+| 31.12.2026 | 0.9.0 (Vorstand) | ESXi nach Hyper-V-Cluster, ESXi nach Proxmox, Hyper-V nach Proxmox | ✅ Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 als Systemabbild, als hochverfügbare VM direkt auf ein CSV | ✅ 201 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Ubuntu mit ext4 direkt auf einer zweiten Platte, Systemabbild als VM nach Proxmox und ESXi | ✅ Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster aus drei Knoten (Windows Server 2025, S2D): VM voll und inkrementell gesichert, live umgezogen, als hochverfügbare VM auf das CSV zurückgespielt | ✅ Kette läuft auf dem neuen Knoten weiter, Clusterrolle online, 203 Prüfsummen gleich |
-| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe, Live-Migration mitten im Backup | ❌ Der Checkpoint blieb auf dem neuen Knoten stehen, das Backup meldete Erfolg. Behoben, der Nachtest steht noch aus |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe, Live-Migration mitten im Backup | ❌ Der Checkpoint blieb auf dem neuen Knoten stehen, das Backup meldete Erfolg. Behoben, Nachtest siehe oben |
 | 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe, Backup in den ersten 30 Sekunden nach der Live-Migration | ❌ Schlug auf dem alten Knoten fehl. Jetzt reiht der Server die VM auf dem neuen ein, mit `vmtest.py` ✅ |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Systemabbild als hochverfügbare VM direkt auf ein CSV, Rettungsnetz an einem Trunk-Switch mit VLAN | ✅ 1,1 GB in 2,5 Minuten, Live-Migration in 9 Sekunden, 201 Prüfsummen gleich |
 | 30.12.2026 | nach 0.8.0+rc24 | Echter Proxmox-Cluster: VM auf Ceph wiederhergestellt, 77,5 GiB in 10 Minuten | ✅ |
@@ -100,6 +108,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | `plattentest.py` mit vier SATA-Platten in KVM: einzelne Platte, RAID 1 mit Ausfall und Ersatz, RAID 5, 6 und 10, XFS und Btrfs | ❌ Btrfs im RAID ließ sich nicht einrichten, wenn auf den Platten vorher ein RAID mit XFS lag. Behoben, danach ✅ |
 | 31.12.2026 | 0.9.0 (Vorstand) | Testlabor mit KVM: Agent aktualisiert, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04, Windows 10, Windows 11, Windows Server 2016, 2019, 2022 und 2025 | ✅ Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | `servertest.py`, auch mit dem Agent 0.7.0, `dateitest.py`, `vmtest.py`, `pausetest.py`, `netztest.py`, `kleintest.py`, `freigabetest.py` (SMB und NFS), `installtest.py` | ✅ |
 | 31.12.2026 | 0.9.0 (Vorstand) | `lasttest.py` mit 200 gespielten Geräten und 90 Tagen Verlauf | ✅ |
@@ -237,7 +246,6 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Backup einer VM auf echte Hardware zurückspielen
 - Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
-- Windows-Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)
 - Umzug und Ausfall von Hosts mit einem vCenter
 - iSCSI mit einem echten NAS
 - Hinweis auf zu wenig freien Speicher beim Wiederherstellen auf einem echten Proxmox-Host
