@@ -92,6 +92,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | nach 0.8.0+rc24 | Verlauf und Protokoll seitenweise vom Server: `lasttest.py` mit 200 Geräten (36.000 Vorgänge) höchstens 138 ms je Seite, mit 1000 Geräten (180.000 Vorgänge) höchstens 723 ms. Dazu `servertest.py` mit Wechsel zum Go-Server und zurück | ✅ |
+| 31.12.2026 | nach 0.8.0+rc24 | Weboberfläche in Chromium am echten Server mit 6000 Vorgängen und 7100 Protokolleinträgen: blättern, suchen, vollständiger CSV-Export, Rückfrage bei ungespeicherten Eingaben, Fokus, Suche mit der Tastatur | ✅ Dabei gefunden und behoben: Handbuch-Treffer ragten aus der Liste, unter Zusatzreitern blieben verworfene Eingaben stehen |
 | 30.12.2026 | 0.8.0+rc24 | Testlabor mit KVM: Agent über SSH und WinRM verteilt, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04 (LVM), Windows Server 2016 und 2022 | ✅ LVM-Snapshot, VSS mit Writern, Prüfsummen gleich |
 | 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2019 und Windows 10 22H2 | ✅ |
 | 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2025 und Windows 11 25H2 | ❌ Die Datenprüfung meldete zu Unrecht, `winload.efi` fehle. In Windows 11 waren zwei Dateien von Edge und Copilot nicht lesbar (Fehler 343) |

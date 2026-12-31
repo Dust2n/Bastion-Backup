@@ -34,7 +34,7 @@ Achtung: Alle Aktionen wirken dort sofort, auch das Löschen von Sicherungen.
 | Backups | Backup-Stände mit Assistent |
 | Aktivitäten | Laufend mit Fortschritt und Restzeit, Verlauf mit Quelle, Ziel und Hardware der Wiederherstellungen, abbrechen und wiederholen |
 | Speicher | Ziele anlegen, bearbeiten, prüfen, entfernen, Backups verschieben |
-| Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung |
+| Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk (nur Demo), Zertifikate, Updates und Wartung |
 | Handbuch | Inhalt aus `wiki.md` und `docs`, Suche, Drucken |
 
 Funktionen, die der Server noch nicht kennt, sind im Serverbetrieb gekennzeichnet und in der Demo bedienbar. Die Liste steht in [SCHNITTSTELLEN.md](SCHNITTSTELLEN.md).

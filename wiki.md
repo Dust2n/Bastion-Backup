@@ -630,16 +630,18 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 |---|---|
 | Übersicht | Cluster, Nodes und Bare-Metal-Systeme mit Zustand, Speicherbelegung, Backups der letzten 30 Tage, CPU, Arbeitsspeicher, Netzwerk und Festplatten des Servers in der letzten Stunde. Bei den Festplatten stehen Tempo, Auslastung der am stärksten beschäftigten Platte und Zugriffe je Sekunde (IO/s). Darunter die SMART-Werte |
 | Systeme | Nach Cluster gruppiert, VMs ausklappbar. Am Host gelöschte VMs mit Backups stehen dort noch sieben Tage als „Gelöscht“, solange lässt sich ihr Backup von dort wiederherstellen. Schnellfilter (Bare Metal, offline, Backup überfällig, Update verfügbar), System hinzufügen, Einzelheiten |
-| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen. Der Filter **Wiederherstellungen** zeigt, welches Backup wann wohin zurückgespielt wurde. Ein Klick darauf nennt Quelle und Ziel mit Hardware und Seriennummer, **CSV exportieren** legt die Liste ab |
+| Aktivitäten | Laufende Vorgänge, Verlauf mit Protokoll, abbrechen und wiederholen. Der Filter **Wiederherstellungen** zeigt, welches Backup wann wohin zurückgespielt wurde. Ein Klick darauf nennt Quelle und Ziel mit Hardware und Seriennummer, **CSV exportieren** legt alle Treffer ab |
 | Aufträge | Aufträge anlegen, ändern und starten, Zeitplan |
 | Backups | Backup-Stände, Tests, Acronis-Import |
 | Speicher | Speicherziele, Belegung |
-| Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Netzwerk, Zertifikate, Updates und Wartung, Rettungssysteme |
+| Verwaltung | Allgemein, Zu erledigen, Benutzer, Freigaben, Protokolle, Benachrichtigungen, Zertifikate, Updates und Wartung, Rettungssysteme |
 | Handbuch | Dieses Handbuch mit Suche, zum Drucken oder Speichern als PDF |
 
 - Die Seiten aktualisieren sich von selbst.
 - Ein Klick auf einen Namen zeigt die Einzelheiten, das Dreipunktmenü die möglichen Aktionen.
-- Das Suchfeld oben findet Seiten, Systeme und Aufträge.
+- Das Suchfeld oben (Strg+K) findet Seiten, Systeme, Speicherziele, Aufträge und Stellen in diesem Handbuch. Pfeiltasten wählen einen Treffer, Enter öffnet ihn.
+- Suche, Filter und Sortierung einer Liste stehen in der Adresse. Als Lesezeichen oder Link geöffnet, zeigt sie dieselbe Auswahl. Wer über das Menü zurückkommt, findet die Seite so vor, wie er sie verlassen hat. Ein zweiter Klick auf den Menüpunkt setzt sie zurück.
+- Gehen beim Verlassen einer Seite oder beim Schließen eines Fensters Eingaben verloren, fragt Bastion vorher nach.
 - Schrift und Abstände wachsen mit dem Fenster. Unter dem eigenen Namen oben rechts lassen sich **Anzeigegröße** und **Erscheinungsbild** (hell oder dunkel) fest wählen, jeweils für diesen Browser.
 - Unter **Verwaltung → Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache. Die Glocke oben zeigt auf jeder Seite, wie viele es sind, und führt dorthin.
 - Ein System gilt als **Backup überfällig**, wenn das letzte Backup älter ist als unter **Verwaltung → Benachrichtigungen** eingestellt. Ein aktuelles Backup ist noch kein Beweis, dass es sich zurückspielen lässt. Dafür gibt es die [Restore-Prüfung](#10-restore-prüfung) und die [Tests](#wiederherstellungstest-je-system).

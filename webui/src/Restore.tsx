@@ -76,7 +76,8 @@ export default function RestoreWizard({
     ) ??
     sources.find((a) => a.last_backup) ??
     sources[0];
-  const [step, next] = useState(snapshot ? 1 : 0),
+  const begin = snapshot ? 1 : 0;
+  const [step, next] = useState(begin),
     [id, pick] = useState(first?.id ?? ""),
     [list, load] = useState<Snapshot[]>(),
     [failed, fail] = useState(""),
@@ -340,7 +341,7 @@ export default function RestoreWizard({
         : `Vorhandene Dateien auf ${receiver?.hostname} werden überschrieben.`;
   const nets = host?.target.switches ?? host?.target.bridges ?? [];
   return (
-    <Modal wide title="Wiederherstellen">
+    <Modal wide title="Wiederherstellen" changed={step > begin}>
       <Steps names={names} step={step} />
       <form
         onSubmit={(e) => {

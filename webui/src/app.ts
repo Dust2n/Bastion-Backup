@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
 import type { Right } from "./api";
 import type {
@@ -14,7 +14,8 @@ import type {
 export type Dialog =
   | { name: "add" }
   | { name: "system"; agent: Agent }
-  | { name: "job"; id: number }
+  // Den Vorgang selbst nur, wenn ihn der Server nicht mehr einzeln kennt
+  | { name: "job"; id: number; job?: Job }
   | { name: "backup"; agents?: Agent[] }
   | { name: "restore"; agent?: Agent; snapshot?: Snapshot }
   | { name: "planinfo"; id: number }
@@ -47,6 +48,7 @@ export type Dialog =
       back?: string;
       run: () => Promise<string>;
     };
+export type Filters = Record<string, string | undefined>;
 export type App = {
   // Platz für die Aktionen der Seite in der Symbolleiste
   slot: HTMLElement | null;
@@ -56,11 +58,31 @@ export type App = {
   can: (right: Right) => boolean;
   open: (dialog: Dialog) => void;
   close: () => void;
-  go: (page: string, tab?: string) => void;
+  // Fragt nach, ob Eingaben verworfen werden sollen
+  ask: (leave: () => void) => void;
+  // keep: Filter der Seite behalten, wie sie zuletzt dort eingestellt waren
+  go: (page: string, tab?: string, keep?: boolean) => void;
+  // Suche, Auswahl und Sortierung der Liste stehen in der Adresse
+  filters: Filters;
+  filter: (changes: Filters) => void;
   notify: (text: string) => void;
 };
 export const AppContext = createContext<App>(null!);
 export const useApp = () => useContext(AppContext);
+
+// Eingaben, die beim Verlassen der Seite verloren gingen
+const guards = new Map<() => boolean, "page" | "dialog">();
+export const unsaved = (where?: "page") =>
+  [...guards].some(([g, at]) => (!where || at === where) && g());
+export function useGuard(changed: () => boolean, at: "page" | "dialog") {
+  const latest = useRef(changed);
+  latest.current = changed;
+  useEffect(() => {
+    const guard = () => latest.current();
+    guards.set(guard, at);
+    return () => void guards.delete(guard);
+  }, []);
+}
 
 // Führt eine Aktion aus, zeigt den Fortschritt an und fängt Fehler ab
 export function useRun() {

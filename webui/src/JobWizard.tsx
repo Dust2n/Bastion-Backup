@@ -166,8 +166,14 @@ export default function JobWizard({
     "",
     p.paths?.length ? "" : "Bitte mindestens einen Ordner auswählen.",
   ][step];
+  const input = JSON.stringify([p, plan, gfs, transfer]);
+  const [original] = useState(input);
   return (
-    <Modal wide title={row ? "Auftrag bearbeiten" : "Auftrag erstellen"}>
+    <Modal
+      wide
+      title={row ? "Auftrag bearbeiten" : "Auftrag erstellen"}
+      changed={input !== original}
+    >
       <Steps names={pages.map((n) => names[n])} step={at} />
       <form
         onSubmit={(e) => {

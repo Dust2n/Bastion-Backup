@@ -226,6 +226,163 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
         await p.getByRole("tab", { name: tab, selected: true }).waitFor();
     }
   });
+  flow("Filter stehen in der Adresse", "Systeme", async ({ p, click }) => {
+    const filter = p.getByPlaceholder("Filtern …"),
+      rows = p.locator("tbody tr"),
+      nav = (name) => p.locator("nav").getByText(name).click(),
+      head = (name) => p.locator("th").getByText(name).click();
+    await filter.fill("SRV-0");
+    await head("Letztes Backup");
+    await p.locator(".filters").getByText("Bare Metal").click();
+    assert.equal(await filter.inputValue(), "SRV-0");
+    assert.equal(
+      decodeURIComponent(new URL(p.url()).hash),
+      "#Systeme/Bare Metal?suche=SRV-0&sortierung=-Letztes+Backup",
+    );
+    const shown = await rows.count();
+    // Als Link geöffnet zeigt die Adresse dasselbe
+    const copy = await browser.newPage();
+    await copy.goto(p.url());
+    await copy.locator("tbody tr").first().waitFor();
+    assert.equal(await copy.locator("tbody tr").count(), shown);
+    await copy.close();
+    await nav("Aktivitäten");
+    await p.getByRole("tab", { name: "Verlauf" }).click();
+    await p.getByLabel("Status").selectOption("failed");
+    await head("System");
+    await p.locator("th[aria-sort=ascending]", { hasText: "System" }).waitFor();
+    await p.getByRole("tab", { name: "Laufend" }).click();
+    await p.getByRole("tab", { name: "Verlauf" }).click();
+    assert.equal(await p.getByLabel("Status").inputValue(), "failed");
+    await nav("Systeme");
+    assert.equal(await filter.inputValue(), "SRV-0");
+    await p.locator("[aria-pressed=true]", { hasText: "Bare Metal" }).waitFor();
+    // Ein zweiter Klick im Menü setzt die Seite zurück
+    await nav("Systeme");
+    assert.equal(await filter.inputValue(), "");
+    assert.equal(new URL(p.url()).hash, "#Systeme");
+  });
+  flow("Sortieren", "Speicher", async ({ p }) => {
+    const head = (name) => p.locator("th").getByText(name).click();
+    const column = async (n) =>
+      (await p.locator(`tbody td:nth-child(${n})`).allInnerTexts()).map((x) =>
+        x.trim(),
+      );
+    const number = (x) => +x.replace(/\D/g, "");
+    await head("Backups");
+    const counts = (await column(3)).map(number);
+    assert.ok(counts.length > 1);
+    assert.deepEqual(
+      counts,
+      [...counts].sort((a, b) => b - a),
+    );
+    await p.evaluate(() => (location.hash = "Aufträge"));
+    await head("Systeme");
+    await head("Systeme");
+    const systems = (await column(2)).map(number);
+    assert.ok(systems.length > 1);
+    assert.deepEqual(
+      systems,
+      [...systems].sort((a, b) => a - b),
+    );
+    await p.evaluate(() => (location.hash = "Verwaltung/Protokolle"));
+    await head("Benutzer");
+    await p.locator("th[aria-sort=ascending]").waitFor();
+    const names = await column(6);
+    assert.deepEqual(names, [...names].sort(Intl.Collator("de").compare));
+    // Datum und Uhrzeit bleiben in einer Zeile
+    await p.setViewportSize({ width: 1440, height: 900 });
+    const heights = await p.locator("td.time").evaluateAll((all) =>
+      all.map((e) => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        return range.getClientRects().length;
+      }),
+    );
+    assert.deepEqual(new Set(heights), new Set([1]));
+  });
+  flow("Ungespeicherte Eingaben", "Verwaltung", async ({ p, click, said }) => {
+    const field = p.getByLabel("Gleichzeitige Backups"),
+      dialog = p.locator("dialog"),
+      question = dialog.filter({ hasText: "Änderungen verwerfen?" });
+    const nav = (name) => p.locator("nav").getByText(name).click();
+    const before = await field.inputValue();
+    const url = p.url();
+    await field.fill("7");
+    await nav("Speicher");
+    await question.getByText("Weiter bearbeiten").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await field.inputValue(), "7");
+    // Auch eine andere Adresse und „Zurück“ fragen erst nach
+    await p.evaluate(() => (location.hash = "Speicher"));
+    await question.waitFor();
+    assert.equal(p.url(), url);
+    await p.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await field.inputValue(), "7");
+    assert.ok(
+      await p.evaluate(
+        () => !dispatchEvent(new Event("beforeunload", { cancelable: true })),
+      ),
+    );
+    await p.evaluate(() => (location.hash = "Speicher"));
+    await question.getByText("Verwerfen", { exact: true }).click();
+    await p.getByText("Speicherziel hinzufügen").waitFor();
+    await nav("Verwaltung");
+    assert.equal(await field.inputValue(), before);
+    // Gespeichertes geht ohne Nachfrage
+    await field.fill("7");
+    await click("Speichern");
+    await said("Einstellungen gespeichert");
+    await nav("Aufträge");
+    await click("Auftrag erstellen");
+    // Ein leerer Assistent schließt sofort
+    await p.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await click("Auftrag erstellen");
+    await p.getByLabel("Name des Auftrags").fill("Wichtig");
+    for (let i = 0; i < 4; i++) {
+      await p.keyboard.press("Escape");
+      if (i % 2) await question.waitFor({ state: "detached" });
+      else await question.waitFor();
+    }
+    assert.equal(
+      await p.getByLabel("Name des Auftrags").inputValue(),
+      "Wichtig",
+    );
+    await p.keyboard.press("Escape");
+    await question.getByText("Verwerfen", { exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    // Der Fokus steht wieder dort, wo das Fenster geöffnet wurde
+    assert.equal(
+      await p.evaluate(() => document.activeElement.innerText),
+      "Auftrag erstellen",
+    );
+  });
+  flow("Suche mit der Tastatur", "", async ({ p }) => {
+    const search = p.getByPlaceholder("Suchen", { exact: true }),
+      option = p.locator(".results [aria-selected=true]");
+    const title = () => p.title();
+    assert.match(await title(), /^\(\d+\) Übersicht · Bastion Backup$/);
+    await search.fill("NAS");
+    await option.waitFor();
+    const all = await p.locator(".results [role=option]").allInnerTexts();
+    assert.ok(all.some((x) => x.startsWith("Speicherziel · NAS")));
+    await p.keyboard.press("ArrowUp");
+    assert.equal(await option.innerText(), all.at(-1));
+    await p.keyboard.press("ArrowDown");
+    assert.equal(await option.innerText(), all[0]);
+    const at = all.findIndex((x) => x.startsWith("Speicherziel · NAS"));
+    for (let i = 0; i < at; i++) await p.keyboard.press("ArrowDown");
+    await p.keyboard.press("Enter");
+    await p.locator("dialog h2", { hasText: "NAS" }).waitFor();
+    await p.keyboard.press("Escape");
+    await p.locator("dialog").waitFor({ state: "detached" });
+    assert.ok(await search.evaluate((e) => e === document.activeElement));
+    await search.fill("Speicher");
+    await p.keyboard.press("Enter");
+    await p.waitForFunction(() => document.title.includes("Speicher"));
+  });
   flow("Auslastung", "", async ({ p }) => {
     await p.waitForFunction(
       () => document.querySelector(".chart svg")?.clientWidth > 300,
@@ -559,7 +716,8 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   });
   flow("Verlauf und Nachweis", "Aktivitäten/Verlauf", async ({ p, click }) => {
     await p.getByLabel("Status").selectOption("failed");
-    assert.equal(await p.locator("tbody .state.ok").count(), 0);
+    await p.locator("tbody .state.ok").first().waitFor({ state: "detached" });
+    await p.locator("tbody .state.bad").first().waitFor();
     const wait = p.waitForEvent("download");
     await click("CSV exportieren");
     const file = await readFile(await (await wait).path(), "utf8");
@@ -720,7 +878,8 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.getByRole("cell", { name: "Benutzer entfernt" }).waitFor();
     await p.getByLabel("Kategorie").selectOption("");
     await p.getByLabel("Nur Fehler").check();
-    assert.equal(await p.locator("tbody .state.ok").count(), 0);
+    await p.locator("tbody .state.ok").first().waitFor({ state: "detached" });
+    await p.locator("tbody .state.bad").first().waitFor();
     await tab("Netzwerk");
     await p.getByLabel("Gateway").fill("192.0.2.254");
     await click("Netzwerk ändern");

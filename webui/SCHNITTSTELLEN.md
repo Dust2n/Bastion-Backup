@@ -1,6 +1,6 @@
 # Bastion-Backup · Schnittstelle zwischen WebUI und Server
 
-Vertragsstand 4, Neue optionale Felder bleiben abwärtskompatibel. Umbenennungen und Einheitenwechsel vorher auf beiden Seiten abstimmen.
+Vertragsstand 5, Neue optionale Felder bleiben abwärtskompatibel. Umbenennungen und Einheitenwechsel vorher auf beiden Seiten abstimmen.
 
 ## Grundregeln
 
@@ -15,6 +15,25 @@ Vertragsstand 4, Neue optionale Felder bleiben abwärtskompatibel. Umbenennungen
 
 - `GET /events` (SSE) meldet `job`, `agent` und `enrolled`. Vorgänge werden nach `id` ersetzt.
 - Übersicht, aktive Vorgänge und Messwerte alle 10 Sekunden, alle übrigen Daten jede Minute, beim Seitenwechsel, nach jeder eigenen Aktion und zwei Sekunden nach dem Ende eines Vorgangs.
+
+## Seit Vertragsstand 4
+
+`GET /jobs` und `GET /audit` (admin) liefern mit `offset` eine Seite statt der neuesten Einträge. Der Server sucht, filtert und sortiert dabei über alles, was er noch hat. Ohne `offset` bleibt die Antwort wie bisher.
+
+Antwort: `{"total","entries"}`. `total` zählt alle Treffer.
+
+| Parameter | Bedeutung |
+|---|---|
+| `offset`, `limit` | erster Eintrag und Anzahl, höchstens 5000, ohne Angabe 25 |
+| `q` | gesuchter Text, Groß- und Kleinschreibung egal |
+| `type` (jobs), `action` (audit) | Muster, durch Komma getrennt: `*` steht für beliebigen Text, `!` schließt aus |
+| `also` | Muster wie oben. Diese Einträge gelten bei `q` auch als Treffer, weil nur die Oberfläche ihren Klartext kennt |
+| `status` (jobs) | `success`, `failed` oder `canceled` |
+| `sort` | `time`, `name` (Rechner oder Benutzer) oder `status`, mit `-` davor absteigend. Ohne Angabe `-time` |
+
+- `jobs` enthält hier nur beendete Vorgänge, bei Wiederherstellungen mit `restore`. Ein Nachweis, dessen Vorgang gelöscht ist, steht als eigener Eintrag dabei.
+- `audit` enthält auch gescheiterte Vorgänge: `{"job"}` statt `time`, `user`, `action`, `detail`. Ihre `action` ist beim Filtern `job:` und die Art, etwa `job:backup`.
+- `bytes` erfolgreicher Vorgänge ist die Größe des Backups, wenn der Agent keinen Zwischenstand gemeldet hat.
 
 ## Seit Vertragsstand 3
 

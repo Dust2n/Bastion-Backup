@@ -164,7 +164,10 @@ export default function Systems({ filter }: { filter: string }) {
         tools={
           <>
             <div className="filters" role="group" aria-label="Schnellfilter">
-              <button aria-pressed={!filter} onClick={() => go("Systeme")}>
+              <button
+                aria-pressed={!filter}
+                onClick={() => go("Systeme", "", true)}
+              >
                 Alle
               </button>
               {Object.entries(systemFilters).map(([name, matches]) => {
@@ -175,7 +178,7 @@ export default function Systems({ filter }: { filter: string }) {
                     <button
                       key={name}
                       aria-pressed={name === filter}
-                      onClick={() => go("Systeme", name)}
+                      onClick={() => go("Systeme", name, true)}
                     >
                       {name} <small>{n}</small>
                     </button>

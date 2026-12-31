@@ -5,7 +5,14 @@ import { request, server } from "./api";
 
 // Gehört zur Serverversion und ändert sich nicht, solange die Seite offen ist
 let stored = "";
-type Part = { id: string; title: string; chapter: string; text: string };
+export type Part = { id: string; title: string; chapter: string; text: string };
+async function fetched() {
+  if (server) stored ||= (await request<{ html: string }>("manual")).html;
+  return stored;
+}
+let sections: Part[] | undefined;
+/** Die Abschnitte für die Suche. In der Demo gibt es kein Handbuch. */
+export const manual = async () => (sections ??= split(await fetched()));
 // Ein Abschnitt reicht von einer Überschrift bis zur nächsten
 function split(html: string): Part[] {
   const list: Part[] = [];
@@ -26,7 +33,7 @@ function split(html: string): Part[] {
   }
   return list;
 }
-function find(parts: Part[], q: string) {
+export function findParts(parts: Part[], q: string) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const hits = (text: string) => {
     const t = text.toLowerCase();
@@ -51,11 +58,7 @@ export default function Manual({ at }: { at: string }) {
     [chapter, reach] = useState("");
   const page = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (stored || !server) return;
-    request<{ html: string }>("manual").then(
-      (r) => show((stored = r.html)),
-      (e: Error) => fail(e.message),
-    );
+    fetched().then(show, (e: Error) => fail(e.message));
   }, []);
   const parts = useMemo(() => split(html), [html]);
   const jump = (id: string) =>
@@ -79,7 +82,7 @@ export default function Manual({ at }: { at: string }) {
     [html],
   );
   const chapters = parts.filter((p) => p.title === p.chapter);
-  const results = q.trim() ? find(parts, q) : undefined;
+  const results = q.trim() ? findParts(parts, q) : undefined;
   const link = (id: string) => ({
     href: "#Handbuch/" + id,
     // Dieselbe Adresse noch einmal löst kein hashchange aus

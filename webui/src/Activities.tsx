@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Ban, Download, Gauge, Pause, Play, RotateCcw } from "lucide-react";
 import { server } from "./api";
-import { useApp, useRun } from "./app";
+import { useApp, useQuick, useRun } from "./app";
+import { all, findJobs, kindsOf, label, route, start } from "./lists";
 import {
   csv,
   date,
@@ -16,7 +17,6 @@ import {
   size,
   storeOf,
   title,
-  type Data,
   type Hardware,
   type Job,
   type Restore,
@@ -33,6 +33,7 @@ import {
   Status,
   Tabs,
   Two,
+  useSort,
 } from "./ui";
 
 const elapsed = (j: Job) =>
@@ -99,12 +100,15 @@ export default function Activities({ tab }: { tab: string }) {
   const { go } = useApp();
   return (
     <section className="panel list">
-      <Tabs tabs={activityTabs} tab={tab} go={(t) => go("Aktivitäten", t)} />
+      <Tabs
+        tabs={activityTabs}
+        tab={tab}
+        go={(t) => go("Aktivitäten", t, true)}
+      />
       {tab === "Verlauf" ? <Past key={tab} /> : <Running key="Laufend" />}
     </section>
   );
 }
-const label = (j: Job) => j.plan_name || title(j);
 // In der Leiste oben: was gerade läuft, sonst der jüngste Vorgang
 export function Latest() {
   const { d, open } = useApp();
@@ -206,26 +210,9 @@ function Current({ text }: { text: string }) {
     </p>
   );
 }
-const kindsOf: Record<string, (j: Job) => boolean> = {
-  Backups: (j) => j.type === "backup",
-  Wiederherstellungen: (j) => j.type.startsWith("restore_"),
-  Prüfungen: (j) => ["verify", "test_vm", "storage_check"].includes(j.type),
-};
-// Kleine Sicherungen melden keinen Zwischenstand: Größe aus dem Ergebnis
-const bytesOf = (d: Data, j: Job) =>
-  j.bytes || d.snapshots?.find((x) => x.id === j.snapshot_id)?.bytes;
 // Wohin auf dem Zielrechner
 const place = (r: Restore) =>
   (r.report?.target ?? "").replace(/^.*PhysicalDrive(\d+)$/, "Datenträger $1");
-const route = (r?: Restore) =>
-  r
-    ? [
-        r.source + " → " + r.target_host,
-        r.type !== "restore_files" && model(r.report?.hardware),
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
 // Protokoll einer Wiederherstellung: Quelle und Ziel nebeneinander
 function Record({ r }: { r: Restore }) {
   const { report = {}, source_info: from } = r;
@@ -304,20 +291,27 @@ function Record({ r }: { r: Restore }) {
     </>
   );
 }
+const states = {
+  success: "Erfolgreich",
+  failed: "Fehlgeschlagen",
+  canceled: "Abgebrochen",
+};
 function Past() {
-  const { d, open } = useApp();
+  const { d, open, filters, filter } = useApp();
   const { items } = useJobActions();
-  const [state, filter] = useState(""),
-    [kind, sort] = useState("");
-  const list = (d.history ?? []).filter(
-    (j) =>
-      !isActive(j) &&
-      (!state || j.status === state) &&
-      (!kind || kindsOf[kind](j)),
-  );
-  const records = new Map(d.restores?.map((r) => [r.job_id, r]));
-  const save = () => {
-    const sizes = new Map(d.snapshots?.map((x) => [x.id, x.bytes]));
+  const run = useQuick();
+  const kind = Object.hasOwn(kindsOf, filters.art ?? "") ? filters.art! : "";
+  const state = Object.hasOwn(states, filters.status ?? "")
+    ? filters.status!
+    : "";
+  const sort = useSort("Start", { System: 1, Ergebnis: 1, Start: -1 });
+  const wish = { kind, state, sort };
+  const save = async () => {
+    const list = await all(
+      (r) => findJobs(d, wish, r),
+      (j) => j.id,
+      filters.suche,
+    );
     csv("verlauf.csv", [
       [
         "System",
@@ -340,7 +334,7 @@ function Past() {
         "Benutzer",
       ],
       ...list.map((j) => {
-        const r = records.get(j.id);
+        const r = j.restore;
         const target = r?.report?.hardware;
         const origin = r?.source_info?.hardware;
         const boot = r?.report?.first_boot;
@@ -350,7 +344,7 @@ function Past() {
           j.status,
           j.started ? new Date(j.started * 1000).toISOString() : "",
           j.started && j.finished ? j.finished - j.started : "",
-          j.bytes || (sizes.get(j.snapshot_id ?? "") ?? ""),
+          j.bytes || "",
           j.message ?? "",
           title(j),
           r?.source ?? "",
@@ -370,27 +364,22 @@ function Past() {
     ]);
   };
   return (
-    <List
+    <List<Job>
       heads={["System", "Vorgang", "Ergebnis", "Start", "Aktionen"]}
-      find={(q) =>
-        list.filter((j) =>
-          [machine(j), label(j), route(records.get(j.id))]
-            .join(" ")
-            .toLowerCase()
-            .includes(q),
-        )
-      }
+      sort={sort}
+      load={(range) => findJobs(d, wish, range)}
+      watch={[d.stamp, d.history]}
       empty={
         kind || state
           ? "Keine Treffer."
           : "Noch keine abgeschlossenen Vorgänge."
       }
-      tools={
+      tools={(total) => (
         <>
           <select
             aria-label="Art"
             value={kind}
-            onChange={(e) => sort(e.target.value)}
+            onChange={(e) => filter({ art: e.target.value })}
           >
             <option value="">Alle Vorgänge</option>
             {Object.keys(kindsOf).map((k) => (
@@ -400,32 +389,38 @@ function Past() {
           <select
             aria-label="Status"
             value={state}
-            onChange={(e) => filter(e.target.value)}
+            onChange={(e) => filter({ status: e.target.value })}
           >
             <option value="">Alle Ergebnisse</option>
-            <option value="success">Erfolgreich</option>
-            <option value="failed">Fehlgeschlagen</option>
-            <option value="canceled">Abgebrochen</option>
+            {Object.entries(states).map(([k, name]) => (
+              <option key={k} value={k}>
+                {name}
+              </option>
+            ))}
           </select>
-          <button className="end" disabled={!list.length} onClick={save}>
+          <button
+            className="end"
+            disabled={!total}
+            onClick={() => void run(save)}
+          >
             <Download /> CSV exportieren
           </button>
         </>
-      }
+      )}
       row={(j) => (
         <tr key={j.id}>
           <td>
-            <button onClick={() => open({ name: "job", id: j.id })}>
+            <button onClick={() => open({ name: "job", id: j.id, job: j })}>
               {machine(j)}
             </button>
           </td>
           <td>
-            <Two a={label(j)} b={route(records.get(j.id))} />
+            <Two a={label(j)} b={route(j.restore)} />
           </td>
           <td>
             <Status s={j.status} />
           </td>
-          <td>{date(j.started || j.created)}</td>
+          <td className="time">{date(start(j))}</td>
           <td>
             <Menu
               label={"Aktionen " + machine(j) + " " + j.id}
@@ -437,7 +432,7 @@ function Past() {
     />
   );
 }
-export function JobDetails({ id }: { id: number }) {
+export function JobDetails({ id, job }: { id: number; job?: Job }) {
   const { d, act } = useApp();
   const { items } = useJobActions();
   const [full, load] = useState<Job>();
@@ -450,14 +445,16 @@ export function JobDetails({ id }: { id: number }) {
   useEffect(() => {
     let closed = false;
     act
-      .log(known ?? ({ id } as Job))
+      .log(known ?? job ?? ({ id } as Job))
       .then((j) => !closed && load(j))
       .catch((e: Error) => !closed && fail(e.message));
     return () => {
       closed = true;
     };
   }, [id, known?.status]);
-  const j = known ?? (full?.type ? full : undefined);
+  // Den Endstand mit der Größe kleiner Backups kennt erst die eigene Abfrage
+  const fresh = full?.type ? full : undefined;
+  const j = fresh && !isActive(fresh) ? fresh : (known ?? fresh ?? job);
   if (!j)
     return (
       <Modal side title="Vorgang">
@@ -467,8 +464,7 @@ export function JobDetails({ id }: { id: number }) {
   const store =
     j.type === "backup" && storeOf(d, planOf(d, j.plan_id)?.storage_id)?.name;
   const actions = items(j).filter((i) => !!i);
-  const record =
-    full?.restore ?? d.restores?.find((r) => r.job_id === id && !isActive(j));
+  const record = full?.restore ?? job?.restore;
   return (
     <Modal side title={title(j)}>
       <h3>{machine(j)}</h3>
@@ -494,7 +490,7 @@ export function JobDetails({ id }: { id: number }) {
               ? j.total
                 ? size(j.bytes ?? 0) + " von " + size(j.total)
                 : ""
-              : size(bytesOf(d, j)),
+              : size(j.bytes),
           ],
           !!j.speed && ["Tempo", size(j.speed) + "/s"],
           !!j.kbps && ["Bandbreite", "max. " + number(mbit(j)) + " Mbit/s"],
