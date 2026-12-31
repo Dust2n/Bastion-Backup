@@ -114,8 +114,24 @@ pub fn save_vms(s: &Server, agent: &str, vms: &[Value]) -> Result<()> {
     let moved = follow(&tx, t)?;
     tx.commit()?;
     drop(c);
-    moved.iter().for_each(|m| s.db.audit("-", "vm_moved", m));
+    if !moved.is_empty() {
+        moved.iter().for_each(|m| s.db.audit("-", "vm_moved", m));
+        s.follow_backups()?;
+    }
     Ok(())
+}
+
+/// Der andere Host im selben Verbund, der diese VM jetzt meldet. Solange der
+/// alte sie auch noch nennt, steht der Umzug nicht fest.
+pub fn moved_to(s: &Server, old: &str, name: &str) -> Result<Option<String>> {
+    let sql = format!(
+        "WITH m AS (SELECT id,{} realm FROM agents WHERE removed=0 AND imported=0)
+        SELECT n.agent_id FROM m a JOIN m b ON b.realm=a.realm AND b.id<>a.id JOIN vms n ON n.agent_id=b.id
+        WHERE a.id=?1 AND a.realm<>'' AND n.gone=0 AND n.name=?2 AND NOT EXISTS(SELECT 1 FROM vms WHERE agent_id=?1 AND gone=0 AND name=?2)
+        ORDER BY n.seen DESC LIMIT 1",
+        realm()
+    );
+    Ok(s.db.get(&sql, (old, name))?)
 }
 
 /// Zieht eine VM im Cluster auf einen anderen Host um, gehen ihre Aufträge und

@@ -811,7 +811,7 @@ fn fix_fstab(m: &Machine, dirs: &HashMap<String, PathBuf>) -> Result<()> {
     // Abgewählte Laufwerke haben nur noch ihren alten Ort
     let all = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all);
     let missing = all.map(|p| if p.volume.is_empty() { &*p.mount } else { &*p.volume });
-    let missing = missing.filter(|v| v.starts_with('/') && !dirs.contains_key(*v)).collect();
+    let missing = missing.chain(m.missing.iter().map(String::as_str)).filter(|v| v.starts_with('/') && !dirs.contains_key(*v)).collect();
     let new = rewrite_fstab(&old, &ids, &missing);
     if new != old {
         fs::write(path, new)?;
@@ -871,7 +871,9 @@ fn rewrite_fstab(fstab: &str, ids: &BTreeMap<&str, &str>, missing: &BTreeSet<&st
             return l.to_owned();
         }
         let mount = at.replace("\\040", " ");
-        let by_part = what.starts_with("PARTUUID=") || what.starts_with("PARTLABEL=");
+        // Auch Namen wie `/dev/sdb` und die von Dateisystemen auf LVM gelten nicht mehr
+        let old = ["PARTUUID=", "PARTLABEL=", "LABEL=", "/dev/sd", "/dev/vd", "/dev/xvd", "/dev/hd", "/dev/nvme", "/dev/mmcblk"];
+        let by_part = old.iter().chain(&["/dev/disk/by-id/", "/dev/disk/by-path/", "/dev/disk/by-part"]).any(|t| what.starts_with(t));
         // Auch ein Swap kann auf der Platte gelegen haben, die fehlt
         if missing.contains(&*mount) || kind == "swap" && !missing.is_empty() {
             let options = rest.first().copied().unwrap_or("defaults");
@@ -979,7 +981,7 @@ mod tests {
         let old = "# /etc/fstab\nPARTUUID=f906 / ext4 rw,discard 0 1\nPARTUUID=083b /boot/efi vfat umask=077 0 2\n\
                    LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
         let new = "# /etc/fstab\nUUID=0b1c / ext4 rw,discard 0 1\nUUID=A1B2-C3D4 /boot/efi vfat umask=077 0 2\n\
-                   LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
+                   UUID=x /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
         assert_eq!(rewrite_fstab(old, &ids, &BTreeSet::new()), new);
         let new = "# /etc/fstab\nUUID=0b1c / ext4 rw,discard 0 1\nPARTUUID=083b /boot/efi vfat umask=077,nofail 0 2\n\
                    LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw,nofail 0 0\n";

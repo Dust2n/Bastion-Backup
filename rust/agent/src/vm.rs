@@ -5,10 +5,10 @@
 
 use crate::backup::{Params, Tree};
 use crate::client::Store;
-use crate::report::{Outcome, Report};
+use crate::report::{Log, Outcome, Report};
 use crate::say;
 use crate::upload::Uploader;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use bastion_core::human;
 use bastion_core::model::{Blob, Kind, Node, Snapshot, Volume, nullable, zero};
 use serde::{Deserialize, Serialize};
@@ -148,6 +148,8 @@ pub trait Host: Send + Sync {
     }
     /// Hält die Platten einer VM an einem Zeitpunkt fest.
     fn checkpoint<'a>(&'a self, vm: &Vm, rep: &Report) -> Result<Box<dyn Checkpoint + 'a>>;
+    /// Räumt auf, was frühere Sicherungen an diesen VMs übrig ließen.
+    fn tidy(&self, _: &[Vm], _: &Log) {}
     /// Platten, die der Administrator von Sicherungen ausgenommen hat.
     fn skipped(&self, _: &Vm) -> Vec<String> {
         vec![]
@@ -158,6 +160,10 @@ pub trait Checkpoint {
     /// `application`, `crash` oder `offline`
     fn consistency(&self) -> &'static str;
     fn disks(&self) -> &[VmDisk];
+    /// Was an der VM auffiel, für das Ergebnis.
+    fn warning(&self) -> Option<String> {
+        None
+    }
     fn open(&mut self, d: &VmDisk) -> Result<Box<dyn DiskReader>>;
     /// Gibt die VM wieder frei.
     fn release(&mut self) -> Result<()>;
@@ -216,10 +222,11 @@ impl Run<'_> {
         }
         say!(rep, "VM {name} ({}): erstelle Checkpoint", vm.state);
         let mut cp = self.host.checkpoint(vm, rep).context("Checkpoint")?;
+        warnings.extend(cp.warning().map(|w| format!("VM {name} {w}")));
         let r = self.disks(vm, &mut *cp, warnings);
         if let Err(e) = cp.release() {
             say!(rep, "VM {name}: Checkpoint nicht entfernt: {e:#}");
-            warnings.push(format!("VM {name}: Checkpoint nicht entfernt (wird beim nächsten Backup entfernt): {e:#}"));
+            warnings.push(format!("VM {name}: Checkpoint noch nicht entfernt, Bastion holt es nach: {e:#}"));
         }
         r
     }
@@ -311,11 +318,14 @@ impl Run<'_> {
 /// Sichert die VMs aus dem Plan. `snap` ist der Kopf aus `backup::describe`.
 pub fn backup(host: &dyn Host, store: Arc<dyn Store>, rep: &Report, p: &Params, mut snap: Snapshot) -> Result<Outcome> {
     let (vms, missing) = select(host.list()?, &p.paths);
-    for n in missing {
+    for n in &missing {
         say!(rep, "VM {n} gibt es auf diesem Host nicht");
         snap.warnings.push(format!("VM {n} nicht gefunden"));
     }
-    ensure!(!vms.is_empty(), "keine passende VM auf diesem Host gefunden");
+    if vms.is_empty() {
+        let message = "keine passende VM auf diesem Host gefunden".into();
+        return Ok(Outcome { message, missing, ..Outcome::default() });
+    }
     let total = vms.iter().flat_map(|v| &v.disks).map(|d| d.size).sum();
     say!(rep, "{} VM(s), {} virtuelle Festplatten", vms.len(), human(total));
 
@@ -337,12 +347,22 @@ pub fn backup(host: &dyn Host, store: Arc<dyn Store>, rep: &Report, p: &Params, 
         let bytes = run.bytes;
         Ok((bytes, up.finish()?))
     })?;
+    // Ist eine inzwischen umgezogen, sichert der Server sie auf ihrem neuen Host
+    let mut missing = missing;
+    if !failed.is_empty()
+        && let Ok(now) = host.list()
+    {
+        missing.extend(failed.iter().filter(|n| !now.iter().any(|vm| vm.name == **n)).map(|n| (*n).to_owned()));
+    }
     let failed = failed.join(", ");
-    ensure!(!snap.volumes.is_empty(), "keine VM gesichert: {failed}");
+    if snap.volumes.is_empty() {
+        return Ok(Outcome { message: format!("keine VM gesichert: {failed}"), missing, ..Outcome::default() });
+    }
     snap.volumes[0].new_bytes = new;
     store.finish(&snap).context("Backup konnte nicht abgeschlossen werden")?;
     let mut out = Outcome {
         snapshot_id: snap.id,
+        missing,
         ..Outcome::ok(format!("{} VM(s), {} gelesen, {} neu übertragen", snap.volumes.len(), human(bytes), human(new)))
     };
     if !failed.is_empty() {
