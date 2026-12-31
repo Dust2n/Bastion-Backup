@@ -261,7 +261,7 @@ Wer Bastion selbst baut, erzeugt das Medium mit [`rescue/linux/build.sh`](rescue
 - **EFS-verschlüsselte Dateien** werden übersprungen und im Protokoll gemeldet. BitLocker-Volumes werden entschlüsselt gesichert und unverschlüsselt wiederhergestellt.
 - **Linux:**
   - MBR-Datenträger mit mehr als 4 Partitionen (erweiterte Partitionen) werden bei der Image-Wiederherstellung nicht unterstützt.
-  - Software-RAID (mdadm) wird nicht nachgebaut.
+  - Software-RAID (mdadm) wird nicht nachgebaut. Was darauf eingehängt ist, nennt das Backup als Warnung.
   - Ohne LVM- oder btrfs-Snapshot läuft das Backup ohne Snapshot; Bastion gibt dazu eine Warnung aus.
 - Die **Weboberfläche** ist für Bildschirme ab etwa 1100 Pixel Breite gemacht. Eine Ansicht für Handys ist nicht geplant.
 - Der Server hält das Verzeichnis aller Chunks im Arbeitsspeicher (rund 100 Byte je Chunk). Bei sehr vielen Rechnern (> 200) sollte eine externe Datenbank ergänzt werden.

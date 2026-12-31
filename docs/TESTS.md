@@ -34,6 +34,10 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster aus drei Knoten (Windows Server 2025, S2D): VM voll und inkrementell gesichert, live umgezogen, als hochverfügbare VM auf das CSV zurückgespielt | ✅ Kette läuft auf dem neuen Knoten weiter, Clusterrolle online, 203 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe, Live-Migration mitten im Backup | ❌ Der Checkpoint blieb auf dem neuen Knoten stehen, das Backup meldete Erfolg. Behoben, der Nachtest steht noch aus |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe, Backup in den ersten 30 Sekunden nach der Live-Migration | ❌ Schlug auf dem alten Knoten fehl. Jetzt reiht der Server die VM auf dem neuen ein, mit `vmtest.py` ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Systemabbild als hochverfügbare VM direkt auf ein CSV, Rettungsnetz an einem Trunk-Switch mit VLAN | ✅ 1,1 GB in 2,5 Minuten, Live-Migration in 9 Sekunden, 201 Prüfsummen gleich |
 | 30.12.2026 | nach 0.8.0+rc24 | Echter Proxmox-Cluster: VM auf Ceph wiederhergestellt, 77,5 GiB in 10 Minuten | ✅ |
 | 30.12.2026 | nach 0.8.0+rc24 | Echter Proxmox-Cluster: Umzug einer VM auf einen anderen Knoten | ✅ richtig erkannt |
 | 27.12.2026 | nach 0.8.0+rc18 | Systemabbild Windows 11 (14,2 GiB) mit dem Linux-Rettungssystem als neue VM auf ESXi und Hyper-V | ✅ Rettungssystem nach 17 und 20 Sekunden verbunden, Windows startet auf beiden |
@@ -54,6 +58,9 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Ubuntu 24.04 mit ext4 direkt auf einer zweiten Platte und einem LVM über zwei Platten, zurück auf zwei leere Platten | ❌ Beide Datenplatten fehlten im Systemabbild ohne Hinweis. Behoben, danach ✅ Prüfsummen gleich, das System meldet `running`. Ein RAID nennt das Backup als nicht enthalten, der Start wartet nicht darauf |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM: Ubuntu 24.04 auf LVM, Windows 10, Windows 11, Windows Server 2016 (BIOS), 2019, 2022 und 2025 mit Code auf eine leere Platte | ✅ alle starten, Testdateien gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | `pxetest.py`: Start über das Netz mit BIOS, UEFI und Secure Boot | ✅ |
 | 30.12.2026 | nach 0.8.0+rc24 | Linux-Medium, KVM, UEFI: dieselbe Wiederherstellung von Ubuntu 24.04 auf LVM noch einmal | ✅ `/swap.img` neu angelegt (2 GiB), das System meldet `running`, 10 GiB in der Volume-Gruppe frei, LVM-Snapshot lässt sich anlegen |
 | 30.12.2026 | nach 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Windows Server 2025 und Windows 11 25H2 mit Code auf eine leere Platte | ✅ startet, Testdateien gleich |
 | 30.12.2026 | 0.8.0+rc24 | Linux-Medium, KVM, UEFI: Ubuntu 24.04 auf LVM mit Code auf eine größere leere Platte mit anderem Controller, 2,6 GiB in 56 Sekunden | ✅ startet, Testdateien gleich. ❌ `/swap.img` fehlte, das System meldete `degraded`. ❌ Die Volume-Gruppe war danach voll, ohne Platz für Snapshots. Beides für rc25 behoben, siehe oben |
@@ -92,6 +99,12 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Testlabor mit KVM: Agent aktualisiert, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04, Windows 10, Windows 11, Windows Server 2016, 2019, 2022 und 2025 | ✅ Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | `servertest.py`, auch mit dem Agent 0.7.0, `dateitest.py`, `vmtest.py`, `pausetest.py`, `netztest.py`, `kleintest.py`, `freigabetest.py` (SMB und NFS), `installtest.py` | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | `lasttest.py` mit 200 gespielten Geräten und 90 Tagen Verlauf | ✅ |
+| 31.12.2026 | 0.9.0 (Vorstand) | `dauertest.py` 20 Minuten: 398 Backups, 187 Rückspielungen, 39 Prüfungen, 40 harte Abstürze | ✅ jede Datei gleich. Der erste Lauf brach ab: Der Test verwechselte zwei Backups derselben Sekunde |
+| 31.12.2026 | 0.9.0 (Vorstand) | `iscsitest.py` | ✅ dreimal. Beim allerersten Lauf hieß es einmal „Die Platte sda ist nicht mehr da“, das ließ sich nicht wiederholen |
+| 31.12.2026 | 0.9.0 (Vorstand) | `windowstest.ps1` auf Windows Server 2025 | ✅ |
 | 30.12.2026 | 0.8.0+rc24 | Testlabor mit KVM: Agent über SSH und WinRM verteilt, Systemabbild, Datenprüfung und Dateien zurück bei Ubuntu 24.04 (LVM), Windows Server 2016 und 2022 | ✅ LVM-Snapshot, VSS mit Writern, Prüfsummen gleich |
 | 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2019 und Windows 10 22H2 | ✅ |
 | 30.12.2026 | 0.8.0+rc24 | Dasselbe mit Windows Server 2025 und Windows 11 25H2 | ❌ Die Datenprüfung meldete zu Unrecht, `winload.efi` fehle. In Windows 11 waren zwei Dateien von Edge und Copilot nicht lesbar (Fehler 343) |
@@ -223,7 +236,8 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Backup einer VM auf echte Hardware zurückspielen
 - Starttest auf ESXi (braucht VMware Tools im Gast)
 - Rückweg einer Exportdatei von Band
-- Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)
+- Windows-Systemabbild als VM direkt auf ein [Cluster-Volume](../rust/README.md#stand)
+- Umzug und Ausfall von Hosts mit einem vCenter
 - iSCSI mit einem echten NAS
 - Hinweis auf zu wenig freien Speicher beim Wiederherstellen auf einem echten Proxmox-Host
 - Dauerbetrieb über mehrere Wochen
