@@ -3,18 +3,16 @@ import { Download, Trash2, UserCog } from "lucide-react";
 import { allowed, server } from "./api";
 import ServerUpdate from "./ServerUpdate";
 import Todo from "./Todo";
-import { useApp, useRun } from "./app";
+import { useApp, useGuard, useQuick, useRun } from "./app";
+import { all, categories, findLogs, type Log } from "./lists";
 import {
   csv,
   date,
-  machine,
   now,
   number,
   roles,
   type User,
   size,
-  title,
-  type Audit,
   type Certificate,
   type Request,
 } from "./model";
@@ -31,6 +29,8 @@ import {
   State,
   Tabs,
   Two,
+  useSaved,
+  useSort,
 } from "./ui";
 
 export const adminTabs = [
@@ -40,7 +40,8 @@ export const adminTabs = [
   "Freigaben",
   "Protokolle",
   "Benachrichtigungen",
-  "Netzwerk",
+  // Der Server kann sein Netzwerk noch nicht selbst einstellen
+  ...(server ? [] : ["Netzwerk"]),
   "Zertifikate",
   "Updates und Wartung",
 ];
@@ -63,7 +64,7 @@ export default function Admin({ tab }: { tab: string }) {
       <Tabs
         tabs={tabs}
         tab={Page ? tab : tabs[0]}
-        go={(t) => go("Verwaltung", t)}
+        go={(t) => go("Verwaltung", t, true)}
       />
       <div className="area">{Page ? <Page key={tab} /> : <General />}</div>
     </section>
@@ -93,14 +94,20 @@ function Settings({
   const { d, act, open } = useApp();
   const { busy, error, run } = useRun();
   const [draft, edit] = useState<Record<string, string>>({});
-  if (!d.settings) return <p>Wird geladen …</p>;
+  const saved = useSaved();
   const shown = (f: Setting) => {
-    const v = d.settings![f.key] || f.fallback || "";
+    const v = d.settings?.[f.key] || f.fallback || "";
     return f.type === "mbit" ? String(Math.round((+v * 8.192) / 1000)) : v;
   };
   const changed = fields.filter(
     (f) => draft[f.key] !== undefined && draft[f.key] !== shown(f),
   );
+  useGuard(() => changed.length > 0, "page");
+  if (!d.settings) return <p>Wird geladen …</p>;
+  const done = () => {
+    edit({});
+    saved();
+  };
   const store = () =>
     act.settings(
       Object.fromEntries(
@@ -125,11 +132,11 @@ function Settings({
             label,
             run: async () => {
               const text = await store();
-              edit({});
+              done();
               return text;
             },
           });
-        else void run(store, () => edit({}));
+        else void run(store, done);
       }}
     >
       <div className="grid">
@@ -754,141 +761,34 @@ function Requests() {
     </>
   );
 }
-// Kategorie und Klartext zu den Aktionen im Protokoll des Servers
-const events: Record<string, [string, string]> = {
-  login: ["Anmeldung", "Angemeldet"],
-  login_failed: ["Anmeldung", "Anmeldung fehlgeschlagen"],
-  rescue_login: ["Anmeldung", "Am Rettungssystem angemeldet"],
-  rescue_login_failed: [
-    "Anmeldung",
-    "Anmeldung am Rettungssystem fehlgeschlagen",
-  ],
-  rescue_backup: ["Backup", "Im Rettungssystem gesichert"],
-  password_change: ["Benutzer", "Passwort geändert"],
-  user_create: ["Benutzer", "Benutzer angelegt"],
-  user_role: ["Benutzer", "Rolle geändert"],
-  user_delete: ["Benutzer", "Benutzer entfernt"],
-  vm_moved: ["System", "VM umgezogen"],
-  backup_now: ["Backup", "Backup gestartet"],
-  backup_retry: ["Backup", "Backup wiederholt"],
-  job_cancel: ["Backup", "Vorgang abgebrochen"],
-  job_pause: ["Backup", "Vorgang pausiert"],
-  job_resume: ["Backup", "Vorgang fortgesetzt"],
-  job_limit: ["Backup", "Bandbreite geändert"],
-  plan_save: ["Auftrag", "Auftrag gespeichert"],
-  plan_run: ["Auftrag", "Auftrag gestartet"],
-  plan_move: ["Auftrag", "Backups verschoben"],
-  plan_delete: ["Auftrag", "Auftrag gelöscht"],
-  iscsi_connect: ["Speicher", "iSCSI-Ziel verbunden"],
-  iscsi_disconnect: ["Speicher", "iSCSI-Ziel getrennt"],
-  storage_create: ["Speicher", "Speicherziel angelegt"],
-  storage_update: ["Speicher", "Speicherziel geändert"],
-  storage_delete: ["Speicher", "Speicherziel entfernt"],
-  snapshot_delete: ["Backup", "Backup gelöscht"],
-  snapshot_delete_request: ["Backup", "Löschung beantragt"],
-  snapshot_delete_approved: ["Backup", "Löschung genehmigt"],
-  snapshot_delete_denied: ["Backup", "Löschung abgelehnt"],
-  snapshot_delete_withdrawn: ["Backup", "Löschantrag zurückgezogen"],
-  agent_delete_request: ["Backup", "Löschung beantragt"],
-  agent_delete_approved: ["Backup", "Löschung genehmigt"],
-  agent_delete_denied: ["Backup", "Löschung abgelehnt"],
-  agent_delete_withdrawn: ["Backup", "Löschantrag zurückgezogen"],
-  approval_off_delete_request: [
-    "Verwaltung",
-    "Abschalten der Freigabe beantragt",
-  ],
-  approval_off_delete_approved: ["Verwaltung", "Freigabe abgeschaltet"],
-  approval_off_delete_denied: [
-    "Verwaltung",
-    "Abschalten der Freigabe abgelehnt",
-  ],
-  approval_off_delete_withdrawn: ["Verwaltung", "Antrag zurückgezogen"],
-  snapshot_export: ["Backup", "Backup exportiert"],
-  snapshot_verify: ["Backup", "Prüfung gestartet"],
-  snapshot_damaged: ["Backup", "Beschädigtes Backup gefunden"],
-  verify: ["Backup", "Backup geprüft"],
-  download: ["Wiederherstellung", "Datei heruntergeladen"],
-  restore_files: ["Wiederherstellung", "Dateien wiederhergestellt"],
-  restore_image: ["Wiederherstellung", "System wiederhergestellt"],
-  restore_vm: ["Wiederherstellung", "VM wiederhergestellt"],
-  restore_done: ["Wiederherstellung", "Wiederherstellung abgeschlossen"],
-  restore_first_boot: [
-    "Wiederherstellung",
-    "Erster Start nach Wiederherstellung",
-  ],
-  test_vm: ["Wiederherstellung", "Starttest"],
-  enroll: ["System", "Agent angebunden"],
-  enroll_rejected: ["System", "Anbindung abgelehnt"],
-  token_create: ["System", "Installationscode erstellt"],
-  agent_update: ["System", "Agent aktualisiert"],
-  agent_uninstall: ["System", "Agent deinstalliert"],
-  agent_delete: ["System", "System entfernt"],
-  agent_removed: ["System", "System entfernt"],
-  agent_replaced: ["System", "System ersetzt"],
-  agent_group: ["System", "Gruppe geändert"],
-  agent_clone: ["System", "Geklontes System erkannt"],
-  machine_type: ["System", "Geräteart geändert"],
-  hardware_changed: ["System", "Hardware geändert"],
-  vmware: ["System", "VMware-Anbindung geändert"],
-  settings: ["Verwaltung", "Einstellungen geändert"],
-  web_certificate: ["Verwaltung", "Zertifikat geändert"],
-  server_backup: ["Verwaltung", "Server gesichert"],
-  server_backup_download: ["Verwaltung", "Server-Backup heruntergeladen"],
-  server_backup_passphrase: ["Verwaltung", "Passphrase geändert"],
-  gc: ["Verwaltung", "Speicher bereinigt"],
-  scrub: ["Verwaltung", "Speicher geprüft"],
-  rescue_build: ["Verwaltung", "Rettungssystem gebaut"],
-  server_update_upload: ["Verwaltung", "Server-Update hochgeladen"],
-  server_update: ["Verwaltung", "Server-Update gestartet"],
-  version: ["Verwaltung", "Serverversion geändert"],
-};
-const severe = /failed|rejected|damaged|clone/;
-type Log = {
-  id: string;
-  time: number;
-  bad: boolean;
-  category: string;
-  event: string;
-  detail: string;
-  user: string;
-  job?: number;
-};
 function Logs() {
-  const { d, open } = useApp();
-  const [category, pick] = useState("");
-  const [bad, only] = useState(false);
-  const all: Log[] = [
-    ...(d.audit ?? []).map((a: Audit, i) => ({
-      id: "a" + i,
-      time: a.time,
-      bad: severe.test(a.action),
-      category: events[a.action]?.[0] ?? "Sonstiges",
-      event: events[a.action]?.[1] ?? a.action,
-      detail: a.detail,
-      user: a.user,
-    })),
-    ...(d.history ?? [])
-      .filter((j) => j.status === "failed")
-      .map((j) => ({
-        id: "j" + j.id,
-        time: j.finished || j.started || j.created || 0,
-        bad: true,
-        category: j.type.startsWith("restore")
-          ? "Wiederherstellung"
-          : j.type === "backup"
-            ? "Backup"
-            : "System",
-        event: title(j) + " fehlgeschlagen",
-        detail: machine(j) + (j.message ? ": " + j.message : ""),
-        user: j.created_by || "Server",
-        job: j.id,
-      })),
-  ].sort((a, b) => b.time - a.time);
-  const list = all.filter(
-    (x) => (!category || x.category === category) && (!bad || x.bad),
-  );
+  const { d, open, filters, filter } = useApp();
+  const run = useQuick();
+  const category = categories.find((c) => c === filters.kategorie) ?? "";
+  const bad = filters.fehler === "1";
+  const sort = useSort("Zeit", { Zeit: -1, Benutzer: 1 });
+  const wish = { category, bad, sort };
+  const save = () =>
+    run(async () => {
+      const list = await all(
+        (r) => findLogs(d, wish, r),
+        (x) => x.id,
+        filters.suche,
+      );
+      csv("protokoll.csv", [
+        ["Zeit", "Stufe", "Kategorie", "Ereignis", "Einzelheiten", "Benutzer"],
+        ...list.map((x) => [
+          new Date(x.time * 1000).toISOString(),
+          x.bad ? "Fehler" : "Info",
+          x.category,
+          x.event,
+          x.detail,
+          x.user,
+        ]),
+      ]);
+    });
   return (
-    <List
+    <List<Log>
       heads={[
         "Zeit",
         "Stufe",
@@ -897,60 +797,36 @@ function Logs() {
         "Einzelheiten",
         "Benutzer",
       ]}
-      find={(q) =>
-        list.filter((x) =>
-          [x.event, x.detail, x.user, x.category]
-            .join(" ")
-            .toLowerCase()
-            .includes(q),
-        )
-      }
+      sort={sort}
+      load={(range) => findLogs(d, wish, range)}
+      watch={[d.stamp, d.audit, d.history]}
       empty="Keine Einträge."
-      tools={
+      tools={(total) => (
         <>
           <select
             aria-label="Kategorie"
             value={category}
-            onChange={(e) => pick(e.target.value)}
+            onChange={(e) => filter({ kategorie: e.target.value })}
           >
             <option value="">Alle Kategorien</option>
-            {[...new Set(all.map((x) => x.category))].sort().map((c) => (
+            {categories.map((c) => (
               <option key={c}>{c}</option>
             ))}
           </select>
-          <Check checked={bad} onChange={(e) => only(e.target.checked)}>
+          <Check
+            checked={bad}
+            onChange={(e) => filter({ fehler: e.target.checked ? "1" : "" })}
+          >
             Nur Fehler
           </Check>
-          <button
-            disabled={!list.length}
-            onClick={() =>
-              csv("protokoll.csv", [
-                [
-                  "Zeit",
-                  "Stufe",
-                  "Kategorie",
-                  "Ereignis",
-                  "Einzelheiten",
-                  "Benutzer",
-                ],
-                ...list.map((x) => [
-                  new Date(x.time * 1000).toISOString(),
-                  x.bad ? "Fehler" : "Info",
-                  x.category,
-                  x.event,
-                  x.detail,
-                  x.user,
-                ]),
-              ])
-            }
-          >
+          <button disabled={!total} onClick={() => void save()}>
             CSV exportieren
           </button>
         </>
-      }
+      )}
       row={(x) => (
         <tr key={x.id}>
-          <td>{date(x.time)}</td>
+          <td className="time">{date(x.time)}</td>
           <td>
             <State tone={x.bad ? "bad" : "ok"}>
               {x.bad ? "Fehler" : "Info"}
@@ -959,7 +835,9 @@ function Logs() {
           <td>{x.category}</td>
           <td>
             {x.job ? (
-              <button onClick={() => open({ name: "job", id: x.job! })}>
+              <button
+                onClick={() => open({ name: "job", id: x.job!.id, job: x.job })}
+              >
                 {x.event}
               </button>
             ) : (
@@ -1131,13 +1009,6 @@ function Monitoring() {
   );
 }
 function Network() {
-  if (server)
-    return (
-      <Missing>
-        Hostname, IP-Adresse, DNS und Zeitserver werden bis dahin im
-        Betriebssystem des Backup-Servers eingestellt.
-      </Missing>
-    );
   return (
     <div className="scroll blocks">
       <Block title="Netzwerk des Backup-Servers">
@@ -1159,11 +1030,13 @@ function Network() {
 function Certificates() {
   const { d, act, open } = useApp();
   const { busy, error, run, fail } = useRun();
-  const [host, name] = useState(d.certificate?.host ?? ""),
+  const [typed, name] = useState<string>(),
     [password, secret] = useState(""),
     [pfx, load] = useState(""),
     [preview, show] = useState<Certificate>();
   const c = d.certificate;
+  const host = typed ?? c?.host ?? "";
+  useGuard(() => host !== (c?.host ?? "") || !!pfx || !!password, "page");
   const days = c?.expires ? Math.floor((c.expires - now()) / 86400) : 0;
   const facts = (x: Certificate) => (
     <Facts
@@ -1296,9 +1169,12 @@ function Maintenance() {
   const { busy, error, run } = useRun();
   const outdated = d.agents.filter((a) => a.update_available);
   const [phrase, write] = useState(""),
-    [time, at] = useState(d.backup?.time || "02:15");
+    [typed, at] = useState<string>();
   const b = d.backup,
     r = d.rescue;
+  const saved = b?.time || "02:15",
+    time = typed ?? saved;
+  useGuard(() => !!phrase || time !== saved, "page");
   return (
     <div className="scroll blocks">
       <Block title="Updates">

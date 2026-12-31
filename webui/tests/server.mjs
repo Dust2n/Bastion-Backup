@@ -195,7 +195,14 @@ const answers = {
       message: "Netz weg",
     },
   ],
-  "jobs/7": { id: 7, type: "backup", hostname: "linux1", log: "Zeile eins" },
+  "jobs/7": {
+    id: 7,
+    type: "backup",
+    status: "failed",
+    hostname: "linux1",
+    log: "Zeile eins",
+    message: "Netz weg",
+  },
   "server/metrics": {
     samples: [1, 2, 3].map((i) => ({
       at: old + i * 60,
@@ -212,7 +219,14 @@ const answers = {
   },
   stats: { days: [{ day: "2026-01-02", ok: 8, failed: 1 }], zone: "CET" },
   users: [{ id: 1, name: "Prüfer", role: "admin", created: old }],
-  audit: [{ time: old, user: "Prüfer", action: "login", detail: "10.0.0.9" }],
+  // Antworten auf jobs und audit mit offset
+  history: { total: 0, entries: [] },
+  log: {
+    total: 1,
+    entries: [
+      { id: 1, time: old, user: "Prüfer", action: "login", detail: "10.0.0.9" },
+    ],
+  },
   settings: { max_parallel_backups: "10", fingerprint: "AB:CD" },
   "settings/web-certificate": {},
   "server-update": { version: "9.9.9", obstacle: null, running: false },
@@ -313,7 +327,8 @@ const flow = (name, role, run, change = {}) =>
         });
       if (path === "jobs" && type.get("status") === "active")
         return route.fulfill({ json: change.active ?? [] });
-      let answer = { ...answers, ...change }[path];
+      const paged = type.has("offset") && { jobs: "history", audit: "log" };
+      let answer = { ...answers, ...change }[paged?.[path] ?? path];
       if (typeof answer === "function") answer = answer(url);
       return answer === 404
         ? route.fulfill({ status: 404, body: "404 page not found" })
@@ -414,9 +429,9 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       for (const name of [
         "Agent-Verteilung",
         "Allgemein",
-        "Netzwerk",
+        "Zertifikate",
         "Rettungssysteme",
-        "Netzwerk",
+        "Zertifikate",
         "Agent-Verteilung",
         "Rettungssysteme",
       ]) {
@@ -439,6 +454,15 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await send.click();
       await form.getByText("Unerwartete Antwort des Servers").waitFor();
       assert.ok(await send.isEnabled());
+      // Darunter liegt „Allgemein“: Verworfenes darf nicht noch einmal fragen
+      await open("Allgemein");
+      await p.getByLabel("Gleichzeitige Backups").fill("5");
+      await open("Rettungssysteme");
+      await p.getByRole("button", { name: "Verwerfen", exact: true }).click();
+      await chosen("Rettungssysteme");
+      await open("Zertifikate");
+      await chosen("Zertifikate");
+      assert.equal(await p.locator("dialog").count(), 0);
     },
     {
       "rescue-status": { ...answers["rescue-status"], data_dir: "/var/lib/b" },
@@ -676,6 +700,64 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       },
     },
   );
+  const done = [
+    {
+      id: 1,
+      job_id: 21,
+      time: recent,
+      type: "restore_files",
+      user: "Prüfer",
+      source: "geklappt",
+      snapshot_time: recent,
+      target_host: "geklappt",
+      message: "ok",
+    },
+    {
+      id: 2,
+      job_id: 3,
+      time: recent,
+      type: "restore_image",
+      user: "Prüfer",
+      source: "alt",
+      source_os: "Windows 11 Pro 26H2 (26300)",
+      snapshot_time: recent,
+      target_host: "neu",
+      message: "ok",
+      report: {
+        software: "Bastion-Rettungssystem",
+        environment: "Windows PE 26100.1",
+        target: "\\\\.\\PhysicalDrive0",
+        items: ["C:"],
+        bytes: 68072199145,
+        hardware: {
+          manufacturer: "Beispiel",
+          model: "Tower 1",
+          serial: "SN-NEU",
+          cpu: "Intel(R) Core(TM) i5-9500T CPU @ 2.20GHz",
+          memory: 21474836480,
+          disks: [
+            {
+              name: "\\\\.\\PhysicalDrive0",
+              model: "Beispiel NVMe 512GB",
+              serial: "0000_0001.",
+              size: 512110190592,
+            },
+          ],
+        },
+        first_boot: { time: recent, environment: "Windows 11 Pro" },
+      },
+      source_info: {
+        name: "alt",
+        current: true,
+        host: { name: "wirt", kind: "Hyper-V-VM" },
+        hardware: {
+          model: "Tower 1",
+          serial: "SN-ALT",
+          memory: 21474836480,
+        },
+      },
+    },
+  ];
   flow(
     "Verlauf und Nachweis",
     "viewer",
@@ -709,76 +791,35 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       if (process.env.BILD) await p.screenshot({ path: process.env.BILD });
     },
     {
-      jobs: [
-        ["failed", "kaputt"],
-        ["success", "geklappt"],
-      ].map(([status, hostname], i) => ({
-        ...answers.jobs[0],
-        id: 20 + i,
-        type: "restore_files",
-        title: `3 Dateien nach ${hostname} zurückspielen`,
-        plan_name: "",
-        status,
-        hostname,
-      })),
-      restores: [
-        {
-          id: 1,
-          job_id: 21,
-          time: recent,
-          type: "restore_files",
-          user: "Prüfer",
-          source: "geklappt",
-          snapshot_time: recent,
-          target_host: "geklappt",
-          message: "ok",
-        },
-        {
-          id: 2,
-          job_id: 3,
-          time: recent,
-          type: "restore_image",
-          user: "Prüfer",
-          source: "alt",
-          source_os: "Windows 11 Pro 26H2 (26300)",
-          snapshot_time: recent,
-          target_host: "neu",
-          message: "ok",
-          report: {
-            software: "Bastion-Rettungssystem",
-            environment: "Windows PE 26100.1",
-            target: "\\\\.\\PhysicalDrive0",
-            items: ["C:"],
-            bytes: 68072199145,
-            hardware: {
-              manufacturer: "Beispiel",
-              model: "Tower 1",
-              serial: "SN-NEU",
-              cpu: "Intel(R) Core(TM) i5-9500T CPU @ 2.20GHz",
-              memory: 21474836480,
-              disks: [
-                {
-                  name: "\\\\.\\PhysicalDrive0",
-                  model: "Beispiel NVMe 512GB",
-                  serial: "0000_0001.",
-                  size: 512110190592,
-                },
-              ],
-            },
-            first_boot: { time: recent, environment: "Windows 11 Pro" },
+      // Neben beendeten Vorgängen liefert der Server auch Nachweise, deren
+      // Vorgang schon gelöscht ist
+      history: {
+        total: 3,
+        entries: [
+          ...[
+            ["failed", "kaputt"],
+            ["success", "geklappt"],
+          ].map(([status, hostname], i) => ({
+            ...answers.jobs[0],
+            id: 20 + i,
+            type: "restore_files",
+            title: `3 Dateien nach ${hostname} zurückspielen`,
+            plan_name: "",
+            status,
+            hostname,
+            restore: status === "success" ? done[0] : undefined,
+          })),
+          {
+            id: 3,
+            type: "restore_image",
+            status: "success",
+            hostname: "neu",
+            created: recent,
+            restore: done[1],
           },
-          source_info: {
-            name: "alt",
-            current: true,
-            host: { name: "wirt", kind: "Hyper-V-VM" },
-            hardware: {
-              model: "Tower 1",
-              serial: "SN-ALT",
-              memory: 21474836480,
-            },
-          },
-        },
-      ],
+        ],
+      },
+      "jobs/3": 404,
     },
   );
   flow("Systeme", "admin", async ({ p, click, menu, said, page, sent }) => {
@@ -1478,6 +1519,116 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
               snapshot,
             ]
           : [snapshot],
+      history: () => ({
+        total: calls > 1 ? 1 : 0,
+        entries:
+          calls > 1
+            ? [
+                {
+                  ...event,
+                  hostname: "NEU-FERTIG",
+                  status: "success",
+                  finished: 200,
+                  bytes: 7e9,
+                },
+              ]
+            : [],
+      }),
+    },
+  );
+  // Der Server sucht, filtert, sortiert und blättert, der Export holt alles
+  const calledWith = [];
+  const lastCall = () => Object.fromEntries(calledWith.at(-1));
+  const many = (entry) => (url) => {
+    calledWith.push(url.searchParams);
+    const [offset, limit] = ["offset", "limit"].map(
+      (k) => +url.searchParams.get(k),
+    );
+    const total = 7003;
+    return {
+      total,
+      entries: Array.from(
+        { length: Math.max(0, Math.min(limit, total - offset)) },
+        (_, i) => entry(offset + i + 1),
+      ),
+    };
+  };
+  flow(
+    "Lange Listen",
+    "admin",
+    async ({ p, click, page }) => {
+      const wait = (test) => p.waitForFunction(test);
+      const lines = async () => {
+        const file = p.waitForEvent("download");
+        await click("CSV exportieren");
+        const text = await readFile(await (await file).path(), "utf8");
+        return text.split("\r\n");
+      };
+      await page("Aktivitäten/Verlauf");
+      await p.getByText("Seite 1 von 281").waitFor();
+      assert.deepEqual(lastCall(), { sort: "-time", offset: "0", limit: "25" });
+      await click("Weiter");
+      await p.getByRole("cell", { name: "PC-26", exact: true }).waitFor();
+      assert.equal(lastCall().offset, "25");
+      await click("System");
+      await p.getByText("Seite 1 von 281").waitFor();
+      await p.getByRole("cell", { name: "PC-1", exact: true }).waitFor();
+      assert.deepEqual(lastCall(), { sort: "name", offset: "0", limit: "25" });
+      await p.getByLabel("Art", { exact: true }).selectOption("Prüfungen");
+      await p.getByLabel("Status").selectOption("failed");
+      await p.getByPlaceholder("Filtern …").fill("starttest");
+      await wait(() =>
+        performance
+          .getEntriesByType("resource")
+          .some((e) => e.name.includes("q=starttest")),
+      );
+      const wish = {
+        type: "verify,test_vm,storage_check",
+        status: "failed",
+        also: "test_vm",
+        sort: "name",
+        q: "starttest",
+      };
+      assert.deepEqual(lastCall(), { ...wish, offset: "0", limit: "25" });
+      assert.equal((await lines()).length, 7004);
+      assert.deepEqual(lastCall(), { ...wish, offset: "5000", limit: "5000" });
+      await page("Verwaltung/Protokolle");
+      await p.getByText("Seite 1 von 281").waitFor();
+      await p.getByText("Netz weg").first().waitFor();
+      await p.getByLabel("Nur Fehler").check();
+      await p.getByLabel("Kategorie").selectOption("System");
+      await wait(() =>
+        performance
+          .getEntriesByType("resource")
+          .some((e) => e.name.includes("enroll_rejected")),
+      );
+      assert.equal(
+        lastCall().action,
+        "enroll_rejected,agent_clone,job:*,!job:restore*,!job:backup",
+      );
+      // Eine Kategorie ohne Fehler darf nicht alles zeigen
+      await p.getByLabel("Kategorie").selectOption("Auftrag");
+      await wait(() =>
+        performance
+          .getEntriesByType("resource")
+          .some((e) => e.name.includes("action=-")),
+      );
+      assert.equal((await lines()).length, 7004);
+    },
+    {
+      history: many((i) => ({
+        id: i,
+        type: "backup",
+        status: "success",
+        hostname: "PC-" + i,
+        started: old,
+        finished: old + 9,
+      })),
+      log: many((i) =>
+        i % 2
+          ? { id: i, time: old, user: "Eva", action: "login", detail: "x" }
+          : { job: { ...answers.jobs[0], id: i } },
+      ),
     },
   );
   // Eine Host-Sicherung enthält mehrere VMs: ohne Auswahl geht es nicht weiter
@@ -1852,6 +2003,20 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     { snapshots: [{ ...snapshot, locked_until: 4e9 }] },
   );
   flow("Handbuch", "viewer", async ({ p, page }) => {
+    // Die Suche oben findet auch Text aus dem Handbuch und führt dorthin
+    await p.getByPlaceholder("Suchen", { exact: true }).fill("sperrfrist");
+    const hit = p.getByRole("option", { name: /^Handbuch · Löschschutz/ });
+    // Der Ausschnitt darf nicht über die Liste hinausragen
+    const [text, list] = await Promise.all(
+      [hit.locator("small"), p.locator(".results")].map((l) => l.boundingBox()),
+    );
+    assert.ok(text.x + text.width <= list.x + list.width);
+    await hit.click();
+    await p.locator("h1", { hasText: "Handbuch" }).waitFor();
+    assert.equal(
+      decodeURIComponent(new URL(p.url()).hash),
+      "#Handbuch/löschschutz",
+    );
     await page("Handbuch");
     await p.getByRole("heading", { name: "Im Notfall" }).waitFor();
     const top = (name) =>
@@ -1908,8 +2073,10 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       role: "operator",
     });
     await click("Abbrechen");
+    // Der Server kann sein Netzwerk nicht selbst einstellen
     await page("Verwaltung/Netzwerk");
-    await p.getByText("Im Server noch nicht verfügbar").waitFor();
+    await p.getByLabel("Gleichzeitige Backups").waitFor();
+    assert.equal(await p.getByRole("tab", { name: "Netzwerk" }).count(), 0);
     await page("Verwaltung/Zertifikate");
     await p.getByText("AB:CD").waitFor();
     await page("Verwaltung/Updates und Wartung");

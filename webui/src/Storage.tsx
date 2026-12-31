@@ -20,6 +20,7 @@ import {
   type Data,
   type Portal,
   type Volume,
+  byName,
 } from "./model";
 import {
   Actions,
@@ -34,6 +35,7 @@ import {
   Note,
   Online,
   Two,
+  useSort,
 } from "./ui";
 import { storeTab } from "./Backups";
 
@@ -106,6 +108,19 @@ const occupied = (v: Volume) => {
 export default function Storage() {
   const { d, can, open } = useApp();
   const items = useStoreActions();
+  const sort = useSort("Name", {
+    Name: 1,
+    Belegung: -1,
+    Backups: -1,
+    Status: 1,
+  });
+  // Ohne Angabe zur Belegung steht ein Ziel wie ein leeres
+  const value = (v: Volume) =>
+    sort.head === "Belegung"
+      ? (share(v) ?? -1)
+      : sort.head === "Backups"
+        ? v.snapshots
+        : +!v.online;
   return (
     <section className="panel list">
       <Actions>
@@ -116,11 +131,17 @@ export default function Storage() {
         )}
       </Actions>
       <List
+        sort={sort}
         heads={["Name", "Belegung", "Backups", "Status", "Aktionen"]}
         find={(q) =>
-          d.stores.filter((v) =>
-            (v.name + " " + v.path).toLowerCase().includes(q),
-          )
+          d.stores
+            .filter((v) => (v.name + " " + v.path).toLowerCase().includes(q))
+            .sort((a, b) => {
+              const names = byName(a.name, b.name);
+              return sort.head === "Name"
+                ? sort.sign * names
+                : sort.sign * (value(a) - value(b)) || names;
+            })
         }
         empty="Noch kein Speicherziel eingerichtet."
         row={(v) => (

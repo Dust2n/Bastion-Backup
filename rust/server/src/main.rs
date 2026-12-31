@@ -23,6 +23,7 @@ mod http;
 mod imports;
 mod iscsi;
 mod jobs;
+mod lists;
 mod machines;
 mod mail;
 mod manual;

@@ -685,7 +685,10 @@ pub fn user_delete(s: &App, r: &Req, u: &User) -> Reply {
     ok()
 }
 
-pub fn audit(s: &App, _: &Req, _: &User) -> Reply {
+pub fn audit(s: &App, r: &Req, _: &User) -> Reply {
+    if r.has_query("offset") {
+        return crate::lists::log(s, r);
+    }
     json(&s.db.rows("SELECT time,COALESCE(user,''),COALESCE(action,''),COALESCE(detail,'') FROM audit ORDER BY id DESC LIMIT 300", [], |r| {
         Ok(json!({"time": r.get::<_, i64>(0)?, "user": r.get::<_, String>(1)?, "action": r.get::<_, String>(2)?, "detail": r.get::<_, String>(3)?}))
     })?)

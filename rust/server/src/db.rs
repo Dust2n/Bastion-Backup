@@ -1,6 +1,7 @@
 //! Datenbank. Sie übernimmt die der Go-Version 0.7.0.
 
 use anyhow::{Context, Result};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior};
 use std::ops::{Deref, DerefMut};
@@ -150,6 +151,9 @@ impl Db {
                 c.set_transaction_behavior(TransactionBehavior::Immediate);
                 c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
                 c.set_prepared_statement_cache_capacity(64);
+                // LIKE kennt Groß- und Kleinschreibung nur ohne Umlaute. Der gesuchte Text ist schon klein geschrieben
+                let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+                c.create_scalar_function("finds", 2, flags, |x| Ok(x.get::<String>(0)?.to_lowercase().contains(x.get_raw(1).as_str()?)))?;
                 c
             }
         };

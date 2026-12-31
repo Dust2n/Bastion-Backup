@@ -91,10 +91,10 @@ export function newer(a, b) {
   return (by(0) || by(1) || by(2)) > 0;
 }
 
-// Hash der Oberfläche: #Seite/Reiter
+// Hash der Oberfläche: #Seite/Reiter?Filter
 export function route(hash) {
   let t = '';
-  try { t = decodeURIComponent(hash.slice(1)); } catch { /* ungültiger Hash */ }
+  try { t = decodeURIComponent(hash.slice(1).split('?')[0]); } catch { /* ungültiger Hash */ }
   const [page, tab = ''] = t.split('/');
   return { page, tab };
 }

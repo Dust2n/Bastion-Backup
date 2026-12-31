@@ -344,11 +344,12 @@ export type Notice = { id: string; hostname: string } & (
 export type Extra = {
   history?: Job[];
   snapshots?: Snapshot[];
-  restores?: Restore[];
   days?: Day[];
   zone?: string;
   users?: User[];
   audit?: Audit[];
+  // Zeitpunkt des letzten vollen Abrufs
+  stamp?: number;
   settings?: Record<string, string>;
   certificate?: Certificate;
   backup?: ServerBackup;
@@ -505,7 +506,7 @@ export const share = (v: Volume) => {
 export const warnAt = (v: Volume) => v.warn ?? 85;
 export const isActive = (j: Job) =>
   ["running", "waiting", "queued", "paused"].includes(j.status);
-const titles: Record<string, string> = {
+export const titles: Record<string, string> = {
   backup: "Backup",
   restore_files: "Dateien wiederherstellen",
   restore_image: "System wiederherstellen",
@@ -527,30 +528,6 @@ const titles: Record<string, string> = {
 };
 export const title = (j: { type: string; title?: string }) =>
   j.title || titles[j.type] || j.type;
-// Das Protokoll reicht weiter zurück als die Liste der Vorgänge
-export const withRestores = (history: Job[], restores: Restore[] = []) => {
-  const known = new Set(history.map((j) => j.id));
-  const older = restores
-    .filter((r) => !known.has(r.job_id))
-    .map((r): Job => ({
-      id: r.job_id,
-      hostname: r.target_host,
-      type: r.type,
-      status: "success",
-      percent: 100,
-      created: r.time,
-      created_by: r.user,
-      started: 0,
-      finished: 0,
-      message: r.message,
-      bytes: r.report?.bytes,
-    }));
-  return older.length
-    ? [...history, ...older].sort(
-        (a, b) => (b.created || b.started) - (a.created || a.started),
-      )
-    : history;
-};
 export const model = (h?: Hardware) =>
   h?.model?.startsWith(h.manufacturer ?? "")
     ? h.model

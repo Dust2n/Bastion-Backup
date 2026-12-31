@@ -1,13 +1,7 @@
 import { deletedVms, normalizeInventory } from "./inventory";
 import { useEffect, useRef, useState } from "react";
 import { demo } from "./demo";
-import {
-  isActive,
-  withRestores,
-  type Data,
-  type Extra,
-  type Job,
-} from "./model";
+import { isActive, type Data, type Extra, type Job } from "./model";
 export const server = import.meta.env.VITE_DATA_MODE === "server";
 export class ApiError extends Error {
   constructor(
@@ -155,50 +149,28 @@ async function extras(page: string, role: string): Promise<Extra> {
     ]);
     return { history, notices };
   }
-  if (page === "Aktivitäten") {
-    // Kleine Sicherungen melden ihre Größe nur im Sicherungsstand
-    const [history, snapshots, restores] = await Promise.all([
-      request<Job[]>("jobs?limit=1000"),
-      request<Extra["snapshots"]>("snapshots"),
-      request<Extra["restores"]>("restores"),
-    ]);
-    return { history: withRestores(history, restores), snapshots, restores };
-  }
   if (page === "Aufträge") return { zone: (await stats()).zone };
   if (page === "Backups")
     return { snapshots: await request<Extra["snapshots"]>("snapshots") };
   if (page === "Verwaltung" && admin) {
-    const [
-      requests,
-      notices,
-      users,
-      audit,
-      settings,
-      certificate,
-      backup,
-      rescue,
-      history,
-    ] = await Promise.all([
-      waiting(),
-      looks(),
-      request<Extra["users"]>("users"),
-      request<Extra["audit"]>("audit"),
-      request<Extra["settings"]>("settings"),
-      request<Extra["certificate"]>("settings/web-certificate"),
-      request<Extra["backup"]>("server-backup"),
-      request<Extra["rescue"]>("rescue-status"),
-      request<Job[]>("jobs?status=failed&limit=300"),
-    ]);
+    const [requests, notices, users, settings, certificate, backup, rescue] =
+      await Promise.all([
+        waiting(),
+        looks(),
+        request<Extra["users"]>("users"),
+        request<Extra["settings"]>("settings"),
+        request<Extra["certificate"]>("settings/web-certificate"),
+        request<Extra["backup"]>("server-backup"),
+        request<Extra["rescue"]>("rescue-status"),
+      ]);
     return {
       requests,
       notices,
       users,
-      audit,
       settings,
       certificate,
       backup,
       rescue,
-      history,
     };
   }
   return {};
@@ -271,6 +243,7 @@ export function useBastion(page: string) {
           ...old,
           ...more,
           user: user ?? old!.user,
+          stamp: whole ? Date.now() : old!.stamp,
           summary,
           jobs: jobs ?? [],
           latest: whole ? latest?.[0] : old!.latest,

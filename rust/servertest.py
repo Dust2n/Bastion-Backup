@@ -105,6 +105,11 @@ def main():
     done = s.get("/api/restores")
     assert len(done) == 2 and all(x["source"] and x["target_host"] and x["report"]["target"] for x in done), done
     assert s.get(f"/api/jobs/{done[0]['job_id']}")["restore"]["id"] == done[0]["id"], "Vorgang ohne Quelle und Ziel"
+    # Der Verlauf kommt seitenweise und kennt auch Titel und Namen der Quelle
+    page = s.get("/api/jobs?offset=0&limit=2&type=restore_*")
+    assert page["total"] == 2 and page["entries"][0]["restore"] == done[0], page
+    assert s.get("/api/jobs?offset=0&q=gibtesnicht") == {"total": 0, "entries": []}
+    assert s.get("/api/audit?offset=0&limit=1&action=login")["entries"][0]["user"] == "admin"
     p.step("Zweite Sicherung überträgt nur Änderungen, beide kommen unverändert zurück, Prüfung bestanden")
 
     # Fehlt der Speicherort, scheitert die Prüfung. Über das Backup sagt das nichts

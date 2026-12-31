@@ -296,6 +296,7 @@ header h1 {
   font-size: var(--title2);
   font-weight: 600;
   letter-spacing: -0.015em;
+  outline: 0;
 }
 /* Aktionen der offenen Seite, siehe Actions in ui.tsx */
 .slot {
@@ -440,11 +441,23 @@ textarea::placeholder {
   padding: 0.4375rem 0.6875rem;
   color: var(--text);
 }
+.results small {
+  display: block;
+  overflow: hidden;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
 .results button:hover,
-.results button:focus-visible {
+.results button[aria-selected="true"] {
   background: var(--primary);
   color: white;
   outline: 0;
+}
+.results button:hover small,
+.results button[aria-selected="true"] small {
+  opacity: 1;
 }
 .mode {
   padding: 0.3125rem 0.75rem;
@@ -1039,6 +1052,9 @@ td .two small {
 }
 td .two > small:empty {
   display: none;
+}
+td.time {
+  white-space: nowrap;
 }
 td b {
   color: var(--text);

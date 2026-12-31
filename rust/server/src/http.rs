@@ -5,20 +5,22 @@
 //! Inhalt gelesen: Ohne Anmeldung kann niemand Speicher belegen.
 
 use crate::auth::{Principal, Right, User};
-use crate::state::Server;
+use crate::state::{Server, lock};
 use anyhow::Result as Any;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{ConnectInfo, Extension, FromRequestParts, RawPathParams, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, on};
+use flate2::{Compression, write::GzEncoder};
 use http_body_util::BodyExt;
 use serde::{Serialize, de::DeserializeOwned};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -170,8 +172,7 @@ pub async fn split(s: &App, req: Request) -> Result<(Req, Body), Fail> {
     let (mut parts, body) = req.into_parts();
     let params = RawPathParams::from_request_parts(&mut parts, s).await.or_else(|_| fail(400, "ungültige Adresse"))?;
     let params = params.iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-    let query = parts.uri.query().unwrap_or("").split('&').filter(|p| !p.is_empty());
-    let query = query.map(|p| p.split_once('=').unwrap_or((p, ""))).map(|(k, v)| (unescape(k), unescape(v))).collect();
+    let query = fields(parts.uri.query().unwrap_or(""));
     let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>().map_or(([0, 0, 0, 0], 0).into(), |c| c.0);
     let tls = parts.extensions.get::<Tls>().is_some_and(|t| t.0);
     let path = parts.uri.path().to_owned();
@@ -207,6 +208,18 @@ fn endpoint<C: Send + Sync + 'static>(
         read_body(&mut req, body, limit).await?;
         blocking(move || f(&s, &req, &caller)).await
     })
+}
+
+fn fields(query: &str) -> Vec<(String, String)> {
+    let pairs = query.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, "")));
+    pairs.map(|(k, v)| (unescape(k), unescape(v))).collect()
+}
+
+#[cfg(test)]
+impl Req {
+    pub fn asking(query: &str) -> Self {
+        Self { query: fields(query), ..Self::default() }
+    }
 }
 
 impl Default for Req {
@@ -451,6 +464,31 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
+/// Gepackte Dateien der Oberfläche. Sie ändern sich nicht, solange der Server
+/// läuft, einmal packen genügt.
+static PACKED: LazyLock<Mutex<HashMap<String, Bytes>>> = LazyLock::new(Mutex::default);
+
+fn packed(name: &str, data: &[u8]) -> std::io::Result<Bytes> {
+    let mut all = lock(&PACKED);
+    if let Some(b) = all.get(name) {
+        return Ok(b.clone());
+    }
+    let mut z = GzEncoder::new(vec![], Compression::best());
+    z.write_all(data)?;
+    let b = Bytes::from(z.finish()?);
+    all.insert(name.to_owned(), b.clone());
+    Ok(b)
+}
+
+/// Nimmt der Browser gzip an? `gzip;q=0` heißt nein.
+fn takes_gzip(h: &HeaderMap) -> bool {
+    h.get_all(header::ACCEPT_ENCODING).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).any(|v| {
+        let (name, q) = v.split_once(';').unwrap_or((v, ""));
+        let q = q.trim().strip_prefix("q=").map_or(Ok(1.0), str::parse::<f32>);
+        name.trim().eq_ignore_ascii_case("gzip") && q.is_ok_and(|q| q > 0.0)
+    })
+}
+
 pub async fn web(Extension(Tls(_)): Extension<Tls>, req: Request) -> Response {
     let path = req.uri().path().trim_start_matches('/');
     if path.starts_with("api/") {
@@ -469,14 +507,28 @@ pub async fn web(Extension(Tls(_)): Extension<Tls>, req: Request) -> Response {
         let tags = r#"<link rel="stylesheet" href="/ext/ext.css"><script type="module" src="/ext/main.js"></script></head>"#;
         data = String::from_utf8_lossy(&data).replacen("</head>", tags, 1).into_bytes();
     }
-    let mut r = ([(header::CONTENT_TYPE, content_type(name))], data).into_response();
+    // Schriften und Bilder sind schon gepackt
+    let kind = content_type(name);
+    let text = ["text/", "image/svg", "application/json"].iter().any(|t| kind.starts_with(t));
+    let small = if text && takes_gzip(req.headers()) { packed(name, &data).ok() } else { None };
+    let gzip = small.is_some();
+    let mut r = ([(header::CONTENT_TYPE, kind)], small.unwrap_or_else(|| data.into())).into_response();
     let h = r.headers_mut();
+    if text {
+        h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
+    if gzip {
+        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     let csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:";
     h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp));
     if name == "index.html" || name.starts_with("ext/") {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    } else if name.starts_with("assets/") {
+        // Der Name enthält eine Prüfsumme des Inhalts, eine neue Fassung heißt anders
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
     }
     r
 }
@@ -499,6 +551,36 @@ mod tests {
         assert_eq!(req(true, "127.0.0.1:1", Some("192.0.2.7")).client_ip(), "127.0.0.1");
         assert_eq!(req(false, "192.0.2.9:1", Some("192.0.2.7")).client_ip(), "192.0.2.9");
         assert_eq!(req(false, "[::1]:1", Some("Unsinn")).client_ip(), "::1");
+    }
+
+    #[tokio::test]
+    async fn packs_and_caches_the_interface() {
+        let get = async |path: &str, accept: &'static str| {
+            let req = axum::http::Request::get(path).header(header::ACCEPT_ENCODING, accept).body(axum::body::Body::empty()).unwrap();
+            let (parts, body) = web(Extension(Tls(true)), req).await.into_parts();
+            (parts.headers, axum::body::to_bytes(body, usize::MAX).await.unwrap())
+        };
+        let script = Web::iter().find(|n| n.starts_with("assets/") && n.ends_with(".js")).unwrap();
+        for _ in 0..2 {
+            let (h, body) = get(&format!("/{script}"), "br, gzip;q=0.5").await;
+            assert_eq!(h[header::CONTENT_ENCODING], "gzip");
+            assert_eq!(h[header::VARY], "Accept-Encoding");
+            assert_eq!(h[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+            let mut plain = vec![];
+            std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&body[..]), &mut plain).unwrap();
+            assert_eq!(plain, Web::get(&script).unwrap().data);
+            assert!(body.len() * 2 < plain.len());
+        }
+        for none in ["", "br", "gzip;q=0", "gzip; q=0.0"] {
+            let (h, body) = get(&format!("/{script}"), none).await;
+            assert!(!h.contains_key(header::CONTENT_ENCODING), "{none}");
+            assert_eq!(body[..], *Web::get(&script).unwrap().data);
+        }
+        let (h, body) = get("/", "gzip").await;
+        assert_eq!((&h[header::CACHE_CONTROL], &h[header::CONTENT_ENCODING]), (&"no-cache".parse().unwrap(), &"gzip".parse().unwrap()));
+        let mut page = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&body[..]), &mut page).unwrap();
+        assert!(page.contains("/ext/main.js"));
     }
 
     #[test]

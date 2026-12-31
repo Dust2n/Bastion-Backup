@@ -58,6 +58,7 @@ test('an archive in two places is one entry, read from the online agent', () => 
 test('targets are trimmed and unique, the hash gives page and tab', () => {
   assert.deepEqual(parseTargets(new Set(['PC-01']), 'PC-01\n  10.0.0.5 \n\nPC-02, PC-03'), ['PC-01', '10.0.0.5', 'PC-02', 'PC-03']);
   assert.deepEqual(route('#Verwaltung/Updates%20und%20Wartung'), { page: 'Verwaltung', tab: 'Updates und Wartung' });
+  assert.deepEqual(route('#Backups?suche=a%2Fb&status=bad'), { page: 'Backups', tab: '' });
   assert.deepEqual(route('#%E0%A4%A'), { page: '', tab: '' });
 });
 
