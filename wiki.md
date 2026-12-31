@@ -397,7 +397,7 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
    - Ist der Server trotzdem nicht erreichbar: Menü mit „Netzwerk einstellen“, „Erneut verbinden“, „Neustart in das bisherige System“. Die Festplatte ist bis dahin unverändert.
 5. Partitionieren, Image einspielen, bootfähig machen, Neustart. Fortschritt live in der Weboberfläche.
 
-**Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst. Im alten BIOS-Modus startet Windows nur von Platten mit MBR, dort bleibt alles über 2 TB frei.
+**Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird bei Windows automatisch angepasst. Linux braucht dieselbe Firmware wie vorher, sonst bricht das Rettungssystem ab, bevor es etwas löscht. Im alten BIOS-Modus startet Windows nur von Platten mit MBR, dort bleibt alles über 2 TB frei.
 
 **Linux:** War bei LVM vorher Platz in der Volume-Gruppe frei, bleibt auch danach genug für Snapshots. Auslagerungsdateien sind nicht im Backup. Auf ext4 und xfs legt Bastion sie neu an, mit höchstens 2 GB.
 

@@ -221,7 +221,7 @@ Bricht etwas ab, **bevor** die Festplatte verändert wurde (z. B. Server nicht e
 **Kleinere Festplatte:**
 - Die Seite eines Backups zeigt, wie groß die Zielplatte mindestens sein muss: belegte Daten + 10 % (mind. 1 GB) Reserve + Boot-Partitionen.
 - Ist die Platte größer als das Original, wächst die Systempartition entsprechend mit.
-- Firmware-Wechsel werden automatisch berücksichtigt: Ein altes BIOS/MBR-System wird auf UEFI-Hardware als GPT mit EFI-Partition angelegt und umgekehrt.
+- Windows wechselt dabei auch die Firmware: Ein altes BIOS/MBR-System wird auf UEFI-Hardware als GPT mit EFI-Partition angelegt und umgekehrt. Linux braucht dieselbe Firmware wie vorher.
 
 ### Rettungssystem (ISO/USB/PXE)
 Farbige Vollbild-Oberfläche, Bedienung mit Pfeiltasten, Enter und Esc:
