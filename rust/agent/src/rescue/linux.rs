@@ -8,7 +8,7 @@ use crate::restore::{self, Content, Sink};
 use crate::say;
 use crate::system::{keep_modes, mkfs, run, uefi};
 use crate::walk::mft::complete_indexes;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_core::human;
 use bastion_core::layout::{self, Machine, Partition, Planned};
 use bastion_core::model::{Node, Snapshot, Volume as Saved, nullable};
@@ -159,7 +159,8 @@ pub fn set_dhcp(card: &str) -> Result<()> {
     let _ = run("ip", &["addr", "flush", "dev", card]);
     run("ip", &["link", "set", card, "up"])?;
     // dhclient hat selbst keine Grenze für die Dauer
-    run("timeout", &["30", "dhclient", "-1", card]).map(drop)
+    let r = run("timeout", &["30", "dhclient", "-1", card]);
+    r.map(drop).map_err(|_| anyhow!("keine Antwort von einem DHCP-Server, bitte das Netzwerkkabel prüfen"))
 }
 
 pub fn set_address(card: &str, ip: Ipv4Addr, bits: u32, gateway: Option<Ipv4Addr>, dns: &[Ipv4Addr]) -> Result<()> {
@@ -564,6 +565,27 @@ impl Drop for Mounts {
     }
 }
 
+/// Reichte eine Volume-Gruppe über mehrere Platten, liegt auf einer, die bleiben
+/// soll, noch ein Teil davon. Zwei mit demselben Namen gehen nicht, und das muss
+/// auffallen, solange noch nichts gelöscht ist.
+pub fn check_rest(jobs: &[Job]) -> Result<()> {
+    let new: BTreeSet<_> = jobs.iter().flat_map(|j| &j.plan).map(|p| &*p.source.vg).filter(|vg| !vg.is_empty()).collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    // Fehlt eine Platte ganz, heißt sie hier `[unknown]`
+    let pvs = run("pvs", &["--noheadings", "--separator", "|", "-o", "pv_name,vg_name"]).unwrap_or_default();
+    for (pv, vg) in pvs.lines().filter_map(|l| l.trim().split_once('|')).filter(|(pv, vg)| pv.starts_with('/') && new.contains(vg)) {
+        let below = disks_below(&run("lsblk", &["-snrp", "-o", "PATH,TYPE", pv])?);
+        ensure!(
+            below.iter().all(|d| jobs.iter().any(|j| j.disk.path == *d)),
+            "auf {pv} liegt noch ein Teil der alten Volume-Gruppe {vg}, die im Backup vollständig enthalten ist. \
+             Diese Platte bitte abziehen oder leeren und neu starten"
+        );
+    }
+    Ok(())
+}
+
 /// Richtet die Platten ein und hängt alles ein, was in der Sicherung ist.
 pub fn partition(jobs: &[Job], os: &str) -> Result<Mounts> {
     let windows = os == "windows";
@@ -811,7 +833,7 @@ fn fix_fstab(m: &Machine, dirs: &HashMap<String, PathBuf>) -> Result<()> {
     // Abgewählte Laufwerke haben nur noch ihren alten Ort
     let all = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all);
     let missing = all.map(|p| if p.volume.is_empty() { &*p.mount } else { &*p.volume });
-    let missing = missing.filter(|v| v.starts_with('/') && !dirs.contains_key(*v)).collect();
+    let missing = missing.chain(m.missing.iter().map(String::as_str)).filter(|v| v.starts_with('/') && !dirs.contains_key(*v)).collect();
     let new = rewrite_fstab(&old, &ids, &missing);
     if new != old {
         fs::write(path, new)?;
@@ -871,7 +893,9 @@ fn rewrite_fstab(fstab: &str, ids: &BTreeMap<&str, &str>, missing: &BTreeSet<&st
             return l.to_owned();
         }
         let mount = at.replace("\\040", " ");
-        let by_part = what.starts_with("PARTUUID=") || what.starts_with("PARTLABEL=");
+        // Auch Namen wie `/dev/sdb` und die von Dateisystemen auf LVM gelten nicht mehr
+        let old = ["PARTUUID=", "PARTLABEL=", "LABEL=", "/dev/sd", "/dev/vd", "/dev/xvd", "/dev/hd", "/dev/nvme", "/dev/mmcblk"];
+        let by_part = old.iter().chain(&["/dev/disk/by-id/", "/dev/disk/by-path/", "/dev/disk/by-part"]).any(|t| what.starts_with(t));
         // Auch ein Swap kann auf der Platte gelegen haben, die fehlt
         if missing.contains(&*mount) || kind == "swap" && !missing.is_empty() {
             let options = rest.first().copied().unwrap_or("defaults");
@@ -979,7 +1003,7 @@ mod tests {
         let old = "# /etc/fstab\nPARTUUID=f906 / ext4 rw,discard 0 1\nPARTUUID=083b /boot/efi vfat umask=077 0 2\n\
                    LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
         let new = "# /etc/fstab\nUUID=0b1c / ext4 rw,discard 0 1\nUUID=A1B2-C3D4 /boot/efi vfat umask=077 0 2\n\
-                   LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
+                   UUID=x /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw 0 0\n";
         assert_eq!(rewrite_fstab(old, &ids, &BTreeSet::new()), new);
         let new = "# /etc/fstab\nUUID=0b1c / ext4 rw,discard 0 1\nPARTUUID=083b /boot/efi vfat umask=077,nofail 0 2\n\
                    LABEL=daten /daten ext4 nofail 0 2\nPARTLABEL=swap none swap sw,nofail 0 0\n";

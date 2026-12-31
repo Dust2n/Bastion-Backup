@@ -182,7 +182,7 @@ done
 while true; do
   setsid -c /opt/bastion/bastion-agent rescue $AUTO </dev/tty1 >/dev/tty1 2>&1
   AUTO=""
-  echo "Bastion beendet. Shell für Diagnose ('reboot -f' für Neustart)." >/dev/tty1
+  echo "Bastion beendet. Shell für Diagnose ('exit' führt zurück ins Menü, dort steht der Neustart)." >/dev/tty1
   setsid -c /bin/sh </dev/tty1 >/dev/tty1 2>&1
 done
 EOF

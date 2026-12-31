@@ -1,8 +1,9 @@
 //! Legt eine VM an.
 //!
 //! Eine VM von VMware bekommt ihre eigene Hardware zurück. Jede andere
-//! bekommt SATA und e1000e, damit startet ihr System ohne neue Treiber. Die
-//! Platten einer gesicherten VM nimmt der Host beim Anlegen entgegen.
+//! bekommt SATA und für Windows e1000e, damit startet ihr System ohne neue
+//! Treiber. Den Cloud-Kerneln von Debian fehlt e1000e, VMXNET3 hat jedes Linux.
+//! Die Platten einer gesicherten VM nimmt der Host beim Anlegen entgegen.
 
 use super::lease::{self, Lease};
 use super::medium;
@@ -324,6 +325,11 @@ impl<'a> Build<'a> {
         )
     }
 
+    /// Karte für ein System, das nicht von VMware kommt.
+    fn usual_nic(&self) -> &'static str {
+        nic_class(if self.windows { "" } else { "vmxnet3" })
+    }
+
     fn nics(&self) -> String {
         if self.rescue() {
             return nic(0, nic_class(""), &self.opt.recovery_switch, true, None);
@@ -337,7 +343,7 @@ impl<'a> Build<'a> {
         };
         let all = self.vm.nics.iter().enumerate();
         all.map(|(i, n)| {
-            let class = nic_class(if self.native { &n.model } else { "" });
+            let class = if self.native { nic_class(&n.model) } else { self.usual_nic() };
             nic(i, class, net, chosen, self.opt.keep_mac.then_some(&n.mac))
         })
         .collect()
@@ -481,7 +487,7 @@ impl<'a> Build<'a> {
             spec += &remove(d);
         }
         let net = if self.opt.network.is_empty() { &self.opt.recovery_switch } else { &self.opt.network };
-        spec += &nic(0, nic_class(""), net, !self.opt.network.is_empty(), None);
+        spec += &nic(0, self.usual_nic(), net, !self.opt.network.is_empty(), None);
         spec += &empty_cd();
         self.settled(|| self.reconfigure(&spec)).context("Rettungsmedium entfernen")?;
         self.remove_files();

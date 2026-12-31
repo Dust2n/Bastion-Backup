@@ -212,6 +212,7 @@ impl Agent {
             let begun = Instant::now();
             match self.host().map(|h| h.list()) {
                 Some(Ok(vms)) => {
+                    self.host().into_iter().for_each(|h| h.tidy(&vms, &self.log));
                     v["vms"] = json!(vms);
                     self.unreachable = false;
                 }

@@ -52,7 +52,6 @@ Fertig im Agent für Windows:
 
 Fehlt noch:
 
-- Systemabbild als VM direkt auf ein Cluster-Volume (CSV): geschrieben, aber noch nicht bis zum Ende geprüft, die Testumgebung war dafür zu langsam. Auf eine lokale Platte des Hosts ist es geprüft.
 - Server unter Windows und Pakete für ARM64.
 
 ## Pakete
