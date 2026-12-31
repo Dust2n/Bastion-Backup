@@ -67,6 +67,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Ubuntu 24.04 mit ext4 direkt auf einer zweiten Platte und einem LVM über zwei Platten, zurück auf zwei leere Platten | ❌ Beide Datenplatten fehlten im Systemabbild ohne Hinweis. Behoben, danach ✅ Prüfsummen gleich, das System meldet `running`. Ein RAID nennt das Backup als nicht enthalten, der Start wartet nicht darauf |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Debian 13 mit BIOS, MBR und LVM auf einen Rechner mit BIOS und kleinerer Platte (20 auf 12 GB) | ✅ startet, Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit UEFI | ❌ scheiterte erst beim Bootloader, die Platte war schon gelöscht. Jetzt lehnt das Rettungssystem den Firmware-Wechsel bei Linux vorher ab |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Auf einer zweiten Platte liegt noch ein Teil der alten Volume-Gruppe | ✅ bricht ab, bevor etwas gelöscht wird, beide Platten unverändert |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM: Ubuntu 24.04 auf LVM, Windows 10, Windows 11, Windows Server 2016 (BIOS), 2019, 2022 und 2025 mit Code auf eine leere Platte | ✅ alle starten, Testdateien gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | `pxetest.py`: Start über das Netz mit BIOS, UEFI und Secure Boot | ✅ |
