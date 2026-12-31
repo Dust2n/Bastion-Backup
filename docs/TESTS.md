@@ -34,6 +34,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Debian 13 mit BIOS, Systemabbild als VM nach ESXi und Proxmox | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster, Nachtest: gedrosseltes Backup, Live-Migration nach 40 Sekunden, der alte Knoten las danach noch über 5 Minuten | ✅ Der Checkpoint blieb bis zum Ende des Lesens und war 25 Sekunden später weg. Zurückgespielt, Prüfsummen gleich. Ein von Hand angelegter Wiederherstellungsprüfpunkt blieb unangetastet und steht als Warnung am Backup |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster: Backup direkt nach der Live-Migration | ✅ Nach 43 Sekunden lief es von selbst auf dem neuen Knoten |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V: Agent mitten im Backup beendet | ✅ Checkpoint 17 Sekunden nach dem Neustart entfernt, Auftrag wiederholt |
@@ -66,6 +67,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Windows Server 2025 (UEFI, 100 GB) auf einen Rechner mit UEFI, Secure Boot und NVMe mit 32 GB | ✅ 5:46 Minuten, startet sofort, 201 Prüfsummen gleich, danach erneut gesichert |
+| 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit BIOS und SATA mit 120 GB | ✅ 5:30 Minuten, startet sofort mit MBR, 201 Prüfsummen gleich, C: nutzt die ganze Platte |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium, KVM, UEFI: Ubuntu 24.04 mit ext4 direkt auf einer zweiten Platte und einem LVM über zwei Platten, zurück auf zwei leere Platten | ❌ Beide Datenplatten fehlten im Systemabbild ohne Hinweis. Behoben, danach ✅ Prüfsummen gleich, das System meldet `running`. Ein RAID nennt das Backup als nicht enthalten, der Start wartet nicht darauf |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Debian 13 mit BIOS, MBR und LVM auf einen Rechner mit BIOS und kleinerer Platte (20 auf 12 GB) | ✅ startet, Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Dasselbe Abbild auf einen Rechner mit UEFI | ❌ scheiterte erst beim Bootloader, die Platte war schon gelöscht. Jetzt lehnt das Rettungssystem den Firmware-Wechsel bei Linux vorher ab, nachgetestet mit Ubuntu von UEFI auf BIOS ✅ |
