@@ -381,6 +381,19 @@ fn adapt(d: &mut layout::Disk, uefi: bool) {
     }
 }
 
+/// Linux bringt nur den Bootloader für seine bisherige Firmware mit. Das muss
+/// auffallen, solange noch nichts gelöscht ist.
+fn same_start(d: &layout::Disk, uefi: bool) -> Result<()> {
+    let has = |role: &str| d.partitions.iter().any(|p| p.role == role);
+    let (fits, old, new) = if uefi { (has("esp"), "BIOS", "UEFI") } else { (d.style == "mbr" || has("biosboot"), "UEFI", "BIOS") };
+    ensure!(
+        fits,
+        "das gesicherte Linux startet nur mit {old}, dieser Rechner läuft gerade mit {new}. Bitte in den \
+         Firmware-Einstellungen auf {old} umstellen und das Rettungsmedium neu starten"
+    );
+    Ok(())
+}
+
 /// Findet zu jeder Platte der Sicherung die leere Platte gleicher Größe.
 fn match_disks<'a>(src: &[layout::Disk], there: &'a [Disk]) -> Result<Vec<&'a Disk>> {
     let one = |d: &layout::Disk| {
@@ -528,6 +541,8 @@ impl Session<'_> {
         let (mut src, more) = (src.with_sizes(&sizes), more.iter().map(|d| d.with_sizes(&sizes)).collect::<Vec<_>>());
         if snap.os == "windows" {
             adapt(&mut src, uefi());
+        } else {
+            same_start(&src, uefi())?;
         }
         let mut free = self.disks()?;
         let target = self.choose_disk(&free, src.required(), &src.serial)?;
@@ -543,6 +558,7 @@ impl Session<'_> {
             jobs.push(Job { disk, source, plan });
         }
         let target = jobs[0].disk;
+        os::check_rest(&jobs)?;
         self.check_source()?;
         if !self.auto {
             let total = snap.volumes.iter().map(|v| v.bytes).sum();
@@ -731,6 +747,9 @@ fn work(s: &mut Session) -> Result<()> {
     let guest = s.order.ticket.image_vm;
     let message = match &r {
         Err(e) if guest => format!("{e:#}"),
+        Err(e) if s.record.disks.is_empty() => {
+            format!("Wiederherstellung fehlgeschlagen: {e:#}. Die Festplatte wurde nicht verändert")
+        }
         Err(e) => format!("Wiederherstellung fehlgeschlagen: {e:#}"),
         Ok(()) if guest => "Systemabbild geschrieben".into(),
         Ok(()) => {
@@ -877,6 +896,20 @@ mod tests {
         assert_eq!(d.partitions.len(), 3);
         adapt(&mut d, false);
         assert_eq!((&*d.style, roles(&d)), ("mbr", vec!["system".to_owned()]));
+    }
+
+    #[test]
+    fn linux_keeps_its_firmware() {
+        let disk = |style: &str, roles: &[&str]| layout::Disk {
+            style: style.into(),
+            partitions: roles.iter().map(|r| Partition { role: (*r).into(), ..Partition::default() }).collect(),
+            ..layout::Disk::default()
+        };
+        let (bios, efi, both) = (disk("mbr", &["boot", "lvm"]), disk("gpt", &["esp", "lvm"]), disk("gpt", &["biosboot", "esp", "lvm"]));
+        assert!(same_start(&bios, false).is_ok() && same_start(&efi, true).is_ok());
+        assert!(same_start(&both, false).is_ok() && same_start(&both, true).is_ok());
+        assert!(same_start(&bios, true).is_err_and(|e| e.to_string().contains("nur mit BIOS")));
+        assert!(same_start(&efi, false).is_err_and(|e| e.to_string().contains("nur mit UEFI")));
     }
 
     #[test]

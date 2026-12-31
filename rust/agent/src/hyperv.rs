@@ -7,7 +7,7 @@
 
 mod build;
 
-use crate::report::Report;
+use crate::report::{Log, Report};
 use crate::say;
 use crate::system::{self, powershell, powershell_json, quote};
 use crate::target::{Csv, Info, Memory, Storage};
@@ -18,9 +18,13 @@ use bastion_core::model::nullable;
 use bastion_windows::disk::Virtual;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::collections::BTreeSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::thread;
 
 const PRELUDE: &str = r#"Import-Module Hyper-V
 $ns = 'root\virtualization\v2'
@@ -31,11 +35,14 @@ function Wait-HvJob($r, $what) {
     if ($job.JobState -ne 7) { throw "${what}: $($job.ErrorDescription) (Code $($job.ErrorCode))" }
   } elseif ($r.ReturnValue -ne 0) { throw "${what}: Hyper-V-Fehlercode $($r.ReturnValue)" }
 }
-function Remove-HvCheckpoint($cpid) {
+function Remove-HvCheckpoint($cpid, $vmid) {
   $s = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "InstanceID='Microsoft:$cpid'"
   if ($s) {
     $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSnapshotService
     Wait-HvJob ($svc.DestroySnapshot($s)) 'Checkpoint entfernen'
+  } elseif (-not (Get-WmiObject -Namespace $ns -Class Msvm_ComputerSystem -Filter "Name='$vmid'")) {
+    # Ein Host kennt nur seine eigenen VMs: Nicht gefunden heißt hier nicht entfernt
+    throw 'die VM ist inzwischen auf einem anderen Host, der Bastion-Agent dort entfernt ihn'
   }
 }
 "#;
@@ -96,6 +103,8 @@ const CHECKPOINT: &str = r#"
 $vm = Get-WmiObject -Namespace $ns -Class Msvm_ComputerSystem -Filter "Name='$id'"
 if (-not $vm) { throw 'VM nicht gefunden' }
 $svc = Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSnapshotService
+$other = @(Get-WmiObject -Namespace $ns -Class Msvm_VirtualSystemSettingData -Filter "VirtualSystemIdentifier='$id' AND VirtualSystemType='Microsoft:Hyper-V:Snapshot:Recovery'" |
+  ForEach-Object { "$($_.ElementName)" })
 $running = $vm.EnabledState -eq 2
 $consistency = if ($running) { 'crash' } else { 'offline' }
 $levels = if ($running) { 1, 2 } else { 2 }
@@ -135,17 +144,18 @@ try {
   })
 } catch {
   $e = $_.Exception.Message
-  try { Remove-HvCheckpoint $cpid } catch {}
+  try { Remove-HvCheckpoint $cpid $id } catch {}
   throw $e
 }
-[pscustomobject]@{ id = $cpid; name = $snap.ElementName; consistency = $consistency; notes = @($notes); disks = @($disks) } |
+[pscustomobject]@{ id = $cpid; name = $snap.ElementName; consistency = $consistency; notes = @($notes); other = $other; disks = @($disks) } |
   ConvertTo-Json -Depth 4 -Compress
 "#;
 
 const INVENTORY: &str = r#"
 $r = @{switches=@(Get-VMSwitch | ForEach-Object { $_.Name }); path=(Get-VMHost).VirtualMachinePath}
-$r.drives = @(Get-Volume | Where-Object { $_.DriveLetter -and "$($_.DriveType)" -eq 'Fixed' -and "$($_.FileSystemType)" -in 'NTFS','ReFS' } |
-  Sort-Object DriveLetter | ForEach-Object { @{name="$($_.DriveLetter):"; type="$($_.FileSystemType)"; free=[long]$_.SizeRemaining} })
+# Get-Volume nennt in einem Cluster mit S2D auch die Laufwerke der anderen Knoten
+$r.drives = @([IO.DriveInfo]::GetDrives() | Where-Object { "$($_.DriveType)" -eq 'Fixed' -and $_.IsReady -and $_.DriveFormat -in 'NTFS','ReFS' } |
+  Sort-Object Name | ForEach-Object { @{name=$_.Name.Substring(0, 2); type=$_.DriveFormat; free=[long]$_.TotalFreeSpace} })
 if (Get-Service ClusSvc -ErrorAction SilentlyContinue) {
   try {
     Import-Module FailoverClusters
@@ -162,13 +172,65 @@ if (Get-Service ClusSvc -ErrorAction SilentlyContinue) {
 $r | ConvertTo-Json -Depth 4 -Compress
 "#;
 
-/// Ein Prüfpunkt in Arbeit. Bleibt er nach einem Absturz übrig, entfernt ihn
-/// die nächste Sicherung: Sonst wüchse die Kette der Platten immer weiter.
+/// Ein Prüfpunkt in Arbeit. Bleibt er nach einem Absturz übrig, wird er später
+/// entfernt: Sonst wüchse die Kette der Platten immer weiter.
 #[derive(Serialize, Deserialize, Clone)]
 struct Record {
     vm: String,
     id: String,
     name: String,
+}
+
+const NOTE: &str = "bastion-checkpoint-";
+
+/// Derselbe Vermerk neben den Platten der VM. Zieht sie im Cluster um, findet
+/// ihn dort der Agent des neuen Hosts. Solange das Backup läuft, ist die Datei
+/// für alle anderen gesperrt, auch von anderen Knoten aus. Lässt sie sich
+/// öffnen, liest niemand mehr und der Prüfpunkt ist übrig geblieben.
+struct Note {
+    path: PathBuf,
+    file: File,
+}
+
+impl Note {
+    fn write(r: &Record, disks: &[VmDisk]) -> Result<Self> {
+        let dir = disks.first().and_then(|d| Path::new(&d.path).parent()).context("die VM hat keine Platte")?;
+        let path = dir.join(format!("{NOTE}{}.json", r.id));
+        let mut file = OpenOptions::new().write(true).create_new(true).share_mode(0).open(&path)?;
+        file.write_all(&serde_json::to_vec(r)?)?;
+        file.sync_all()?;
+        Ok(Self { path, file })
+    }
+
+    fn delete(self) {
+        drop(self.file);
+        let _ = fs::remove_file(self.path);
+    }
+
+    /// Was von einer VM übrig ist, für alle anderen gesperrt.
+    fn left(vm: &Vm) -> Vec<(Self, Record)> {
+        let dirs: BTreeSet<_> = vm.disks.iter().filter_map(|d| Path::new(&d.path).parent()).filter(|d| d.is_absolute()).collect();
+        let files = dirs.into_iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten();
+        let named = files.filter(|f| f.file_name().to_string_lossy().starts_with(NOTE));
+        named
+            .filter_map(|f| {
+                let mut file = OpenOptions::new().read(true).share_mode(0).open(f.path()).ok()?;
+                let mut b = vec![];
+                file.read_to_end(&mut b).ok()?;
+                let r: Record = serde_json::from_slice(&b).ok()?;
+                (r.vm == vm.id).then(|| (Self { path: f.path(), file }, r))
+            })
+            .collect()
+    }
+}
+
+/// Ein Prüfpunkt nach dem anderen, Aufräumen und Sichern nie zugleich.
+static BUSY: Mutex<()> = Mutex::new(());
+
+fn drop_checkpoint(r: &Record) -> Result<()> {
+    let guid = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    ensure!(guid(&r.id) && guid(&r.vm), "ungültiger Vermerk"); // steht vielleicht auf einer Freigabe
+    ps(&format!("Remove-HvCheckpoint {} {}", quote(&r.id), quote(&r.vm)))
 }
 
 pub struct HyperV {
@@ -193,9 +255,9 @@ impl HyperV {
         system::write_private(&lock(&self.records), &serde_json::to_vec(&all)?)
     }
 
-    fn remove(&self, id: &str) -> Result<()> {
-        ps(&format!("Remove-HvCheckpoint {}", quote(id)))?;
-        self.change(|all| all.retain(|r| r.id != id))
+    fn remove(&self, r: &Record) -> Result<()> {
+        drop_checkpoint(r)?;
+        self.change(|all| all.retain(|x| x.id != r.id))
     }
 
     fn inventory() -> Result<Info> {
@@ -213,13 +275,18 @@ impl HyperV {
             cluster_error: String,
         }
         let r: Raw = ask(INVENTORY).context("Hyper-V-Host abfragen")?;
+        let mut storages = places(&r.path, r.drives);
+        // Ein Ordner im Cluster liegt auf einem eigenen Datenträger
+        if let Some(d) = storages.first_mut().filter(|d| d.kind.is_empty() && !d.name.starts_with(r"\\")) {
+            d.free = bastion_windows::file::space(Path::new(&d.name)).map_or(0, |(_, free)| free as i64);
+        }
         Ok(Info {
             kind: "hyperv",
             boot_test: true,
             image_boot_test: true,
             image_vm: true,
             switches: r.switches,
-            storages: places(&r.path, r.drives),
+            storages,
             path: r.path,
             cluster: r.cluster,
             csvs: r.csvs,
@@ -256,7 +323,8 @@ fn check_memory(ram: i64) -> Result<()> {
 /// eingestellte steht vorn.
 fn places(default: &str, drives: Vec<Storage>) -> Vec<Storage> {
     let default = default.trim_end_matches('\\');
-    let own = |d: &Storage| default.get(..2).is_some_and(|x| x.eq_ignore_ascii_case(&d.name));
+    let shared = default.to_lowercase().contains(r"\clusterstorage\");
+    let own = |d: &Storage| !shared && default.get(..2).is_some_and(|x| x.eq_ignore_ascii_case(&d.name));
     let mut all: Vec<_> = drives
         .into_iter()
         .map(|d| (own(&d), d))
@@ -264,7 +332,7 @@ fn places(default: &str, drives: Vec<Storage>) -> Vec<Storage> {
         .collect();
     all.sort_by_key(|d| d.name != default);
     if !default.is_empty() && all.first().is_none_or(|d| d.name != default) {
-        all.insert(0, Storage { name: default.into(), ..Storage::default() }); // etwa eine Freigabe
+        all.insert(0, Storage { name: default.into(), ..Storage::default() }); // Freigabe oder CSV
     }
     all
 }
@@ -278,6 +346,28 @@ impl Host for HyperV {
         Some(ask(GLANCE).context("VMs abfragen"))
     }
 
+    /// Entfernt, was ein abgebrochenes Backup oder eines von einem anderen Host
+    /// übrig ließ. Das kann dauern, der Agent meldet sich so lange weiter.
+    fn tidy(&self, vms: &[Vm], log: &Log) {
+        let left: Vec<_> = vms.iter().flat_map(|vm| Note::left(vm).into_iter().map(|(n, r)| (vm.name.clone(), n, r))).collect();
+        if left.is_empty() {
+            return;
+        }
+        let log = log.clone();
+        thread::spawn(move || {
+            let _one = lock(&BUSY);
+            for (vm, note, r) in left {
+                match drop_checkpoint(&r) {
+                    Ok(()) => {
+                        log.line(&format!("VM {vm}: übrig gebliebenen Checkpoint {} entfernt", r.name));
+                        note.delete();
+                    }
+                    Err(e) => log.line(&format!("VM {vm}: übrig gebliebener Checkpoint {} nicht entfernt: {e:#}", r.name)),
+                }
+            }
+        });
+    }
+
     fn checkpoint<'a>(&'a self, vm: &Vm, rep: &Report) -> Result<Box<dyn Checkpoint + 'a>> {
         #[derive(Deserialize)]
         struct Made {
@@ -288,16 +378,34 @@ impl Host for HyperV {
             notes: Vec<String>,
             #[serde(default, deserialize_with = "nullable")]
             disks: Vec<VmDisk>,
+            /// Prüfpunkte anderer Backups, die es vorher schon gab.
+            #[serde(default, deserialize_with = "nullable")]
+            other: Vec<String>,
         }
-        for r in self.records().iter().filter(|r| r.vm == vm.id) {
+        let one = lock(&BUSY);
+        let mut old: Vec<(Option<Note>, Record)> = Note::left(vm).into_iter().map(|(n, r)| (Some(n), r)).collect();
+        for r in self.records().into_iter().filter(|r| r.vm == vm.id) {
+            if !old.iter().any(|(_, o)| o.id == r.id) {
+                old.push((None, r));
+            }
+        }
+        for (note, r) in old {
             say!(rep, "VM {}: entferne übrig gebliebenen Checkpoint {}", vm.name, r.name);
-            if let Err(e) = self.remove(&r.id) {
-                say!(rep, "VM {}: alter Checkpoint nicht entfernt: {e:#}", vm.name);
+            match self.remove(&r) {
+                Ok(()) => note.into_iter().for_each(Note::delete),
+                Err(e) => say!(rep, "VM {}: alter Checkpoint nicht entfernt: {e:#}", vm.name),
             }
         }
         let m: Made = ask(&format!("$id = {}\n{CHECKPOINT}", quote(&vm.id)))?;
-        let kept = self.change(|all| all.push(Record { vm: vm.id.clone(), id: m.id.clone(), name: m.name }));
-        let mut c = Frozen { host: self, id: Some(m.id), consistency: m.consistency, disks: m.disks };
+        let record = Record { vm: vm.id.clone(), id: m.id, name: m.name };
+        let kept = self.change(|all| all.push(record.clone()));
+        let note = Note::write(&record, &m.disks);
+        if let Err(e) = &note {
+            say!(rep, "VM {}: Vermerk neben den Platten nicht möglich: {e:#}", vm.name);
+        }
+        let mut c =
+            Frozen { host: self, record: Some(record), note: note.ok(), consistency: m.consistency, disks: m.disks, other: m.other };
+        drop(one); // `release` nimmt sie selbst
         if let Err(e) = kept {
             c.release()?;
             return Err(e.context("Checkpoint vormerken"));
@@ -311,9 +419,11 @@ impl Host for HyperV {
 
 struct Frozen<'a> {
     host: &'a HyperV,
-    id: Option<String>,
+    record: Option<Record>,
+    note: Option<Note>,
     consistency: String,
     disks: Vec<VmDisk>,
+    other: Vec<String>,
 }
 
 impl Checkpoint for Frozen<'_> {
@@ -329,14 +439,27 @@ impl Checkpoint for Frozen<'_> {
         &self.disks
     }
 
+    fn warning(&self) -> Option<String> {
+        (!self.other.is_empty()).then(|| {
+            format!(
+                "hat noch Wiederherstellungsprüfpunkte eines anderen Backups: {}. Läuft gerade keines, bitte entfernen \
+                 (Get-VMSnapshot -SnapshotType Recovery | Remove-VMSnapshot), sonst wachsen die Platten der VM weiter",
+                self.other.join(", ")
+            )
+        })
+    }
+
     fn open(&mut self, d: &VmDisk) -> Result<Box<dyn DiskReader>> {
         Ok(Box::new(Virtual::open(Path::new(&d.path)).with_context(|| format!("{} einbinden", d.path))?))
     }
 
     fn release(&mut self) -> Result<()> {
-        if let Some(id) = &self.id {
-            self.host.remove(id)?;
-            self.id = None;
+        let note = self.note.take(); // Geht es schief, ist sie ab jetzt frei
+        if let Some(r) = &self.record {
+            let _one = lock(&BUSY);
+            self.host.remove(r)?;
+            self.record = None;
+            note.into_iter().for_each(Note::delete);
         }
         Ok(())
     }

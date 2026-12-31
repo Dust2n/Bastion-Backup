@@ -360,6 +360,9 @@ struct Machine {
     hostname: String,
     #[serde(deserialize_with = "nullable")]
     os_version: String,
+    /// Modell und Seriennummer, fehlt bei älteren Servern.
+    #[serde(deserialize_with = "nullable")]
+    device: String,
     last_backup: i64,
     /// Fehlt bei älteren Servern.
     last_image: Option<i64>,
@@ -411,7 +414,10 @@ fn entries(machines: &[Machine], own: &[String]) -> Vec<Entry> {
     let is_own = |macs: &[String]| macs.iter().any(|m| own.contains(&plain_mac(m)));
     let mut out = vec![];
     for m in machines {
-        let (name, system, agent) = (m.hostname.clone(), m.os_version.clone(), m.id.clone());
+        let (name, agent) = (m.hostname.clone(), m.id.clone());
+        let twin = machines.iter().any(|o| o.id != m.id && o.hostname.eq_ignore_ascii_case(&m.hostname));
+        // Bei gleichnamigen zählt das Gerät, das Betriebssystem ist oft dasselbe
+        let system = if twin && !m.device.is_empty() { &m.device } else { &m.os_version }.clone();
         out.push(Entry { name, system, agent, last: m.last_image.unwrap_or(m.last_backup), vm: None, own: is_own(&m.macs) });
         out.extend(m.vms.iter().map(|v| Entry {
             name: v.name.clone(),
@@ -539,6 +545,19 @@ mod tests {
         assert_eq!(names(&[]), list([("Anna", false), ("Mail", false), ("zoe", false)]));
         assert_eq!(names(&["02:00:00:00:00:bb"]), list([("zoe", true), ("Anna", false), ("Mail", false)]));
         assert_eq!(names(&["02:00:00:00:00:aa"])[0], ("Mail".to_owned(), true));
+    }
+
+    #[test]
+    fn same_name() {
+        let all = json!([
+            {"id": "1", "hostname": "PC", "last_backup": 5, "os_version": "Windows 11", "device": "Modell A, S1"},
+            {"id": "2", "hostname": "pc", "last_backup": 6, "os_version": "Windows 11", "device": null},
+            {"id": "3", "hostname": "allein", "last_backup": 7, "os_version": "Debian 13", "device": "Modell B, S2"},
+        ]);
+        let all: Vec<Machine> = serde_json::from_value(all).unwrap();
+        let mut systems: Vec<_> = entries(&all, &[]).into_iter().map(|e| e.system).collect();
+        systems.sort();
+        assert_eq!(systems, ["Debian 13", "Modell A, S1", "Windows 11"]);
     }
 
     #[test]

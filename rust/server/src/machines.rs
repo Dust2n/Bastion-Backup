@@ -114,8 +114,24 @@ pub fn save_vms(s: &Server, agent: &str, vms: &[Value]) -> Result<()> {
     let moved = follow(&tx, t)?;
     tx.commit()?;
     drop(c);
-    moved.iter().for_each(|m| s.db.audit("-", "vm_moved", m));
+    if !moved.is_empty() {
+        moved.iter().for_each(|m| s.db.audit("-", "vm_moved", m));
+        s.follow_backups()?;
+    }
     Ok(())
+}
+
+/// Der andere Host im selben Verbund, der diese VM jetzt meldet. Solange der
+/// alte sie auch noch nennt, steht der Umzug nicht fest.
+pub fn moved_to(s: &Server, old: &str, name: &str) -> Result<Option<String>> {
+    let sql = format!(
+        "WITH m AS (SELECT id,{} realm FROM agents WHERE removed=0 AND imported=0)
+        SELECT n.agent_id FROM m a JOIN m b ON b.realm=a.realm AND b.id<>a.id JOIN vms n ON n.agent_id=b.id
+        WHERE a.id=?1 AND a.realm<>'' AND n.gone=0 AND n.name=?2 AND NOT EXISTS(SELECT 1 FROM vms WHERE agent_id=?1 AND gone=0 AND name=?2)
+        ORDER BY n.seen DESC LIMIT 1",
+        realm()
+    );
+    Ok(s.db.get(&sql, (old, name))?)
 }
 
 /// Zieht eine VM im Cluster auf einen anderen Host um, gehen ihre Aufträge und
@@ -409,7 +425,7 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0),
     COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0),
     COALESCE(NULLIF(json_extract(NULLIF(a.vm_target,''),'$.cluster_id'),''),json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),
-    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),'') FROM agents a";
+    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),COALESCE(a.hardware,'') FROM agents a";
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
@@ -422,7 +438,9 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
         let (id, os, arch, version) = (text(0)?, text(2)?, text(4)?, text(5)?);
         let (seen, removed, imported) = (r.get::<_, i64>(8)?, r.get::<_, i64>(13)?, r.get::<_, bool>(17)?);
         let (online, laptop) = (now() - seen < ONLINE && removed == 0, laptops.contains(&id));
-        Ok(json!({"id": id, "hostname": text(1)?, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
+        // Unterscheidet gleichnamige Systeme im Rettungssystem
+        let device = crate::restores::hardware_line(&serde_json::from_str(&text(25)?).unwrap_or_default());
+        Ok(json!({"id": id, "hostname": text(1)?, "device": device, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
             "cluster_id": text(23)?, "cluster_name": text(24)?, "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,

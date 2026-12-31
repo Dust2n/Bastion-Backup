@@ -397,7 +397,7 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
    - Ist der Server trotzdem nicht erreichbar: Menü mit „Netzwerk einstellen“, „Erneut verbinden“, „Neustart in das bisherige System“. Die Festplatte ist bis dahin unverändert.
 5. Partitionieren, Image einspielen, bootfähig machen, Neustart. Fortschritt live in der Weboberfläche.
 
-**Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird automatisch angepasst. Im alten BIOS-Modus startet Windows nur von Platten mit MBR, dort bleibt alles über 2 TB frei.
+**Andere Plattengröße:** Nötig sind die belegten Daten + 10 % Reserve (mindestens 1 GB) + Boot-Partitionen. Bei größeren Platten wächst die Systempartition mit. BIOS/MBR ↔ UEFI/GPT wird bei Windows automatisch angepasst. Linux braucht dieselbe Firmware wie vorher, sonst bricht das Rettungssystem ab, bevor es etwas löscht. Im alten BIOS-Modus startet Windows nur von Platten mit MBR, dort bleibt alles über 2 TB frei.
 
 **Linux:** War bei LVM vorher Platz in der Volume-Gruppe frei, bleibt auch danach genug für Snapshots. Auslagerungsdateien sind nicht im Backup. Auf ext4 und xfs legt Bastion sie neu an, mit höchstens 2 GB.
 
@@ -602,7 +602,7 @@ Danach wird täglich in **jedes** Speicherziel unter `server-backup\` geschriebe
 ### Notfall: Server neu aufbauen
 1. Neuen Server installieren, möglichst mit **derselben IP-Adresse bzw. demselben DNS-Namen**.
 2. Speicherziele unter denselben Pfaden erreichbar machen.
-3. Als root ausführen. Beim Debian-Paket vorher den Dienst anhalten (`sudo systemctl stop bastion-server`) und `-force` anhängen, denn die Installation hat schon eine leere Datenbank angelegt:
+3. Als root ausführen. Beim Debian-Paket vorher den Dienst anhalten (`sudo systemctl stop bastion-server`) und `-force` anhängen, denn die Installation hat schon eine leere Datenbank angelegt. Solange der Server läuft, lehnt der Befehl ab:
    ```bash
    bastion-server restore -from /mnt/nas/bastion -data /var/lib/bastion-server
    ```
@@ -868,7 +868,7 @@ Protokolle:
 - **VSS:** Liegt auch nur eine Datenbank einer SQL-Server-Instanz teilweise auf einem Laufwerk, das nicht im Backup ist, macht SQL Server für alle nicht mit und das Backup warnt. Dann das Laufwerk mitsichern.
 - **WinRE-Partition** wird nicht mitgesichert (`reagentc` nach dem Restore).
 - **EFS-Dateien** und Dateien, die nur in der Cloud liegen (OneDrive), werden übersprungen; BitLocker-Volumes werden unverschlüsselt wiederhergestellt.
-- **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID.
+- **Linux:** keine erweiterten MBR-Partitionen, kein mdadm-RAID, kein LUKS und keine weiteren btrfs-Subvolumes wie `/home`. Was davon eingehängt ist, nennt das Backup als Warnung, bitte mit einem Datei-Backup sichern. Ein LVM über mehrere Platten kommt beim Zurückspielen auf eine.
 - **Weboberfläche:** für Bildschirme ab etwa 1100 Pixel Breite. Eine Ansicht für Handys ist nicht geplant.
 - **Speicherziele:** Ordner und eingehängte Freigaben; kein S3 / unveränderlicher Speicher.
 - **Restore-Prüfung** prüft Daten und Startdateien, startet das System aber nicht. Das macht der [Starttest](#isolierter-vm-starttest).

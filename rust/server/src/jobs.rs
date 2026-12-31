@@ -12,6 +12,7 @@ use bastion_core::model::{nullable, zero};
 use rusqlite::{ToSql, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::Ordering::SeqCst;
 
@@ -65,6 +66,9 @@ pub struct BackupParams {
     /// Das Rettungssystem sichert, nicht der Agent.
     #[serde(skip_serializing_if = "zero")]
     pub rescue: bool,
+    /// Nur diese VMs des Plans, sie sind gerade auf den Host umgezogen.
+    #[serde(skip_serializing_if = "zero", deserialize_with = "nullable")]
+    pub only: Vec<String>,
     /// Kommt an das fertige Backup.
     #[serde(skip_serializing_if = "zero")]
     pub note: String,
@@ -291,7 +295,11 @@ impl Server {
         let mut b: BackupParams = serde_json::from_str(stored).context("Ungültige Backup-Parameter")?;
         if plan != 0 {
             let p = self.plan(plan)?.with_context(|| format!("Plan {plan} existiert nicht mehr"))?;
-            b = BackupParams { note: b.note, ..self.plan_params(&p, &b.kind, agent)? };
+            let mut now = self.plan_params(&p, &b.kind, agent)?;
+            if !b.only.is_empty() {
+                now.paths.clone_from(&b.only);
+            }
+            b = BackupParams { note: b.note, only: b.only, ..now };
         }
         if b.kind.is_empty() {
             b.kind = "image".into();
@@ -410,6 +418,59 @@ impl Server {
         if let Err(e) = self.retry_backup(id, "Automatik", cause) {
             log!("Auftrag {id}: keine automatische Wiederholung: {e:#}");
         }
+    }
+
+    /// Kurz nach einem Umzug sucht ein Backup die VM noch auf dem alten Host.
+    /// Sobald der neue sie meldet, sichert er sie.
+    pub fn follow_backups(&self) -> Result<()> {
+        let sql = "SELECT id,agent_id,plan_id,started,json_extract(params,'$.missing') FROM jobs WHERE type='backup' AND status='failed'
+            AND cancel=0 AND plan_id<>0 AND finished>? AND json_extract(params,'$.missing') IS NOT NULL";
+        let jobs: Vec<(i64, String, i64, i64, String)> =
+            self.db.rows(sql, [now() - 3600], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        for (id, old, plan, started, missing) in jobs {
+            let mut hosts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut left = vec![];
+            for name in list(&missing) {
+                match crate::machines::moved_to(self, &old, &name)? {
+                    Some(host) => hosts.entry(host).or_default().push(name),
+                    None => left.push(name),
+                }
+            }
+            let mut log = vec![];
+            for (host, mut names) in hosts {
+                // Der Plan kann sie dort inzwischen von selbst gesichert haben
+                let sql = "SELECT COUNT(*) FROM snapshots s, json_each(s.data,'$.volumes') v
+                    WHERE s.agent_id=? AND s.plan_id=? AND s.deleted=0 AND s.time>=? AND json_extract(v.value,'$.key')=?";
+                let mut open = vec![];
+                for n in names.drain(..) {
+                    if self.db.count(sql, (&host, plan, started, &n))? == 0 {
+                        open.push(n);
+                    }
+                }
+                if open.is_empty() {
+                    continue;
+                }
+                let params = json!(BackupParams { plan_id: plan, kind: VM.into(), only: open.clone(), ..BackupParams::default() });
+                let queued = self.check_plan(plan, &host, VM, true).and_then(|()| self.enqueue(&host, plan, BACKUP, &params, "Automatik"));
+                let names = open.join(", ");
+                match queued {
+                    Ok(new) => log.push(format!("Umgezogen: {names}. Auftrag {new} sichert auf dem neuen Host")),
+                    // Dort läuft gerade ein Backup. Ist es fertig, geht es hier weiter
+                    Err(e) => {
+                        log!("Auftrag {id}: {names} auf dem neuen Host nicht gesichert: {e:#}");
+                        left.extend(open);
+                    }
+                }
+            }
+            let left = if left.is_empty() { None } else { Some(json!(left).to_string()) };
+            let sql = "UPDATE jobs SET params=CASE WHEN ?1 IS NULL THEN json_remove(params,'$.missing') ELSE json_set(params,'$.missing',json(?1)) END WHERE id=?2";
+            self.db.exec(sql, (left, id))?;
+            if !log.is_empty() {
+                self.append_log(id, &log)?;
+                self.publish_job(id);
+            }
+        }
+        Ok(())
     }
 
     fn check_plan(&self, plan: i64, agent: &str, kind: &str, auto: bool) -> Result<()> {
