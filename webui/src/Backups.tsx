@@ -61,7 +61,7 @@ export default function Backups({ tab }: { tab: string }) {
       </Actions>
       {/* Die Reiter Tests und Acronis-Import hängt der Server an */}
       {server && can("admin") && (
-        <Tabs tabs={["Liste"]} tab="Liste" go={() => go("Backups")} />
+        <Tabs tabs={["Liste"]} tab="Liste" go={() => go("Backups", "", true)} />
       )}
       <Snapshots store={Number(tab.slice(prefix.length)) || 0} />
     </section>
@@ -121,9 +121,9 @@ function useSnapshotActions() {
   ];
 }
 function Snapshots({ store }: { store: number }) {
-  const { d, open, go } = useApp();
+  const { d, open, go, filters, filter } = useApp();
   const items = useSnapshotActions();
-  const [state, filter] = useState("");
+  const state = filters.status ?? "";
   const sort = useSort("Zeitpunkt", { System: 1, Zeitpunkt: -1, Größe: -1 });
   const list = (d.snapshots ?? []).filter(
     (s) =>
@@ -171,7 +171,7 @@ function Snapshots({ store }: { store: number }) {
           <select
             aria-label="Prüfstatus"
             value={state}
-            onChange={(e) => filter(e.target.value)}
+            onChange={(e) => filter({ status: e.target.value })}
           >
             <option value="">Alle Backups</option>
             <option value="keep">Dauerhaft aufbewahrt</option>
@@ -183,7 +183,7 @@ function Snapshots({ store }: { store: number }) {
               aria-label="Speicherziel"
               value={store || ""}
               onChange={(e) =>
-                go("Backups", e.target.value && storeTab(+e.target.value))
+                go("Backups", e.target.value && storeTab(+e.target.value), true)
               }
             >
               <option value="">Alle Speicherziele</option>

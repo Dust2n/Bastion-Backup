@@ -12,7 +12,6 @@ import {
   type Sample,
   type Snapshot,
   type Target,
-  withRestores,
   type Restore,
 } from "./model";
 
@@ -390,7 +389,23 @@ export function demo(): Data {
     stores,
     plans,
     snapshots,
-    history: withRestores(history, restores),
+    // Wiederherstellungen stehen mit ihrem Nachweis im Verlauf
+    history: [
+      ...history,
+      ...restores.map((r): Job => ({
+        id: r.job_id,
+        hostname: r.target_host,
+        type: r.type,
+        status: "success",
+        percent: 100,
+        created: r.time,
+        created_by: r.user,
+        started: 0,
+        finished: 0,
+        message: r.message,
+        restore: r,
+      })),
+    ].sort((a, b) => (b.created || b.started) - (a.created || a.started)),
     user: {
       name: "Admin",
       role: "super",
@@ -433,7 +448,6 @@ export function demo(): Data {
       failed: [0, 2, 1, 0, 5, 1, 0, 3, 0, 1][i % 10],
     })),
     zone: "MEZ",
-    restores,
     jobs,
     users: [
       ["Admin", "super", ""],

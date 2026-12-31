@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
@@ -35,17 +35,19 @@ import { alerts } from "./Alerts";
 import { allowed, ApiError, login, server, useBastion } from "./api";
 import {
   AppContext,
+  unsaved,
   useApp,
   useRun,
   type App as Context,
   type Dialog,
+  type Filters,
 } from "./app";
 import Backups, { storeTab, NoteDialog, SnapshotDetails } from "./Backups";
 import Dashboard from "./Dashboard";
 import { systemFilters } from "./inventory";
 import JobWizard from "./JobWizard";
 import { distinct, roles, type Data } from "./model";
-import Manual from "./Manual";
+import Manual, { findParts, manual, type Part } from "./Manual";
 import Plans, { PlanDetails, planTabs } from "./Plans";
 import RestoreWizard from "./Restore";
 import { ReplaceDialog } from "./Disks";
@@ -104,17 +106,21 @@ const moved: Record<string, string> = {
   "Wiederherstellung/Durchgeführt": "Aktivitäten/Verlauf",
   "Systeme/Sicherung überfällig": "Systeme/Backup überfällig",
 };
-type Place = { page: string; tab: string; job?: number };
-// #Seite/Reiter. Die Links in den Fehler-Mails des Servers lauten #/jobs/42.
+type Place = { page: string; tab: string; filters: Filters; job?: number };
+// #Seite/Reiter?Filter. Die Links in den Fehler-Mails des Servers lauten
+// #/jobs/42.
 function readPlace(): Place {
+  const [path, query] = location.hash.slice(1).split("?");
+  const filters: Filters = Object.fromEntries(new URLSearchParams(query));
   let hash = "";
   try {
-    hash = decodeURIComponent(location.hash.slice(1));
+    hash = decodeURIComponent(path);
   } catch {
     // Unlesbare Adresse: Übersicht zeigen
   }
   const job = /^\/jobs\/(\d+)$/.exec(hash);
-  if (job) return { page: "Aktivitäten", tab: "", job: Number(job[1]) };
+  if (job)
+    return { page: "Aktivitäten", tab: "", filters, job: Number(job[1]) };
   if (Object.hasOwn(moved, hash)) {
     hash = moved[hash];
     history.replaceState(null, "", "#" + hash);
@@ -122,13 +128,28 @@ function readPlace(): Place {
   const [name, tab] = hash.split("/");
   const page = pages.includes(name) ? name : pages[0];
   // Im Handbuch ist der Reiter die Sprungmarke
-  if (page === "Handbuch") return { page, tab: tab ?? "" };
+  if (page === "Handbuch") return { page, tab: tab ?? "", filters };
   // Backups eines Speicherziels, siehe „Backups anzeigen“ unter Speicher
   const store = Number(/\d+$/.exec(tab ?? "")?.[0]);
   if (page === "Backups" && store && tab === storeTab(store))
-    return { page, tab };
-  return { page, tab: tabs[page]?.find((t) => t === tab) ?? "" };
+    return { page, tab, filters };
+  return { page, tab: tabs[page]?.find((t) => t === tab) ?? "", filters };
 }
+const address = ({ page, tab, filters }: Place) => {
+  const set = Object.entries(filters).filter(([, v]) => v) as string[][];
+  return (
+    "#" +
+    encodeURIComponent(page) +
+    (tab && "/" + encodeURIComponent(tab)) +
+    (set.length ? "?" + new URLSearchParams(set) : "")
+  );
+};
+// Wessen Filter zusammengehören. Unter Systeme und Backups ist auch der Reiter
+// nur ein Filter
+const listOf = (page: string, tab: string) =>
+  ["Systeme", "Backups"].includes(page)
+    ? page
+    : page + "/" + (tab || tabs[page]?.[0] || "");
 const Brand = () => (
   <div className="brand">
     <img src="/favicon.svg" alt="Bastion Backup" />
@@ -141,6 +162,10 @@ function App() {
     [wide, fold] = useState(localStorage.sidebar === "off"),
     [slot, dock] = useState<HTMLElement | null>(null);
   const [q, query] = useState(""),
+    [chosen, choose] = useState(0),
+    [parts, know] = useState<Part[]>([]),
+    [leave, hold] = useState<() => void>(),
+    [round, renew] = useState(0),
     [dialog, open] = useState<Dialog | undefined>(() =>
       place.job ? { name: "job", id: place.job } : undefined,
     ),
@@ -170,22 +195,88 @@ function App() {
       ),
     [set],
   );
-  const go = (page: string, tab = "") => {
-    open(undefined);
-    query("");
-    location.hash = page + (tab ? "/" + tab : "");
-    show({ page, tab });
+  const ask = (run: () => void) => hold(() => run);
+  // Unter den Reitern aus webext bleibt die bisherige Seite bestehen. Ein
+  // neuer Schlüssel verwirft auch dort, was eingegeben war
+  const abandon = (run: () => void) =>
+    ask(() => {
+      renew((n) => n + 1);
+      run();
+    });
+  // Zuletzt gezeigte Adresse, auch um eine abgelehnte wiederherzustellen
+  const shown = useRef(location.hash);
+  const left = useRef<Record<string, Place>>({});
+  left.current[listOf(place.page, place.tab)] = place;
+  const go = (page: string, tab = "", keep = false) => {
+    const leave = () => {
+      const before = keep ? left.current[listOf(page, tab)] : undefined;
+      const next = { page, tab, filters: before?.filters ?? {} };
+      open(undefined);
+      query("");
+      location.hash = address(next);
+      shown.current = location.hash;
+      show(next);
+    };
+    // Aus einem Fenster führt nur ein erledigter Schritt hierher
+    if (unsaved("page")) abandon(leave);
+    else leave();
+  };
+  // Über das Menü geht es dorthin, wo man die Seite verlassen hat. Ein zweiter
+  // Klick setzt sie zurück
+  const visit = (page: string) => {
+    const before = left.current[listOf(page, "")];
+    if (page === place.page) go(page);
+    else go(page, before?.tab, true);
+  };
+  const filter = (changes: Filters) => {
+    const next = { ...place, filters: { ...place.filters, ...changes } };
+    show(next);
+    history.replaceState(null, "", address(next));
+    shown.current = location.hash;
   };
   useEffect(() => {
     const change = () => {
+      const wish = location.hash;
+      if (wish === shown.current) return;
+      if (unsaved()) {
+        history.pushState(null, "", shown.current || "#");
+        abandon(() => {
+          location.hash = wish;
+          enter();
+        });
+        return;
+      }
+      enter();
+    };
+    const enter = () => {
       const next = readPlace();
+      // Eine frühere Adresse hat readPlace durch die heutige ersetzt
+      shown.current = location.hash;
       show(next);
       open(next.job ? { name: "job", id: next.job } : undefined);
       query("");
     };
-    window.addEventListener("hashchange", change);
-    return () => window.removeEventListener("hashchange", change);
+    const close = (e: BeforeUnloadEvent) => {
+      if (unsaved()) e.preventDefault();
+    };
+    addEventListener("hashchange", change);
+    addEventListener("beforeunload", close);
+    return () => {
+      removeEventListener("hashchange", change);
+      removeEventListener("beforeunload", close);
+    };
   }, []);
+  // Das Handbuch erst holen, wenn jemand sucht. Ohne es fehlen nur Treffer
+  const searching = !!d && q.trim().length > 2;
+  useEffect(() => {
+    if (searching) manual().then(know, () => {});
+  }, [searching]);
+  const count = d ? alerts(d).filter((a) => a.tone !== "off").length : 0;
+  useEffect(() => {
+    document.title = d
+      ? (count ? `(${count}) ` : "") + place.page + " · Bastion Backup"
+      : "Bastion Backup";
+  }, [!d, count, place.page]);
   // Ohne eigene Wahl folgt die Oberfläche dem Betriebssystem, auch im Betrieb
   useEffect(() => {
     const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -287,12 +378,21 @@ function App() {
     can,
     open,
     close: () => open(undefined),
+    ask,
     go,
+    filters: place.filters,
+    filter,
     notify: message,
   };
   const { page, tab } = place;
   const match = (s: string) => s.toLowerCase().includes(q.trim().toLowerCase());
-  const results = [
+  const pick = (dialog: Dialog) => () => {
+    query("");
+    open(dialog);
+  };
+  // Stellen im Handbuch stehen am Ende und behalten dort ihren Platz
+  const passages = searching ? findParts(parts, q).slice(0, 4) : [];
+  const results: { name: string; hint?: string; run: () => void }[] = [
     ...pages.filter(match).map((p) => ({ name: p, run: () => go(p) })),
     ...Object.entries(tabs).flatMap(([p, list]) =>
       list
@@ -304,23 +404,32 @@ function App() {
       .slice(0, 7)
       .map((a) => ({
         name: distinct(a, d.agents),
-        run: () => {
-          query("");
-          open({ name: "system", agent: a });
-        },
+        run: pick({ name: "system", agent: a }),
+      })),
+    ...d.stores
+      .filter((v) => match(v.name + " " + v.path))
+      .slice(0, 3)
+      .map((v) => ({
+        name: "Speicherziel · " + v.name,
+        run: pick({ name: "volume", id: v.id }),
       })),
     ...d.plans
       .filter((r) => can("admin") && match(r.plan.name))
       .slice(0, 5)
       .map((r) => ({
         name: "Auftrag · " + r.plan.name,
-        run: () => {
-          query("");
-          open({ name: "plan", row: r });
-        },
+        run: pick({ name: "plan", row: r }),
       })),
-  ].slice(0, 12);
-  const count = alerts(d).filter((a) => a.tone !== "off").length;
+  ]
+    .slice(0, 12 - passages.length)
+    .concat(
+      passages.map((p) => ({
+        name: "Handbuch · " + p.title,
+        hint: p.text,
+        run: () => go("Handbuch", p.id),
+      })),
+    );
+  const at = Math.min(chosen, results.length - 1);
   return (
     <AppContext.Provider value={context}>
       <div className={wide ? "app wide" : "app"}>
@@ -333,7 +442,7 @@ function App() {
                 <button
                   key={p}
                   aria-current={p === page ? "page" : undefined}
-                  onClick={() => go(p)}
+                  onClick={() => visit(p)}
                 >
                   <Icon />
                   {p}
@@ -356,7 +465,8 @@ function App() {
               >
                 <PanelLeft />
               </button>
-              <h1>{page}</h1>
+              {/* Hierhin geht der Fokus, wenn sein Element verschwunden ist */}
+              <h1 tabIndex={-1}>{page}</h1>
               {!server && <span className="mode">Demodaten</span>}
               <div className="slot tools" ref={dock} />
             </div>
@@ -371,26 +481,56 @@ function App() {
                 placeholder="Suchen"
                 aria-label="Suchen"
                 title="Strg+K"
+                role="combobox"
+                aria-expanded={!!q && results.length > 0}
+                aria-controls="results"
+                aria-activedescendant={
+                  q && results.length ? "result" + at : undefined
+                }
                 value={q}
-                onChange={(e) => query(e.target.value)}
+                onChange={(e) => {
+                  query(e.target.value);
+                  choose(0);
+                }}
                 onKeyDown={(e) => {
+                  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
                   if (e.key === "Escape") query("");
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    results[0]?.run();
-                  }
+                  if ((!step && e.key !== "Enter") || !results.length) return;
+                  e.preventDefault();
+                  if (step)
+                    choose((at + step + results.length) % results.length);
+                  else if (q) results[at].run();
                 }}
               />
-              {q && (
-                <div className="results">
-                  {results.map((r, i) => (
-                    <button key={r.name + i} onClick={r.run}>
-                      {r.name}
-                    </button>
-                  ))}
-                  {!results.length && "Keine Treffer"}
-                </div>
-              )}
+              {q &&
+                (results.length ? (
+                  <div
+                    className="results"
+                    id="results"
+                    role="listbox"
+                    aria-label="Treffer"
+                    // Der Klick soll das Eingabefeld nicht verlassen
+                    onMouseDown={(e) => e.preventDefault()}
+                  >
+                    {results.map((r, i) => (
+                      <button
+                        key={r.name + i}
+                        id={"result" + i}
+                        role="option"
+                        aria-selected={i === at}
+                        tabIndex={-1}
+                        onClick={r.run}
+                      >
+                        {r.name}
+                        {r.hint && <small>{r.hint}</small>}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="results" role="status">
+                    Keine Treffer
+                  </div>
+                ))}
             </div>
             <div>
               <Latest />
@@ -425,23 +565,25 @@ function App() {
               <button onClick={retry}>Erneut versuchen</button>
             </div>
           )}
-          {page === "Systeme" ? (
-            <Systems filter={tab} />
-          ) : page === "Aktivitäten" ? (
-            <Activities tab={tab || activityTabs[0]} />
-          ) : page === "Aufträge" ? (
-            <Plans tab={tab || planTabs[0]} />
-          ) : page === "Backups" ? (
-            <Backups tab={tab} />
-          ) : page === "Speicher" ? (
-            <Storage />
-          ) : page === "Verwaltung" ? (
-            <Admin tab={tab || adminTabs[0]} />
-          ) : page === "Handbuch" ? (
-            <Manual at={tab} />
-          ) : (
-            <Dashboard />
-          )}
+          <Fragment key={round}>
+            {page === "Systeme" ? (
+              <Systems filter={tab} />
+            ) : page === "Aktivitäten" ? (
+              <Activities tab={tab || activityTabs[0]} />
+            ) : page === "Aufträge" ? (
+              <Plans tab={tab || planTabs[0]} />
+            ) : page === "Backups" ? (
+              <Backups tab={tab} />
+            ) : page === "Speicher" ? (
+              <Storage />
+            ) : page === "Verwaltung" ? (
+              <Admin tab={tab || adminTabs[0]} />
+            ) : page === "Handbuch" ? (
+              <Manual at={tab} />
+            ) : (
+              <Dashboard />
+            )}
+          </Fragment>
         </main>
         {dialog && (
           <Window
@@ -453,6 +595,21 @@ function App() {
             scale={scale}
             zoom={zoom}
           />
+        )}
+        {leave && (
+          <AppContext value={{ ...context, close: () => hold(undefined) }}>
+            <Confirm
+              title="Änderungen verwerfen?"
+              text="Deine Eingaben sind noch nicht gespeichert."
+              label="Verwerfen"
+              back="Weiter bearbeiten"
+              danger
+              run={async () => {
+                hold(undefined);
+                leave();
+              }}
+            />
+          </AppContext>
         )}
         {notice.text && <Toast key={"n" + notice.id} text={notice.text} />}
       </div>
@@ -489,7 +646,7 @@ function Window({
     case "system":
       return <SystemDetails agent={x.agent} />;
     case "job":
-      return <JobDetails id={x.id} />;
+      return <JobDetails id={x.id} job={x.job} />;
     case "backup":
       return <BackupDialog agents={x.agents} />;
     case "restore":

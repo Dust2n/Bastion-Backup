@@ -131,6 +131,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | nach 0.8.0+rc24 | Verlauf und Protokoll seitenweise vom Server: `lasttest.py` mit 200 Geräten (36.000 Vorgänge) höchstens 138 ms je Seite, mit 1000 Geräten (180.000 Vorgänge) höchstens 723 ms. Dazu `servertest.py` mit Wechsel zum Go-Server und zurück | ✅ |
+| 31.12.2026 | nach 0.8.0+rc24 | Weboberfläche in Chromium am echten Server mit 6000 Vorgängen und 7100 Protokolleinträgen: blättern, suchen, vollständiger CSV-Export, Rückfrage bei ungespeicherten Eingaben, Fokus, Suche mit der Tastatur | ✅ Dabei gefunden und behoben: Handbuch-Treffer ragten aus der Liste, unter Zusatzreitern blieben verworfene Eingaben stehen |
 | 31.12.2026 | 0.9.0 (Vorstand) | Dateien vom neu aufgesetzten Server zurück: anderer Ordner, behalten, beide behalten, überschreiben | ✅ |
 | 31.12.2026 | 0.9.0 (Vorstand) | `sqltest.ps1` mit SQL Server 2022 Express, Protokoll auf einer zweiten Platte, Runde 1 und 2 | ✅ 64.533 und 192.550 Transaktionen, keine halb, Datenbanken fehlerfrei. Runde 3 fiel aus, die Laborplatte war voll |
 | 31.12.2026 | 0.9.0 (Vorstand) | Anmeldung über ein Active Directory mit selbstsigniertem Zertifikat, verschachtelte Gruppen, Entzug der Gruppe, Ausfall des Controllers | ✅ |

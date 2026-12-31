@@ -28,8 +28,8 @@ PAGES = {
     "Einzelnes System": ["agents/g0"],
     "Aufträge": ["plans", "stats?days=30"],
     "Backups": ["snapshots", "restores"],
-    "Aktivitäten": ["jobs?limit=1000", "snapshots"],
-    "Protokolle": ["audit"],
+    "Aktivitäten": ["jobs?offset=0", "jobs?offset=0&q=pc-01", "jobs?offset=9000&sort=name", "jobs?offset=0&limit=5000"],
+    "Protokolle": ["audit?offset=0", "audit?offset=0&q=pc-01", "audit?offset=0&action=*failed*,job:*"],
 }
 
 

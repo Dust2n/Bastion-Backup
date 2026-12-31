@@ -621,13 +621,21 @@ pub struct Row {
     params: Option<Value>,
 }
 
+/// Name des Rechners zu einem Vorgang `j` mit seinem Agent `a`.
+pub const HOST: &str = "COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE 'Entferntes System' END)";
+/// Kleine Sicherungen melden keinen Zwischenstand, ihre Größe steht erst im Backup.
+const BYTES: &str = "CASE WHEN j.bytes=0 AND j.status='success' AND j.snapshot_id<>'' THEN COALESCE((SELECT bytes FROM snapshots WHERE id=j.snapshot_id),0) ELSE j.bytes END";
+/// Rechner, dessen Backup ein Vorgang des Servers behandelt.
+pub const SOURCE_HOST: &str = "CASE WHEN j.agent_id='' AND j.snapshot_id<>'' THEN COALESCE((SELECT sa.hostname FROM snapshots sn JOIN agents sa ON sa.id=sn.agent_id WHERE sn.id=j.snapshot_id),'') ELSE '' END";
+
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Row>> {
     let sql = format!(
-        "SELECT j.id,j.agent_id,COALESCE(a.hostname,CASE WHEN j.agent_id='' THEN 'Server' ELSE 'Entferntes System' END),COALESCE(a.os,''),COALESCE(a.os_version,''),
-         COALESCE(a.vm_target,'')<>'',j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,COALESCE(j.message,''),j.files,j.bytes,j.total,j.snapshot_id,
+        "SELECT j.id,j.agent_id,{HOST},COALESCE(a.os,''),COALESCE(a.os_version,''),
+         COALESCE(a.vm_target,'')<>'',j.plan_id,COALESCE(p.name,''),j.type,j.status,j.percent,COALESCE(j.message,''),j.files,
+         {BYTES},j.total,j.snapshot_id,
          j.created,j.started,j.finished,j.created_by,j.retry_of,j.not_before,j.updated,j.cancel,
          COALESCE((SELECT id FROM jobs c WHERE c.retry_of=j.id AND c.retry_of>0),0),
-         CASE WHEN j.agent_id='' AND j.snapshot_id<>'' THEN COALESCE((SELECT sa.hostname FROM snapshots sn JOIN agents sa ON sa.id=sn.agent_id WHERE sn.id=j.snapshot_id),'') ELSE '' END,
+         {SOURCE_HOST},
          CASE WHEN j.type='backup' THEN '' ELSE j.params END,j.control,j.paused,
          CASE WHEN j.kbps>=0 THEN j.kbps WHEN j.type='backup' AND j.status='running' THEN COALESCE(json_extract(j.params,'$.bandwidth_kbps'),0) ELSE 0 END
          FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id LEFT JOIN plans p ON p.id=j.plan_id {filter} ORDER BY j.id DESC LIMIT {limit}"
@@ -695,7 +703,7 @@ fn short(name: &str) -> String {
 }
 
 /// Sagt kurz, was ein Auftrag tut. Leer, wenn der Name der Art genügt.
-fn title(s: &Server, typ: &str, agent: &str, params: &str) -> Result<String> {
+pub fn title(s: &Server, typ: &str, agent: &str, params: &str) -> Result<String> {
     let Ok(p) = serde_json::from_str::<Value>(params) else { return Ok(String::new()) };
     let text = |k: &str| p[k].as_str().unwrap_or("");
     let sql = "SELECT s.agent_id,COALESCE(a.hostname,''),s.time FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id WHERE s.id=?";
@@ -745,6 +753,9 @@ fn title(s: &Server, typ: &str, agent: &str, params: &str) -> Result<String> {
 }
 
 pub fn all(s: &App, r: &Req, _: &User) -> Reply {
+    if r.has_query("offset") {
+        return crate::lists::history(s, r);
+    }
     let mut filter = "WHERE 1=1".to_owned();
     let mut args: Vec<&dyn ToSql> = vec![];
     let (agent, typ, status) = (r.query("agent"), r.query("type"), r.query("status"));

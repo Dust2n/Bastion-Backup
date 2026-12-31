@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -21,7 +23,7 @@ import {
   type LucideIcon,
   ChevronUp,
 } from "lucide-react";
-import { useApp, useRun } from "./app";
+import { useApp, useGuard, useRun } from "./app";
 
 // Mit Warnschwelle zeigt der Balken eine Belegung, ohne einen Fortschritt
 export function Bar({ value, warn }: { value: number; warn?: number }) {
@@ -138,18 +140,37 @@ export type Sort = {
 };
 /** `heads` nennt je Spalte die Richtung des ersten Klicks. */
 export function useSort(first: string, heads: Record<string, number>): Sort {
-  const [{ head, sign }, set] = useState({ head: first, sign: heads[first] });
+  const { filters, filter } = useApp();
+  const wish = filters.sortierung ?? "";
+  const name = wish.replace(/^-/, "");
+  const known = Object.hasOwn(heads, name);
+  const head = known ? name : first;
+  const sign = known ? (wish === name ? 1 : -1) : heads[first];
   return {
     head,
     sign,
     heads,
-    by: (h) => set({ head: h, sign: h === head ? -sign : heads[h] }),
+    by: (h) => {
+      const next = h === head ? -sign : heads[h];
+      filter({
+        sortierung:
+          h === first && next === heads[first]
+            ? undefined
+            : (next < 0 ? "-" : "") + h,
+      });
+    },
   };
 }
-// Tabelle mit Suche und Seitenwahl. find liefert die Treffer zur Suche.
+/** Ausschnitt einer Liste, die der Server durchsucht. */
+export type Range = { q: string; offset: number; limit: number };
+export type Found<T> = { total: number; entries: T[] };
+// Tabelle mit Suche und Seitenwahl. find liefert die Treffer zur Suche, load
+// holt sie seitenweise, bei jeder Änderung in watch erneut.
 export function List<T>({
   heads,
   find,
+  load,
+  watch = [],
   row,
   tools,
   empty = "Keine Einträge vorhanden.",
@@ -157,29 +178,61 @@ export function List<T>({
   sort,
 }: {
   heads: ReactNode[] | ((page: T[]) => ReactNode[]);
-  find: (q: string) => T[];
+  find?: (q: string) => T[];
+  load?: (range: Range) => Promise<Found<T>>;
+  watch?: unknown[];
   row: (item: T, index: number, page: T[]) => ReactNode;
-  tools?: ReactNode;
+  tools?: ReactNode | ((total: number) => ReactNode);
   empty?: string;
   onReset?: () => void;
   sort?: Sort;
 }) {
-  const [q, query] = useState(""),
-    [index, move] = useState(0),
+  const { filters, filter } = useApp();
+  const q = filters.suche ?? "";
+  // Mit anderen Filtern oder anderer Sortierung beginnt die Liste von vorn
+  const view = JSON.stringify(filters);
+  const [at, turn] = useState({ index: 0, view }),
     [limit, count] = useState(25);
-  const list = find(q.trim().toLowerCase());
+  const index = at.view === view ? at.index : 0;
+  const move = (index: number) => turn({ index, view });
+  const [found, receive] = useState<Found<T>>(),
+    [error, fail] = useState("");
+  const list = find?.(q.trim().toLowerCase());
+  const total = list?.length ?? found?.total ?? 0;
   // Kurze Listen brauchen keine Suche. Einmal gezeigt bleibt sie stehen
   const searchable = useRef(false);
-  searchable.current ||= list.length > 10;
-  const last = Math.max(0, Math.ceil(list.length / limit) - 1);
+  searchable.current ||= total > 10 || !!q;
+  const last = Math.max(0, Math.ceil(total / limit) - 1);
   const current = Math.min(index, last);
-  const page = list.slice(current * limit, (current + 1) * limit);
-  const reset = () => {
-    move(0);
-    onReset?.();
-  };
+  const typed = useRef(q);
+  useEffect(() => {
+    if (!load) return;
+    let closed = false;
+    // Beim Tippen erst fragen, wenn eine Pause entsteht
+    const wait = setTimeout(
+      () => {
+        typed.current = q;
+        load({ q: q.trim(), offset: current * limit, limit }).then(
+          (f) => {
+            if (closed) return;
+            receive(f);
+            fail("");
+          },
+          (e: Error) => !closed && fail(e.message),
+        );
+      },
+      q === typed.current ? 0 : 250,
+    );
+    return () => {
+      closed = true;
+      clearTimeout(wait);
+    };
+  }, [view, current, limit, ...watch]);
+  const page =
+    list?.slice(current * limit, (current + 1) * limit) ?? found?.entries ?? [];
   return (
     <div className="card">
+      {error && <Note tone="bad">{error}</Note>}
       {(searchable.current || tools) && (
         <div className="tools">
           {searchable.current && (
@@ -189,12 +242,12 @@ export function List<T>({
               aria-label="Liste filtern"
               value={q}
               onChange={(e) => {
-                query(e.target.value);
-                reset();
+                filter({ suche: e.target.value });
+                onReset?.();
               }}
             />
           )}
-          {tools}
+          {typeof tools === "function" ? tools(total) : tools}
         </div>
       )}
       <div className="scroll">
@@ -214,13 +267,7 @@ export function List<T>({
                             : "descending"
                       }
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sort.by(h);
-                          move(0);
-                        }}
-                      >
+                      <button type="button" onClick={() => sort.by(h)}>
                         {h}
                         <ChevronUp />
                       </button>
@@ -239,16 +286,18 @@ export function List<T>({
           </thead>
           <tbody>{page.map(row)}</tbody>
         </table>
-        {!list.length && <p>{q ? "Keine Treffer." : empty}</p>}
+        {!total && (list || found) && <p>{q ? "Keine Treffer." : empty}</p>}
+        {!list && !found && !error && <p>Wird geladen …</p>}
       </div>
-      {list.length > 25 && (
+      {total > 25 && (
         <div className="tools">
           <select
             aria-label="Seitengröße"
             value={limit}
             onChange={(e) => {
               count(+e.target.value);
-              reset();
+              move(0);
+              onReset?.();
             }}
           >
             {[25, 50, 100].map((n) => (
@@ -369,26 +418,56 @@ export function Menu({
     </>
   );
 }
-// Fenster: seitlich rechts oder mittig
+// Eingaben in einem Fenster gelten als gespeichert, auch wenn es offen bleibt
+const Saved = createContext(() => {});
+export const useSaved = () => useContext(Saved);
+type Input = HTMLInputElement;
+const content = (e: Input) =>
+  ["checkbox", "radio"].includes(e.type) ? String(e.checked) : e.value;
+// Fenster: seitlich rechts oder mittig. `changed` meldet Eingaben, die nicht
+// mehr in einem sichtbaren Feld stehen
 export function Modal({
   title,
   side,
   wide,
+  changed,
   className = "",
   children,
 }: {
   title: ReactNode;
   side?: boolean;
   wide?: boolean;
+  changed?: boolean;
   className?: string;
   children: ReactNode;
 }) {
-  const { close } = useApp();
+  const { close, ask } = useApp();
   const ref = useRef<HTMLDialogElement>(null),
     id = useId();
   useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
     ref.current?.showModal();
+    // React entfernt das Fenster, ohne es zu schließen. Dann gibt der Browser
+    // den Fokus nicht zurück. Fehlt die Zeile inzwischen, geht er zum Titel
+    return () => {
+      if (before?.isConnected && before !== document.body)
+        before.focus({ preventScroll: true });
+      else if (document.activeElement === document.body)
+        document.querySelector<HTMLElement>("main h1")?.focus();
+    };
   }, []);
+  // Felder mit dem Wert, den sie vor der ersten Eingabe hatten
+  const fields = useRef(new Map<Input, string | undefined>());
+  const note = (e: { target: EventTarget }, value?: string) => {
+    const el = e.target as Input;
+    if (!el.matches("input, select, textarea") || el.type === "search") return;
+    if (!fields.current.has(el)) fields.current.set(el, value);
+  };
+  const edited = () =>
+    !!changed ||
+    [...fields.current].some(([el, v]) => el.isConnected && content(el) !== v);
+  useGuard(edited, "dialog");
+  const dismiss = () => (edited() ? ask(close) : close());
   return (
     <dialog
       ref={ref}
@@ -396,21 +475,31 @@ export function Modal({
       className={(side ? "" : "center ") + (wide ? "wide " : "") + className}
       onCancel={(e) => {
         // Escape in einem Menü darf nicht das ganze Fenster schließen
-        if (e.target === ref.current) close();
+        if (e.target !== ref.current) return;
+        e.preventDefault();
+        dismiss();
       }}
+      onClose={(e) => {
+        // Nach mehrmals Escape schließt der Browser, ohne vorher zu fragen
+        if (e.target !== ref.current) return;
+        ref.current.showModal();
+        dismiss();
+      }}
+      onFocus={(e) => note(e, content(e.target as unknown as Input))}
+      onInput={(e) => note(e)}
       onMouseDown={(e) => {
         // Assistenten nicht versehentlich durch einen Klick daneben schließen
-        if (!wide && e.target === ref.current) close();
+        if (!wide && e.target === ref.current) dismiss();
       }}
     >
       <article>
         <h2 id={id}>
           {title}
-          <button type="button" aria-label="Schließen" onClick={close}>
+          <button type="button" aria-label="Schließen" onClick={dismiss}>
             <X />
           </button>
         </h2>
-        {children}
+        <Saved value={() => fields.current.clear()}>{children}</Saved>
       </article>
     </dialog>
   );
@@ -563,7 +652,7 @@ export function Confirm({
   label: string;
   danger?: boolean;
   back?: string;
-  run: () => Promise<string>;
+  run: () => Promise<string | void>;
 }) {
   return (
     <Modal title={title}>

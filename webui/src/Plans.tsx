@@ -2,9 +2,9 @@ import { useState } from "react";
 import { CirclePlay, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import { useApp, useQuick } from "./app";
 import { keeps, starts } from "./JobWizard";
-import { date, kinds, number, storeOf, type PlanRow } from "./model";
+import { byName, date, kinds, number, storeOf, type PlanRow } from "./model";
 import { startsOn, weekdays } from "./schedule";
-import { Actions, Facts, List, Menu, Modal, State, Tabs } from "./ui";
+import { Actions, Facts, List, Menu, Modal, State, Tabs, useSort } from "./ui";
 
 export const planTabs = ["Liste", "Zeitplan"];
 export default function Plans({ tab }: { tab: string }) {
@@ -18,7 +18,7 @@ export default function Plans({ tab }: { tab: string }) {
           </button>
         )}
       </Actions>
-      <Tabs tabs={planTabs} tab={tab} go={(t) => go("Aufträge", t)} />
+      <Tabs tabs={planTabs} tab={tab} go={(t) => go("Aufträge", t, true)} />
       {tab === "Zeitplan" ? <Calendar /> : <PlanList />}
     </section>
   );
@@ -81,10 +81,24 @@ const Active = ({ on }: { on: boolean }) => (
 function PlanList() {
   const { d, open } = useApp();
   const items = usePlanActions();
+  const sort = useSort("Name", { Name: 1, Systeme: -1, Status: 1 });
   return (
     <List
+      sort={sort}
       heads={["Name", "Systeme", "Zeitplan", "Status", "Aktionen"]}
-      find={(q) => d.plans.filter((p) => p.plan.name.toLowerCase().includes(q))}
+      find={(q) =>
+        d.plans
+          .filter((p) => p.plan.name.toLowerCase().includes(q))
+          .sort((a, b) => {
+            const names = byName(a.plan.name, b.plan.name);
+            return sort.head === "Name"
+              ? sort.sign * names
+              : sort.sign *
+                  (sort.head === "Systeme"
+                    ? a.agents - b.agents
+                    : +b.plan.enabled - +a.plan.enabled) || names;
+          })
+      }
       empty="Noch kein Auftrag angelegt."
       row={(r) => (
         <tr key={r.plan.id}>
