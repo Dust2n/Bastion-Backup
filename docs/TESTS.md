@@ -34,6 +34,9 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster: Knoten mitten im Backup hart ausgeschaltet | ✅ Die VM läuft nach gut 4 Minuten auf einem anderen Knoten, 201 Prüfsummen gleich, kein Checkpoint übrig, nächstes Backup erfolgreich. Der Auftrag steht auf „läuft“, bis der Knoten zurück ist, dann gescheitert |
+| 31.12.2026 | 0.9.0 (Vorstand) | Windows-VM von Hyper-V nach Proxmox | ✅ startet mit Secure Boot, 201 Prüfsummen gleich |
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-VM vom Hyper-V-Cluster auf einen einzelnen Hyper-V-Host | ✅ startet, 201 Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Windows Server 2025 als VM von einem Hyper-V-Host, laufend gesichert, zurück nach Hyper-V und ESXi | ✅ anwendungskonsistent, 201 Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Starttest auf ESXi: ESXi-VM | ✅ Antwort nach 15 Sekunden, Testkopie entfernt |
 | 31.12.2026 | 0.9.0 (Vorstand) | Starttest auf Hyper-V: ESXi-VM und Linux-Systemabbild | ✅ |
@@ -77,6 +80,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 
 | Datum | Version | Geprüft | Ergebnis |
 |---|---|---|---|
+| 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium: Backup einer Proxmox-VM auf einen Rechner mit BIOS | ✅ startet, 201 Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Windows über den Agent mit WinPE zurückgesetzt | ✅ 5:01 Minuten, 201 Prüfsummen gleich, keine Reste |
 | 31.12.2026 | 0.9.0 (Vorstand) | Linux-Medium ohne Netz: Rechner als Datei auf eine USB-Platte gesichert und auf eine leere Platte zurück | ✅ 58 Sekunden, startet, 201 Prüfsummen gleich, falsches Passwort gemeldet |
 | 31.12.2026 | 0.9.0 (Vorstand) | Laufendes Debian 13 (BIOS, LVM) über den Agent zurückgesetzt | ✅ gelöschte Dateien wieder da, neue weg, keine Reste |
@@ -270,6 +274,10 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Backup einer VM auf echte Hardware zurückspielen
 - Rückweg einer Exportdatei von Band
 - Umzug und Ausfall von Hosts mit einem vCenter
+- Backup einer Windows-VM von einem Cluster-Volume und zurück darauf
+- Hängender SQL Server während des Backups mit dem Stand von 0.9.0 (`sqltest.ps1`, Runde 3)
+- Systemabbild von einem neu aufgesetzten Server zurückspielen
+- Abgebrochener Auftrag eines Knotens, der nicht zurückkommt
 - iSCSI mit einem echten NAS
 - Hinweis auf zu wenig freien Speicher beim Wiederherstellen auf einem echten Proxmox-Host
 - Dauerbetrieb über mehrere Wochen
