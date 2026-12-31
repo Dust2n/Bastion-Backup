@@ -389,7 +389,7 @@ fn same_start(d: &layout::Disk, uefi: bool) -> Result<()> {
     ensure!(
         fits,
         "das gesicherte Linux startet nur mit {old}, dieser Rechner läuft gerade mit {new}. Bitte in den \
-         Firmware-Einstellungen auf {old} umstellen und das Rettungsmedium neu starten. Es wurde nichts verändert"
+         Firmware-Einstellungen auf {old} umstellen und das Rettungsmedium neu starten"
     );
     Ok(())
 }
@@ -558,6 +558,7 @@ impl Session<'_> {
             jobs.push(Job { disk, source, plan });
         }
         let target = jobs[0].disk;
+        os::check_rest(&jobs)?;
         self.check_source()?;
         if !self.auto {
             let total = snap.volumes.iter().map(|v| v.bytes).sum();
@@ -746,6 +747,9 @@ fn work(s: &mut Session) -> Result<()> {
     let guest = s.order.ticket.image_vm;
     let message = match &r {
         Err(e) if guest => format!("{e:#}"),
+        Err(e) if s.record.disks.is_empty() => {
+            format!("Wiederherstellung fehlgeschlagen: {e:#}. Die Festplatte wurde nicht verändert")
+        }
         Err(e) => format!("Wiederherstellung fehlgeschlagen: {e:#}"),
         Ok(()) if guest => "Systemabbild geschrieben".into(),
         Ok(()) => {

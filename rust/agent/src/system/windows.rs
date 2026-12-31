@@ -544,8 +544,9 @@ pub fn stage(job: i64, ticket: &Value, fetch: &dyn Fn(&str, &Path) -> Result<()>
     let dir = stage_dir();
     let r = (|| {
         security::create_dir(&dir).with_context(|| dir.display().to_string())?;
-        fetch("rescue/winpe.wim", &dir.join("boot.wim"))
-            .context("Rettungssystem nicht verfügbar (auf dem Server mit rescue/winpe/build.ps1 erstellen)")?;
+        fetch("rescue/winpe.wim", &dir.join("boot.wim")).context(
+            "Rettungssystem nicht verfügbar. Fehlt WinPE auf dem Server, lässt es sich unter Verwaltung → Rettungssysteme hochladen",
+        )?;
         let windows = known_dir("SystemRoot", "C:\\Windows");
         let sdi = ["Boot\\DVD\\EFI\\boot.sdi", "Boot\\DVD\\PCAT\\boot.sdi"].iter().map(|p| windows.join(p)).find(|p| p.exists());
         fs::copy(sdi.context("boot.sdi nicht gefunden")?, dir.join("boot.sdi"))?;

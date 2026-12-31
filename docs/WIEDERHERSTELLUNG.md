@@ -30,8 +30,9 @@ Hyper-V, Raw-Volume auf Proxmox) und legt die VM an:
   (Linux). Das Gastsystem wird geraten; im Dialog lässt es sich festlegen. Eine
   Linux-VM der Generation 2 ohne Secure Boot sieht für Bastion aus wie Windows,
   bootet aber auch mit SATA/e1000; für VirtIO „Linux“ wählen.
-- **ESXi-Ziel:** Eine fremde VM bekommt SATA und e1000e, dafür haben Windows und
-  Linux die Treiber dabei. Einen virtuellen TPM kann ein einzelner Host nicht
+- **ESXi-Ziel:** Eine fremde VM und ein Systemabbild bekommen SATA und als
+  Netzwerkkarte e1000e (Windows) oder VMXNET3 (Linux), dafür sind die Treiber
+  dabei. Einen virtuellen TPM kann ein einzelner Host nicht
   anlegen; die VM entsteht dann ohne, im Protokoll steht ein Hinweis.
   Bei Windows liegt die CD mit den VMware Tools im Laufwerk, installiert werden sie
   von Hand. Maus und Tastatur gehen in der Webkonsole auch vorher.
