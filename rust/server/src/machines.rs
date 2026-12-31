@@ -425,7 +425,7 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0),
     COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0),
     COALESCE(NULLIF(json_extract(NULLIF(a.vm_target,''),'$.cluster_id'),''),json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),
-    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),'') FROM agents a";
+    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),COALESCE(a.hardware,'') FROM agents a";
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
@@ -438,7 +438,9 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
         let (id, os, arch, version) = (text(0)?, text(2)?, text(4)?, text(5)?);
         let (seen, removed, imported) = (r.get::<_, i64>(8)?, r.get::<_, i64>(13)?, r.get::<_, bool>(17)?);
         let (online, laptop) = (now() - seen < ONLINE && removed == 0, laptops.contains(&id));
-        Ok(json!({"id": id, "hostname": text(1)?, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
+        // Unterscheidet gleichnamige Systeme im Rettungssystem
+        let device = crate::restores::hardware_line(&serde_json::from_str(&text(25)?).unwrap_or_default());
+        Ok(json!({"id": id, "hostname": text(1)?, "device": device, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
             "cluster_id": text(23)?, "cluster_name": text(24)?, "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
