@@ -466,6 +466,18 @@ fn image(rep: &Report, p: &Params, snap: &mut Snapshot) -> Result<Vec<Source>> {
     for n in &m.not_included {
         say!(rep, "Nicht im Systemabbild: {n}. VMs darauf mit einem VM-Backup sichern, Ordner mit einem Datei-Backup");
     }
+    // Wer sie im Plan abgewählt hat, weiß es schon
+    let known = |v: &String| p.skip_volumes.iter().any(|s| s.trim().trim_end_matches(['/', '\\']).eq_ignore_ascii_case(v));
+    let missing: Vec<_> = m.missing.iter().filter(|v| !known(v)).map(String::as_str).collect();
+    if missing.contains(&"/") {
+        snap.warnings.push(
+            "Das System selbst (/) ist nicht im Systemabbild: Aus diesem Backup lässt sich kein startfähiges System wiederherstellen"
+                .into(),
+        );
+    }
+    if !missing.is_empty() {
+        snap.warnings.push(format!("Nicht im Systemabbild: {}. Bitte mit einem Datei-Backup sichern", missing.join(", ")));
+    }
     let mut skip = p.skip_volumes.clone();
     if cfg!(windows) {
         skip.extend(p.excludes.iter().filter_map(|e| layout::drive(e))); // `F:\*` meint das Laufwerk selbst

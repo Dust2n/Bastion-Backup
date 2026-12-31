@@ -351,6 +351,12 @@ pub fn result(s: &App, r: &Req, p: &Principal) -> Reply {
     if j.typ == BACKUP && status == "success" && flag("again") {
         s.retry_when_ready(j.id);
     }
+    if j.typ == BACKUP {
+        if status == "failed" && res["missing"].as_array().is_some_and(|m| !m.is_empty()) {
+            s.db.exec("UPDATE jobs SET params=json_set(params,'$.missing',json(?)) WHERE id=?", (res["missing"].to_string(), j.id))?;
+        }
+        s.follow_backups()?;
+    }
     match &*j.typ {
         IMPORT | ACRONIS_SCAN => {
             imports::scrub_secrets(s)?;

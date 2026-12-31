@@ -86,8 +86,7 @@ class Server:
         assert self.call("POST", f"/api/plans/{plan}/run")["queued"] == 1
         job = until("Sicherung eingereiht", lambda: max(
             [j["id"] for j in self.get("/api/jobs") if j["id"] > before and j["type"] == "backup"] or [0]))
-        self.wait_job(job)
-        return max(self.get("/api/snapshots"), key=lambda s: s["time"])["id"]
+        return self.wait_job(job)["snapshot_id"]  # die Zeit allein ist in derselben Sekunde nicht eindeutig
 
     def restore(self, snap, want, name, **kw):
         target = f"{WORK}/{name}"
