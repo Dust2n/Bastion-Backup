@@ -306,7 +306,8 @@ fn left_out(m: &mut Machine, disks: &[&Block]) {
     let mut seen: HashSet<_> = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all).map(|p| p.volume.clone()).collect();
     for b in all.iter().filter(|b| b.mountpoint.starts_with('/') && !["squashfs", "iso9660"].contains(&&*b.fstype)) {
         if seen.insert(b.mountpoint.clone()) {
-            m.not_included.push(format!("{} ({} auf {}, {})", b.mountpoint, b.fstype, b.path, human(b.size)));
+            let fs = if b.fstype.is_empty() { "Dateisystem" } else { &b.fstype };
+            m.not_included.push(format!("{} ({fs} auf {}, {})", b.mountpoint, b.path, human(b.size)));
             m.missing.push(b.mountpoint.clone());
         }
     }
