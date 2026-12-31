@@ -58,6 +58,9 @@ pub struct Outcome {
     /// Gesichert, aber ein Dienst war nicht bereit. Ein neuer Versuch lohnt sich.
     #[serde(skip_serializing_if = "zero")]
     pub again: bool,
+    /// VMs, die nicht mehr auf diesem Host sind.
+    #[serde(skip_serializing_if = "zero")]
+    pub missing: Vec<String>,
     /// Nachweis einer Wiederherstellung.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<Value>,

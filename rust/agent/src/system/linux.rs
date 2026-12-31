@@ -12,7 +12,7 @@ use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
@@ -241,6 +241,7 @@ fn subvolumes(m: &mut Machine, findmnt: &str) {
             if !seen.contains(sub) && !at.contains("/.snapshots") {
                 seen.push(sub);
                 m.not_included.push(format!("{at} (eigenes btrfs-Subvolume)"));
+                m.missing.push((*at).to_owned());
             }
         }
     };
@@ -250,6 +251,65 @@ fn subvolumes(m: &mut Machine, findmnt: &str) {
             p.children.iter_mut().for_each(&mut check);
         }
         d.system |= d.partitions.iter().flat_map(Partition::all).any(|p| p.mount == "/");
+    }
+    let saved: HashSet<_> = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all).map(|p| &p.volume).collect();
+    m.missing.retain(|at| !saved.contains(at));
+}
+
+/// Eine Volumegruppe auf mehreren Platten kommt ganz auf die, von der das
+/// System startet: Danach gäbe es sie sonst zweimal. Auch ein btrfs auf
+/// mehreren Platten steht unter jeder, gesichert wird es einmal.
+fn once(m: &mut Machine) {
+    let boots = |d: &Disk| d.partitions.iter().any(|p| ["esp", "biosboot", "boot"].contains(&&*p.role));
+    let mut first: HashMap<String, (bool, usize, usize)> = HashMap::new();
+    for (i, d) in m.disks.iter().enumerate() {
+        for (k, p) in d.partitions.iter().enumerate().filter(|(_, p)| !p.vg.is_empty()) {
+            let at = first.entry(p.vg.clone()).or_insert((boots(d), i, k));
+            if boots(d) && !at.0 {
+                *at = (true, i, k);
+            }
+        }
+    }
+    for (vg, (_, i, k)) in first {
+        let here = |d: usize, n: usize| (d, n) == (i, k);
+        let mut more = vec![];
+        for (d, disk) in m.disks.iter_mut().enumerate() {
+            for (_, p) in disk.partitions.iter_mut().enumerate().filter(|(n, p)| p.vg == vg && !here(d, *n)) {
+                more.append(&mut p.children);
+            }
+        }
+        let to = &mut m.disks[i].partitions[k].children;
+        for lv in more {
+            if !to.iter().any(|x| x.label == lv.label) {
+                to.push(lv);
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    let all = m.disks.iter_mut().flat_map(|d| &mut d.partitions);
+    for p in all.flat_map(|p| std::iter::once(&mut p.volume).chain(p.children.iter_mut().map(|c| &mut c.volume))) {
+        if !p.is_empty() && !seen.insert(p.clone()) {
+            p.clear();
+        }
+    }
+}
+
+/// Was eingehängt ist und nicht mitkommt: RAID, Verschlüsselung, fremde
+/// Dateisysteme.
+fn left_out(m: &mut Machine, disks: &[&Block]) {
+    fn visit<'a>(b: &'a Block, out: &mut Vec<&'a Block>) {
+        out.push(b);
+        b.children.iter().for_each(|c| visit(c, out));
+    }
+    let mut all = vec![];
+    disks.iter().for_each(|d| visit(d, &mut all));
+    let mut seen: HashSet<_> = m.disks.iter().flat_map(|d| &d.partitions).flat_map(Partition::all).map(|p| p.volume.clone()).collect();
+    for b in all.iter().filter(|b| b.mountpoint.starts_with('/') && !["squashfs", "iso9660"].contains(&&*b.fstype)) {
+        if seen.insert(b.mountpoint.clone()) {
+            let fs = if b.fstype.is_empty() { "Dateisystem" } else { &b.fstype };
+            m.not_included.push(format!("{} ({fs} auf {}, {})", b.mountpoint, b.path, human(b.size)));
+            m.missing.push(b.mountpoint.clone());
+        }
     }
 }
 
@@ -286,7 +346,8 @@ fn parse_layout(lsblk: &str, firmware: &str, lvs: &Names, mounts: Option<&HashMa
         out.blockdevices.iter_mut().for_each(|b| place(b, m));
     }
     let mut m = Machine { os: "linux".into(), firmware: firmware.into(), ..Machine::default() };
-    for (i, d) in out.blockdevices.iter().enumerate().filter(|(_, d)| d.typ == "disk" && d.rm == 0 && d.tran != "usb") {
+    let local = |d: &&Block| d.typ == "disk" && d.rm == 0 && d.tran != "usb";
+    for (i, d) in out.blockdevices.iter().enumerate().filter(|(_, d)| local(d)) {
         let mut disk = Disk {
             number: i as i64,
             path: d.path.clone(),
@@ -296,8 +357,18 @@ fn parse_layout(lsblk: &str, firmware: &str, lvs: &Names, mounts: Option<&HashMa
             serial: d.serial.trim().into(),
             ..Disk::default()
         };
-        for c in d.children.iter().filter(|c| c.typ == "part") {
+        // Dateisystem oder LVM ohne Partitionstabelle: Wiederhergestellt bekommt
+        // die Platte eine, mit einer einzigen Partition
+        let whole = !d.children.iter().any(|c| c.typ == "part")
+            && (d.fstype == "LVM2_member" || d.mountpoint != "/" && !partition(d).volume.is_empty());
+        if whole {
+            disk.style = "gpt".into();
+        }
+        for c in d.children.iter().filter(|c| c.typ == "part").chain(whole.then_some(d)) {
             let mut p = partition(c);
+            if whole {
+                (p.number, p.offset, p.size) = (1, 1 << 20, d.size - (3 << 20));
+            }
             if c.fstype == "zfs_member" {
                 m.not_included.push(format!("ZFS auf {} ({})", c.path, human(c.size)));
             }
@@ -318,11 +389,15 @@ fn parse_layout(lsblk: &str, firmware: &str, lvs: &Names, mounts: Option<&HashMa
                 }
                 p.children.push(l);
             }
-            disk.system |= p.all().any(|p| p.mount == "/");
             disk.partitions.push(p);
         }
         m.disks.push(disk);
     }
+    once(&mut m);
+    for d in &mut m.disks {
+        d.system = d.partitions.iter().flat_map(Partition::all).any(|p| p.mount == "/");
+    }
+    left_out(&mut m, &out.blockdevices.iter().filter(local).collect::<Vec<_>>());
     Ok(m)
 }
 
@@ -691,6 +766,44 @@ mod tests {
         assert_eq!(m.not_included, ["LVM-Thin-Pool vg-pool (40 B)", "ZFS auf /dev/sdz4 (1,1 GB)"]);
         let keys: Vec<_> = super::super::sources(&m).into_iter().map(|s| s.key).collect();
         assert_eq!(keys, ["/boot/efi", "/"]);
+    }
+
+    #[test]
+    fn disks_without_table() {
+        let lsblk = r#"{"blockdevices":[
+          {"name":"sdx","path":"/dev/sdx","type":"disk","size":9663676416,"fstype":"LVM2_member","children":[
+            {"name":"vg-srv","path":"/dev/mapper/vg-srv","type":"lvm","size":6000000000,"fstype":"xfs","mountpoint":"/srv"},
+            {"name":"vg-root","path":"/dev/mapper/vg-root","type":"lvm","size":9000000000,"fstype":"ext4","mountpoint":"/"}]},
+          {"name":"sdy","path":"/dev/sdy","type":"disk","size":10737418240,"pttype":"gpt","children":[
+            {"name":"sdy1","path":"/dev/sdy1","type":"part","size":536870912,"fstype":"vfat","mountpoint":"/boot/efi"},
+            {"name":"sdy2","path":"/dev/sdy2","type":"part","size":9000000000,"fstype":"LVM2_member","children":[
+              {"name":"vg-root","path":"/dev/mapper/vg-root","type":"lvm","size":9000000000,"fstype":"ext4","mountpoint":"/"}]}]},
+          {"name":"sdz","path":"/dev/sdz","type":"disk","size":3221225472,"fstype":"ext4","uuid":"u","mountpoint":"/daten"},
+          {"name":"sdv","path":"/dev/sdv","type":"disk","size":3221225472,"fstype":"ext4"},
+          {"name":"sdw","path":"/dev/sdw","type":"disk","size":3000000000,"pttype":"gpt","children":[
+            {"name":"sdw1","path":"/dev/sdw1","type":"part","size":3000000000,"fstype":"linux_raid_member","children":[
+              {"name":"md0","path":"/dev/md0","type":"raid1","size":3000000000,"fstype":"ext4","mountpoint":"/raid"}]}]},
+          {"name":"sdu","path":"/dev/sdu","type":"disk","size":3000000000,"fstype":"ext4","mountpoint":"/usb","tran":"usb"}]}"#;
+        let names = ["srv", "root"].map(|n| (PathBuf::from(format!("/dev/mapper/vg-{n}")), ("vg".to_owned(), n.to_owned())));
+        let m = parse_layout(lsblk, "uefi", &names.into(), None).unwrap();
+        let of =
+            |d: &Disk| d.partitions.iter().flat_map(Partition::all).map(|p| p.volume.clone()).filter(|v| !v.is_empty()).collect::<Vec<_>>();
+        let got: Vec<_> = m.disks.iter().map(|d| (&*d.path, d.system, of(d))).collect();
+        // Das LVM aus zwei Platten steht einmal da, bei der Startpartition
+        let all = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            [
+                ("/dev/sdx", false, vec![]),
+                ("/dev/sdy", true, all(&["/boot/efi", "/", "/srv"])),
+                ("/dev/sdz", false, all(&["/daten"])),
+                ("/dev/sdv", false, vec![]),
+                ("/dev/sdw", false, vec![])
+            ]
+        );
+        let whole = &m.disks[2];
+        assert_eq!((&*whole.style, whole.partitions[0].number, &*whole.partitions[0].uuid), ("gpt", 1, "u"));
+        assert_eq!((m.missing, m.not_included), (all(&["/raid"]), all(&["/raid (ext4 auf /dev/md0, 3 GB)"])));
     }
 
     #[test]

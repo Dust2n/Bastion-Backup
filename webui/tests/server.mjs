@@ -509,6 +509,8 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       "operator",
       async ({ p, page }) => {
         await page("Aktivitäten");
+        // Auch die Übersicht hat einen Knopf mit diesem Namen
+        await p.getByRole("heading", { name: "Aktivitäten" }).waitFor();
         await p.getByRole("button", { name: "TEST-SSE" }).first().click();
         const line = p.locator("dialog .current");
         await line.waitFor();

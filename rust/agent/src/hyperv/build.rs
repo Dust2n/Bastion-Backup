@@ -606,6 +606,8 @@ mod tests {
         assert_eq!(names("d:\\VMs\\"), [("d:\\VMs".into(), 7), ("C:\\Hyper-V".into(), 7)]);
         assert_eq!(names(r"\\nas\vm")[0], (r"\\nas\vm".into(), 0));
         assert_eq!(names("").len(), 2);
+        let csv = r"C:\ClusterStorage\Volume1\VMs";
+        assert_eq!(names(csv), [(csv.into(), 0), (r"C:\Hyper-V".into(), 7), (r"D:\Hyper-V".into(), 7)]);
     }
 
     #[test]

@@ -631,6 +631,11 @@ pub fn prepare_guest(kind: &str, m: &Mounts, _: &layout::Disk) -> Result<()> {
     Ok(())
 }
 
+/// Linux stellt nur das Linux-Medium wieder her.
+pub fn check_rest(_: &[Job]) -> Result<()> {
+    Ok(())
+}
+
 pub fn check_empty(d: &Disk) -> Result<()> {
     ensure!(table(d.number)?.is_empty() && d.is_virtual(), "Datenträger {} ist keine leere virtuelle Festplatte", d.number);
     Ok(())

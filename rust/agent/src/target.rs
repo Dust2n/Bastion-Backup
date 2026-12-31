@@ -399,7 +399,12 @@ impl Restore<'_> {
         for (i, d) in disks.iter().enumerate() {
             let controller = if i == 0 && !uefi { "IDE" } else { "SCSI" }.into();
             let path = format!("Disk-{i:02}.vhdx");
-            say!(rep, "Datenträger {} → {path} ({})", d.number, human(d.size));
+            // Nur Hyper-V nennt seine Platten so
+            if kind == "hyperv" {
+                say!(rep, "Datenträger {} → {path} ({})", d.number, human(d.size));
+            } else {
+                say!(rep, "Datenträger {} ({})", d.number, human(d.size));
+            }
             vm.disks.push(VmDisk { path, size: d.size, data: d.data_size(), controller, location: i as i64, ..VmDisk::default() });
         }
         rep.update(|p| p.message = "Bereite Rettungsmedium und VM vor".into());
