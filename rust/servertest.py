@@ -293,7 +293,21 @@ def main():
     # Wieder allein: sofort löschen, ohne Antrag
     s.call("PUT", f"/api/users/{ids['zweite']}", {"role": "viewer"})
     extra = s.backup(plan_id)
+    # Die Uhr ging inzwischen eine Woche vor: Nach der Uhrzeit ist die Frist vorbei, sie gilt aber weiter
+    week = 7 * 86400
+    stop(srv)
+    clock = json.loads(sql("SELECT value FROM settings WHERE key='lock_clock'")[0][0])
+    assert abs(clock["at"] - time.time()) < 60 and not clock["ahead"], clock
+    sql("UPDATE settings SET value=? WHERE key='lock_clock'", json.dumps({**clock, "at": clock["at"] - week, "ahead": week}))
+    sql("UPDATE snapshots SET locked_until=? WHERE id=?", int(time.time()) - 86400, extra)
+    srv = start_server()
+    p.until("Server läuft wieder", lambda: s.get("/api/me"))
+    assert "gegen Löschen gesperrt" in refused(409, s, "DELETE", f"/api/snapshots/{extra}")
+    shown = next(x["locked_until"] for x in s.get("/api/snapshots") if x["id"] == extra)
+    assert abs(shown - time.time() - week + 86400) < 60, shown
+    sql("UPDATE snapshots SET locked_until=? WHERE id=?", int(time.time()) - week - 60, extra)
     s.call("DELETE", f"/api/snapshots/{extra}")
+    p.step("Sperrfrist hält, obwohl die Uhr eine Woche vorgestellt wurde")
     assert extra not in [x["id"] for x in s.get("/api/snapshots")]
     # Danach lässt sich auch der Speicherort entfernen, ohne vorher zu bereinigen
     away = root + "/speicher-weg"

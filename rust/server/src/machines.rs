@@ -589,7 +589,7 @@ pub fn delete(s: &App, r: &Req, u: &User) -> Reply {
             crate::deletion::request(s, "agent", id, &format!("Alle {n} Backups von {host} löschen"), u).code(409)?;
             reply["requested"] = json!(true);
         } else {
-            let (_, locked) = crate::deletion::drop_snapshots(&*s.db.conn()?, "agent_id", id)?;
+            let (_, locked) = crate::deletion::drop_snapshots(&*s.db.conn()?, s.lock_clock.now(), "agent_id", id)?;
             if locked > 0 {
                 reply["locked"] = json!(locked);
             }

@@ -677,7 +677,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 **Verwaltung › Freigaben › Löschschutz**
 
 - **Freigabe durch eine zweite Person** (eingeschaltet): Wer ein Backup von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Sie greift, sobald es zwei Administratoren gibt. Wer allein ist, löscht nach einer Rückfrage sofort. Ein lokales Konto darf nur genehmigen, wenn es schon vor dem Antrag Administrator war.
-- **Sperrfrist** (aus): Neue Backups lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Backups.
+- **Sperrfrist** (aus): Neue Backups lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Backups. Die Tage zählt Bastion unabhängig von der Uhrzeit: Die Uhr zu verstellen oder einen anderen Zeitserver einzutragen, verkürzt die Frist nicht. War der Server ausgeschaltet, zählt davon höchstens ein Tag je Neustart, die Frist kann also später enden.
 - Aufbewahrungsregeln löschen ohne Freigabe.
 - Der Schutz gilt in Bastion. Wer Zugriff auf den Server selbst oder das Speicherziel hat, kann Dateien weiterhin löschen.
 
@@ -739,7 +739,7 @@ Unter **Verwaltung → Allgemein → Uhrzeit** stehen Uhrzeit, Zeitzone und Abgl
 
 - **Zeitzone:** Aufträge starten in dieser Zeit. Eine Änderung gilt sofort, ohne Neustart.
 - **NTP-Server:** eigene Zeitserver, zum Beispiel der Domänencontroller. Der Server braucht dafür UDP 123 nach außen. Bastion fragt jeden beim Speichern ab und nennt die, die nicht antworten. Leer gilt die Vorgabe des Betriebssystems.
-- **Datum und Uhrzeit von Hand:** nur bei ausgeschaltetem Abgleich. Solange Backups gegen Löschen gesperrt sind, lässt sich die Uhr insgesamt höchstens einen Tag vorstellen, sonst endeten die Sperrfristen.
+- **Datum und Uhrzeit von Hand:** nur bei ausgeschaltetem Abgleich. Auf den [Löschschutz](#löschschutz) hat die Uhrzeit keinen Einfluss.
 
 Voraussetzung ist `systemd-timesyncd`, bei Debian und Ubuntu der Standard. Gleicht `chrony` oder `ntpd` ab, gehören die Zeitserver in dessen Einstellungen.
 

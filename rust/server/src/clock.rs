@@ -1,5 +1,5 @@
 //! Uhrzeit, Zeitzone und Zeitserver dieses Rechners, über `timedatectl` und
-//! systemd-timesyncd.
+//! systemd-timesyncd. Sperrfristen hängen nicht daran, siehe `lockclock`.
 
 use crate::auth::User;
 use crate::db::now;
@@ -74,8 +74,8 @@ pub fn show(_: &App, _: &Req, _: &User) -> Reply {
         "standard": value(&sync, "FallbackNTPServers")}))
 }
 
-/// Fragt einen Zeitserver und liefert, wie viele Sekunden er voraus ist.
-fn ask(server: &str) -> Result<i64> {
+/// Fragt einen Zeitserver, ob er eine Uhrzeit liefert.
+fn ask(server: &str) -> Result<()> {
     let s = UdpSocket::bind("[::]:0").or_else(|_| UdpSocket::bind("0.0.0.0:0"))?;
     s.set_read_timeout(Some(Duration::from_secs(3)))?;
     s.connect((server, 123)).ok().context("nicht erreichbar oder Name unbekannt")?;
@@ -83,7 +83,7 @@ fn ask(server: &str) -> Result<i64> {
     b[0] = 0x23; // Version 4, Client
     s.send(&b)?;
     let n = s.recv(&mut b).ok().context("antwortet nicht")?;
-    Ok(answered(&b[..n])? - now())
+    answered(&b[..n]).map(drop)
 }
 
 /// Die Uhrzeit aus der Antwort eines Zeitservers.
@@ -101,17 +101,6 @@ fn check_server(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Wer die Uhr weit vorstellt, hebt damit Sperrfristen auf. `seconds` zählt
-/// alles Vorstellen von Hand zusammen, sonst ginge es in kleinen Schritten.
-fn check_jump(s: &Server, seconds: i64) -> Result<()> {
-    let locked = || s.db.count("SELECT COUNT(*) FROM snapshots WHERE deleted=0 AND locked_until>?", [now()]);
-    ensure!(
-        seconds <= 86400 || locked()? == 0,
-        "Die Uhr ginge mehr als einen Tag vor, und damit endeten Sperrfristen von Backups. Das geht nur direkt am Server mit timedatectl."
-    );
-    Ok(())
-}
-
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Wish {
@@ -125,8 +114,6 @@ struct Wish {
 fn set_time(s: &Server, text: &str) -> Result<()> {
     let t: jiff::civil::DateTime = text.parse().ok().context("Datum und Uhrzeit vollständig angeben")?;
     ensure!((2024..2100).contains(&t.year()), "Datum prüfen");
-    let ahead = t.to_zoned_datetime(jiff::tz::TimeZone::system())?.timestamp().as_second() - now() + s.db.setting_int("clock_moved", 0);
-    check_jump(s, ahead)?;
     let t = t.strftime("%Y-%m-%d %H:%M:%S").to_string();
     // Der Abgleich endet erst kurz nach dem Abschalten
     for _ in 0..20 {
@@ -135,7 +122,7 @@ fn set_time(s: &Server, text: &str) -> Result<()> {
                 std::thread::sleep(Duration::from_millis(250))
             }
             Err(e) => return Err(e),
-            Ok(_) => return Ok(s.db.set_setting("clock_moved", &ahead.to_string())?),
+            Ok(_) => return s.lock_clock.save(&s.db),
         }
     }
     bail!("Der automatische Abgleich ließ sich nicht abschalten")
@@ -149,9 +136,8 @@ fn apply(s: &Server, w: &Wish) -> Result<String> {
     let mut notes = vec![];
     if w.ntp {
         for name in &w.servers {
-            match ask(name) {
-                Ok(ahead) => check_jump(s, ahead).with_context(|| name.clone())?,
-                Err(e) => notes.push(format!("{name}: {e:#}")),
+            if let Err(e) = ask(name) {
+                notes.push(format!("{name}: {e:#}"));
             }
         }
     }

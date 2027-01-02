@@ -31,13 +31,15 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
     );
     // 0 heißt: auf dem Standardziel
     let standard = s.default_storage().unwrap_or(0);
+    let ahead = s.lock_clock.ahead();
     Ok(s.db.rows(&sql, args, |r| {
         let text = |i| r.get::<_, String>(i);
         let int = |i| r.get::<_, i64>(i);
         let storage = Some(int(17)?).filter(|id| *id != 0).unwrap_or(standard);
         Ok(json!({"id": text(0)?, "agent_id": text(1)?, "hostname": text(2)?, "plan_id": int(3)?, "plan_name": text(4)?, "time": int(5)?,
             "kind": text(6)?, "files": int(7)?, "bytes": int(8)?, "new_bytes": int(9)?, "keep": r.get::<_, bool>(10)?, "verified": int(11)?,
-            "verify_ok": r.get::<_, bool>(12)?, "verify_msg": text(13)?, "imported": text(14)?, "locked_until": int(15)?, "note": text(16)?,
+            "verify_ok": r.get::<_, bool>(12)?, "verify_msg": text(13)?, "imported": text(14)?, "note": text(16)?,
+            "locked_until": Some(int(15)?).filter(|t| *t > 0).map_or(0, |t| t + ahead),
             "storage_id": storage, "vms": r.get::<_, Option<String>>(18)?.and_then(|t| serde_json::from_str::<Value>(&t).ok())}))
     })?)
 }
