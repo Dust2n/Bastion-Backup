@@ -9,7 +9,7 @@ use super::lease::{self, Lease};
 use super::medium;
 use super::soap::{Node, Obj, Session, esc, fault};
 use super::stream::{Import, Pipe};
-use super::{VMware, datacenter, encode, is_nic, members, memory, networks, split, storages, text};
+use super::{VMware, datacenter, encode, is_nic, members, memory, networks, plain, split, storages, text};
 use crate::report::Report;
 use crate::say;
 use crate::target::{self, DiskWriter, Info, Options, Storage, Target};
@@ -187,6 +187,18 @@ impl Site {
         let storages = storages(&s.list("Datastore", &["summary", "info"])?, &p);
         let networks = networks(&s.list("Network", &["name"])?, &p);
         Ok(Self { host: s.center.then_some(host), pool, folder, center, storages, networks })
+    }
+
+    /// Freier Platz in diesem Augenblick. Ohne Aufforderung sieht das vCenter
+    /// nur alle paar Minuten nach.
+    fn free(s: &Session, node: &str, store: &str) -> Result<i64> {
+        for (o, p) in s.list("Datastore", &["summary"])? {
+            if p.get("summary").is_some_and(|x| plain(x.text("name")) == store) {
+                let _ = s.call(&o, "RefreshDatastore", "");
+            }
+        }
+        let site = Self::find(s, node)?;
+        site.storages.iter().find(|x| x.name == store).map(|x| x.free).context("Datastore nicht verfügbar")
     }
 
     fn on(&self) -> String {
@@ -531,7 +543,14 @@ impl target::Build for Build<'_> {
         ensure!(size <= known, "Platte {} ist im Backup größer als in den Einstellungen der VM", d.path);
         let (s, moved) = (self.s.clone(), self.lease.as_ref().context("Der Host nimmt keine Platten mehr an")?.moved.clone());
         say!(self.rep, "Platte {} ({})", d.path, human(size));
-        let send = move |body| s.upload(Method::POST, &url, "application/x-vnd.vmware-streamVmdk", body);
+        let (node, store) = (self.opt.node.clone(), self.opt.storage.clone());
+        let send = move |body| {
+            s.upload(Method::POST, &url, "application/x-vnd.vmware-streamVmdk", body).map_err(|e| match Site::free(&s, &node, &store) {
+                // Ist der Datastore voll, sagt der Host nur, dass etwas schiefging
+                Ok(free) if free < 1 << 30 => e.context(format!("Datastore {store} ist voll, frei sind noch {}", human(free))),
+                _ => e,
+            })
+        };
         Ok(Box::new(Import::new(known as u64, moved, send)?))
     }
 
