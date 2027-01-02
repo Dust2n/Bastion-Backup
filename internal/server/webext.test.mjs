@@ -1,7 +1,7 @@
 // node --test internal/server/webext.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bytes, when, scheduleText, testKind, testHosts, networks, collectArchives, placeFor, parseTargets, newer, route, distinct } from './webext/logic.js';
+import { bytes, when, scheduleText, testKind, testHosts, networks, collectArchives, placeFor, parseTargets, newer, route, distinct, fitting, isShare } from './webext/logic.js';
 
 test('sizes and times read like the rest of the web UI', () => {
   assert.equal(bytes(0), '0 B');
@@ -75,4 +75,11 @@ test('systems of the same name are told apart by address or last contact', () =>
   assert.equal(distinct(all[0], all), 'pc · 10.0.0.1');
   assert.equal(distinct(all[4], all), 'nas');
   assert.match(distinct(all[2], all), /^srv · 10\.0\.0\.3 · zuletzt /);
+});
+
+test('the explorer shows folders and matching files, shares need a name', () => {
+  const all = [{ name: 'alt.tibx', dir: true }, { name: 'PC-01.TIBX' }, { name: 'PC-01.tib' }, { name: 'tibx' }, { name: 'PC-01.tibx.txt' }];
+  assert.deepEqual(fitting(all, ['tibx', 'tib']).map((e) => e.name), ['alt.tibx', 'PC-01.TIBX', 'PC-01.tib']);
+  assert.ok(isShare('\\\\nas\\acronis') && isShare('\\\\nas\\acronis\\Büro'));
+  assert.ok(!isShare('\\\\nas') && !isShare('\\\\nas\\') && !isShare('D:\\Acronis') && !isShare(''));
 });

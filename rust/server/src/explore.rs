@@ -1,13 +1,15 @@
-//! Zeigt beim Anlegen eines Plans die Ordner eines Rechners. Die Frage geht
+//! Zeigt beim Anlegen eines Plans und beim Import aus Acronis die Ordner eines Rechners. Die Frage geht
 //! mit der Antwort auf die nächste Meldung an den Agent, auch während einer
 //! Sicherung. Gespeichert wird davon nichts.
 
 use crate::auth::{Principal, Right, token};
 use crate::db::now;
-use crate::http::{App, Fail, Reply, Req, blocking, fail, json, ok, split};
+use crate::http::{App, Fail, Reply, Req, blocking, fail, json, ok, read_body, split};
 use crate::state::{Server, lock};
 use axum::extract::{Request, State};
+use axum::http::Method;
 use axum::response::Response;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -20,9 +22,21 @@ pub struct Lists {
     able: HashMap<String, bool>,
 }
 
+/// Was der Agent zeigen soll. Zugangsdaten einer Freigabe kommen nur mit POST,
+/// eine Adresse stünde im Protokoll eines Proxys.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Folder {
+    path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    share_user: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    share_password: String,
+}
+
 struct Question {
     agent: String,
-    path: String,
+    folder: Folder,
     sent: bool,
     reply: Option<oneshot::Sender<Value>>,
 }
@@ -39,7 +53,9 @@ impl Lists {
         }
         let (token, q) = self.open.iter_mut().find(|(_, q)| q.agent == agent && !q.sent)?;
         q.sent = true;
-        Some(json!({"token": token, "path": q.path}))
+        let mut ask = json!(q.folder);
+        ask["token"] = json!(token);
+        Some(ask)
     }
 }
 
@@ -54,6 +70,7 @@ impl Drop for Forget {
 
 fn ask(s: &Server, r: &Req) -> Result<(String, String, oneshot::Receiver<Value>), Fail> {
     s.admin(r, Right::Admin)?;
+    let folder = if r.method == Method::POST { r.fields()? } else { Folder { path: r.query("path").to_owned(), ..Folder::default() } };
     let id = r.param("id");
     let sql = "SELECT hostname,last_seen FROM agents WHERE id=? AND removed=0 AND COALESCE(imported,0)=0 AND COALESCE(proxy,'')=''";
     let Some((name, seen)) = s.db.row(sql, [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? else {
@@ -69,14 +86,15 @@ fn ask(s: &Server, r: &Req) -> Result<(String, String, oneshot::Receiver<Value>)
         if l.able.get(id) == Some(&false) {
             return fail(409, format!("Der Agent auf {name} ist zu alt dafür. Bitte zuerst aktualisieren."));
         }
-        l.open.insert(tok.clone(), Question { agent: id.to_owned(), path: r.query("path").to_owned(), sent: false, reply: Some(tx) });
+        l.open.insert(tok.clone(), Question { agent: id.to_owned(), folder, sent: false, reply: Some(tx) });
     }
     s.wake(id);
     Ok((name, tok, rx))
 }
 
 pub async fn browse(State(s): State<App>, req: Request) -> Result<Response, Fail> {
-    let (req, _) = split(&s, req).await?;
+    let (mut req, body) = split(&s, req).await?;
+    read_body(&mut req, body, 64 << 10).await?;
     let s1 = s.clone();
     let (name, tok, rx) = blocking(move || ask(&s1, &req)).await?;
     let _forget = Forget(s, tok);

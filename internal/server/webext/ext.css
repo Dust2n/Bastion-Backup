@@ -35,3 +35,15 @@ section[data-ext]>h2>button{display:none}
 dialog.ext form>.actions{margin-top:3px}
 dialog.ext h4:first-child{margin-top:0}
 .ext[hidden],.ext [hidden],.block[hidden]{display:none!important}
+.ext-group{display:grid;gap:.5625rem;font-size:var(--base);font-weight:500}
+.ext-group small{font-weight:400}
+.ext-group .picker{height:15rem}
+.ext-group .picker p{margin:0;color:var(--muted);font-weight:400}
+.ext-group .picker>.note{min-height:0;margin:.375rem .75rem;padding:.75rem 1rem}
+.ext-group .picker>label{justify-content:flex-start;cursor:pointer}
+.ext-group .picker input{flex:none}
+.ext-group .picker small{margin-left:auto;white-space:nowrap}
+.ext-file{display:flex;flex:1;align-items:center;gap:.6875rem;min-width:0}
+.ext-file svg{flex:none}
+.ext-file>span,.ext-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ext-chosen{overflow-wrap:anywhere}

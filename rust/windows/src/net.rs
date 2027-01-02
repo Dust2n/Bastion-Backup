@@ -4,6 +4,7 @@ use crate::{check, code, text_at, wide};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr::null_mut;
+use std::sync::{Mutex, PoisonError};
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SESSION_CREDENTIAL_CONFLICT};
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
@@ -92,34 +93,51 @@ pub fn adapters() -> io::Result<Vec<Adapter>> {
     Ok(out)
 }
 
-/// Anmeldung an einer Freigabe. Endet mit `drop`.
-pub struct Share(Vec<u16>);
+/// Anmeldung an einer Freigabe. Endet mit dem letzten `drop` zu diesem Namen.
+pub struct Share(String);
+
+/// Wer welche Freigabe gerade benutzt. Trennen beendet sie für das ganze
+/// Programm, also auch für einen Import, der nebenher daraus liest.
+static USED: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 impl Drop for Share {
     fn drop(&mut self) {
-        // SAFETY: Der Name endet mit null
-        unsafe { WNetCancelConnection2W(self.0.as_ptr(), 0, 1) };
+        let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = used.iter().position(|u| *u == self.0) {
+            used.swap_remove(i);
+        }
+        if !used.contains(&self.0) {
+            // SAFETY: Der Name endet mit null
+            unsafe { WNetCancelConnection2W(wide(&self.0).as_ptr(), 0, 1) };
+        }
     }
+}
+
+/// `\\server\freigabe` aus einem Pfad darin.
+pub fn share_of(path: &str) -> Option<String> {
+    let mut parts = path.strip_prefix(r"\\")?.split('\\');
+    let (server, share) = (parts.next()?, parts.next()?);
+    (!server.is_empty() && !share.is_empty()).then(|| format!(r"\\{server}\{share}"))
 }
 
 /// Meldet das Programm an `\\server\freigabe` an.
 pub fn connect(share: &str, user: &str, password: &str) -> io::Result<Share> {
-    let (s, user, password) = (Share(wide(share)), wide(user), wide(password));
+    let name = share.to_lowercase();
+    let (s, user, password) = (wide(share), wide(user), wide(password));
+    let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
     // SAFETY: Alle Texte enden mit null
     unsafe {
-        let r = NETRESOURCEW { dwType: RESOURCETYPE_DISK, lpRemoteName: s.0.as_ptr().cast_mut(), ..std::mem::zeroed() };
+        let r = NETRESOURCEW { dwType: RESOURCETYPE_DISK, lpRemoteName: s.as_ptr().cast_mut(), ..std::mem::zeroed() };
         let add = || WNetAddConnection2W(&r, password.as_ptr(), user.as_ptr(), 0);
         let mut e = add();
-        if e == ERROR_SESSION_CREDENTIAL_CONFLICT {
-            WNetCancelConnection2W(s.0.as_ptr(), 0, 1); // schon mit einem anderen Konto verbunden
+        if e == ERROR_SESSION_CREDENTIAL_CONFLICT && !used.contains(&name) {
+            WNetCancelConnection2W(s.as_ptr(), 0, 1); // schon mit einem anderen Konto verbunden
             e = add();
         }
-        if let Err(e) = code(e) {
-            std::mem::forget(s); // nichts zu trennen
-            return Err(e);
-        }
+        code(e)?;
     }
-    Ok(s)
+    used.push(name.clone());
+    Ok(Share(name))
 }
 
 /// Gibt einem Gerät einen Laufwerksbuchstaben (`Z:`), bis es wegfällt.
@@ -146,5 +164,17 @@ impl Drop for Letter {
         let how = DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH | DDD_EXACT_MATCH_ON_REMOVE;
         // SAFETY: beide Texte enden mit null
         unsafe { DefineDosDeviceW(how, self.0.as_ptr(), self.1.as_ptr()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share_of;
+
+    #[test]
+    fn share() {
+        assert_eq!(share_of(r"\\nas\acronis\Büro\PC-01.tibx").as_deref(), Some(r"\\nas\acronis"));
+        assert_eq!(share_of(r"\\nas\acronis").as_deref(), Some(r"\\nas\acronis"));
+        assert!([r"\\nas", r"\\nas\", r"D:\Acronis", ""].iter().all(|p| share_of(p).is_none()));
     }
 }
