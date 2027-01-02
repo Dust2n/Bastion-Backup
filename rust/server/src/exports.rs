@@ -1,4 +1,4 @@
-//! Sicherungen als verschlüsselte Datei (`*.bastion`) herausgeben und wieder
+//! Sicherungen als Datei (`*.bastion`) herausgeben und wieder
 //! aufnehmen: über den Browser oder über einen Ordner dieses Servers, zum
 //! Beispiel eine USB-Platte.
 
@@ -56,16 +56,22 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     #[serde(default)]
     struct New {
         passphrase: String,
+        /// Ohne Passwort: Jeder darf die Datei lesen. Ausdrücklich, damit ein
+        /// vergessenes Passwort nicht dazu führt.
+        open: bool,
         volume: String,
         /// Ordner auf diesem Server, leer = herunterladen.
         folder: String,
     }
     let q: New = r.json()?;
-    if q.passphrase.chars().count() < MIN_PASS {
+    if q.open && !q.passphrase.is_empty() {
+        return fail(400, "Entweder ein Passwort oder ohne Passwort");
+    }
+    if !q.open && q.passphrase.chars().count() < MIN_PASS {
         return fail(400, format!("das Passwort braucht mindestens {MIN_PASS} Zeichen"));
     }
     let (snap, info) = selection(s, r.param("id"), &q.volume).code(404)?;
-    let detail = describe(&info);
+    let detail = format!("{}{}", describe(&info), if q.open { " ohne Passwort" } else { "" });
     if q.folder.is_empty() {
         let (t, tok) = (now(), token()?);
         let mut open = lock(&s.exports);

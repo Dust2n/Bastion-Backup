@@ -191,6 +191,8 @@ export type Snapshot = {
   verify_msg?: string;
   // Vorher löscht niemand diese Sicherung
   locked_until?: number;
+  // Woher ein übernommenes Backup stammt, sonst leer
+  imported?: string;
   // Name der VM in einem Host-Backup
   volume?: string;
   // Alle VMs in einem Host-Backup

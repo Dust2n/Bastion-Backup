@@ -411,7 +411,7 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 **Als neue virtuelle Maschine** wählen, dann Zielhost, Namen, Speicher und Netzwerk:
 
 - **Test:** ohne Netzwerk
-- **Neue Maschine:** Das Original bleibt in Betrieb.
+- **Neue Maschine:** Das Original bleibt in Betrieb. Ein Systemabbild, auch ein importiertes, kann dabei gleich ans Netzwerk. Eine VM aus dem Backup eines Hosts erst im Gast umbenennen, dann verbinden.
 - **Original ersetzen:** Das Original muss seit zehn Minuten aus sein.
 
 **Speicher auf dem Host** legt fest, auf welchem Laufwerk oder Datenspeicher die VM liegt. Bei Hyper-V steht der im Hyper-V-Manager eingestellte Ordner vorn, auf anderen Laufwerken entsteht der Ordner `Hyper-V`. Bei ESXi steht dabei, ob es eine SSD oder eine Festplatte ist, und eine SSD mit genug Platz ist vorgewählt: ESXi schreibt neue Bereiche doppelt, auf einer alten Festplatte dauert die Wiederherstellung dadurch mehr als doppelt so lange.
@@ -424,7 +424,7 @@ Ziel ist ein Hyper-V- oder Proxmox-Host mit Agent. Auch ein gesichertes physisch
 
 ### Exportdatei: Backup ohne Verbindung zum Server
 
-Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort verschlüsselt. Sie hilft überall, wo Rechner und Bastion-Server nicht miteinander sprechen können, und eignet sich zum Weglegen, zum Beispiel auf Band.
+Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig, auf Wunsch mit Passwort geschützt. Sie hilft überall, wo Rechner und Bastion-Server nicht miteinander sprechen können, und eignet sich zum Weglegen, zum Beispiel auf Band.
 
 | Aufgabe | So geht es |
 |---|---|
@@ -435,8 +435,8 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 | Datei auf einen Server übernehmen | **Backups** → „Datei importieren“, vom eigenen Computer oder von einem Pfad auf dem Server. Danach verhält sie sich wie jedes andere Backup |
 | Datei prüfen | `bastion-agent check-file DATEI` liest alles und vergleicht die Prüfsummen |
 
-- **Das Passwort steht nirgends auf dem Server.** Ohne es ist die Datei wertlos. Mindestens 12 Zeichen.
-- Nur das Rettungssystem sichert auf Wunsch ohne Passwort: Feld leer lassen und mit JA bestätigen. Dann kann jeder, der die Datei bekommt, alles lesen. Außer Haus gehört sie nicht.
+- **Das Passwort steht nirgends auf dem Server.** Ohne es ist eine geschützte Datei wertlos. Mindestens 12 Zeichen.
+- **Ohne Passwort:** Beim Export „Mit Passwort schützen“ abwählen, im Rettungssystem das Feld leer lassen und mit JA bestätigen. Dann kann jeder, der die Datei bekommt, alles lesen. Außer Haus gehört sie nicht.
 - Die Datei enthält immer alles, was zum Backup gehört, auch bei einem Folge-Backup.
 - FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
 - Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.

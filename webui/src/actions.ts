@@ -682,7 +682,12 @@ export function createActions(
     },
     async exportFile(
       s: Snapshot,
-      options: { passphrase: string; volume: string; folder: string },
+      options: {
+        passphrase: string;
+        open: boolean;
+        volume: string;
+        folder: string;
+      },
     ) {
       if (!server) {
         queue({

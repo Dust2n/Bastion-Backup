@@ -3,16 +3,17 @@ import { server } from "./api";
 import { useApp, useRun } from "./app";
 import type { Volumes } from "./actions";
 import { date, distinct, size, type Snapshot } from "./model";
-import { Field, Form, Modal, Note } from "./ui";
+import { Check, Field, Form, Modal, Note } from "./ui";
 
-// Eine Sicherung als verschlüsselte Datei: für Rechner ohne Verbindung zum
+// Eine Sicherung als Datei: für Rechner ohne Verbindung zum
 // Server, für einen anderen Server oder zum Weglegen
 const least = 12;
 export function ExportDialog({ snapshot: s }: { snapshot: Snapshot }) {
   const { act, can } = useApp();
   const { run, error } = useRun();
   const [vms, know] = useState<Volumes>(),
-    [folder, store] = useState(false);
+    [folder, store] = useState(false),
+    [locked, lock] = useState(true);
   const vm = s.kind === "vm";
   useEffect(() => {
     if (vm) void run(async () => know(await act.volumes(s)));
@@ -23,10 +24,11 @@ export function ExportDialog({ snapshot: s }: { snapshot: Snapshot }) {
         label="Exportieren"
         off={vm && !vms}
         submit={async (f) => {
-          if (f.password !== f.password2)
+          if (locked && f.password !== f.password2)
             throw Error("Die Passwörter stimmen nicht überein.");
           return act.exportFile(s, {
-            passphrase: f.password,
+            passphrase: locked ? f.password : "",
+            open: !locked,
             volume: f.volume ?? "",
             folder: folder ? f.folder : "",
           });
@@ -67,26 +69,35 @@ export function ExportDialog({ snapshot: s }: { snapshot: Snapshot }) {
             <input name="folder" required />
           </Field>
         )}
-        <Field label="Passwort" hint={`Mindestens ${least} Zeichen`}>
-          <input
-            name="password"
-            type="password"
-            minLength={least}
-            required
-            autoComplete="new-password"
-          />
-        </Field>
-        <Field label="Passwort wiederholen">
-          <input
-            name="password2"
-            type="password"
-            minLength={least}
-            required
-            autoComplete="new-password"
-          />
-        </Field>
+        <Check checked={locked} onChange={(e) => lock(e.target.checked)}>
+          Mit Passwort schützen
+        </Check>
+        {locked && (
+          <>
+            <Field label="Passwort" hint={`Mindestens ${least} Zeichen`}>
+              <input
+                name="password"
+                type="password"
+                minLength={least}
+                required
+                autoComplete="new-password"
+              />
+            </Field>
+            <Field label="Passwort wiederholen">
+              <input
+                name="password2"
+                type="password"
+                minLength={least}
+                required
+                autoComplete="new-password"
+              />
+            </Field>
+          </>
+        )}
         <Note tone="warn">
-          Ohne dieses Passwort lässt sich die Datei nicht wiederherstellen.
+          {locked
+            ? "Ohne dieses Passwort lässt sich die Datei nicht wiederherstellen."
+            : "Jeder, der die Datei bekommt, kann alle Daten darin lesen, auch gespeicherte Anmeldungen und Schlüssel."}
         </Note>
       </Form>
     </Modal>

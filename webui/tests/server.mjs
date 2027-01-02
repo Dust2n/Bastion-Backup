@@ -1347,6 +1347,23 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await said("Export gestartet");
       sent("POST snapshots/s1/export", {
         passphrase: secret,
+        open: false,
+        volume: "VM-A",
+        folder: "/mnt/usb",
+      });
+      await p.getByRole("button", { name: /^Aktionen linux1/ }).click();
+      await p.getByRole("menuitem", { name: "Exportieren" }).click();
+      await p.getByLabel("Umfang").selectOption("VM-A");
+      await p.locator("dialog").getByLabel("Ziel").selectOption("folder");
+      await p.locator("[name=folder]").fill("/mnt/usb");
+      await p.getByLabel("Mit Passwort schützen").uncheck();
+      await p.getByText("kann alle Daten darin lesen").waitFor();
+      assert.equal(await p.locator("[name=password]").count(), 0);
+      await click("Exportieren");
+      await said("Export gestartet");
+      sent("POST snapshots/s1/export", {
+        passphrase: "",
+        open: true,
         volume: "VM-A",
         folder: "/mnt/usb",
       });
@@ -1748,6 +1765,60 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
               { name: "nas", type: "NFS", free: 2e12 },
             ],
           },
+        },
+      ],
+    },
+  );
+  flow(
+    "Importiertes Backup: neue Maschine mit Netzwerk, ohne Ersetzen",
+    "admin",
+    async ({ p, click, said, page, sent }) => {
+      await page("Backups");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog"),
+        next = dialog.getByRole("button", { name: "Weiter" });
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      const replace = dialog.getByRole("button", {
+        name: /^Original ersetzen/,
+      });
+      assert.ok(await replace.isDisabled());
+      await replace.getByText("Bei importierten Backups").waitFor();
+      await dialog.getByRole("button", { name: /^Neue Maschine/ }).click();
+      await dialog
+        .locator("label", { hasText: /^Netzwerk(?! während)/ })
+        .locator("select")
+        .selectOption("LAN");
+      await next.click();
+      await click("Wiederherstellung starten");
+      await said("Wiederherstellung eingereiht");
+      sent("POST snapshots/s1/restore-vm", {
+        agent_id: "9",
+        restore_mode: "new",
+        name: "linux1-restore",
+        network: "LAN",
+        start: true,
+        recovery_switch: "LAN",
+        recovery_vlan: 0,
+        cpus: 4,
+        memory_mib: 8192,
+        volume: "",
+      });
+    },
+    {
+      snapshots: [{ ...snapshot, imported: "Acronis" }],
+      "vm-targets": [
+        {
+          agent_id: "9",
+          hostname: "hv",
+          online: true,
+          target: { kind: "hyperv", image_vm: true, switches: ["LAN"] },
         },
       ],
     },
