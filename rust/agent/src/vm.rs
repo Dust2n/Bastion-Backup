@@ -11,9 +11,11 @@ use crate::upload::Uploader;
 use anyhow::{Context, Result};
 use bastion_core::human;
 use bastion_core::model::{Blob, Kind, Node, Snapshot, Volume, nullable, zero};
+use crossbeam_channel::{RecvTimeoutError, bounded};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -175,6 +177,11 @@ pub trait Checkpoint {
 pub trait DiskReader {
     fn size(&self) -> u64;
     fn read_at(&mut self, b: &mut [u8], at: u64) -> Result<()>;
+    /// Hier steht, wie weit die Quelle schon ist. Nur für die Anzeige: Über
+    /// einen leeren Bereich hinweg kehrt `read_at` lange nicht zurück.
+    fn position(&self) -> Option<Arc<AtomicU64>> {
+        None
+    }
 }
 
 /// Die genannten VMs ohne Rücksicht auf Groß- und Kleinschreibung, ohne
@@ -270,6 +277,7 @@ impl Run<'_> {
         };
         let mut used = HashSet::new();
         let disks = cp.disks().to_vec();
+        self.total += disks.iter().map(|d| d.size).sum::<i64>();
         for mut d in disks {
             let file = file_name(&d, &mut used);
             let mut n = node(&format!("disks/{file}"), Kind::File);
@@ -297,24 +305,42 @@ impl Run<'_> {
         let mut r = cp.open(d)?;
         let size = r.size();
         (n.size, n.stream_size) = (size as i64, size as i64);
-        self.total += size as i64;
+        self.total += size as i64 - d.size;
         say!(self.rep, "Lese {} ({})", d.path, human(size as i64));
-        let (mut buf, mut at, mut last) = (vec![0; BLOCK], 0, None::<Instant>);
-        while at < size {
-            let b = &mut buf[..(size - at).min(BLOCK as u64) as usize];
-            r.read_at(b, at).with_context(|| format!("Lesen bei {at}"))?;
-            n.chunks.push(self.up.add(b)?);
-            at += b.len() as u64;
-            self.bytes += b.len() as i64;
-            if at == size || last.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
-                last = Some(Instant::now());
-                self.rep.update(|p| {
-                    p.set(0, self.bytes, self.total);
-                    p.message.clone_from(&n.path);
+        let (rep, before, total, path) = (self.rep, self.bytes, self.total, n.path.clone());
+        let (read, ahead) = (AtomicU64::new(0), r.position());
+        let show = || {
+            let at = ahead.as_ref().map_or(0, |a| a.load(Relaxed)).min(size).max(read.load(Relaxed));
+            rep.update(|p| {
+                p.set(0, before + at as i64, total);
+                p.message.clone_from(&path);
+            });
+        };
+        thread::scope(|s| {
+            let (_reading, stopped) = bounded::<()>(0);
+            if ahead.is_some() {
+                s.spawn(|| {
+                    let stopped = stopped;
+                    while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(Duration::from_secs(1)) {
+                        show();
+                    }
                 });
             }
-        }
-        Ok(())
+            let (mut buf, mut at, mut last) = (vec![0; BLOCK], 0, None::<Instant>);
+            while at < size {
+                let b = &mut buf[..(size - at).min(BLOCK as u64) as usize];
+                r.read_at(b, at).with_context(|| format!("Lesen bei {at}"))?;
+                n.chunks.push(self.up.add(b)?);
+                at += b.len() as u64;
+                self.bytes += b.len() as i64;
+                read.store(at, Relaxed);
+                if at == size || last.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+                    last = Some(Instant::now());
+                    show();
+                }
+            }
+            Ok(())
+        })
     }
 }
 

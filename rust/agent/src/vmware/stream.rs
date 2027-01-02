@@ -52,6 +52,8 @@ struct Stream {
     grain: u64,
     size: u64,
     next: u64,
+    /// Bis hier ist der Host schon.
+    seen: Arc<AtomicU64>,
 }
 
 fn skip(r: &mut impl Read, n: u64) -> io::Result<()> {
@@ -68,7 +70,7 @@ fn inflate(z: &[u8], max: usize) -> Result<Vec<u8>> {
 }
 
 impl Stream {
-    fn new(r: Counted) -> Result<Self> {
+    fn new(r: Counted, seen: Arc<AtomicU64>) -> Result<Self> {
         let mut r = BufReader::with_capacity(1 << 20, r);
         let mut h = [0; SECTOR as usize];
         r.read_exact(&mut h).context("VMDK-Kopf")?;
@@ -78,7 +80,7 @@ impl Stream {
         let (size, grain, head) = (u64_at(&h, 12), u64_at(&h, 20), u64_at(&h, 64));
         ensure!((1..=32768).contains(&grain) && head >= 1 && size < 1 << 50, "VMDK-Kopf ungültig (Grain {grain}, Kopf {head})");
         skip(&mut r, (head - 1).saturating_mul(SECTOR)).context("VMDK-Kopf")?;
-        Ok(Self { r, grain: grain * SECTOR, size: size * SECTOR, next: 0 })
+        Ok(Self { r, grain: grain * SECTOR, size: size * SECTOR, next: 0, seen })
     }
 
     /// Das nächste Stück, das nach `done` endet. `None` am Ende.
@@ -89,9 +91,13 @@ impl Stream {
             let (val, len) = (u64_at(&m, 0), u32_at(&m, 8));
             if len == 0 {
                 self.r.read_exact(&mut m[12..])?;
-                skip(&mut self.r, SECTOR - 16)?;
-                if u32_at(&m, 12) == 0 {
-                    return Ok(None);
+                let mut rest = [0; SECTOR as usize - 16];
+                self.r.read_exact(&mut rest)?;
+                match u32_at(&m, 12) {
+                    0 => return Ok(None),
+                    // In leeren Bereichen alle 10 Sekunden: wo der Host gerade liest
+                    4 => self.seen.store(u64_at(&rest, 0).saturating_mul(SECTOR), Relaxed),
+                    _ => {}
                 }
                 skip(&mut self.r, val.saturating_mul(SECTOR))?;
                 continue;
@@ -126,11 +132,12 @@ pub struct Export<F> {
     cur: Option<Grain>,
     done: u64,
     end: bool,
+    seen: Arc<AtomicU64>,
 }
 
 impl<F: FnMut() -> Result<Body>> Export<F> {
     pub fn new(open: F, size: u64, received: Arc<AtomicU64>) -> Self {
-        Self { open, size, received, pause: Duration::from_secs(3), s: None, cur: None, done: 0, end: false }
+        Self { open, size, received, pause: Duration::from_secs(3), s: None, cur: None, done: 0, end: false, seen: Arc::default() }
     }
 
     fn advance(&mut self) -> Result<()> {
@@ -138,7 +145,7 @@ impl<F: FnMut() -> Result<Body>> Export<F> {
         loop {
             let r = (|| {
                 if self.s.is_none() {
-                    self.s = Some(Stream::new(Counted { r: (self.open)()?, n: self.received.clone() })?);
+                    self.s = Some(Stream::new(Counted { r: (self.open)()?, n: self.received.clone() }, self.seen.clone())?);
                 }
                 self.s.as_mut().map_or(Ok(None), |s| s.read(self.done))
             })();
@@ -162,6 +169,10 @@ impl<F: FnMut() -> Result<Body>> Export<F> {
 impl<F: FnMut() -> Result<Body>> DiskReader for Export<F> {
     fn size(&self) -> u64 {
         self.size
+    }
+
+    fn position(&self) -> Option<Arc<AtomicU64>> {
+        Some(self.seen.clone())
     }
 
     fn read_at(&mut self, b: &mut [u8], at: u64) -> Result<()> {
@@ -563,6 +574,11 @@ mod tests {
             f.extend(1u64.to_le_bytes());
             f.extend([0, 0, 0, 0, 1, 0, 0, 0]);
             f.resize(f.len().next_multiple_of(512) + 512, 9);
+            // und wo der Host gerade liest
+            f.extend([0; 12]);
+            f.extend([4, 0, 0, 0]);
+            f.extend((g as u64 * 128 + 7).to_le_bytes());
+            f.resize(f.len().next_multiple_of(512), 0);
         }
         f.resize(f.len() + 512, 0);
         (f, disk)
@@ -592,6 +608,7 @@ mod tests {
             r.pause = Duration::ZERO;
             assert!(all(&mut r, block) == disk, "Block {block}, Abriss bei {cut}");
             assert!(n.load(Relaxed) > 0 && r.read_at(&mut [0; 9], 0).is_err());
+            assert_eq!(r.position().unwrap().load(Relaxed), (4 * 128 + 7) * 512);
         }
     }
 
