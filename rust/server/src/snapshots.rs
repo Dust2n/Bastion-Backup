@@ -19,10 +19,14 @@ use std::time::Instant;
 /// Name des gesicherten Systems. Ist es aus Bastion entfernt, steht er noch im Backup.
 pub const HOST: &str = "COALESCE(NULLIF(a.hostname,''),NULLIF(json_extract(s.data,'$.hostname'),''),'?')";
 
+/// Namen der VMs in der Sicherung eines Hosts.
+const VMS: &str = "(SELECT json_group_array(json_extract(v.value,'$.key')) FROM json_each(s.data,'$.volumes') v)";
+
 pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Result<Vec<Value>> {
     let sql = format!(
         "SELECT s.id,s.agent_id,{HOST},s.plan_id,COALESCE(p.name,''),s.time,s.kind,s.files,s.bytes,s.new_bytes,s.keep,
-         s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until,s.note,s.storage_id
+         s.verified,s.verify_ok,s.verify_msg,COALESCE(json_extract(s.data,'$.imported'),''),s.locked_until,s.note,s.storage_id,
+         CASE s.kind WHEN 'vm' THEN {VMS} END
          FROM snapshots s LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN plans p ON p.id=s.plan_id {filter} ORDER BY s.time DESC LIMIT {limit}"
     );
     // 0 heißt: auf dem Standardziel
@@ -34,7 +38,7 @@ pub fn query(s: &Server, filter: &str, args: &[&dyn ToSql], limit: i64) -> Resul
         Ok(json!({"id": text(0)?, "agent_id": text(1)?, "hostname": text(2)?, "plan_id": int(3)?, "plan_name": text(4)?, "time": int(5)?,
             "kind": text(6)?, "files": int(7)?, "bytes": int(8)?, "new_bytes": int(9)?, "keep": r.get::<_, bool>(10)?, "verified": int(11)?,
             "verify_ok": r.get::<_, bool>(12)?, "verify_msg": text(13)?, "imported": text(14)?, "locked_until": int(15)?, "note": text(16)?,
-            "storage_id": storage}))
+            "storage_id": storage, "vms": r.get::<_, Option<String>>(18)?.and_then(|t| serde_json::from_str::<Value>(&t).ok())}))
     })?)
 }
 

@@ -36,6 +36,7 @@ export const isCheck = (vm) => vm.startsWith('@check-');
 
 // Testhosts, die eine VM (oder ein Systemabbild) starten können.
 export const testHosts = (targets, vm) => targets.filter((t) => t.online && t.target.boot_test && (vm !== '@image' || t.target.image_boot_test));
+export const hypervisor = (kind) => ({ proxmox: 'Proxmox', vmware: 'ESXi' })[kind] || 'Hyper-V';
 export const networks = (target) => (target?.kind === 'proxmox' ? target.bridges : target?.switches) || [];
 
 const lower = (s) => (s || '').toLowerCase();

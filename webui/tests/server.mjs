@@ -1813,6 +1813,40 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
+    "Backups eines Hosts heißen nach ihren VMs, Proxmox ist erkannt",
+    "admin",
+    async ({ p, page }) => {
+      await page("Backups");
+      const rows = p.locator("tbody tr");
+      await rows.nth(1).waitFor();
+      assert.match(await rows.nth(0).innerText(), /^web1, web2\s+linux1/);
+      assert.match(await rows.nth(1).innerText(), /^a und 2 weitere\s+linux1/);
+      await rows
+        .nth(1)
+        .getByRole("button", { name: "a und 2" })
+        .first()
+        .click();
+      await p.locator("dialog").getByText("a, b, c").waitFor();
+      await p.keyboard.press("Escape");
+      await page("Systeme");
+      await p.locator(".filters").getByText("Proxmox").waitFor();
+    },
+    {
+      snapshots: [
+        { ...snapshot, kind: "vm", vms: ["web1", "web2"] },
+        { ...snapshot, id: "s2", time: 1, kind: "vm", vms: ["a", "b", "c"] },
+      ],
+      agents: [
+        {
+          ...answers.agents[0],
+          os: "linux",
+          os_version: "Debian 13",
+        },
+        ...answers.agents.slice(1),
+      ],
+    },
+  );
+  flow(
     "Kein Ziel für eine neue VM",
     "admin",
     async ({ p, page }) => {

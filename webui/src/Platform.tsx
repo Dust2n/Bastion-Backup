@@ -17,9 +17,9 @@ export function platformName(a: Agent) {
       return "VMware ESXi";
   }
   if (a.proxy) return "VMware ESXi";
-  // Der Server meldet Windows-Hosts mit VMs nur als Hypervisor
+  // Der Server meldet Hosts mit VMs nur als Hypervisor, unter Linux ist das Proxmox
   if (a.hypervisor)
-    return /windows/i.test(a.os + a.os_version) ? "Hyper-V" : "Hypervisor";
+    return /windows/i.test(a.os + a.os_version) ? "Hyper-V" : "Proxmox";
   switch (raw) {
     case "server":
       return "Server";

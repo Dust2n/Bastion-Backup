@@ -193,6 +193,8 @@ export type Snapshot = {
   locked_until?: number;
   // Name der VM in einem Host-Backup
   volume?: string;
+  // Alle VMs in einem Host-Backup
+  vms?: string[] | null;
 };
 export type Plan = {
   id: number;

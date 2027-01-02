@@ -67,6 +67,13 @@ export default function Backups({ tab }: { tab: string }) {
     </section>
   );
 }
+// Das Backup eines Hosts heißt nach seinen VMs, sonst sähen alle gleich aus
+const titleOf = (s: Snapshot) => {
+  const vms = s.vms ?? [];
+  return vms.length > 2
+    ? `${vms[0]} und ${vms.length - 1} weitere`
+    : vms.join(", ") || s.hostname;
+};
 const locked = (s: Snapshot) => (s.locked_until ?? 0) > now();
 function useSnapshotActions() {
   const { d, act, open, can } = useApp();
@@ -77,8 +84,8 @@ function useSnapshotActions() {
       name: "confirm",
       title: approval ? "Löschung beantragen" : "Backup löschen",
       text: approval
-        ? `Löschung des Backups von ${s.hostname} ${from(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
-        : `Backup von ${s.hostname} ${from(s.time)} endgültig löschen? Es lässt sich danach nicht wiederherstellen.`,
+        ? `Löschung des Backups von ${titleOf(s)} ${from(s.time)} beantragen? Ein zweiter Administrator muss zustimmen.`
+        : `Backup von ${titleOf(s)} ${from(s.time)} endgültig löschen? Es lässt sich danach nicht wiederherstellen.`,
       label: approval ? "Löschung beantragen" : "Endgültig löschen",
       danger: true,
       run: () => act.drop(s),
@@ -137,6 +144,7 @@ function Snapshots({ store }: { store: number }) {
   );
   const name = (s: Snapshot) => {
     const agent = d.agents.find((a) => a.id === s.agent_id);
+    if (s.vms?.length) return titleOf(s);
     return agent?.hostname === s.hostname
       ? distinct(agent, d.agents)
       : s.hostname;
@@ -148,7 +156,7 @@ function Snapshots({ store }: { store: number }) {
       find={(q) =>
         list
           .filter((s) =>
-            [s.hostname, s.plan_name, s.note]
+            [s.hostname, s.plan_name, s.note, ...(s.vms ?? [])]
               .join(" ")
               .toLowerCase()
               .includes(q),
@@ -157,7 +165,7 @@ function Snapshots({ store }: { store: number }) {
             (a, b) =>
               sort.sign *
                 (sort.head === "System"
-                  ? byName(a.hostname, b.hostname)
+                  ? byName(titleOf(a), titleOf(b))
                   : sort.head === "Größe"
                     ? a.bytes - b.bytes
                     : a.time - b.time) || b.time - a.time,
@@ -205,7 +213,9 @@ function Snapshots({ store }: { store: number }) {
                   {name(s)}
                 </button>
               }
-              b={s.note ?? ""}
+              b={[s.vms?.length && s.hostname, s.note]
+                .filter(Boolean)
+                .join(" · ")}
             />
           </td>
           <td>{date(s.time)}</td>
@@ -215,7 +225,7 @@ function Snapshots({ store }: { store: number }) {
           </td>
           <td>
             <Menu
-              label={"Aktionen " + s.hostname + " " + date(s.time)}
+              label={"Aktionen " + titleOf(s) + " " + date(s.time)}
               items={items(s)}
             />
           </td>
@@ -229,11 +239,11 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
   const items = useSnapshotActions();
   const s = d.snapshots?.find((x) => x.id === snapshot.id) ?? snapshot;
   return (
-    <Modal side title={s.hostname}>
+    <Modal side title={titleOf(s)}>
       <div className="summary">
         <Verified s={s} />
         <Menu
-          label={"Weitere Aktionen " + s.hostname}
+          label={"Weitere Aktionen " + titleOf(s)}
           items={items(s).slice(1)}
         />
       </div>
@@ -252,6 +262,8 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
       )}
       <Facts
         rows={[
+          !!s.vms?.length && ["Host", s.hostname],
+          (s.vms?.length ?? 0) > 2 && ["VMs", s.vms!.join(", ")],
           !!s.note && ["Notiz", s.note],
           ["Zeitpunkt", date(s.time)],
           ["Art", kinds[s.kind] ?? s.kind],
@@ -271,7 +283,7 @@ export function NoteDialog({ snapshot: s }: { snapshot: Snapshot }) {
   return (
     <Modal title="Notiz zum Backup">
       <p>
-        {s.hostname} · {date(s.time)}
+        {titleOf(s)} · {date(s.time)}
       </p>
       <Form label="Speichern" submit={({ note }) => act.note(s, note)}>
         <Field label="Notiz">

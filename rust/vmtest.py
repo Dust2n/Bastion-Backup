@@ -118,6 +118,9 @@ def new_vms(s):
     Agent("quelle", ago=3600)
     snapshot("img", "quelle", **IMAGE)
     assert {t["agent_id"] for t in s.get("/api/vm-targets")} == {"hv", "pve"}
+    snapshot("vms", "hv", "vm", volumes=[{"key": "web1", "tree": []}, {"key": "web2", "tree": []}])
+    assert {x["id"]: x["vms"] for x in s.get("/api/snapshots")} == {"vms": ["web1", "web2"], "img": None}
+    sql("DELETE FROM snapshots WHERE id='vms'")
     page = s.get("/api/snapshots/img")
     assert page["required_disk"] > 0 and page["system_disk"]["size"] == 64 * GIB and len(page["image_disks"]) == 1 and not page["image_error"], page
 
