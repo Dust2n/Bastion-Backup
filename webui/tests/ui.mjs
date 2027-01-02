@@ -103,6 +103,11 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
           over.every((x) => x <= 0),
           `${page} läuft bei ${width} px über: ${over}`,
         );
+        // Das Suchfeld darf neben den Schnellfiltern nicht verschwinden
+        if (page === "Systeme") {
+          const field = p.getByPlaceholder("Filtern …");
+          assert.ok((await field.boundingBox()).width > 150, `${width} px`);
+        }
       }
     }
   });
@@ -116,7 +121,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       "HV-CL01\n4 Nodes online",
       "PVE-CL01\n3 Nodes online",
       "VC-CL01\n6 Nodes online",
-      "Bare Metal\n39 Systeme online",
+      "Mit Agent\n40 von 42 online",
     ]);
     assert.equal(await p.locator(".columns .plot > span").count(), 60);
     await p.locator(".columns .plot > span").nth(3).hover();
@@ -233,11 +238,11 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       head = (name) => p.locator("th").getByText(name).click();
     await filter.fill("SRV-0");
     await head("Letztes Backup");
-    await p.locator(".filters").getByText("Bare Metal").click();
+    await p.locator(".filters").getByText("Mit Agent").click();
     assert.equal(await filter.inputValue(), "SRV-0");
     assert.equal(
       decodeURIComponent(new URL(p.url()).hash),
-      "#Systeme/Bare Metal?suche=SRV-0&sortierung=-Letztes+Backup",
+      "#Systeme/Mit Agent?suche=SRV-0&sortierung=-Letztes+Backup",
     );
     const shown = await rows.count();
     // Als Link geöffnet zeigt die Adresse dasselbe
@@ -256,7 +261,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     assert.equal(await p.getByLabel("Status").inputValue(), "failed");
     await nav("Systeme");
     assert.equal(await filter.inputValue(), "SRV-0");
-    await p.locator("[aria-pressed=true]", { hasText: "Bare Metal" }).waitFor();
+    await p.locator("[aria-pressed=true]", { hasText: "Mit Agent" }).waitFor();
     // Ein zweiter Klick im Menü setzt die Seite zurück
     await nav("Systeme");
     assert.equal(await filter.inputValue(), "");
@@ -575,7 +580,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       "HV-CL01",
       "PVE-CL01",
       "VC-CL01",
-      "Bare Metal",
+      "Mit Agent",
     ]);
     assert.equal(await p.locator('.system img[src$="proxmox.svg"]').count(), 3);
     // Kästchen erst beim Darüberfahren

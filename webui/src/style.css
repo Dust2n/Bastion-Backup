@@ -718,6 +718,14 @@ h2 small {
 .card > .tools {
   padding: 0.9375rem 1.5625rem;
 }
+/* Reicht die Breite nicht, rutschen die Schnellfilter unter das Suchfeld */
+.card > .tools:has(> .filters) {
+  flex-wrap: wrap;
+}
+.card > .tools:has(> .filters) > input[type="search"] {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
 .card > .tools:last-child {
   padding-block: 0.9375rem;
   border-top: 1px solid var(--line);

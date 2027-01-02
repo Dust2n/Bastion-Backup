@@ -16,6 +16,7 @@ import {
   groupSystems,
   imageable,
   nodeOf,
+  kindFilters,
   systemFilters,
 } from "./inventory";
 import {
@@ -161,7 +162,15 @@ export default function Systems({ filter }: { filter: string }) {
       <List<Group>
         onReset={() => toggle({})}
         sort={sort}
-        find={(q) => groupSystems(systems, q, only, sort)}
+        find={(q) =>
+          groupSystems(
+            systems,
+            q,
+            only,
+            sort,
+            !!test && !(filter in kindFilters),
+          )
+        }
         empty={
           filter
             ? "Kein System passt zu dieser Auswahl."

@@ -61,13 +61,10 @@ export const deletedVms = (records: HostRecord[]) =>
 export const imageable = (a: Agent) =>
   (!!a.parentId && !a.gone) ||
   (!a.gone && platformName(a) !== "VMware ESXi" && !a.proxy);
-// Hosts mit VMs stehen schon unter ihrer Plattform
-export const bareMetal = (a: Agent) =>
-  !a.parentId &&
-  !a.hypervisor &&
-  !a.proxy &&
-  !a.cluster_id &&
-  (!!a.physical || platformName(a) === "Bare Metal");
+// Jedes System mit eigenem Agent, auch eine VM, deren Host Bastion nicht
+// kennt. Hosts mit VMs stehen schon unter ihrer Plattform
+export const withAgent = (a: Agent) =>
+  !a.parentId && !a.hypervisor && !a.proxy && !a.cluster_id;
 // Eine ausgeschaltete VM ist kein Ausfall
 export const isOffline = (a: Agent) =>
   !a.gone && !a.online && !a.parentId && !a.away;
@@ -85,8 +82,19 @@ export function freshness(d: Data, a: Agent): "ok" | "late" | "never" | "none" {
   if (!a.last_backup) return "never";
   return a.last_backup < dueSince(d, a) ? "late" : "ok";
 }
-export const systemFilters: Record<string, (d: Data, a: Agent) => boolean> = {
-  "Bare Metal": (_, a) => bareMetal(a),
+// Hosts einer Plattform samt ihren VMs
+const onPlatform = (name: string) => (_: Data, a: Agent) =>
+  !withAgent(a) && platformName(a) === name;
+type Filter = (d: Data, a: Agent) => boolean;
+// Nach Art: Ein Host passt samt allen VMs, sie bleiben also eingeklappt
+export const kindFilters: Record<string, Filter> = {
+  "Mit Agent": (_, a) => withAgent(a),
+  "Hyper-V": onPlatform("Hyper-V"),
+  Proxmox: onPlatform("Proxmox"),
+  VMware: onPlatform("VMware ESXi"),
+};
+export const systemFilters: Record<string, Filter> = {
+  ...kindFilters,
   Offline: (_, a) => isOffline(a),
   "Backup überfällig": (d, a) => ["late", "never"].includes(freshness(d, a)),
   "Update verfügbar": (_, a) => !!a.update_available,
@@ -119,7 +127,8 @@ export const nodesOf = (center: Agent): Agent[] =>
 export const nodeOf = (center: Agent | undefined, a: Agent) =>
   center?.nodes?.find((n) => n.id === a.vm?.node);
 
-// Abschnitt der Liste: je Cluster einer, danach Nodes ohne Cluster und der Rest
+// Abschnitt der Liste: je Cluster einer, danach Nodes ohne Cluster und Systeme
+// mit eigenem Agent
 export type Section = {
   rank: number;
   name: string;
@@ -143,9 +152,7 @@ export function sectionOf(host: Agent): Section {
       platform: platformName(host),
     };
   if (host.hypervisor || host.proxy) return { rank: 1, name: "Einzelne Nodes" };
-  return bareMetal(host)
-    ? { rank: 2, name: "Bare Metal" }
-    : { rank: 3, name: "Weitere Systeme" };
+  return { rank: 2, name: "Mit Agent" };
 }
 export function groupSystems(
   agents: Agent[],
@@ -153,6 +160,8 @@ export function groupSystems(
   only?: (a: Agent) => boolean,
   // Nach Name, letztem Backup oder dessen Größe, 1: aufsteigend, -1: absteigend
   sort = { head: "Name", sign: 1 },
+  // Zeigt die passenden VMs gleich ausgeklappt
+  unfold = !!only,
 ) {
   const guests = new Map<string, Agent[]>();
   const hosts = new Set(agents.filter((a) => !a.parentId).map((a) => a.id));
@@ -213,7 +222,7 @@ export function groupSystems(
               {
                 host: row,
                 items: items.sort((a, b) => order(a, b)),
-                auto: !matched || !!only,
+                auto: !matched || unfold,
                 section,
               },
             ]
