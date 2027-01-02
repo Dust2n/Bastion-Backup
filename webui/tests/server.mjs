@@ -604,7 +604,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     standard: "ntp.ubuntu.com",
   };
   flow(
-    "Backups zeigen den belegten Platz, die Details auch das Original",
+    "Bei einer VM zählt nur der belegte Platz",
     "admin",
     async ({ p, page }) => {
       await page("Backups");
@@ -614,11 +614,47 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.getByRole("button", { name: "Größe" }).click();
       assert.match(await rows.first().innerText(), /VM-A/);
       await rows.getByRole("button", { name: "VM-A", exact: true }).click();
-      const facts = p.locator("dialog");
-      await facts.getByText("Größe der Platten").waitFor();
-      assert.match(await facts.innerText(), /13,4 GB[^]*628 GB/);
+      const dialog = p.locator("dialog");
+      await dialog.getByText("13,4 GB").waitFor();
+      assert.equal(await dialog.getByText("628 GB").count(), 0);
+      await dialog.getByRole("button", { name: "Wiederherstellen" }).click();
+      const next = dialog.getByRole("button", { name: "Weiter" }),
+        storage = p.getByLabel("Speicher auf dem Host");
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      await storage.selectOption("voll");
+      await dialog.getByText(/Auf voll sind nur 20 GB frei.*30 GB/).waitFor();
+      assert.ok(await next.isDisabled());
+      // Kleiner als die Platten, aber groß genug für die Daten
+      await storage.selectOption("klein");
+      await next.click();
+      await dialog.getByText(/können auf 628 GB wachsen/).waitFor();
+      assert.ok(
+        await dialog
+          .getByRole("button", { name: "Wiederherstellung starten" })
+          .isEnabled(),
+      );
     },
     {
+      "snapshots/s2": {
+        volumes: [{ key: "VM-A", bytes: 628458782720, used: 30e9 }],
+      },
+      "vm-targets": [
+        {
+          agent_id: "1",
+          hostname: "esx",
+          online: true,
+          target: {
+            kind: "vmware",
+            image_vm: true,
+            bridges: ["LAN"],
+            storages: [
+              { name: "klein", free: 100e9 },
+              { name: "voll", free: 20e9 },
+            ],
+          },
+        },
+      ],
       snapshots: [
         { ...snapshot, bytes: 900e9 },
         {

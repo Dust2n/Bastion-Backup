@@ -323,7 +323,7 @@ Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritt
 - Ist ein Rechner zur geplanten Zeit aus, versucht der Server **Wake-on-LAN**. Sonst läuft das Backup, sobald er online ist.
 - **Gleichzeitige Backups** (Verwaltung → Allgemein) begrenzt die Last auf dem Server.
 - Sofort sichern: **Jetzt starten** im Menü eines Auftrags oder **Backup starten** im Menü eines Systems.
-- **Sortieren:** Unter **Backups** und **Systeme** sortiert ein Klick auf den Spaltenkopf, etwa nach Name, Zeitpunkt oder Größe. Bei **Backups** ist die Größe der Platz, den ein Backup neu auf dem Speicherziel belegt, bei Folgebackups also nur das Geänderte. Wie groß die Dateien oder Platten selbst sind, steht in den Details. Diesen Wert zeigt auch **Systeme**, dort vom letzten Backup. Ein zweiter Klick dreht die Reihenfolge um.
+- **Sortieren:** Unter **Backups** und **Systeme** sortiert ein Klick auf den Spaltenkopf, etwa nach Name, Zeitpunkt oder Größe. Bei **Backups** ist die Größe der Platz, den ein Backup neu auf dem Speicherziel belegt, bei Folgebackups also nur das Geänderte. Bei **Systeme** ist es die volle Größe der Dateien oder Platten beim letzten Backup. Ein zweiter Klick dreht die Reihenfolge um.
 - **Notiz:** Beim Starten eines Backups oder später unter **Backups** im Menü eines Backups, zum Beispiel „Vor dem Update“. Sie steht unter dem Namen, lässt sich suchen und erscheint auch bei der Auswahl zum Wiederherstellen und im Rettungssystem.
 - Unter **Backups** nimmt **Dauerhaft aufbewahren** ein Backup von der Aufbewahrung aus.
 
@@ -415,6 +415,8 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 - **Original ersetzen:** Das Original muss seit zehn Minuten aus sein.
 
 **Speicher auf dem Host** legt fest, auf welchem Laufwerk oder Datenspeicher die VM liegt. Bei Hyper-V steht der im Hyper-V-Manager eingestellte Ordner vorn, auf anderen Laufwerken entsteht der Ordner `Hyper-V`. Bei ESXi steht dabei, ob es eine SSD oder eine Festplatte ist, und eine SSD mit genug Platz ist vorgewählt: ESXi schreibt neue Bereiche doppelt, auf einer alten Festplatte dauert die Wiederherstellung dadurch mehr als doppelt so lange.
+
+**Kleinerer Speicher:** Die Platten einer VM behalten ihre Größe, belegen aber nur so viel, wie Daten darin sind. Der Speicher darf deshalb kleiner sein als die Platten. Bastion weist darauf hin, denn wächst die VM später weiter, kann er volllaufen. Ausnahme ist Proxmox mit LVM ohne Thin: Dort muss die volle Größe frei sein.
 
 **Arbeitsspeicher:** Der Dialog zeigt, wie viel der Host höchstens vergeben kann. Bei Hyper-V ist das weniger, als Windows frei nennt, weil Hyper-V einen Teil für den Host zurückhält.
 

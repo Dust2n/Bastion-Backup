@@ -61,6 +61,14 @@ pub fn one(s: &App, r: &Req, _: &User) -> Reply {
     let required = system.as_ref().map_or(0, |d| d.with_sizes(&layout::volume_sizes(&snap)).required());
     // Die Blocknummern der Dateilisten braucht die Oberfläche nicht
     let mut volumes = std::mem::take(&mut snap.volumes);
+    if snap.kind == "vm"
+        && let Ok(store) = s.store(s.snapshot_storage(id)?)
+    {
+        for v in &mut volumes {
+            // Ohne diese Angabe fehlt nur der Hinweis zum Platz auf dem Ziel
+            v.used = v.occupied(|id| store.get(id)).map_or(0, |d| d.values().sum());
+        }
+    }
     volumes.iter_mut().for_each(|v| v.tree.clear());
     let row = |r: &rusqlite::Row| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?));
     let (at, good, msg) = s.db.row("SELECT verified,verify_ok,verify_msg FROM snapshots WHERE id=?", [id], row)?.unwrap_or_default();

@@ -37,7 +37,13 @@ import {
 } from "./model";
 
 type Update = (next: (old: Data | null) => Data | null) => void;
-export type Volumes = { key: string; label?: string; bytes: number }[];
+export type Volumes = {
+  key: string;
+  label?: string;
+  bytes: number;
+  // Belegter Teil der Platten einer VM
+  used?: number;
+}[];
 export type VmOptions = {
   agent_id: string;
   node?: string;

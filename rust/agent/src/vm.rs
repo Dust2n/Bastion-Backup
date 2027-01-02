@@ -10,7 +10,7 @@ use crate::say;
 use crate::upload::Uploader;
 use anyhow::{Context, Result};
 use bastion_core::human;
-use bastion_core::model::{Blob, Kind, Node, Snapshot, Volume, nullable, zero};
+use bastion_core::model::{Blob, DISK_BLOCK, Kind, Node, Snapshot, Volume, nullable, zero};
 use crossbeam_channel::{RecvTimeoutError, bounded};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 /// Feste Blöcke an festen Stellen: Was sich nicht geändert hat, ergibt
 /// denselben Block wie beim letzten Mal.
-const BLOCK: usize = 1 << 20;
+const BLOCK: usize = DISK_BLOCK;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]

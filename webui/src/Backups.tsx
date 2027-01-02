@@ -268,10 +268,6 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
           ["Zeitpunkt", date(s.time)],
           ["Art", kinds[s.kind] ?? s.kind],
           ["Größe", size(s.new_bytes ?? 0)],
-          [
-            s.kind === "vm" ? "Größe der Platten" : "Größe der Dateien",
-            size(s.bytes),
-          ],
           ["Auftrag", s.plan_name],
           !!s.verified && ["Zuletzt geprüft", date(s.verified)],
           !!s.verify_ok && !!s.verify_msg && ["Ergebnis", s.verify_msg],
