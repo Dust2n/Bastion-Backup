@@ -411,13 +411,13 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.addStyleTag({ url: "/ext/ext.css" });
       await p.addScriptTag({ url: "/ext/main.js", type: "module" });
       const chosen = async (name) => {
-        await p
-          .locator('.tabs [aria-selected="true"]', { hasText: titled(name) })
-          .waitFor();
-        assert.deepEqual(
-          await p.locator('.tabs [aria-selected="true"]').allInnerTexts(),
-          [name],
-        );
+        // Die Zusatzseiten ziehen erst im nächsten Bild nach
+        const now = () =>
+          p.locator('.tabs [aria-selected="true"]').allInnerTexts();
+        const end = Date.now() + 5000;
+        while (Date.now() < end && String(await now()) !== name)
+          await p.waitForTimeout(20);
+        assert.deepEqual(await now(), [name]);
       };
       const open = (name) => p.getByRole("tab", { name: titled(name) }).click();
       await page("Backups");
