@@ -9,10 +9,10 @@ use super::lease::{self, Lease};
 use super::medium;
 use super::soap::{Node, Obj, Session, esc, fault};
 use super::stream::{Import, Pipe};
-use super::{Props, VMware, encode, is_nic, members, split, text};
+use super::{VMware, datacenter, encode, is_nic, members, memory, networks, plain, split, storages, text};
 use crate::report::Report;
 use crate::say;
-use crate::target::{self, DiskWriter, Info, Memory, Options, Storage, Target};
+use crate::target::{self, DiskWriter, Info, Options, Storage, Target};
 use crate::upload::Cancel;
 use crate::vm::{Vm, VmDisk};
 use anyhow::{Context, Result, bail, ensure};
@@ -163,39 +163,67 @@ fn nic_class(model: &str) -> &'static str {
     }
 }
 
-fn storage(p: &Props) -> Option<Storage> {
-    let s = p.get("summary").filter(|s| s.text("accessible") == "true" && ["", "normal"].contains(&s.text("maintenanceMode")))?;
-    let ssd = p.get("info").and_then(|i| i.get("vmfs")).and_then(|v| v.text("ssd").parse().ok());
-    Some(Storage { name: s.text("name").into(), kind: s.text("type").into(), free: s.num("freeSpace"), ssd })
+/// Wo die neue VM entsteht.
+struct Site {
+    /// Nur bei einem vCenter zu nennen.
+    host: Option<Obj>,
+    pool: Obj,
+    folder: Obj,
+    center: (Obj, String),
+    storages: Vec<Storage>,
+    networks: Vec<String>,
 }
 
-fn networks(s: &Session) -> Result<Vec<String>> {
-    let mut all: Vec<_> = s.list("Network", &["name"])?.iter().map(|(_, p)| text(p, "name").to_owned()).collect();
-    all.sort_by_key(|n| n.to_lowercase());
-    Ok(all)
+impl Site {
+    fn find(s: &Session, node: &str) -> Result<Self> {
+        let hosts = s.list("HostSystem", &["parent", "datastore", "network", "runtime.connectionState", "runtime.inMaintenanceMode"])?;
+        let host = hosts.into_iter().find(|(o, _)| !s.center || o.id == node);
+        let (host, p) =
+            host.context(if s.center { "Den gewählten ESXi-Host gibt es im vCenter nicht mehr" } else { "Host nicht gefunden" })?;
+        // Der Host sagte nur, das gehe in diesem Zustand nicht
+        ensure!(text(&p, "runtime.inMaintenanceMode") != "true", "Der ESXi-Host ist im Wartungsmodus");
+        ensure!(["", "connected"].contains(&text(&p, "runtime.connectionState")), "Der ESXi-Host ist nicht mit dem vCenter verbunden");
+        let compute = p.get("parent").context("Host nicht gefunden")?.obj();
+        let pool = s.props(&compute, &["resourcePool"])?.get("resourcePool").context("Ressourcenpool nicht gefunden")?.obj();
+        let center = datacenter(s, &host)?;
+        let folder = s.props(&center.0, &["vmFolder"])?.get("vmFolder").context("Ordner für VMs nicht gefunden")?.obj();
+        let storages = storages(&s.list("Datastore", &["summary", "info"])?, &p);
+        let networks = networks(&s.list("Network", &["name"])?, &p);
+        Ok(Self { host: s.center.then_some(host), pool, folder, center, storages, networks })
+    }
+
+    /// Wie `find`, mit dem freien Platz in diesem Augenblick. Ohne Aufforderung
+    /// sieht das vCenter nur alle paar Minuten nach.
+    fn fresh(s: &Session, node: &str, store: &str) -> Result<Self> {
+        for (o, p) in s.list("Datastore", &["summary"])? {
+            if p.get("summary").is_some_and(|x| plain(x.text("name")) == store) {
+                let _ = s.call(&o, "RefreshDatastore", "");
+            }
+        }
+        Self::find(s, node)
+    }
+
+    fn on(&self) -> String {
+        self.host.as_ref().map(|h| h.xml("host")).unwrap_or_default()
+    }
 }
 
 impl Target for VMware {
     fn info(&self) -> Result<Info> {
         self.with(|s| {
             if s.center {
-                // Über ein vCenter wird nur gesichert
                 return Ok(Info { nodes: members(s)?, ..Info::default() });
             }
-            let mut storages: Vec<_> = s.list("Datastore", &["summary", "info"])?.iter().filter_map(|(_, p)| storage(p)).collect();
-            storages.sort_by_key(|s| std::cmp::Reverse(s.free));
-            let hosts = s.list("HostSystem", &["summary.hardware.memorySize", "summary.managementServerIp"])?;
-            let total = hosts.iter().filter_map(|(_, p)| text(p, "summary.hardware.memorySize").parse().ok()).next();
-            let memory = total.map(|total| Memory { total, most: total });
-            let vcenter = hosts.iter().map(|(_, p)| text(p, "summary.managementServerIp").to_owned()).next().unwrap_or_default();
+            let props = ["summary.hardware.memorySize", "summary.managementServerIp", "datastore", "network"];
+            let host = s.list("HostSystem", &props)?.pop().context("Host nicht gefunden")?.1;
             Ok(Info {
                 kind: "vmware",
                 boot_test: true,
                 image_vm: true,
-                storages,
-                bridges: networks(s)?,
-                vcenter,
-                memory,
+                storages: storages(&s.list("Datastore", &["summary", "info"])?, &host),
+                bridges: networks(&s.list("Network", &["name"])?, &host),
+                vcenter: text(&host, "summary.managementServerIp").into(),
+                memory: memory(&host),
                 ..Info::default()
             })
         })
@@ -214,9 +242,7 @@ struct Build<'a> {
     windows: bool,
     native: bool,
     places: Vec<Place>,
-    /// Netz der Karten, solange keines gewählt ist
-    spare: Option<String>,
-    center: (Obj, String),
+    site: Site,
     /// Die neue VM und ihr Ordner auf dem Datastore
     made: Option<(Obj, String)>,
     lease: Option<Lease>,
@@ -229,14 +255,12 @@ struct Build<'a> {
 impl<'a> Build<'a> {
     fn create(s: Arc<Session>, vm: Vm, opt: Options, rep: &'a Report) -> Result<Self> {
         ensure!(!opt.name.trim().is_empty(), "Name der VM fehlt");
-        ensure!(!s.center, "Über ein vCenter legt Bastion keine VMs an. Bitte den ESXi-Host selbst hinzufügen");
-        let stores = s.list("Datastore", &["summary"])?;
-        let store = stores.iter().filter_map(|(_, p)| storage(p)).find(|x| x.name == opt.storage);
+        let site = Site::fresh(&s, &opt.node, &opt.storage)?;
+        let store = site.storages.iter().find(|x| x.name == opt.storage);
         let store =
             store.with_context(|| format!("Datastore {:?} gibt es auf diesem Host nicht oder er ist nicht verfügbar", opt.storage))?;
-        let nets = networks(&s)?;
         for n in [&opt.network, &opt.recovery_switch] {
-            ensure!(n.is_empty() || nets.contains(n), "Netzwerk {n} gibt es auf diesem Host nicht");
+            ensure!(n.is_empty() || site.networks.contains(n), "Netzwerk {n} gibt es auf diesem Host nicht");
         }
         ensure!(opt.recovery_vlan == 0, "Bei ESXi legt die Portgruppe das VLAN fest");
         let need: i64 = vm.disks.iter().map(|d| if d.data > 0 { d.data.min(d.size) } else { 0 }).sum();
@@ -245,16 +269,11 @@ impl<'a> Build<'a> {
         if whole > store.free {
             say!(rep, "Hinweis: Die Platten können auf {} wachsen, frei sind {}", human(whole), human(store.free));
         }
-        let (center, p) = s.list("Datacenter", &["name", "vmFolder"])?.pop().context("Rechenzentrum des Hosts nicht gefunden")?;
-        let folder = p.get("vmFolder").context("Ordner für VMs nicht gefunden")?.obj();
-        let compute = s.list("ComputeResource", &["resourcePool"])?.pop().context("Host nicht gefunden")?.1;
-        let pool = compute.get("resourcePool").context("Ressourcenpool nicht gefunden")?.obj();
         let native = vm.source == "vmware" && opt.os_type.is_empty();
         let windows = if opt.os_type.is_empty() { vm.guess_os() } else { &opt.os_type } == "windows";
         let mut b = Self {
             places: places(&vm, native),
-            spare: nets.first().cloned(),
-            center: (center, text(&p, "name").into()),
+            site,
             s,
             vm,
             opt,
@@ -266,7 +285,7 @@ impl<'a> Build<'a> {
             urls: HashMap::new(),
             files: vec![],
         };
-        let r = if b.rescue() { b.empty_vm(&folder, &pool) } else { b.receive(&folder, &pool) };
+        let r = if b.rescue() { b.empty_vm() } else { b.receive() };
         if let Err(e) = r {
             target::Build::abort(&mut b);
             return Err(e);
@@ -335,7 +354,7 @@ impl<'a> Build<'a> {
             return nic(0, nic_class(""), &self.opt.recovery_switch, true, None);
         }
         let chosen = !self.opt.network.is_empty();
-        let Some(net) = chosen.then_some(&self.opt.network).or(self.spare.as_ref()) else {
+        let Some(net) = chosen.then_some(&self.opt.network).or(self.site.networks.first()) else {
             if !self.vm.nics.is_empty() {
                 say!(self.rep, "Der Host hat kein Netzwerk: Die VM bekommt keine Netzwerkkarte");
             }
@@ -366,23 +385,24 @@ impl<'a> Build<'a> {
         Ok(())
     }
 
-    fn empty_vm(&mut self, folder: &Obj, pool: &Obj) -> Result<()> {
+    fn empty_vm(&mut self) -> Result<()> {
         self.rep.cancel.check()?;
-        let args = format!("<config>{}</config>{}", self.config(), pool.xml("pool"));
+        let args = format!("<config>{}</config>{}{}", self.config(), self.site.pool.xml("pool"), self.site.on());
         // Nicht abbrechen: Sonst bliebe eine VM zurück, von der niemand weiß
-        let r = self.s.task(folder, "CreateVM_Task", &args, &Cancel::default(), |_| ()).context("VM anlegen")?;
+        let r = self.s.task(&self.site.folder, "CreateVM_Task", &args, &Cancel::default(), |_| ()).context("VM anlegen")?;
         self.made(Obj::new("VirtualMachine", &r.text))
     }
 
     /// Legt die VM so an, dass der Host ihre Platten entgegennimmt.
-    fn receive(&mut self, folder: &Obj, pool: &Obj) -> Result<()> {
+    fn receive(&mut self) -> Result<()> {
         self.rep.cancel.check()?;
         let args = format!(
-            "<spec xsi:type=\"VirtualMachineImportSpec\"><configSpec>{}</configSpec></spec>{}",
+            "<spec xsi:type=\"VirtualMachineImportSpec\"><configSpec>{}</configSpec></spec>{}{}",
             self.config(),
-            folder.xml("folder")
+            self.site.folder.xml("folder"),
+            self.site.on()
         );
-        let r = self.s.call(pool, "ImportVApp", &args).context("VM anlegen")?;
+        let r = self.s.call(&self.site.pool, "ImportVApp", &args).context("VM anlegen")?;
         self.lease = Some(Lease::new(self.s.clone(), r.get("returnval").context("Antwort des Hosts unvollständig")?.obj()));
         let info = self.lease.as_ref().context("VM anlegen")?.ready(&self.rep.cancel).context("VM anlegen")?;
         self.made(info.get("entity").context("Host nennt die neue VM nicht")?.obj())?;
@@ -394,7 +414,9 @@ impl<'a> Build<'a> {
                 let keys: Vec<_> = items.iter().map(|i| i.text("importKey")).collect();
                 format!("Der Host nennt keine Adresse für {p:?} ({})", keys.join(", "))
             })?;
-            self.urls.insert(d.path.clone(), lease::url(&self.s, item));
+            let url = lease::url(&self.s, item);
+            self.s.trust(&url, item.text("sslThumbprint"))?;
+            self.urls.insert(d.path.clone(), url);
         }
         Ok(())
     }
@@ -448,7 +470,7 @@ impl<'a> Build<'a> {
         let dir = &self.made.as_ref().context("die VM gibt es nicht")?.1;
         let path = format!("{dir}/{name}");
         let (store, file) = split(&path).context("Ordner der VM nicht lesbar")?;
-        let url = self.s.url(&format!("/folder/{}?dcPath={}&dsName={}", encode(file), encode(&self.center.1), encode(store)));
+        let url = self.s.url(&format!("/folder/{}?dcPath={}&dsName={}", encode(file), encode(&self.site.center.1), encode(store)));
         self.files.push(path.clone());
         let s = self.s.clone();
         let mut pipe = Pipe::new(move |body| s.upload(Method::PUT, &url, "application/octet-stream", body));
@@ -466,7 +488,7 @@ impl<'a> Build<'a> {
 
     fn remove_files(&mut self) {
         for f in std::mem::take(&mut self.files) {
-            let args = format!("<name>{}</name>{}", esc(&f), self.center.0.xml("datacenter"));
+            let args = format!("<name>{}</name>{}", esc(&f), self.site.center.0.xml("datacenter"));
             if let Err(e) = self.s.task(&self.s.files, "DeleteDatastoreFile_Task", &args, &Cancel::default(), |_| ()) {
                 say!(self.rep, "{f} nicht gelöscht: {e:#}");
             }
@@ -523,7 +545,17 @@ impl target::Build for Build<'_> {
         ensure!(size <= known, "Platte {} ist im Backup größer als in den Einstellungen der VM", d.path);
         let (s, moved) = (self.s.clone(), self.lease.as_ref().context("Der Host nimmt keine Platten mehr an")?.moved.clone());
         say!(self.rep, "Platte {} ({})", d.path, human(size));
-        let send = move |body| s.upload(Method::POST, &url, "application/x-vnd.vmware-streamVmdk", body);
+        let (node, store) = (self.opt.node.clone(), self.opt.storage.clone());
+        let send = move |body| {
+            s.upload(Method::POST, &url, "application/x-vnd.vmware-streamVmdk", body).map_err(|e| {
+                // Ist der Datastore voll, sagt der Host nur, dass etwas schiefging
+                let site = Site::fresh(&s, &node, &store).ok();
+                match site.and_then(|x| x.storages.into_iter().find(|x| x.name == store)) {
+                    Some(x) if x.free < 1 << 30 => e.context(format!("Datastore {store} ist voll, frei sind noch {}", human(x.free))),
+                    _ => e,
+                }
+            })
+        };
         Ok(Box::new(Import::new(known as u64, moved, send)?))
     }
 

@@ -1,7 +1,7 @@
 // node --test internal/server/webext.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bytes, when, scheduleText, testKind, testHosts, networks, collectArchives, placeFor, parseTargets, newer, route, distinct, fitting, isShare } from './webext/logic.js';
+import { bytes, when, scheduleText, testKind, testHosts, networks, hypervisor, collectArchives, placeFor, parseTargets, newer, route, distinct, fitting, isShare } from './webext/logic.js';
 
 test('sizes and times read like the rest of the web UI', () => {
   assert.equal(bytes(0), '0 B');
@@ -33,6 +33,7 @@ test('only online hosts that can start the backup are offered', () => {
   assert.deepEqual(networks(targets[0].target), ['SET']);
   assert.deepEqual(networks(targets[1].target), ['vmbr1']);
   assert.deepEqual(networks(undefined), []);
+  assert.deepEqual(['proxmox', 'vmware', 'hyperv'].map(hypervisor), ['Proxmox', 'ESXi', 'Hyper-V']);
 });
 
 test('an archive in two places is one entry, read from the online agent', () => {

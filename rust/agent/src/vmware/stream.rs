@@ -5,16 +5,17 @@
 //! fehlt, ist leer.
 
 use crate::target::DiskWriter;
+use crate::upload::lock;
 use crate::vm::DiskReader;
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use flate2::write::ZlibEncoder;
 use flate2::{Compression, Decompress, FlushDecompress};
 use std::io::{self, BufReader, Read, Write};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep, spawn};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SECTOR: u64 = 512;
 
@@ -51,6 +52,8 @@ struct Stream {
     grain: u64,
     size: u64,
     next: u64,
+    /// Bis hier ist der Host schon.
+    seen: Arc<AtomicU64>,
 }
 
 fn skip(r: &mut impl Read, n: u64) -> io::Result<()> {
@@ -67,7 +70,7 @@ fn inflate(z: &[u8], max: usize) -> Result<Vec<u8>> {
 }
 
 impl Stream {
-    fn new(r: Counted) -> Result<Self> {
+    fn new(r: Counted, seen: Arc<AtomicU64>) -> Result<Self> {
         let mut r = BufReader::with_capacity(1 << 20, r);
         let mut h = [0; SECTOR as usize];
         r.read_exact(&mut h).context("VMDK-Kopf")?;
@@ -77,7 +80,7 @@ impl Stream {
         let (size, grain, head) = (u64_at(&h, 12), u64_at(&h, 20), u64_at(&h, 64));
         ensure!((1..=32768).contains(&grain) && head >= 1 && size < 1 << 50, "VMDK-Kopf ungültig (Grain {grain}, Kopf {head})");
         skip(&mut r, (head - 1).saturating_mul(SECTOR)).context("VMDK-Kopf")?;
-        Ok(Self { r, grain: grain * SECTOR, size: size * SECTOR, next: 0 })
+        Ok(Self { r, grain: grain * SECTOR, size: size * SECTOR, next: 0, seen })
     }
 
     /// Das nächste Stück, das nach `done` endet. `None` am Ende.
@@ -88,9 +91,13 @@ impl Stream {
             let (val, len) = (u64_at(&m, 0), u32_at(&m, 8));
             if len == 0 {
                 self.r.read_exact(&mut m[12..])?;
-                skip(&mut self.r, SECTOR - 16)?;
-                if u32_at(&m, 12) == 0 {
-                    return Ok(None);
+                let mut rest = [0; SECTOR as usize - 16];
+                self.r.read_exact(&mut rest)?;
+                match u32_at(&m, 12) {
+                    0 => return Ok(None),
+                    // In leeren Bereichen alle 10 Sekunden: wo der Host gerade liest
+                    4 => self.seen.store(u64_at(&rest, 0).saturating_mul(SECTOR), Relaxed),
+                    _ => {}
                 }
                 skip(&mut self.r, val.saturating_mul(SECTOR))?;
                 continue;
@@ -125,11 +132,12 @@ pub struct Export<F> {
     cur: Option<Grain>,
     done: u64,
     end: bool,
+    seen: Arc<AtomicU64>,
 }
 
 impl<F: FnMut() -> Result<Body>> Export<F> {
     pub fn new(open: F, size: u64, received: Arc<AtomicU64>) -> Self {
-        Self { open, size, received, pause: Duration::from_secs(3), s: None, cur: None, done: 0, end: false }
+        Self { open, size, received, pause: Duration::from_secs(3), s: None, cur: None, done: 0, end: false, seen: Arc::default() }
     }
 
     fn advance(&mut self) -> Result<()> {
@@ -137,7 +145,7 @@ impl<F: FnMut() -> Result<Body>> Export<F> {
         loop {
             let r = (|| {
                 if self.s.is_none() {
-                    self.s = Some(Stream::new(Counted { r: (self.open)()?, n: self.received.clone() })?);
+                    self.s = Some(Stream::new(Counted { r: (self.open)()?, n: self.received.clone() }, self.seen.clone())?);
                 }
                 self.s.as_mut().map_or(Ok(None), |s| s.read(self.done))
             })();
@@ -161,6 +169,10 @@ impl<F: FnMut() -> Result<Body>> Export<F> {
 impl<F: FnMut() -> Result<Body>> DiskReader for Export<F> {
     fn size(&self) -> u64 {
         self.size
+    }
+
+    fn position(&self) -> Option<Arc<AtomicU64>> {
+        Some(self.seen.clone())
     }
 
     fn read_at(&mut self, b: &mut [u8], at: u64) -> Result<()> {
@@ -279,6 +291,10 @@ const TABLE: u64 = 512;
 /// Größe eines Stücks beim Schreiben.
 const GRAIN: u64 = 128 * SECTOR;
 
+/// So lange darf der Host nichts hören. Der Dienst des vCenters auf dem Host
+/// gibt nach 50 Sekunden auf.
+const QUIET: Duration = Duration::from_secs(10);
+
 /// Gibt weiter, was hier geschrieben wird, an eine Übertragung in einem
 /// eigenen Thread.
 pub struct Pipe {
@@ -336,8 +352,14 @@ impl Read for Parts {
     }
 }
 
-/// Schreibt eine Platte, der Reihe nach und ohne leere Stücke.
+/// Schreibt eine Platte, der Reihe nach und ohne leere Stücke. In einem großen
+/// leeren Bereich oder einer Pause hält ein eigener Thread die Verbindung.
 pub struct Import {
+    w: Arc<Mutex<Writer>>,
+    _alive: Sender<()>,
+}
+
+struct Writer {
     pipe: Pipe,
     moved: Arc<AtomicU64>,
     size: u64,
@@ -347,6 +369,10 @@ pub struct Import {
     pos: u64,
     table: Vec<u32>,
     tables: Vec<u32>,
+    /// Da ging zuletzt etwas an den Host.
+    sent: Instant,
+    /// Warum die Verbindung in einer Pause abriss
+    lost: Option<anyhow::Error>,
 }
 
 fn head(size: u64, tables: u64) -> Vec<u8> {
@@ -377,10 +403,40 @@ fn numbers(all: &[u32]) -> Vec<u8> {
 impl Import {
     /// `send` überträgt, was es lesen kann, und läuft in einem eigenen Thread.
     pub fn new(size: u64, moved: Arc<AtomicU64>, send: impl FnOnce(Box<dyn Read + Send>) -> Result<()> + Send + 'static) -> Result<Self> {
+        Self::with(size, moved, QUIET, send)
+    }
+
+    fn with(
+        size: u64,
+        moved: Arc<AtomicU64>,
+        quiet: Duration,
+        send: impl FnOnce(Box<dyn Read + Send>) -> Result<()> + Send + 'static,
+    ) -> Result<Self> {
+        let w = Arc::new(Mutex::new(Writer::new(size, moved, send)?));
+        let (alive, stopped) = bounded(0);
+        let w1 = w.clone();
+        spawn(move || {
+            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(quiet / 2) {
+                let mut w = lock(&w1);
+                if w.sent.elapsed() >= quiet
+                    && let Err(e) = w.beat()
+                {
+                    w.lost = Some(e);
+                    return;
+                }
+            }
+        });
+        Ok(Self { w, _alive: alive })
+    }
+}
+
+impl Writer {
+    fn new(size: u64, moved: Arc<AtomicU64>, send: impl FnOnce(Box<dyn Read + Send>) -> Result<()> + Send + 'static) -> Result<Self> {
         let size = size.next_multiple_of(1024);
         let count = size.div_ceil(GRAIN * TABLE) as usize;
         let pipe = Pipe::new(send);
-        let mut i = Self { pipe, moved, size, grain: (0, vec![]), pos: 0, table: vec![], tables: vec![0; count] };
+        let mut i =
+            Self { pipe, moved, size, grain: (0, vec![]), pos: 0, table: vec![], tables: vec![0; count], sent: Instant::now(), lost: None };
         let mut h = head(size, u64::MAX);
         let text = format!(
             "# Disk DescriptorFile\nversion=1\nCID=fffffffe\nparentCID=ffffffff\ncreateType=\"streamOptimized\"\n\
@@ -394,9 +450,27 @@ impl Import {
     }
 
     fn send(&mut self, b: Vec<u8>) -> Result<()> {
+        if let Some(e) = self.lost.take() {
+            return Err(e);
+        }
         self.pos += b.len() as u64;
         self.moved.fetch_add(b.len() as u64, Relaxed);
-        self.pipe.send(b)
+        self.pipe.send(b)?;
+        self.sent = Instant::now();
+        Ok(())
+    }
+
+    /// Schickt den Stand der Tabelle. Im Verzeichnis steht später nur die
+    /// fertige, diese hier überliest der Host.
+    fn beat(&mut self) -> Result<()> {
+        let mut t = self.table.clone();
+        t.resize(TABLE as usize, 0);
+        self.table_of(&t)
+    }
+
+    fn table_of(&mut self, t: &[u32]) -> Result<()> {
+        let t = numbers(t);
+        self.send([mark(t.len() as u64 / SECTOR, 1), t].concat())
     }
 
     /// Schickt das angefangene Stück und, wo sie voll ist, die Tabelle.
@@ -417,10 +491,10 @@ impl Import {
             self.send(z)?;
         }
         if next / TABLE != n / TABLE && !self.table.is_empty() {
-            let t = numbers(&std::mem::take(&mut self.table));
-            self.send(mark(t.len() as u64 / SECTOR, 1))?;
-            self.tables[(n / TABLE) as usize] = self.sector()?;
-            self.send(t)?;
+            let t = std::mem::take(&mut self.table);
+            // Sie folgt auf ihre Marke
+            self.tables[(n / TABLE) as usize] = self.sector()? + 1;
+            self.table_of(&t)?;
         }
         Ok(())
     }
@@ -438,10 +512,8 @@ impl Import {
         self.send([mark(1, 3), head(self.size, at.into()), mark(0, 0)].concat())?;
         self.pipe.finish()
     }
-}
 
-impl DiskWriter for Import {
-    fn write_at(&mut self, mut b: &[u8], mut at: u64) -> Result<()> {
+    fn write(&mut self, mut b: &[u8], mut at: u64) -> Result<()> {
         ensure!(at + b.len() as u64 <= self.size, "Schreiben hinter dem Ende der Platte");
         while !b.is_empty() {
             let (n, from) = (at / GRAIN, (at % GRAIN) as usize);
@@ -456,13 +528,19 @@ impl DiskWriter for Import {
         }
         Ok(())
     }
+}
+
+impl DiskWriter for Import {
+    fn write_at(&mut self, b: &[u8], at: u64) -> Result<()> {
+        lock(&self.w).write(b, at)
+    }
 
     fn zeroed(&self) -> bool {
         true
     }
 
-    fn close(mut self: Box<Self>) -> Result<()> {
-        self.finish()
+    fn close(self: Box<Self>) -> Result<()> {
+        lock(&self.w).finish()
     }
 }
 
@@ -496,6 +574,11 @@ mod tests {
             f.extend(1u64.to_le_bytes());
             f.extend([0, 0, 0, 0, 1, 0, 0, 0]);
             f.resize(f.len().next_multiple_of(512) + 512, 9);
+            // und wo der Host gerade liest
+            f.extend([0; 12]);
+            f.extend([4, 0, 0, 0]);
+            f.extend((g as u64 * 128 + 7).to_le_bytes());
+            f.resize(f.len().next_multiple_of(512), 0);
         }
         f.resize(f.len() + 512, 0);
         (f, disk)
@@ -525,6 +608,7 @@ mod tests {
             r.pause = Duration::ZERO;
             assert!(all(&mut r, block) == disk, "Block {block}, Abriss bei {cut}");
             assert!(n.load(Relaxed) > 0 && r.read_at(&mut [0; 9], 0).is_err());
+            assert_eq!(r.position().unwrap().load(Relaxed), (4 * 128 + 7) * 512);
         }
     }
 
@@ -589,8 +673,60 @@ mod tests {
         assert!(all(&mut r, 1 << 20) == disk);
 
         let broken = |mut r: Box<dyn Read + Send>| Ok(io::copy(&mut r, &mut io::sink()).map(drop)?);
-        let mut w = Import::new(1 << 20, Arc::default(), broken).unwrap();
-        drop(w.pipe.out.take());
-        assert!(w.finish().is_err());
+        let w = Import::new(1 << 20, Arc::default(), broken).unwrap();
+        drop(lock(&w.w).pipe.out.take());
+        assert!(lock(&w.w).finish().is_err());
+
+        // Reißt die Verbindung in einer Pause ab, geht die Ursache nicht verloren
+        let broken = |_r: Box<dyn Read + Send>| {
+            sleep(Duration::from_millis(50));
+            bail!("Host ist weg")
+        };
+        let w = Import::with(1 << 20, Arc::default(), Duration::from_millis(10), broken).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while lock(&w.w).lost.is_none() {
+            assert!(Instant::now() < end);
+            sleep(Duration::from_millis(5));
+        }
+        let e = Box::new(w).close().unwrap_err();
+        assert!(format!("{e:#}").ends_with("Host ist weg"), "{e:#}");
+    }
+
+    /// Kommt länger nichts, hört der Host trotzdem etwas, und die Platte
+    /// bleibt dieselbe.
+    #[test]
+    fn never_silent() {
+        let size = 3 * TABLE as usize * GRAIN;
+        let mut disk = vec![0; size];
+        let used = [(5 * GRAIN, 7 * GRAIN), (9 * GRAIN, 9 * GRAIN + 300), (size - GRAIN, size)];
+        for (from, to) in used {
+            disk[from..to].iter_mut().enumerate().for_each(|(i, b)| *b = (i % 250 + 1) as u8);
+        }
+        let (tx, rx) = bounded(1);
+        let keep = move |mut r: Box<dyn Read + Send>| {
+            let mut all = vec![];
+            r.read_to_end(&mut all)?;
+            Ok(tx.send(all)?)
+        };
+        let moved = Arc::new(AtomicU64::new(0));
+        let mut w = Import::with(size as u64, Arc::clone(&moved), Duration::from_millis(20), keep).unwrap();
+        for (from, to) in used {
+            let before = moved.load(Relaxed);
+            let end = Instant::now() + Duration::from_secs(5);
+            while moved.load(Relaxed) < before + 3 * 2560 {
+                assert!(Instant::now() < end, "stumm vor {from}");
+                sleep(Duration::from_millis(5));
+            }
+            w.write_at(&disk[from..to], from as u64).unwrap();
+        }
+        Box::new(w).close().unwrap();
+        let f = rx.recv().unwrap();
+        // Das Verzeichnis kennt nur die fertigen Tabellen mit allen Stücken
+        let at = |sector: u64, i: usize| u32_at(&f, sector as usize * 512 + 4 * i);
+        let list = u64_at(&f[f.len() - 1024..], 56);
+        let full = |t: usize| (0..TABLE as usize).filter(|i| at(at(list, t), *i) > 0).collect::<Vec<_>>();
+        assert_eq!((full(0), at(list, 1), full(2)), (vec![5, 6, 9], 0, vec![TABLE as usize - 1]));
+        let mut r = Export::new(move || Ok(Box::new(io::Cursor::new(f.clone())) as Body), size as u64, Arc::default());
+        assert!(all(&mut r, 1 << 20) == disk);
     }
 }

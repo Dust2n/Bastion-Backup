@@ -240,7 +240,7 @@ def main():
     other.call("POST", f"/api/deletion-requests/{ask}/approve")
     assert snap3 not in [x["id"] for x in s.get("/api/snapshots")]
     s.call("POST", "/api/maintenance/gc")
-    note = p.until("Bereinigung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "gc"), None))
+    note = p.until("Bereinigung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "gc" and x["user"] == "admin"), None))
     assert note.startswith("1 Backups entfernt") and "Fehler" not in note and " 0 B freigegeben" not in note, note
     s.call("POST", "/api/maintenance/scrub")
     note = p.until("Integritätsprüfung", lambda: next((x["detail"] for x in s.get("/api/audit") if x["action"] == "scrub" and x["detail"].endswith(" 0 fehlerhaft")), None))

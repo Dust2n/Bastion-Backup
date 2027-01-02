@@ -39,6 +39,7 @@ type Update = (next: (old: Data | null) => Data | null) => void;
 export type Volumes = { key: string; label?: string; bytes: number }[];
 export type VmOptions = {
   agent_id: string;
+  node?: string;
   restore_mode: "test" | "new" | "replace";
   name: string;
   network: string;

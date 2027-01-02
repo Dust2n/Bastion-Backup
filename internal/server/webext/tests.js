@@ -1,7 +1,7 @@
 // Backups › Tests: Backups in einer abgeschotteten VM starten
 // oder vollständig lesen, einmalig oder nach Zeitplan.
 import { h, api, state, note, field, options, jobState, openJob, table, button, dialog, confirm, toast } from './ui.js';
-import { bytes, when, days, scheduleText, testKind, isCheck, testHosts, networks } from './logic.js';
+import { bytes, when, days, scheduleText, testKind, isCheck, testHosts, networks, hypervisor } from './logic.js';
 
 const explain = (vm) => isCheck(vm)
   ? 'Der Server liest das neueste Backup vollständig und vergleicht die Prüfsummen. Es wird nichts zurückgeschrieben und kein System gestartet.'
@@ -21,7 +21,7 @@ async function open(t, zone, targets, reload) {
   if (!t.available) body.push(note('warn', 'Kein passendes Backup vorhanden.'));
   else if (!check && !hosts.length) body.push(note('warn', 'Kein Hyper-V- oder Proxmox-Host mit aktuellem Agent online.'));
   else {
-    const host = h('select', { name: 'target', required: true }, options([['', 'Bitte wählen'], ...hosts.map((x) => [x.agent_id, x.hostname + ' · ' + (x.target.kind === 'proxmox' ? 'Proxmox' : 'Hyper-V')])], rule?.target ?? (hosts.length === 1 ? hosts[0] : hosts.find((x) => x.agent_id === t.source))?.agent_id));
+    const host = h('select', { name: 'target', required: true }, options([['', 'Bitte wählen'], ...hosts.map((x) => [x.agent_id, x.hostname + ' · ' + hypervisor(x.target.kind)])], rule?.target ?? (hosts.length === 1 ? hosts[0] : hosts.find((x) => x.agent_id === t.source))?.agent_id));
     const net = h('select', { name: 'recovery_switch', required: true });
     const vlan = h('input', { type: 'number', name: 'recovery_vlan', min: 1, max: 4094, placeholder: 'keins', value: rule?.recovery_vlan || '' });
     const storage = h('select', { name: 'storage' });
@@ -32,9 +32,9 @@ async function open(t, zone, targets, reload) {
       const nets = networks(target);
       net.replaceChildren(...options([['', 'Bitte wählen'], ...nets.map((n) => [n, n])], rule?.recovery_switch || (nets.length === 1 ? nets[0] : '')));
       storage.replaceChildren(...options((target?.storages || []).map((s) => [s.name, `${s.name} (${bytes(s.free)} frei)`]), rule?.storage));
-      storageField.hidden = target?.kind !== 'proxmox';
+      storageField.hidden = !['proxmox', 'vmware'].includes(target?.kind);
       hint.hidden = !target;
-      hint.textContent = !target ? '' : target.kind === 'proxmox' ? 'Im gesicherten System muss der QEMU-Gastagent laufen.' : 'Das gesicherte System muss den Hyper-V-Heartbeat liefern. Windows und aktuelle Linux-Systeme tun das ohne Zutun.';
+      hint.textContent = !target ? '' : target.kind === 'proxmox' ? 'Im gesicherten System muss der QEMU-Gastagent laufen.' : target.kind === 'vmware' ? 'Im gesicherten System müssen die VMware Tools laufen.' : 'Das gesicherte System muss den Hyper-V-Heartbeat liefern. Windows und aktuelle Linux-Systeme tun das ohne Zutun.';
     };
     host.onchange = sync;
     sync();

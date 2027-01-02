@@ -428,6 +428,16 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),COALESCE(a.hardware,''),
     COALESCE(json_extract(NULLIF(a.vm_target,''),'$.nodes'),'') FROM agents a";
 
+/// Die ESXi-Hosts eines vCenters. Was sie für neue VMs bieten, steht bei den
+/// Zielen.
+fn nodes(json: &str) -> Option<Vec<Value>> {
+    let mut all: Vec<Value> = serde_json::from_str(json).ok()?;
+    for n in all.iter_mut().filter_map(Value::as_object_mut) {
+        ["storages", "bridges", "memory", "memory_max"].iter().for_each(|k| drop(n.remove(*k)));
+    }
+    Some(all)
+}
+
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
     let laptops: HashSet<String> = s.db.column(&format!("SELECT id FROM {LAPTOPS}"), [])?.into_iter().collect();
@@ -444,7 +454,7 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
         Ok(json!({"id": id, "hostname": text(1)?, "device": device, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
-            "cluster_id": text(23)?, "cluster_name": text(24)?, "nodes": serde_json::from_str::<Value>(&text(26)?).ok(), "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
+            "cluster_id": text(23)?, "cluster_name": text(24)?, "nodes": nodes(&text(26)?), "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
             "proxy": text(18)?, "proxy_host": text(19)?, "macs": list(&text(20)?), "last_image": r.get::<_, i64>(21)?, "last_size": r.get::<_, i64>(22)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
             "update_available": !imported && s.update_for(&os, &arch, &version).is_some()}))
     })?)

@@ -59,6 +59,8 @@ Die VMs in einem [Backup-Auftrag](../wiki.md#6-backup-aufträge) auswählen oder
   ist der schnelle Weg für den letzten Lauf vor einem Umzug.
 - **Changed Block Tracking** wird beim ersten Backup eingeschaltet. Gelesen werden
   nur die belegten Bereiche einer Platte.
+- **NFS-Datastore:** Dort nennt der Host die belegten Bereiche nicht
+  und liest auch die leeren. Übertragen werden sie nicht, das Backup dauert aber länger.
 - Nicht unterstützt: VMs mit eigenen Snapshots (vorher löschen), unabhängige Platten
   und physische RDMs (werden ausgelassen und im Backup vermerkt), vSAN und vVols.
 - Reste eines abgebrochenen Backups (Hilfs-VMs, `bastion-*`-Snapshots und Kopien
@@ -75,8 +77,11 @@ Bei einem eingebundenen vCenter ändert ein Umzug nichts.
 
 Der Host ist ein Ziel wie Hyper-V und Proxmox, für VMs und für Systemabbilder. Was
 woher wohin geht und wie die neue VM aussieht, steht unter
-[VMs und Systemabbilder wiederherstellen](WIEDERHERSTELLUNG.md). Ein vCenter lässt
-sich sichern, ist aber kein Ziel: dafür den einzelnen Host hinzufügen.
+[VMs und Systemabbilder wiederherstellen](WIEDERHERSTELLUNG.md).
+
+Bei einem vCenter steht jeder seiner ESXi-Hosts als Ziel zur Auswahl. Der Benutzer
+braucht dafür im vCenter das Recht, VMs anzulegen. Nicht zur Auswahl stehen Portgruppen
+verteilter Switches. Starttests gehen nur mit einem einzeln eingebundenen Host.
 
 ## Umziehen nach Hyper-V
 

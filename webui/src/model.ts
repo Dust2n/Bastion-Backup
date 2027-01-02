@@ -193,6 +193,8 @@ export type Snapshot = {
   locked_until?: number;
   // Name der VM in einem Host-Backup
   volume?: string;
+  // Alle VMs in einem Host-Backup
+  vms?: string[] | null;
 };
 export type Plan = {
   id: number;
@@ -426,6 +428,8 @@ export type Detail = {
 };
 export type Target = {
   agent_id: string;
+  // ESXi-Host, wenn das Ziel über ein vCenter läuft
+  node?: string;
   hostname: string;
   online: boolean;
   target: {

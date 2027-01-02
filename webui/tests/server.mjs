@@ -411,13 +411,13 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.addStyleTag({ url: "/ext/ext.css" });
       await p.addScriptTag({ url: "/ext/main.js", type: "module" });
       const chosen = async (name) => {
-        await p
-          .locator('.tabs [aria-selected="true"]', { hasText: titled(name) })
-          .waitFor();
-        assert.deepEqual(
-          await p.locator('.tabs [aria-selected="true"]').allInnerTexts(),
-          [name],
-        );
+        // Die Zusatzseiten ziehen erst im nächsten Bild nach
+        const now = () =>
+          p.locator('.tabs [aria-selected="true"]').allInnerTexts();
+        const end = Date.now() + 5000;
+        while (Date.now() < end && String(await now()) !== name)
+          await p.waitForTimeout(20);
+        assert.deepEqual(await now(), [name]);
       };
       const open = (name) => p.getByRole("tab", { name: titled(name) }).click();
       await page("Backups");
@@ -1751,6 +1751,119 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
         },
       ],
     },
+  );
+  flow(
+    "vCenter: neue VM auf einem seiner ESXi-Hosts",
+    "admin",
+    async ({ p, click, said, page, sent }) => {
+      await page("Backups");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog"),
+        next = dialog.getByRole("button", { name: "Weiter" });
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      const host = p.getByLabel("Zielhost");
+      assert.deepEqual(await host.locator("option").allTextContents(), [
+        "esx01 · ESXCL (nicht verfügbar)",
+        "esx02 · ESXCL",
+        "esx03 · ESXCL",
+      ]);
+      // Alle drei laufen über dasselbe vCenter, gewählt wird der Host
+      await host.selectOption({ label: "esx03 · ESXCL" });
+      await p.getByLabel("Speicher auf dem Host").selectOption("nfs3");
+      await next.click();
+      await dialog.getByText("linux1-restore auf esx03").waitFor();
+      await click("Wiederherstellung starten");
+      await said("Wiederherstellung eingereiht");
+      sent("POST snapshots/s1/restore-vm", {
+        agent_id: "vc",
+        node: "host-3",
+        restore_mode: "test",
+        name: "linux1-restore",
+        network: "",
+        storage: "nfs3",
+        start: true,
+        recovery_switch: "LAN",
+        recovery_vlan: 0,
+        cpus: 4,
+        memory_mib: 8192,
+        volume: "",
+      });
+    },
+    {
+      "vm-targets": [1, 2, 3].map((n) => ({
+        agent_id: "vc",
+        node: "host-" + n,
+        hostname: "esx0" + n,
+        online: n > 1,
+        target: {
+          kind: "vmware",
+          image_vm: true,
+          cluster: "ESXCL",
+          bridges: ["LAN"],
+          storages: [{ name: "nfs" + n, type: "NFS", free: 1e12 }],
+        },
+      })),
+    },
+  );
+  flow(
+    "Backups eines Hosts heißen nach ihren VMs, Proxmox ist erkannt",
+    "admin",
+    async ({ p, page }) => {
+      await page("Backups");
+      const rows = p.locator("tbody tr");
+      await rows.nth(1).waitFor();
+      assert.match(await rows.nth(0).innerText(), /^web1, web2\s+linux1/);
+      assert.match(await rows.nth(1).innerText(), /^a und 2 weitere\s+linux1/);
+      await rows
+        .nth(1)
+        .getByRole("button", { name: "a und 2" })
+        .first()
+        .click();
+      await p.locator("dialog").getByText("a, b, c").waitFor();
+      await p.keyboard.press("Escape");
+      await page("Systeme");
+      await p.locator(".filters").getByText("Proxmox").waitFor();
+    },
+    {
+      snapshots: [
+        { ...snapshot, kind: "vm", vms: ["web1", "web2"] },
+        { ...snapshot, id: "s2", time: 1, kind: "vm", vms: ["a", "b", "c"] },
+      ],
+      agents: [
+        {
+          ...answers.agents[0],
+          os: "linux",
+          os_version: "Debian 13",
+        },
+        ...answers.agents.slice(1),
+      ],
+    },
+  );
+  flow(
+    "Kein Ziel für eine neue VM",
+    "admin",
+    async ({ p, page }) => {
+      await page("Backups");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog");
+      await dialog.getByText("Als neue virtuelle").click();
+      await dialog.getByRole("button", { name: "Weiter" }).click();
+      await dialog.getByText("ESXi-Host oder ein vCenter hinzu").waitFor();
+    },
+    { "vm-targets": [] },
   );
   flow(
     "Speicher und Arbeitsspeicher der neuen VM",
