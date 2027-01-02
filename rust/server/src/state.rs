@@ -4,6 +4,7 @@ use crate::auth::{Limiter, Principal};
 use crate::certificate::{Certificates, certified};
 use crate::db::{Db, now};
 use crate::events::Speeds;
+use crate::lockclock::LockClock;
 use crate::share::{Login, Share};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
@@ -34,6 +35,8 @@ pub struct Server {
     pub pxe: bool,
     pub pxe_services: crate::pxe::Services,
     pub db: Db,
+    /// Für Sperrfristen und Freigaben, nicht für Anzeigen.
+    pub lock_clock: LockClock,
     pub vault: [u8; 32],
     repo_key: [u8; 32],
     sign_key: Ed25519KeyPair,
@@ -211,6 +214,7 @@ impl Server {
             ip: Ipv4Addr::UNSPECIFIED.into(),
             pxe: false,
             pxe_services: Default::default(),
+            lock_clock: LockClock::open(&db).context("Uhr für Sperrfristen")?,
             db,
             vault: load_key(&keys.join("vault.key"))?,
             repo_key,

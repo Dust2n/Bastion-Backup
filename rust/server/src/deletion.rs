@@ -30,9 +30,10 @@ impl Server {
         self.lock_from(now())
     }
 
+    /// `time` ist eine Uhrzeit, das Ergebnis gilt für `lock_clock`.
     pub fn lock_from(&self, time: i64) -> i64 {
         match self.db.setting_int("lock_days", 0) {
-            d if d > 0 => time + d * 86400,
+            d if d > 0 => time - self.lock_clock.ahead() + d * 86400,
             _ => 0,
         }
     }
@@ -40,15 +41,17 @@ impl Server {
 
 /// Die einzige Stelle, die Sicherungen von Hand löscht. Liefert, wie viele
 /// gelöscht wurden und wie viele noch gesperrt sind. `column` ist immer fest.
-pub fn drop_snapshots(c: &Connection, column: &'static str, value: &str) -> rusqlite::Result<(usize, i64)> {
+/// `now` ist der Stand von `lock_clock`.
+pub fn drop_snapshots(c: &Connection, now: i64, column: &'static str, value: &str) -> rusqlite::Result<(usize, i64)> {
     let sql = format!("UPDATE snapshots SET deleted=1 WHERE deleted=0 AND locked_until<=? AND {column}=?");
-    let dropped = c.execute(&sql, (now(), value))?;
+    let dropped = c.execute(&sql, (now, value))?;
     let sql = format!("SELECT COUNT(*) FROM snapshots WHERE deleted=0 AND {column}=?");
     Ok((dropped, c.query_row(&sql, [value], |r| r.get(0))?))
 }
 
-fn check_lock(until: i64) -> Result<(), Fail> {
-    if until > now() {
+fn check_lock(s: &Server, until: i64) -> Result<(), Fail> {
+    if until > s.lock_clock.now() {
+        let until = until + s.lock_clock.ahead();
         return fail(409, format!("Das Backup ist bis {} Uhr gegen Löschen gesperrt", local(until, DATE)));
     }
     Ok(())
@@ -59,18 +62,18 @@ pub fn delete_snapshot(s: &App, r: &Req, u: &User) -> Reply {
     let Some(until) = s.db.get("SELECT locked_until FROM snapshots WHERE id=? AND deleted=0", [id])? else {
         return fail(404, "Backup nicht gefunden");
     };
-    check_lock(until)?;
+    check_lock(s, until)?;
     if s.approval_needed() {
         return fail(409, "Das Löschen braucht die Freigabe eines zweiten Administrators. Bitte die Löschung beantragen.");
     }
-    drop_snapshots(&*s.db.conn()?, "id", id)?;
+    drop_snapshots(&*s.db.conn()?, s.lock_clock.now(), "id", id)?;
     s.db.audit(&u.name, "snapshot_delete", id);
     ok()
 }
 
 pub fn request(s: &App, kind: &str, id: &str, title: &str, u: &User) -> Result<()> {
     let sql = "INSERT INTO deletion_requests(kind,ref,title,user_id,user,time) VALUES(?,?,?,?,?,?)";
-    if let Err(e) = s.db.exec(sql, (kind, id, title, u.id, &u.name, now())) {
+    if let Err(e) = s.db.exec(sql, (kind, id, title, u.id, &u.name, s.lock_clock.now())) {
         if s.db.count("SELECT COUNT(*) FROM deletion_requests WHERE kind=? AND ref=? AND state='open'", [kind, id])? > 0 {
             bail!("Dafür wartet schon ein Antrag auf Freigabe");
         }
@@ -114,7 +117,7 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     );
     let row = s.db.row(&sql, [&q.snapshot_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
     let Some((host, time, until)) = row else { return fail(404, "Backup nicht gefunden") };
-    check_lock(until)?;
+    check_lock(s, until)?;
     let title = format!("Backup von {host} vom {} löschen", local(time, DATE));
     request(s, "snapshot", &q.snapshot_id, &title, u).code(409)?;
     ok()
@@ -135,11 +138,12 @@ fn same_name(a: &str, b: &str) -> bool {
 
 pub fn all(s: &App, _: &Req, u: &User) -> Reply {
     close_gone(s)?;
+    let ahead = s.lock_clock.ahead();
     let sql =
         "SELECT id,kind,ref,title,user_id,user,time,state,decided_by FROM deletion_requests ORDER BY state='open' DESC, id DESC LIMIT 500";
     json(&s.db.rows(sql, [], |r| {
         let (kind, user) = (r.get::<_, String>(1)?, r.get::<_, String>(5)?);
-        let mut x = json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(3)?, "time": r.get::<_, i64>(6)?,
+        let mut x = json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(3)?, "time": r.get::<_, i64>(6)? + ahead,
             "state": r.get::<_, String>(7)?, "by": r.get::<_, String>(8)?, "own": r.get::<_, i64>(4)? == u.id || same_name(&user, &u.name)});
         if kind == "snapshot" {
             x["snapshot_id"] = json!(r.get::<_, String>(2)?);
@@ -184,9 +188,12 @@ fn decide(s: &Server, id: i64, u: &User, approve: bool) -> Reply {
         if own {
             return fail(403, "Den eigenen Antrag muss eine zweite Person freigeben");
         }
-        // Sonst könnte eine Person schnell ein zweites Konto anlegen oder befördern
+        // Sonst könnte eine Person schnell ein zweites Konto anlegen oder befördern.
+        // Konten von früher haben nur `created`, und das ist eine Uhrzeit
         let fresh: Option<i64> = tx
-            .query_row("SELECT 1 FROM users WHERE id=? AND source='' AND max(created,admin_since)>=?", (u.id, time), |r| r.get(0))
+            .query_row("SELECT 1 FROM users WHERE id=? AND source='' AND iif(admin_since>0,admin_since,created)>=?", (u.id, time), |r| {
+                r.get(0)
+            })
             .optional()?;
         if fresh.is_some() {
             return fail(
@@ -197,7 +204,7 @@ fn decide(s: &Server, id: i64, u: &User, approve: bool) -> Reply {
         if kind == "approval_off" {
             tx.execute("INSERT INTO settings(key,value) VALUES('delete_approval','0') ON CONFLICT(key) DO UPDATE SET value='0'", [])?;
         } else {
-            let (dropped, locked) = drop_snapshots(&tx, if kind == "agent" { "agent_id" } else { "id" }, &target)?;
+            let (dropped, locked) = drop_snapshots(&tx, s.lock_clock.now(), if kind == "agent" { "agent_id" } else { "id" }, &target)?;
             if dropped == 0 {
                 return fail(409, "Das Backup ist noch gegen Löschen gesperrt");
             }

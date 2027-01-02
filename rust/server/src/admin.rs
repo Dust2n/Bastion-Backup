@@ -629,8 +629,8 @@ pub fn user_create(s: &App, r: &Req, u: &User) -> Reply {
     if allowed(&q.role, Right::Admin) && !allowed(&u.role, Right::Super) {
         return fail(403, "Administratoren legt nur ein Superadministrator an");
     }
-    let sql = "INSERT INTO users(name,pw,role,created) VALUES(?,?,?,?)";
-    if s.db.exec(sql, (&q.name, hash_password(&q.password)?, &q.role, now())).is_err() {
+    let sql = "INSERT INTO users(name,pw,role,created,admin_since) VALUES(?,?,?,?,?)";
+    if s.db.exec(sql, (&q.name, hash_password(&q.password)?, &q.role, now(), s.lock_clock.now())).is_err() {
         return fail(409, "Benutzer existiert bereits");
     }
     s.db.audit(&u.name, "user_create", &format!("{} ({})", q.name, q.role));
@@ -662,7 +662,7 @@ pub fn user_role(s: &App, r: &Req, u: &User) -> Reply {
     if old == q.role {
         return ok();
     }
-    let since = if allowed(&q.role, Right::Admin) && !allowed(&old, Right::Admin) { now() } else { 0 };
+    let since = if allowed(&q.role, Right::Admin) && !allowed(&old, Right::Admin) { s.lock_clock.now() } else { 0 };
     // Ein lokales Konto muss bleiben, falls kein Domänencontroller antwortet
     let sql = "UPDATE users SET role=?1,admin_since=max(admin_since,?2) WHERE id=?3 AND role=?4
         AND (role<>'super' OR (SELECT COUNT(*) FROM users WHERE role='super' AND source='')>1)";

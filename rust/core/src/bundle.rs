@@ -62,6 +62,27 @@ fn open<'a>(k: &LessSafeKey, b: &'a mut [u8], role: &[u8]) -> Result<&'a mut [u8
 
 // ---------- Schreiben ----------
 
+/// Salz, Schlüssel und Kopf einer Datei. Wer sie behält, kann dieselbe Datei
+/// noch einmal schreiben, zum Beispiel ab der Stelle, an der ein Download
+/// abbrach. Der Inhalt muss dafür derselbe sein.
+pub struct Seal {
+    head: Vec<u8>,
+    key: [u8; 32],
+}
+
+impl Seal {
+    pub fn new(pass: &str) -> Result<Self> {
+        ensure!(pass.is_empty() || pass.chars().count() >= MIN_PASS, "das Passwort braucht mindestens {MIN_PASS} Zeichen");
+        let (salt, key, n) = (random::<16>()?, random::<32>()?, random::<NONCE_LEN>()?);
+        let mut sealed = key.to_vec();
+        pass_key(pass, &salt)?
+            .seal_in_place_append_tag(Nonce::assume_unique_for_key(n), Aad::from(b"key"), &mut sealed)
+            .ok()
+            .context("Verschlüsseln")?;
+        Ok(Self { head: [&MAGIC[..], &salt, &n, &sealed].concat(), key })
+    }
+}
+
 pub struct Writer<W> {
     key: LessSafeKey,
     inner: Mutex<Inner<W>>,
@@ -70,6 +91,8 @@ pub struct Writer<W> {
 struct Inner<W> {
     f: W,
     off: u64,
+    /// Was davor liegt, hat der Empfänger schon.
+    from: u64,
     nonce: u64,
     seen: HashSet<Id>,
     order: Vec<u8>,
@@ -77,12 +100,20 @@ struct Inner<W> {
 
 impl<W: Write> Inner<W> {
     fn write(&mut self, b: &[u8]) -> Result<()> {
-        let r = self.f.write_all(b);
+        let have = self.from.saturating_sub(self.off).min(b.len() as u64) as usize;
+        let r = self.f.write_all(&b[have..]);
         self.off += b.len() as u64;
         r.with_context(|| match self.off {
             FAT32..=0x1_0400_0000 => "Exportdatei schreiben. Der Datenträger ist vermutlich mit FAT32 formatiert, das keine Dateien über 4 GB erlaubt. Bitte NTFS oder exFAT verwenden",
             _ => "Exportdatei schreiben",
         })
+    }
+
+    /// Trägt einen Block ab `off` in das Verzeichnis ein.
+    fn list(&mut self, id: &Id, off: u64, len: u32) {
+        self.order.extend_from_slice(&id.0);
+        self.order.extend_from_slice(&(off + REC as u64).to_be_bytes());
+        self.order.extend_from_slice(&len.to_be_bytes());
     }
 
     /// Der Schlüssel gilt nur für diese Datei, deshalb genügt ein Zähler.
@@ -118,16 +149,14 @@ const START: usize = REC + NONCE_LEN;
 
 impl<W: Write> Writer<W> {
     pub fn new(f: W, pass: &str, info: &Info) -> Result<Self> {
-        ensure!(pass.is_empty() || pass.chars().count() >= MIN_PASS, "das Passwort braucht mindestens {MIN_PASS} Zeichen");
-        let (salt, file_key, n) = (random::<16>()?, random::<32>()?, random::<NONCE_LEN>()?);
-        let mut sealed = file_key.to_vec();
-        pass_key(pass, &salt)?
-            .seal_in_place_append_tag(Nonce::assume_unique_for_key(n), Aad::from(b"key"), &mut sealed)
-            .ok()
-            .context("Verschlüsseln")?;
-        let key = key(&file_key);
-        let mut inner = Inner { f, off: 0, nonce: 0, seen: HashSet::new(), order: vec![] };
-        inner.write(&[&MAGIC[..], &salt, &n, &sealed].concat())?;
+        Self::sealed(f, &Seal::new(pass)?, info, 0)
+    }
+
+    /// Schreibt erst ab der Stelle `from`, alles davor zählt nur mit.
+    pub fn sealed(f: W, seal: &Seal, info: &Info, from: u64) -> Result<Self> {
+        let key = key(&seal.key);
+        let mut inner = Inner { f, off: 0, from, nonce: 0, seen: HashSet::new(), order: vec![] };
+        inner.write(&seal.head)?;
         inner.part(&key, serde_json::to_vec(info)?, "info")?;
         Ok(Self { key, inner: Mutex::new(inner) })
     }
@@ -175,12 +204,25 @@ impl<W: Write> Writer<W> {
         buf[end..end + TAG].copy_from_slice(tag.as_ref());
 
         let mut w = self.lock();
-        let off = w.off + REC as u64;
+        let off = w.off;
         w.write(&buf[..end + TAG])?;
-        w.order.extend_from_slice(&id.0);
-        w.order.extend_from_slice(&off.to_be_bytes());
-        w.order.extend_from_slice(&len.to_be_bytes());
+        w.list(&id, off, len);
         Ok(())
+    }
+
+    /// Zählt einen Block mit `z` verdichteten Byte mit, ohne ihn zu schreiben.
+    pub fn skip(&self, id: &Id, z: u64) {
+        let (mut w, len) = (self.lock(), z + OVERHEAD as u64);
+        w.nonce();
+        let off = w.off;
+        w.off += REC as u64 + len;
+        w.list(id, off, len as u32);
+    }
+
+    /// Liegt ein Block dieser Größe als Nächstes ganz vor `from`?
+    pub fn has(&self, z: u64) -> bool {
+        let w = self.lock();
+        w.off + (REC + OVERHEAD) as u64 + z <= w.from
     }
 
     /// Bisher geschriebene Byte.
@@ -190,6 +232,11 @@ impl<W: Write> Writer<W> {
 
     /// Schließt die Datei ab. Ohne das nimmt sie kein Programm an.
     pub fn finish(self, s: &Snapshot) -> Result<W> {
+        self.close(s).map(|x| x.0)
+    }
+
+    /// Wie `finish`, mit der Größe der Datei.
+    pub fn close(self, s: &Snapshot) -> Result<(W, u64)> {
         let mut w = self.inner.into_inner().expect("ein anderer Arbeiter ist abgestürzt");
         w.write(&[0; 4])?;
         let snapshot = w.off;
@@ -199,7 +246,7 @@ impl<W: Write> Writer<W> {
         w.part(&self.key, order, "index")?;
         w.write(&[&snapshot.to_be_bytes()[..], &index.to_be_bytes(), END].concat())?;
         w.f.flush().context("Exportdatei schreiben")?;
-        Ok(w.f)
+        Ok((w.f, w.off))
     }
 }
 
@@ -388,6 +435,35 @@ mod tests {
         let at = bad.len() - 200;
         bad[at] ^= 1;
         assert!(read(&bad).is_err());
+    }
+
+    #[test]
+    fn same_file_from_anywhere() {
+        let blocks: Vec<_> = (0..4u8).map(|i| (Id::of(&[i]), zstd::bulk::compress(&[i; 99], 3).unwrap())).collect();
+        let (seal, info) = (Seal::new("geheimes Passwort").unwrap(), Info::default());
+        let out = Writer::sealed(io::sink(), &seal, &info, 0).unwrap();
+        blocks.iter().for_each(|(id, z)| out.skip(id, z.len() as u64));
+        let size = out.close(&Snapshot::default()).unwrap().1;
+        let from = |from: u64| {
+            let out = Writer::sealed(vec![], &seal, &info, from).unwrap();
+            let mut skipped = 0;
+            for (id, z) in &blocks {
+                if out.has(z.len() as u64) {
+                    out.skip(id, z.len() as u64);
+                    skipped += 1;
+                } else {
+                    out.put_compressed(*id, z).unwrap();
+                }
+            }
+            (out.finish(&Snapshot::default()).unwrap(), skipped)
+        };
+        let (all, skipped) = from(0);
+        assert_eq!((all.len() as u64, skipped), (size, 0));
+        assert!(Scanner::new(&all[..], "geheimes Passwort").unwrap().chunks(|_, _| Ok(())).is_ok());
+        for at in 0..=all.len() {
+            assert!(from(at as u64).0 == all[at..], "{at}");
+        }
+        assert_eq!(from(size - 1).1, 4);
     }
 
     #[test]

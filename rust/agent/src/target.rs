@@ -332,6 +332,11 @@ impl Restore<'_> {
         if opt.name.is_empty() {
             opt.name = format!("{}-restore", meta.vm.name);
         }
+        let used = vol.occupied(get)?;
+        for d in &mut meta.vm.disks {
+            // Eine ganz leere Platte braucht fast nichts, 0 hieße unbekannt
+            d.data = meta.files.get(&d.path).and_then(|f| used.get(&format!("disks/{f}"))).map_or(0, |n| (*n).max(1));
+        }
         let all = meta.vm.disks.iter();
         let files: HashMap<_, _> = all.filter_map(|d| Some((format!("disks/{}", meta.files.get(&d.path)?), d.clone()))).collect();
         ensure!(!files.is_empty(), "Im Backup dieser VM ist keine Platte");

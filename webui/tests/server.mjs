@@ -44,6 +44,7 @@ const snapshot = {
   hostname: "linux1",
   time: old,
   bytes: 5e9,
+  new_bytes: 2e9,
   kind: "image",
   plan_name: "Nachts",
 };
@@ -602,6 +603,72 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     source: "ntp.ubuntu.com",
     standard: "ntp.ubuntu.com",
   };
+  flow(
+    "Bei einer VM zählt nur der belegte Platz",
+    "admin",
+    async ({ p, page }) => {
+      await page("Backups");
+      const rows = p.locator(".list tbody tr");
+      await rows.filter({ hasText: "VM-A" }).getByText("13,4 GB").waitFor();
+      assert.equal(await p.getByText("628 GB").count(), 0);
+      await p.getByRole("button", { name: "Größe" }).click();
+      assert.match(await rows.first().innerText(), /VM-A/);
+      await rows.getByRole("button", { name: "VM-A", exact: true }).click();
+      const dialog = p.locator("dialog");
+      await dialog.getByText("13,4 GB").waitFor();
+      assert.equal(await dialog.getByText("628 GB").count(), 0);
+      await dialog.getByRole("button", { name: "Wiederherstellen" }).click();
+      const next = dialog.getByRole("button", { name: "Weiter" }),
+        storage = p.getByLabel("Speicher auf dem Host");
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      await storage.selectOption("voll");
+      await dialog.getByText(/Auf voll sind nur 20 GB frei.*30 GB/).waitFor();
+      assert.ok(await next.isDisabled());
+      // Kleiner als die Platten, aber groß genug für die Daten
+      await storage.selectOption("klein");
+      await next.click();
+      await dialog.getByText(/können auf 628 GB wachsen/).waitFor();
+      assert.ok(
+        await dialog
+          .getByRole("button", { name: "Wiederherstellung starten" })
+          .isEnabled(),
+      );
+    },
+    {
+      "snapshots/s2": {
+        volumes: [{ key: "VM-A", bytes: 628458782720, used: 30e9 }],
+      },
+      "vm-targets": [
+        {
+          agent_id: "1",
+          hostname: "esx",
+          online: true,
+          target: {
+            kind: "vmware",
+            image_vm: true,
+            bridges: ["LAN"],
+            storages: [
+              { name: "klein", free: 100e9 },
+              { name: "voll", free: 20e9 },
+            ],
+          },
+        },
+      ],
+      snapshots: [
+        { ...snapshot, bytes: 900e9 },
+        {
+          ...snapshot,
+          id: "s2",
+          kind: "vm",
+          vms: ["VM-A"],
+          volume: "VM-A",
+          bytes: 628458782720,
+          new_bytes: 13445232678,
+        },
+      ],
+    },
+  );
   flow(
     "Zeitzone, NTP-Server und Uhrzeit einstellen",
     "super",

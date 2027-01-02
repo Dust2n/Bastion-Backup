@@ -167,7 +167,7 @@ function Snapshots({ store }: { store: number }) {
                 (sort.head === "System"
                   ? byName(titleOf(a), titleOf(b))
                   : sort.head === "Größe"
-                    ? a.bytes - b.bytes
+                    ? (a.new_bytes ?? 0) - (b.new_bytes ?? 0)
                     : a.time - b.time) || b.time - a.time,
           )
       }
@@ -219,7 +219,7 @@ function Snapshots({ store }: { store: number }) {
             />
           </td>
           <td>{date(s.time)}</td>
-          <td>{size(s.bytes)}</td>
+          <td>{size(s.new_bytes ?? 0)}</td>
           <td>
             <Verified s={s} />
           </td>
@@ -267,7 +267,7 @@ export function SnapshotDetails({ snapshot }: { snapshot: Snapshot }) {
           !!s.note && ["Notiz", s.note],
           ["Zeitpunkt", date(s.time)],
           ["Art", kinds[s.kind] ?? s.kind],
-          ["Größe", size(s.bytes)],
+          ["Größe", size(s.new_bytes ?? 0)],
           ["Auftrag", s.plan_name],
           !!s.verified && ["Zuletzt geprüft", date(s.verified)],
           !!s.verify_ok && !!s.verify_msg && ["Ergebnis", s.verify_msg],

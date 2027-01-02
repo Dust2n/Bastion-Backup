@@ -310,6 +310,7 @@ fn unpack(file: &[u8], data: &Path, pass: &str, force: bool) -> Result<()> {
     // Das Passwort darin gehört zur bisherigen Datenbank
     aside(&data.join("initial-admin-password.txt"))?;
     let db = Db::open(&db).context("wiederhergestellte Datenbank")?;
+    crate::lockclock::restored(&db)?;
     db.set_setting("restore_import_after", &time.as_second().to_string())?;
     println!("Speicherorte (müssen unter diesen Pfaden erreichbar sein):");
     for (name, path) in

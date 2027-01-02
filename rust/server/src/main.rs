@@ -27,6 +27,7 @@ mod imports;
 mod iscsi;
 mod jobs;
 mod lists;
+mod lockclock;
 mod machines;
 mod mail;
 mod manual;

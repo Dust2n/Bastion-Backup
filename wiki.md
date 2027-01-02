@@ -162,7 +162,7 @@ Systeme bindet ein Administrator unter **Systeme → System hinzufügen** an.
 ### Ein System hinzufügen
 
 1. **Systeme → System hinzufügen** öffnen und Windows, Linux, Proxmox, Hyper-V oder VMware ESXi wählen.
-2. Adresse, Benutzer und Passwort eingeben und **Verbinden**. Mehrere Rechner mit denselben Zugangsdaten, etwa alle Hosts eines Clusters, mit Komma trennen.
+2. Adresse, Benutzer und Passwort eingeben und **Verbinden**. Mehrere Rechner mit denselben Zugangsdaten mit Komma trennen. Bei einem Hyper-V-Cluster genügt sein Name: Bastion bindet alle Hosts darin an, die es noch nicht kennt. Bei Proxmox alle Hosts angeben.
 3. Den Rest macht der Server: Er prüft Anmeldung, Rechte und den Rückweg zum Server, installiert den Agent und wartet, bis er sich meldet. Passt etwas nicht, ändert er auf keinem der Rechner etwas und nennt den Grund. Das Passwort wird nicht gespeichert.
 
 Auf [VMware ESXi](docs/VMWARE.md) wird nichts installiert, der Server verbindet sich selbst.
@@ -323,7 +323,7 @@ Unter **Aufträge → Auftrag erstellen** führt ein Assistent durch die Schritt
 - Ist ein Rechner zur geplanten Zeit aus, versucht der Server **Wake-on-LAN**. Sonst läuft das Backup, sobald er online ist.
 - **Gleichzeitige Backups** (Verwaltung → Allgemein) begrenzt die Last auf dem Server.
 - Sofort sichern: **Jetzt starten** im Menü eines Auftrags oder **Backup starten** im Menü eines Systems.
-- **Sortieren:** Unter **Backups** und **Systeme** sortiert ein Klick auf den Spaltenkopf, etwa nach Name, Zeitpunkt oder Größe. Bei **Systeme** ist das die Größe des letzten Backups. Ein zweiter Klick dreht die Reihenfolge um.
+- **Sortieren:** Unter **Backups** und **Systeme** sortiert ein Klick auf den Spaltenkopf, etwa nach Name, Zeitpunkt oder Größe. Bei **Backups** ist die Größe der Platz, den ein Backup neu auf dem Speicherziel belegt, bei Folgebackups also nur das Geänderte. Bei **Systeme** ist es die volle Größe der Dateien oder Platten beim letzten Backup. Ein zweiter Klick dreht die Reihenfolge um.
 - **Notiz:** Beim Starten eines Backups oder später unter **Backups** im Menü eines Backups, zum Beispiel „Vor dem Update“. Sie steht unter dem Namen, lässt sich suchen und erscheint auch bei der Auswahl zum Wiederherstellen und im Rettungssystem.
 - Unter **Backups** nimmt **Dauerhaft aufbewahren** ein Backup von der Aufbewahrung aus.
 
@@ -416,6 +416,8 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 
 **Speicher auf dem Host** legt fest, auf welchem Laufwerk oder Datenspeicher die VM liegt. Bei Hyper-V steht der im Hyper-V-Manager eingestellte Ordner vorn, auf anderen Laufwerken entsteht der Ordner `Hyper-V`. Bei ESXi steht dabei, ob es eine SSD oder eine Festplatte ist, und eine SSD mit genug Platz ist vorgewählt: ESXi schreibt neue Bereiche doppelt, auf einer alten Festplatte dauert die Wiederherstellung dadurch mehr als doppelt so lange.
 
+**Kleinerer Speicher:** Die Platten einer VM behalten ihre Größe, belegen aber nur so viel, wie Daten darin sind. Der Speicher darf deshalb kleiner sein als die Platten. Bastion weist darauf hin, denn wächst die VM später weiter, kann er volllaufen. Ausnahme ist Proxmox mit LVM ohne Thin: Dort muss die volle Größe frei sein.
+
 **Arbeitsspeicher:** Der Dialog zeigt, wie viel der Host höchstens vergeben kann. Bei Hyper-V ist das weniger, als Windows frei nennt, weil Hyper-V einen Teil für den Host zurückhält.
 
 **Abgebrochen?** Scheitert die Wiederherstellung, entfernt Bastion die halb angelegte VM samt Platten. Geht ein Hyper-V-Host mittendrin aus, holt der Agent das nach seinem nächsten Start nach. Fertige VMs und Ordner, die Bastion nicht selbst angelegt hat, bleiben unberührt.
@@ -438,6 +440,7 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig, auf Wunsch mit 
 - **Das Passwort steht nirgends auf dem Server.** Ohne es ist eine geschützte Datei wertlos. Mindestens 12 Zeichen.
 - **Ohne Passwort:** Beim Export „Mit Passwort schützen“ abwählen, im Rettungssystem das Feld leer lassen und mit JA bestätigen. Dann kann jeder, der die Datei bekommt, alles lesen. Außer Haus gehört sie nicht.
 - Die Datei enthält immer alles, was zum Backup gehört, auch bei einem Folge-Backup.
+- **Abgebrochener Download:** In der Download-Liste des Browsers „Fortsetzen“ wählen. Das geht 24 Stunden lang, solange das Backup nicht gelöscht und der Server nicht neu gestartet wird.
 - FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
 - Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.
 - Beim Import ordnet Bastion das Backup dem bekannten System zu. Kennt es das System nicht, legt es einen Eintrag ohne Agent an. Ein Backup, das schon vorhanden ist, wird nicht doppelt importiert.
@@ -675,7 +678,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 **Verwaltung › Freigaben › Löschschutz**
 
 - **Freigabe durch eine zweite Person** (eingeschaltet): Wer ein Backup von Hand löscht, stellt einen Antrag. Ein anderer Administrator genehmigt ihn unter **Freigaben**. Den eigenen Antrag kann man nur zurückziehen. Auch das Abschalten braucht diese Freigabe. Sie greift, sobald es zwei Administratoren gibt. Wer allein ist, löscht nach einer Rückfrage sofort. Ein lokales Konto darf nur genehmigen, wenn es schon vor dem Antrag Administrator war.
-- **Sperrfrist** (aus): Neue Backups lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Backups.
+- **Sperrfrist** (aus): Neue Backups lassen sich so viele Tage nicht löschen, auch nicht mit Freigabe oder durch die Aufbewahrungsregel. Der Speicherbedarf steigt entsprechend. Eine spätere Änderung gilt nur für neue Backups. Die Tage zählt Bastion unabhängig von der Uhrzeit: Die Uhr zu verstellen oder einen anderen Zeitserver einzutragen, verkürzt die Frist nicht. War der Server ausgeschaltet, zählt davon höchstens ein Tag je Neustart, die Frist kann also später enden.
 - Aufbewahrungsregeln löschen ohne Freigabe.
 - Der Schutz gilt in Bastion. Wer Zugriff auf den Server selbst oder das Speicherziel hat, kann Dateien weiterhin löschen.
 
@@ -737,7 +740,7 @@ Unter **Verwaltung → Allgemein → Uhrzeit** stehen Uhrzeit, Zeitzone und Abgl
 
 - **Zeitzone:** Aufträge starten in dieser Zeit. Eine Änderung gilt sofort, ohne Neustart.
 - **NTP-Server:** eigene Zeitserver, zum Beispiel der Domänencontroller. Der Server braucht dafür UDP 123 nach außen. Bastion fragt jeden beim Speichern ab und nennt die, die nicht antworten. Leer gilt die Vorgabe des Betriebssystems.
-- **Datum und Uhrzeit von Hand:** nur bei ausgeschaltetem Abgleich. Solange Backups gegen Löschen gesperrt sind, lässt sich die Uhr insgesamt höchstens einen Tag vorstellen, sonst endeten die Sperrfristen.
+- **Datum und Uhrzeit von Hand:** nur bei ausgeschaltetem Abgleich. Auf den [Löschschutz](#löschschutz) hat die Uhrzeit keinen Einfluss.
 
 Voraussetzung ist `systemd-timesyncd`, bei Debian und Ubuntu der Standard. Gleicht `chrony` oder `ntpd` ab, gehören die Zeitserver in dessen Einstellungen.
 

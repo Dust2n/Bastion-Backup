@@ -420,6 +420,7 @@ def boot_tests(s):
     assert x["snapshot_id"] == "neu" and x["volume"] == "umbenannt" and not x.get("network") and not x.get("vmid") and not x.get("start"), x
     pve.result(id)
     page = s.get("/api/agents/gast/vms/id1")
+    assert all("new_bytes" in b for b in page["backups"]), page["backups"]
     assert [b["snapshot_id"] for b in page["backups"]] == ["neu", "alt"] and page["backups"][0]["consistency"] == "app" and page["host"]["online"], page
     refused(404, s, "GET", "/api/agents/gast/vms/id2")
 

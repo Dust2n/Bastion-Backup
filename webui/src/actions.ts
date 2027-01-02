@@ -37,7 +37,13 @@ import {
 } from "./model";
 
 type Update = (next: (old: Data | null) => Data | null) => void;
-export type Volumes = { key: string; label?: string; bytes: number }[];
+export type Volumes = {
+  key: string;
+  label?: string;
+  bytes: number;
+  // Belegter Teil der Platten einer VM
+  used?: number;
+}[];
 export type VmOptions = {
   agent_id: string;
   node?: string;
@@ -333,6 +339,7 @@ export function createActions(
             snapshot_id: string;
             time: number;
             size: number;
+            new_bytes?: number | null;
             plan_name: string;
           }[];
           plans: { name: string }[];
@@ -353,6 +360,7 @@ export function createActions(
             volume: a.hostname,
             time: b.time,
             bytes: b.size,
+            new_bytes: b.new_bytes ?? undefined,
             plan_name: b.plan_name,
             note: b.note,
             kind: "vm",

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// So lange wartet eine Wiederherstellung auf ihren Rechner.
 pub const RESTORE_QUEUE_HOURS: i64 = 24;
@@ -57,8 +57,13 @@ fn closes(cur: &ZonedDateTime, from: &str, until: &str) -> Option<i64> {
 /// Läuft alle 30 Sekunden, in einem eigenen Thread.
 pub fn run(s: &Arc<Server>) {
     let mut last = start(s);
+    let mut saved = Instant::now();
     while !s.stopping() {
         std::thread::sleep(Duration::from_secs(1));
+        if saved.elapsed() > Duration::from_secs(10) {
+            report("Uhr für Sperrfristen", s.lock_clock.save(&s.db));
+            saved = Instant::now();
+        }
         let cur = ZonedDateTime::now();
         if cur.timestamp().as_second() - last.timestamp().as_second() < 30 {
             // zurückgestellte Uhr
@@ -268,7 +273,7 @@ impl Server {
             let sql =
                 "UPDATE snapshots SET deleted=1 WHERE id=?1 AND locked_until<=?2 AND NOT EXISTS(SELECT 1 FROM jobs WHERE type='test_vm'
                 AND status IN ('queued','running') AND json_extract(params,'$.snapshot_id')=?1)";
-            self.db.exec(sql, (id, now()))?;
+            self.db.exec(sql, (id, self.lock_clock.now()))?;
         }
         Ok(())
     }

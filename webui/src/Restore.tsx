@@ -135,13 +135,21 @@ export default function RestoreWizard({
   const most = mostMemory(host);
   const place = host?.target.storages?.find((s) => s.name === vm.storage);
   // Proxmox-Speicher können verdichten, dort sagt die Größe nichts Sicheres
+  const inside = guests?.find((g) => g.key === (chosen?.volume ?? ""));
+  // Leere Bereiche einer VM belegen auf dem Ziel keinen Platz
   const needed =
-    guests?.find((g) => g.key === guest)?.bytes ?? chosen?.bytes ?? 0;
+    chosen?.kind === "vm" ? (inside?.used ?? 0) : (chosen?.bytes ?? 0);
   const tooBig =
     !vm.csv &&
     host?.target.kind !== "proxmox" &&
     !!place?.free &&
     needed > place.free;
+  const tight =
+    chosen?.kind === "vm" &&
+    !vm.csv &&
+    !!place?.free &&
+    !tooBig &&
+    (inside?.bytes ?? 0) > place.free;
   useEffect(() => {
     if (!source || (snapshot && id === first?.id)) return;
     let closed = false;
@@ -165,7 +173,7 @@ export default function RestoreWizard({
     know(undefined);
     pickGuest("");
     setVm((v) => ({ ...v, mode: "test" }));
-    if (!stand || !several) return;
+    if (stand?.kind !== "vm") return;
     let closed = false;
     fail("");
     act
@@ -173,7 +181,7 @@ export default function RestoreWizard({
       .then((x) => {
         if (closed) return;
         know(x);
-        if (x.length === 1) pickGuest(x[0].key);
+        if (several && x.length === 1) pickGuest(x[0].key);
       })
       .catch((e: Error) => !closed && fail(e.message));
     return () => {
@@ -392,7 +400,8 @@ export default function RestoreWizard({
                     <span>
                       {date(s.time)}
                       <small>
-                        {size(s.bytes)} · {s.plan_name || "Ohne Auftrag"}
+                        {s.new_bytes !== undefined && size(s.new_bytes) + " · "}
+                        {s.plan_name || "Ohne Auftrag"}
                       </small>
                       {s.note && <small>{s.note}</small>}
                     </span>
@@ -419,7 +428,8 @@ export default function RestoreWizard({
                     </option>
                     {guests?.map((v) => (
                       <option key={v.key} value={v.key}>
-                        {v.key} · {size(v.bytes)}
+                        {v.key}
+                        {!!v.used && ` · ${size(v.used)}`}
                       </option>
                     ))}
                   </select>
@@ -857,6 +867,12 @@ export default function RestoreWizard({
                   Das Rettungssystem ist nicht aktuell: Version {old.has},
                   aktuell ist {old.now}. Neu erstellen unter Verwaltung,
                   Rettungssysteme.
+                </Note>
+              )}
+              {kind === "vm" && tight && (
+                <Note tone="warn">
+                  Die Platten der VM können auf {size(inside!.bytes)} wachsen.
+                  Auf {place!.name} sind nur {size(place!.free)} frei.
                 </Note>
               )}
               {destructive && (

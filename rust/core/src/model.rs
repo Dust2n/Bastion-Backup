@@ -306,6 +306,26 @@ pub fn read_tree(r: impl Read, mut f: impl FnMut(Node) -> Result<()>) -> Result<
     }
 }
 
+/// Platten von VMs liegen in Blöcken fester Größe im Backup.
+pub const DISK_BLOCK: usize = 1 << 20;
+
+impl Volume {
+    /// Wie viel von jeder Platte einer VM belegt ist. Blöcke nur aus Nullen
+    /// schreibt die Wiederherstellung nicht, sie brauchen keinen Platz.
+    pub fn occupied(&self, get: impl FnMut(&Id) -> Result<Vec<u8>>) -> Result<BTreeMap<String, i64>> {
+        let empty = Id::of(&vec![0; DISK_BLOCK]);
+        let mut out = BTreeMap::new();
+        read_tree(ChunkReader::new(&self.tree, get), |n| {
+            if n.kind == Kind::File && n.path.starts_with("disks/") {
+                let full = n.chunks.iter().filter(|id| **id != empty).count() as i64;
+                out.insert(n.path, full.saturating_mul(DISK_BLOCK as i64).min(n.size));
+            }
+            Ok(())
+        })?;
+        Ok(out)
+    }
+}
+
 /// Liest den Inhalt einer Liste von Blöcken hintereinander.
 pub struct ChunkReader<'a, F> {
     ids: std::slice::Iter<'a, Id>,
@@ -349,6 +369,27 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_only_used_blocks() {
+        let (empty, full) = (Id::of(&vec![0; DISK_BLOCK]), Id::of(b"x"));
+        let node = |path: &str, size: usize, chunks: Vec<Id>| {
+            let mut b = serde_json::to_vec(&Node { path: path.into(), size: size as i64, chunks, ..Node::default() }).unwrap();
+            b.push(b'\n');
+            b
+        };
+        let tree = [
+            node("vm.json", 1, vec![full]),
+            node("disks/a", 4 * DISK_BLOCK, vec![empty, full, full, empty]),
+            node("disks/b", DISK_BLOCK / 2, vec![full]),
+            node("disks/c", DISK_BLOCK, vec![empty]),
+        ]
+        .concat();
+        let v = Volume { tree: vec![Id::of(&tree)], ..Volume::default() };
+        let got = v.occupied(|_| Ok(tree.clone())).unwrap();
+        let want = [("disks/a", 2 * DISK_BLOCK), ("disks/b", DISK_BLOCK / 2), ("disks/c", 0)].map(|(p, n)| (p.to_owned(), n as i64));
+        assert_eq!(got, want.into());
+    }
 
     #[test]
     fn export_file_name() {
