@@ -242,6 +242,10 @@ impl Server {
 }
 
 pub fn all(s: &App, _: &Req, _: &User) -> Reply {
+    json(&overview(s)?)
+}
+
+pub fn overview(s: &Server) -> Result<Value> {
     let vms = s.db.rows("SELECT agent_id,id,name FROM vms WHERE gone=0", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let t = jiff::ZonedDateTime::now();
     let mut out = vec![];
@@ -250,7 +254,7 @@ pub fn all(s: &App, _: &Req, _: &User) -> Reply {
         let (agents, guests) = s.plan_counts(&p, &vms)?;
         out.push(json!({"plan": p, "agents": agents + guests, "guests": guests, "next": next.map_or(0, |n| n.timestamp().as_second())}));
     }
-    json(&out)
+    Ok(json!(out))
 }
 
 pub fn save(s: &App, r: &Req, u: &User) -> Reply {

@@ -1,5 +1,5 @@
 //! Zeigt dem Server, was in einem Ordner liegt, für die Auswahl im Plan und
-//! beim Import aus Acronis.
+//! beim Import aus Acronis, und für die Diagnosedaten das eigene Protokoll.
 
 use crate::client::Client;
 use crate::report::Log;
@@ -22,6 +22,9 @@ pub struct Request {
     share_user: String,
     #[serde(default)]
     share_password: String,
+    /// Statt eines Ordners das Ende des eigenen Protokolls.
+    #[serde(default)]
+    log: bool,
 }
 
 #[derive(Serialize)]
@@ -42,11 +45,14 @@ struct Reply {
     total: usize,
     #[serde(skip_serializing_if = "String::is_empty")]
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log: Option<String>,
 }
 
 pub fn answer(c: &Client, log: &Log, r: &Request) {
-    if let Err(e) = c.tell(&format!("/api/agent/list/{}", r.token), &open(r), Duration::from_secs(30)) {
-        log.line(&format!("Ordnerinhalt: {e:#}"));
+    let reply = if r.log { Reply { log: Some(log.tail(1 << 20)), ..Reply::default() } } else { open(r) };
+    if let Err(e) = c.tell(&format!("/api/agent/list/{}", r.token), &reply, Duration::from_secs(30)) {
+        log.line(&format!("Antwort an den Server: {e:#}"));
     }
 }
 

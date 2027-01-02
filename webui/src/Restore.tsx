@@ -164,6 +164,7 @@ export default function RestoreWizard({
     if (stand?.kind === "vm") use((k) => (k === "files" ? "vm" : k));
     know(undefined);
     pickGuest("");
+    setVm((v) => ({ ...v, mode: "test" }));
     if (!stand || !several) return;
     let closed = false;
     fail("");
@@ -663,6 +664,11 @@ export default function RestoreWizard({
                           on={vm.mode === "replace"}
                           title="Original ersetzen"
                           hint="Original muss seit 10 Minuten aus sein"
+                          off={
+                            image &&
+                            !!chosen?.imported &&
+                            "Bei importierten Backups nicht möglich"
+                          }
                           pick={() => {
                             setVm({ ...vm, mode: "replace" });
                             confirm(false);

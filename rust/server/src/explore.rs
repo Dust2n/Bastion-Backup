@@ -1,4 +1,5 @@
-//! Zeigt beim Anlegen eines Plans und beim Import aus Acronis die Ordner eines Rechners. Die Frage geht
+//! Zeigt beim Anlegen eines Plans und beim Import aus Acronis die Ordner eines
+//! Rechners und holt für die Diagnosedaten sein Protokoll. Die Frage geht
 //! mit der Antwort auf die nächste Meldung an den Agent, auch während einer
 //! Sicherung. Gespeichert wird davon nichts.
 
@@ -32,6 +33,9 @@ struct Folder {
     share_user: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     share_password: String,
+    /// Statt eines Ordners das Ende von `agent.log`.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    log: bool,
 }
 
 struct Question {
@@ -105,6 +109,41 @@ pub async fn browse(State(s): State<App>, req: Request) -> Result<Response, Fail
         },
         _ => fail(504, format!("{name} antwortet nicht. Bitte später noch einmal versuchen.")),
     }
+}
+
+/// Die Protokolle dieser Agents, in derselben Reihenfolge, oder der Grund,
+/// warum eines fehlt. Wartet höchstens 20 Sekunden auf alle zusammen.
+pub fn logs(s: &App, agents: &[&str]) -> Vec<Result<String, &'static str>> {
+    const OLD: &str = "Der Agent ist zu alt dafür. Bitte aktualisieren.";
+    let ask = |id: &&str| {
+        let (tok, (tx, rx)) = (token().map_err(|_| "Anfrage nicht möglich")?, oneshot::channel());
+        let mut l = lock(&s.lists);
+        if l.able.get(*id) != Some(&true) {
+            return Err(OLD);
+        }
+        let folder = Folder { log: true, ..Folder::default() };
+        l.open.insert(tok.clone(), Question { agent: (*id).to_owned(), folder, sent: false, reply: Some(tx) });
+        drop(l);
+        s.wake(id);
+        Ok((Forget(s.clone(), tok), rx))
+    };
+    let asked: Vec<_> = agents.iter().map(ask).collect();
+    let end = tokio::time::Instant::now() + Duration::from_secs(20);
+    let wait = async {
+        let mut out = vec![];
+        for a in asked {
+            out.push(match a {
+                Err(e) => Err(e),
+                Ok((_forget, rx)) => match tokio::time::timeout_at(end, rx).await {
+                    // Ein älterer Agent antwortet mit dem Inhalt eines Ordners
+                    Ok(Ok(v)) => v["log"].as_str().map(str::to_owned).ok_or(OLD),
+                    _ => Err("Der Agent hat nicht geantwortet"),
+                },
+            });
+        }
+        out
+    };
+    tokio::runtime::Handle::current().block_on(wait)
 }
 
 pub fn reply(s: &App, r: &Req, p: &Principal) -> Reply {

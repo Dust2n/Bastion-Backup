@@ -411,7 +411,7 @@ Unter **Backups** im Menü eines Backups **Wiederherstellen** wählen, dann die 
 **Als neue virtuelle Maschine** wählen, dann Zielhost, Namen, Speicher und Netzwerk:
 
 - **Test:** ohne Netzwerk
-- **Neue Maschine:** Das Original bleibt in Betrieb.
+- **Neue Maschine:** Das Original bleibt in Betrieb. Ein Systemabbild, auch ein importiertes, kann dabei gleich ans Netzwerk. Eine VM aus dem Backup eines Hosts erst im Gast umbenennen, dann verbinden.
 - **Original ersetzen:** Das Original muss seit zehn Minuten aus sein.
 
 **Speicher auf dem Host** legt fest, auf welchem Laufwerk oder Datenspeicher die VM liegt. Bei Hyper-V steht der im Hyper-V-Manager eingestellte Ordner vorn, auf anderen Laufwerken entsteht der Ordner `Hyper-V`. Bei ESXi steht dabei, ob es eine SSD oder eine Festplatte ist, und eine SSD mit genug Platz ist vorgewählt: ESXi schreibt neue Bereiche doppelt, auf einer alten Festplatte dauert die Wiederherstellung dadurch mehr als doppelt so lange.
@@ -424,7 +424,7 @@ Ziel ist ein Hyper-V- oder Proxmox-Host mit Agent. Auch ein gesichertes physisch
 
 ### Exportdatei: Backup ohne Verbindung zum Server
 
-Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort verschlüsselt. Sie hilft überall, wo Rechner und Bastion-Server nicht miteinander sprechen können, und eignet sich zum Weglegen, zum Beispiel auf Band.
+Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig, auf Wunsch mit Passwort geschützt. Sie hilft überall, wo Rechner und Bastion-Server nicht miteinander sprechen können, und eignet sich zum Weglegen, zum Beispiel auf Band.
 
 | Aufgabe | So geht es |
 |---|---|
@@ -435,8 +435,8 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig und mit Passwort
 | Datei auf einen Server übernehmen | **Backups** → „Datei importieren“, vom eigenen Computer oder von einem Pfad auf dem Server. Danach verhält sie sich wie jedes andere Backup |
 | Datei prüfen | `bastion-agent check-file DATEI` liest alles und vergleicht die Prüfsummen |
 
-- **Das Passwort steht nirgends auf dem Server.** Ohne es ist die Datei wertlos. Mindestens 12 Zeichen.
-- Nur das Rettungssystem sichert auf Wunsch ohne Passwort: Feld leer lassen und mit JA bestätigen. Dann kann jeder, der die Datei bekommt, alles lesen. Außer Haus gehört sie nicht.
+- **Das Passwort steht nirgends auf dem Server.** Ohne es ist eine geschützte Datei wertlos. Mindestens 12 Zeichen.
+- **Ohne Passwort:** Beim Export „Mit Passwort schützen“ abwählen, im Rettungssystem das Feld leer lassen und mit JA bestätigen. Dann kann jeder, der die Datei bekommt, alles lesen. Außer Haus gehört sie nicht.
 - Die Datei enthält immer alles, was zum Backup gehört, auch bei einem Folge-Backup.
 - FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
 - Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.
@@ -643,7 +643,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 - Suche, Filter und Sortierung einer Liste stehen in der Adresse. Als Lesezeichen oder Link geöffnet, zeigt sie dieselbe Auswahl. Wer über das Menü zurückkommt, findet die Seite so vor, wie er sie verlassen hat. Ein zweiter Klick auf den Menüpunkt setzt sie zurück.
 - Gehen beim Verlassen einer Seite oder beim Schließen eines Fensters Eingaben verloren, fragt Bastion vorher nach.
 - Schrift und Abstände wachsen mit dem Fenster. Unter dem eigenen Namen oben rechts lassen sich **Anzeigegröße** und **Erscheinungsbild** (hell oder dunkel) fest wählen, jeweils für diesen Browser.
-- Unter **Verwaltung → Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache. Die Glocke oben zeigt auf jeder Seite, wie viele es sind, und führt dorthin.
+- Unter **Verwaltung → Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache. Die Glocke oben führt auf jeder Seite dorthin. Ihre Zahl zählt nur, was seit dem letzten Blick in die Liste dazugekommen ist, je Benutzer und Browser.
 - Ein System gilt als **Backup überfällig**, wenn das letzte Backup älter ist als unter **Verwaltung → Benachrichtigungen** eingestellt. Ein aktuelles Backup ist noch kein Beweis, dass es sich zurückspielen lässt. Dafür gibt es die [Restore-Prüfung](#10-restore-prüfung) und die [Tests](#wiederherstellungstest-je-system).
 
 ### Rollen
@@ -730,6 +730,16 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `laptop_days` | 14 | Frist für [Laptops](#laptops) | Benachrichtigungen |
 | `pxe_*` | aus | PXE-Dienste | Rettungssysteme |
 | Server-Backup | 02:15 | [Passphrase und Uhrzeit](#einrichten-1) | Updates und Wartung |
+
+### Uhrzeit
+
+Unter **Verwaltung → Allgemein → Uhrzeit** stehen Uhrzeit, Zeitzone und Abgleich des Servers. Ein Super-Administrator stellt dort ein:
+
+- **Zeitzone:** Aufträge starten in dieser Zeit. Eine Änderung gilt sofort, ohne Neustart.
+- **NTP-Server:** eigene Zeitserver, zum Beispiel der Domänencontroller. Der Server braucht dafür UDP 123 nach außen. Bastion fragt jeden beim Speichern ab und nennt die, die nicht antworten. Leer gilt die Vorgabe des Betriebssystems.
+- **Datum und Uhrzeit von Hand:** nur bei ausgeschaltetem Abgleich. Solange Backups gegen Löschen gesperrt sind, lässt sich die Uhr insgesamt höchstens einen Tag vorstellen, sonst endeten die Sperrfristen.
+
+Voraussetzung ist `systemd-timesyncd`, bei Debian und Ubuntu der Standard. Gleicht `chrony` oder `ntpd` ab, gehören die Zeitserver in dessen Einstellungen.
 
 ---
 
@@ -844,7 +854,7 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 | Verteilung: „erreicht 172.16.50.10:8443 nicht“ | Firewall auf dem Server (eingehend TCP 8443; Ubuntu: `sudo ufw allow 8443/tcp`) oder im Netz |
 | Verteilung: „kann den Namen … nicht auflösen“ | Server-Adresse fehlt oder ist ein Name ohne DNS-Eintrag: unter **Verwaltung → Allgemein** die „Adresse für Agenten“ mit IP-Adresse oder DNS-Namen eintragen |
 | Backup bleibt auf „geplant“ | Der Auftrag nennt den Grund: Rechner offline, Grenze „Gleichzeitige Backups“ erreicht, Bereinigung oder Verschieben läuft. Steht nichts da, holt der Agent nicht ab: `agent.log` lesen |
-| Backup startet eine bzw. zwei Stunden zu spät | Server steht auf UTC; Zeitpläne laufen in Serverzeit. Linux: `sudo timedatectl set-timezone Europe/Berlin`, dann Dienst neu starten |
+| Backup startet eine bzw. zwei Stunden zu spät | Server steht auf UTC; Zeitpläne laufen in Serverzeit. Zeitzone unter [Uhrzeit](#uhrzeit) einstellen |
 | Einstellungen lassen sich nicht speichern | Die Meldung nennt das Feld. Leer = Standardwert; Uhrzeiten als HH:MM, Server-Adresse vollständig mit `https://` und Port |
 | Verteilung bleibt auf „wartet“ | Rechner aus/nicht erreichbar; läuft automatisch weiter, „Erneut versuchen“ für sofort |
 | Backup-Warnung „VSS-Writer nicht nutzbar“ | `vssadmin list writers` prüfen (Writer in Fehlerzustand → Dienst neu starten); Schattenkopie-Speicher prüfen (`vssadmin list shadowstorage`) |
@@ -855,7 +865,9 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 | Agent dauerhaft offline | Dienst `BastionAgent` läuft? `C:\ProgramData\Bastion\agent.log` lesen |
 | Server startet nicht | `<data>\server.log` lesen |
 
-Protokolle:
+**Diagnosedaten:** **Verwaltung → Updates und Wartung → Diagnosedaten herunterladen** packt die Protokolle des Servers und der verbundenen Agents, Einstellungen, Zustand der Systeme und fehlgeschlagene Vorgänge in eine ZIP-Datei. Das geht ohne Internet, die Datei lässt sich auf einem USB-Stick mitnehmen. Passwörter, Schlüssel und Inhalte von Backups sind nicht dabei. Benutzer heißen darin `Benutzer-1`, `Benutzer-2` und so weiter, in allen Dateien gleich, auch in E-Mail-Adressen und Pfaden wie `C:\Users\…`. Namen von Rechnern, VMs und Ordnern sowie IP-Adressen sind enthalten. Von Agents, die offline oder zu alt sind, fehlt das Protokoll, `agents/LIESMICH.txt` in der ZIP-Datei nennt sie.
+
+Protokolle von Hand:
 - Server: `<data>\server.log`
 - Agent: `C:\ProgramData\Bastion\agent.log`
 - Rettungssystem: Protokoll des Auftrags in der Weboberfläche

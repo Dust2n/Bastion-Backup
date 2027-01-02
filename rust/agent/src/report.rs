@@ -125,6 +125,21 @@ impl Log {
         }
         let _ = f.write_all(dated(text).as_bytes());
     }
+
+    /// Die letzten ganzen Zeilen, zusammen höchstens `max` Bytes, auch aus der
+    /// vorigen Datei.
+    pub fn tail(&self, max: usize) -> String {
+        let Some(path) = lock(&self.0).file.as_ref().map(|f| f.0.clone()) else { return String::new() };
+        let mut all = vec![];
+        for p in [format!("{}.1", path.display()).into(), path] {
+            all.extend(fs::read(p).unwrap_or_default());
+        }
+        let mut end = &all[all.len().saturating_sub(max)..];
+        if end.len() < all.len() {
+            end = end.iter().position(|b| *b == b'\n').map_or(end, |i| &end[i + 1..]);
+        }
+        String::from_utf8_lossy(end).into_owned()
+    }
 }
 
 #[derive(Default)]
@@ -199,4 +214,23 @@ impl Report {
 #[macro_export]
 macro_rules! say {
     ($rep:expr, $($a:tt)*) => { $rep.log(format!($($a)*)) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn end_of_log() {
+        let dir = std::env::temp_dir().join(format!("bastion-log-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("agent.log");
+        fs::write(dir.join("agent.log.1"), "alt eins\nalt zwei\n").unwrap();
+        fs::write(&file, "neu drei\n").unwrap();
+        let log = Log::new(Some(&file), false);
+        assert_eq!(log.tail(100), "alt eins\nalt zwei\nneu drei\n");
+        assert_eq!(log.tail(20), "alt zwei\nneu drei\n");
+        assert_eq!(Log::new(None, false).tail(20), "");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

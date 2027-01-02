@@ -555,7 +555,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Anzeige und Rechte eines Auditors",
     "viewer",
     async ({ p, click, page, sent }) => {
-      await click("1 Meldung ansehen");
+      await click("1 neue Meldung ansehen");
       await p.locator(".alerts", { hasText: "1 Backup fehl" }).waitFor();
       await page("Übersicht");
       await p.getByText("8 erfolgreich").waitFor();
@@ -590,6 +590,113 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.locator("[name=password]").waitFor();
       sent("POST logout", {});
     },
+  );
+  const clock = {
+    now: 1798891200,
+    zone: "Etc/UTC",
+    zones: ["Etc/UTC", "Europe/Berlin"],
+    ntp: true,
+    synchronized: true,
+    own_servers: true,
+    servers: [],
+    source: "ntp.ubuntu.com",
+    standard: "ntp.ubuntu.com",
+  };
+  flow(
+    "Zeitzone, NTP-Server und Uhrzeit einstellen",
+    "super",
+    async ({ p, page, said, sent }) => {
+      await page("Verwaltung/Allgemein");
+      const block = p.locator(".block", {
+        has: p.getByRole("heading", { name: "Uhrzeit", exact: true }),
+      });
+      const save = () =>
+        block.getByRole("button", { name: "Speichern" }).click();
+      await block.getByText("Abgeglichen mit ntp.ubuntu.com").waitFor();
+      await block.getByLabel("Zeitzone").selectOption("Europe/Berlin");
+      await block.getByLabel("NTP-Server").fill("10.0.0.1, dc1.firma.example");
+      await save();
+      await said("Uhrzeit gespeichert");
+      sent("PUT clock", {
+        zone: "Europe/Berlin",
+        ntp: true,
+        servers: ["10.0.0.1", "dc1.firma.example"],
+        time: "",
+      });
+      await block.getByLabel(/automatisch abgleichen/).uncheck();
+      assert.equal(await block.getByLabel("NTP-Server").count(), 0);
+      await block.getByLabel("Datum und Uhrzeit").fill("2027-01-02T14:05");
+      await save();
+      await p.waitForFunction(
+        () => !document.querySelector("input[type=datetime-local]"),
+      );
+      sent("PUT clock", {
+        zone: "Etc/UTC",
+        ntp: false,
+        servers: [],
+        time: "2027-01-02T14:05",
+      });
+    },
+    { clock },
+  );
+  flow(
+    "Uhrzeit ohne Recht zum Einstellen",
+    "admin",
+    async ({ p, page }) => {
+      await page("Verwaltung/Allgemein");
+      await p.getByText("Noch nicht abgeglichen").waitFor();
+      assert.equal(await p.getByLabel("NTP-Server").count(), 0);
+    },
+    { clock: { ...clock, synchronized: false } },
+  );
+  const seen = {
+    dashboard: { ...answers.dashboard, last_failed: 100, warnings: ["Alt"] },
+  };
+  flow(
+    "Die Glocke zählt nur Meldungen, die noch niemand angesehen hat",
+    "admin",
+    async ({ p, click, page }) => {
+      const bell = (name) => p.getByRole("button", { name, exact: true });
+      const again = async (change) => {
+        Object.assign(seen.dashboard, change);
+        await page("Übersicht");
+        await p.reload();
+        await p.locator(".dashboard").waitFor();
+      };
+      await bell("2 neue Meldungen ansehen").click();
+      await p.locator(".alerts", { hasText: "Alt" }).waitFor();
+      await page("Übersicht");
+      await bell("Meldungen ansehen").waitFor();
+      // Noch ein Fehlschlag: dieselbe Zeile, aber neu
+      await again({ failed24: 2, last_failed: 200 });
+      await bell("1 neue Meldung ansehen").click();
+      await p.locator(".alerts", { hasText: "2 Backups fehl" }).waitFor();
+      await again({});
+      await bell("Meldungen ansehen").waitFor();
+      // Erledigt und später wieder da, das zählt wieder
+      await again({ warnings: [] });
+      await bell("Meldungen ansehen").waitFor();
+      await again({ warnings: ["Alt"] });
+      await bell("1 neue Meldung ansehen").waitFor();
+      // Ein anderer Benutzer hat noch nichts gesehen
+      await p.evaluate(() => {
+        for (const k of Object.keys(localStorage))
+          if (k.startsWith("seenAlerts:")) {
+            localStorage["seenAlerts:andere"] = localStorage[k];
+            delete localStorage[k];
+          }
+      });
+      await again({});
+      await bell("2 neue Meldungen ansehen").waitFor();
+      // Alles erledigt: keine Glocke
+      await again({ failed24: 0, warnings: [] });
+      await p.getByText("Prüfer").waitFor();
+      assert.equal(
+        await p.getByRole("button", { name: /ansehen$/ }).count(),
+        0,
+      );
+    },
+    seen,
   );
   flow(
     "Älterer Server ohne Messwerte",
@@ -1347,6 +1454,23 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await said("Export gestartet");
       sent("POST snapshots/s1/export", {
         passphrase: secret,
+        open: false,
+        volume: "VM-A",
+        folder: "/mnt/usb",
+      });
+      await p.getByRole("button", { name: /^Aktionen linux1/ }).click();
+      await p.getByRole("menuitem", { name: "Exportieren" }).click();
+      await p.getByLabel("Umfang").selectOption("VM-A");
+      await p.locator("dialog").getByLabel("Ziel").selectOption("folder");
+      await p.locator("[name=folder]").fill("/mnt/usb");
+      await p.getByLabel("Mit Passwort schützen").uncheck();
+      await p.getByText("kann alle Daten darin lesen").waitFor();
+      assert.equal(await p.locator("[name=password]").count(), 0);
+      await click("Exportieren");
+      await said("Export gestartet");
+      sent("POST snapshots/s1/export", {
+        passphrase: "",
+        open: true,
         volume: "VM-A",
         folder: "/mnt/usb",
       });
@@ -1748,6 +1872,60 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
               { name: "nas", type: "NFS", free: 2e12 },
             ],
           },
+        },
+      ],
+    },
+  );
+  flow(
+    "Importiertes Backup: neue Maschine mit Netzwerk, ohne Ersetzen",
+    "admin",
+    async ({ p, click, said, page, sent }) => {
+      await page("Backups");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog"),
+        next = dialog.getByRole("button", { name: "Weiter" });
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      const replace = dialog.getByRole("button", {
+        name: /^Original ersetzen/,
+      });
+      assert.ok(await replace.isDisabled());
+      await replace.getByText("Bei importierten Backups").waitFor();
+      await dialog.getByRole("button", { name: /^Neue Maschine/ }).click();
+      await dialog
+        .locator("label", { hasText: /^Netzwerk(?! während)/ })
+        .locator("select")
+        .selectOption("LAN");
+      await next.click();
+      await click("Wiederherstellung starten");
+      await said("Wiederherstellung eingereiht");
+      sent("POST snapshots/s1/restore-vm", {
+        agent_id: "9",
+        restore_mode: "new",
+        name: "linux1-restore",
+        network: "LAN",
+        start: true,
+        recovery_switch: "LAN",
+        recovery_vlan: 0,
+        cpus: 4,
+        memory_mib: 8192,
+        volume: "",
+      });
+    },
+    {
+      snapshots: [{ ...snapshot, imported: "Acronis" }],
+      "vm-targets": [
+        {
+          agent_id: "9",
+          hostname: "hv",
+          online: true,
+          target: { kind: "hyperv", image_vm: true, switches: ["LAN"] },
         },
       ],
     },
@@ -2205,6 +2383,12 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       passphrase: "nur-ein-Test-1234",
       time: "02:00",
     });
+    assert.equal(
+      await p
+        .getByRole("link", { name: "Diagnosedaten herunterladen" })
+        .getAttribute("href"),
+      "/api/diagnose",
+    );
     await click("Jetzt bereinigen");
     await said("Bereinigung gestartet");
     sent("POST maintenance/gc");

@@ -39,6 +39,8 @@ pub fn dashboard(s: &App, _: &Req, _: &User) -> Reply {
     let (agents, online) = two("SELECT COUNT(*),COALESCE(SUM(last_seen>?),0) FROM agents WHERE removed=0 AND imported=0", t - ONLINE)?;
     let sql = "SELECT COALESCE(SUM(status='success'),0),COALESCE(SUM(status='failed'),0) FROM jobs WHERE type='backup' AND finished>?";
     let (good, failed) = two(sql, t - 86400)?;
+    // Daran erkennt die Oberfläche, ob seit dem letzten Blick eines dazukam
+    let latest: Option<i64> = s.db.get("SELECT MAX(finished) FROM jobs WHERE type='backup' AND status='failed'", [])?.flatten();
     let sql = "SELECT COALESCE(SUM(status IN ('running','waiting')),0),COALESCE(SUM(status='queued'),0) FROM jobs WHERE id>? AND status IN ('queued','running','waiting')";
     let (running, queued) = two(sql, 0)?;
     let (snapshots, logical) = two("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM snapshots WHERE deleted=? ", 0)?;
@@ -56,7 +58,7 @@ pub fn dashboard(s: &App, _: &Req, _: &User) -> Reply {
         Ok(json!({"id": r.get::<_, String>(0)?, "hostname": r.get::<_, String>(1)?, "last_seen": r.get::<_, i64>(2)?, "last_backup": r.get::<_, i64>(3)?}))
     })?;
     json(&json!({"systems_total": agents + guests, "last_backup_finished": finished, "server_name": hostname(),
-        "agents": agents, "online": online, "ok24": good, "failed24": failed, "running": running, "queued": queued,
+        "agents": agents, "online": online, "ok24": good, "failed24": failed, "last_failed": latest, "running": running, "queued": queued,
         "snapshots": snapshots, "logical_bytes": logical, "repo": parsed(&s.db.setting("repo_stats", "{}")),
         "scrub": parsed(&s.db.setting("scrub_result", "null")), "problems": problems, "stale_days": limits.stale_days, "laptop_days": limits.laptop_days, "warnings": warnings(s)?,
         "recent": crate::jobs::query(s, "", &[], 12)?}))
@@ -78,7 +80,7 @@ fn warnings(s: &Server) -> Result<Vec<String>> {
     }
     out.extend(lock(&s.disk_problems).iter().cloned());
     if ZonedDateTime::now().offset().seconds() == 0 && ZonedDateTime::now().strftime("%Z").to_string() == "UTC" {
-        out.push("Die Uhr des Servers steht auf UTC. Zeitpläne laufen in Serverzeit, ein Backup um 22:00 startet in Deutschland also erst um 23:00 bzw. 24:00 Uhr. Zeitzone einstellen: sudo timedatectl set-timezone Europe/Berlin, danach den Dienst neu starten.".into());
+        out.push("Die Uhr des Servers steht auf UTC. Zeitpläne laufen in Serverzeit, ein Backup um 22:00 startet in Deutschland also erst um 23:00 bzw. 24:00 Uhr. Unter Verwaltung → Allgemein die Zeitzone einstellen.".into());
     }
     if s.db.setting("dr_passphrase", "").is_empty() {
         out.push("Das Server-Backup ist nicht eingerichtet. Ohne es lassen sich die Backups nach dem Verlust des Servers nicht wiederherstellen (Schlüssel, Datenbank). Unter Verwaltung → Updates und Wartung eine Passphrase festlegen.".into());
@@ -172,6 +174,10 @@ fn calendar(s: &Server, t: &ZonedDateTime) -> Result<Value> {
 // ---------- Speicherorte ----------
 
 pub fn storages(s: &App, _: &Req, _: &User) -> Reply {
+    json(&storage_list(s)?)
+}
+
+pub fn storage_list(s: &Server) -> Result<Value> {
     let mut out = vec![];
     for x in s.storages()? {
         let stats = parsed(&s.db.setting(&format!("storage_stats:{}", x.id), "{}"));
@@ -194,7 +200,7 @@ pub fn storages(s: &App, _: &Req, _: &User) -> Reply {
         }
         out.push(row);
     }
-    json(&out)
+    Ok(json!(out))
 }
 
 pub fn storage_create(s: &App, r: &Req, u: &User) -> Reply {
@@ -543,6 +549,10 @@ fn check_url(label: &str, v: &str) -> Result<()> {
 }
 
 pub fn settings(s: &App, _: &Req, _: &User) -> Reply {
+    json(&settings_list(s))
+}
+
+pub fn settings_list(s: &Server) -> Value {
     let mut out: serde_json::Map<_, _> = SETTINGS.iter().map(|(k, ..)| ((*k).to_owned(), json!(s.db.setting(k, "")))).collect();
     let set = if s.db.setting("smtp_pass", "").is_empty() { "" } else { "1" };
     for (k, v) in [
@@ -553,7 +563,7 @@ pub fn settings(s: &App, _: &Req, _: &User) -> Reply {
     ] {
         out.insert(k.into(), json!(v));
     }
-    json(&out)
+    Value::Object(out)
 }
 
 pub fn settings_save(s: &App, r: &Req, u: &User) -> Reply {

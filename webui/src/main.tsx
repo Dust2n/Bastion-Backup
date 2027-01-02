@@ -31,7 +31,7 @@ import Admin, {
   ProtectionDialog,
   UserDialog,
 } from "./Admin";
-import { alerts } from "./Alerts";
+import { useAlerts } from "./Alerts";
 import { allowed, ApiError, login, server, useBastion } from "./api";
 import {
   AppContext,
@@ -272,7 +272,10 @@ function App() {
   useEffect(() => {
     if (searching) manual().then(know, () => {});
   }, [searching]);
-  const count = d ? alerts(d).filter((a) => a.tone !== "off").length : 0;
+  const { total, fresh: count } = useAlerts(
+    d,
+    place.page === "Verwaltung" && place.tab === "Zu erledigen",
+  );
   useEffect(() => {
     document.title = d
       ? (count ? `(${count}) ` : "") + place.page + " · Bastion Backup"
@@ -535,17 +538,19 @@ function App() {
             </div>
             <div>
               <Latest />
-              {tab !== "Zu erledigen" && count > 0 && (
+              {tab !== "Zu erledigen" && total > 0 && (
                 <button
                   aria-label={
-                    count === 1
-                      ? "1 Meldung ansehen"
-                      : count + " Meldungen ansehen"
+                    !count
+                      ? "Meldungen ansehen"
+                      : count === 1
+                        ? "1 neue Meldung ansehen"
+                        : count + " neue Meldungen ansehen"
                   }
                   onClick={() => go("Verwaltung", "Zu erledigen")}
                 >
                   <Bell />
-                  <span className="count">{count}</span>
+                  {count > 0 && <span className="count">{count}</span>}
                 </button>
               )}
               <button

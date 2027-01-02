@@ -204,7 +204,9 @@ pub fn check_mode(s: &Server, snap: &Snapshot, mode: &str, network: &str, keep_m
         "test" => ensure!(network.is_empty() && !keep_mac, "Test nur ohne Netzwerk und ohne Original-MAC"),
         "new" => {
             ensure!(!keep_mac, "Neue Maschine benötigt neue MAC-Adressen");
-            ensure!(network.is_empty() || (image && snap.imported.is_empty()), "Kopie vor dem Verbinden im Gast einrichten");
+            // Bei einem Systemabbild, auch einem importierten, gibt das
+            // Rettungssystem dem Agent darin eine eigene Kennung
+            ensure!(network.is_empty() || image, "Kopie vor dem Verbinden im Gast einrichten");
         }
         // In der Sicherung eines Hosts steckt die Identität des Gastes selbst
         "replace" if image => {

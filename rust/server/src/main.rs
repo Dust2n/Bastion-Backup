@@ -5,14 +5,17 @@ mod logfile;
 
 mod admin;
 mod agents;
+mod anonym;
 mod auth;
 mod boottest;
 mod certificate;
 mod checks;
+mod clock;
 mod clones;
 mod cron;
 mod db;
 mod deletion;
+mod diagnose;
 mod directory;
 mod disks;
 mod events;
@@ -215,6 +218,8 @@ fn routes(s: App) -> Router {
         .route("/api/users", a(M::GET, Admin, admin::users).merge(a(M::POST, Admin, admin::user_create)))
         .route("/api/users/{id}", a(M::DELETE, Admin, admin::user_delete).merge(a(M::PUT, Super, admin::user_role)))
         .route("/api/audit", a(M::GET, Admin, admin::audit))
+        .route("/api/clock", a(M::GET, Admin, clock::show).merge(a(M::PUT, Super, clock::save)))
+        .route("/api/diagnose", a(M::GET, Admin, diagnose::fetch))
         .route("/api/maintenance/gc", a(M::POST, Admin, admin::run_clean))
         .route("/api/maintenance/scrub", a(M::POST, Admin, admin::run_scrub))
         .fallback(http::web)

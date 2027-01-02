@@ -97,7 +97,12 @@ def main():
     assert name == "tief.zip" and got == {k.removeprefix("ordner/"): v for k, v in want.items() if k.startswith("ordner/tief/")}
     p.step("Geblättert, gesucht, einzelne Dateien und Ordner heruntergeladen")
 
-    refused(400, s, "POST", f"{of}/export", {"passphrase": "kurz"})
+    for bad in ({"passphrase": "kurz"}, {}, {"passphrase": KEY, "open": True}):
+        refused(400, s, "POST", f"{of}/export", bad)
+    offen = fetch(s, s.call("POST", f"{of}/export", {"open": True})["url"])[1]
+    with open(f"{root}/offen.bastion", "wb") as f:
+        f.write(offen)
+    p.sh(go_agent, "check-file", f"{root}/offen.bastion")
     url = s.call("POST", f"{of}/export", {"passphrase": KEY})["url"]
     name, export = fetch(s, url)
     refused(404, s, "GET", url)
@@ -122,6 +127,7 @@ def main():
     other, r = new_server("neu", server)
     send(r, "?check", from_go, 400, {"X-Bastion-Passphrase": base64.b64encode(b"falsches Passwort").decode()})
     assert send(r, "?check", from_go[:100000])["snapshot_id"] == snap
+    assert send(r, "?check", offen[:100000], head={"X-Bastion-Passphrase": ""})["snapshot_id"] == snap
     assert "unvollständig" in send(r, "", from_go[:-1000], 400)
     assert r.get("/api/snapshots") == []
     j = send(r, "", from_go)["job_id"]

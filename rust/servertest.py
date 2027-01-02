@@ -7,7 +7,7 @@ ORDNER darf es noch nicht geben. Der Test legt darin alles an und beendet
 nur Programme, die er selbst gestartet hat. Mit GO-SERVER öffnet danach auch
 der Go-Server denselben Datenordner und umgekehrt.
 """
-import email.policy, json, os, shutil, signal, socketserver, sqlite3, subprocess, threading, time
+import email.policy, io, json, os, shutil, signal, socketserver, sqlite3, subprocess, threading, time, zipfile
 
 from hilfen import *
 
@@ -45,6 +45,46 @@ class Mail(socketserver.StreamRequestHandler):
                 return
 
 
+def diagnose(s, a):
+    """Die Diagnosedaten sind vollständig und verraten keine Geheimnisse."""
+    monitor, share = "geheimer-monitor-code", "geheimes-freigabe-passwort"
+    s.call("PUT", "/api/settings", {"monitor_token": monitor})
+    sql("INSERT INTO jobs(id,agent_id,plan_id,type,status,params,message,log,created,created_by) VALUES(7777,?,0,'import_image','failed',?,'ging nicht',?,?,'Erika.Muster')",
+        a["id"], json.dumps({"path": "C:\\Users\\paulpanzer\\x", "share_user": "FIRMA\\svc-import", "share_password": share, "then_vm": {"token": share}}),
+        "Zeile im Protokoll von erika.muster an heinz@firma.example", int(time.time()))
+    refused(401, p.Server(), "POST", "/api/login", {"name": "tippfehler-person", "password": "falsch"})
+    begin = time.time()
+    z = zipfile.ZipFile(io.BytesIO(s.call("GET", "/api/diagnose", raw=True)))
+    assert time.time() - begin < 15, "Diagnosedaten dauern zu lange"
+    assert z.testzip() is None
+    got = {n: z.read(n).decode(errors="replace") for n in z.namelist()}
+    for name in ("LIESMICH.txt", "journal.txt", "kernel.txt", "agents/LIESMICH.txt"):
+        assert name in got, sorted(got)
+    assert "Bastion-Server läuft" in got["server.log"] or "läuft auf" in got["server.log"], got["server.log"][:500]
+    assert a["version"] in got["server.txt"] or "Bastion-Server" in got["server.txt"]
+    log = got[f"agents/{a['hostname']}-{a['id'][:8]}.log"]
+    assert len(log.splitlines()) >= 1, log
+    for name in [n for n in got if n.endswith(".json")]:
+        assert "error" not in json.loads(got[name]), (name, got[name][:300])
+    assert json.loads(got["systeme.json"])["agents"][0]["id"] == a["id"]
+    job = got["vorgaenge/7777-import_image-failed.txt"]
+    assert "ging nicht" in job and "Zeile im Protokoll" in job, job
+    for secret in (monitor, share, p.first_password(), "erika", "paulpanzer", "svc-import", "heinz", "tippfehler"):
+        assert not [n for n, text in got.items() if secret.lower() in (n + text).lower()], f"{secret} in den Diagnosedaten"
+    made = next(j for j in json.loads(got["vorgaenge.json"]) if j["id"] == 7777)["created_by"]
+    assert made.startswith("Benutzer-") and f"Zeile im Protokoll von {made} an Benutzer-" in job, (made, job)
+    assert "admin: login" in got["server.log"]
+    refused(401, p.Server(), "GET", "/api/diagnose")
+    # Nur lesen und Abgelehntes: Der Test soll die Uhr dieses Rechners nicht verstellen
+    c = s.get("/api/clock")
+    assert abs(c["now"] - time.time()) < 5 and c["zone"], c
+    for bad in ({"servers": ["a b"]}, {"servers": ["a\nFallbackNTP=x"]}, {"zone": "Mond/Krater", "ntp": c.get("ntp", True)}):
+        refused(400, s, "PUT", "/api/clock", {"zone": c["zone"], "ntp": c.get("ntp", True), **bad})
+    sql("DELETE FROM jobs WHERE id=7777")
+    s.call("PUT", "/api/settings", {"monitor_token": ""})
+    p.step(f"Diagnosedaten: {len(got)} Dateien, Protokoll des Agents dabei, keine Geheimnisse, Benutzer nur als Platzhalter")
+
+
 def main():
     p.make_data()
     srv = start_server()
@@ -77,6 +117,7 @@ def main():
     assert s.call("POST", f"/api/agents/{a['id']}/browse", {"path": p.SRC})["entries"] == folder["entries"]
     refused(403, s, "POST", f"/api/agents/{a['id']}/browse", {"path": p.SRC}, head={"X-Bastion": "0"})
     refused(400, s, "POST", f"/api/agents/{a['id']}/browse", {"path": p.SRC, "share_user": "x", "share_password": "y"})
+    diagnose(s, a)
     plan = {"name": "Test", "kind": "files", "paths": [p.SRC], "schedule": "0 3 * * *", "keep_last": 9, "enabled": True,
             "use_snapshot": False, "storage_id": store, "targets": ["agent:" + a["id"]]}
     refused(400, s, "POST", "/api/plans", {**plan, "schedule": "0 25 * * *"})
@@ -349,6 +390,8 @@ def main():
     stale = lambda: [x["id"] for x in s.get("/api/dashboard")["problems"]]
     alarm = lambda: nobody.call("GET", "/api/monitor", None, {"Authorization": "Bearer monitor:" + token})["problems"]
     failed = lambda: s.get("/api/dashboard")["failed24"]
+    newest_failed = sql("SELECT MAX(finished) FROM jobs WHERE type='backup' AND status='failed'")[0][0]
+    assert s.get("/api/dashboard")["last_failed"] == newest_failed
 
     def away(days, backup):
         """So lange her sind letzte Meldung und letztes Backup."""

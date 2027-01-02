@@ -191,6 +191,8 @@ export type Snapshot = {
   verify_msg?: string;
   // Vorher löscht niemand diese Sicherung
   locked_until?: number;
+  // Woher ein übernommenes Backup stammt, sonst leer
+  imported?: string;
   // Name der VM in einem Host-Backup
   volume?: string;
   // Alle VMs in einem Host-Backup
@@ -357,6 +359,21 @@ export type Notice = { id: string; hostname: string } & (
   | { kind: "unsplit"; time: number; ips?: string[] | null }
   | { kind: "vmware_cert"; address: string; thumbprint: string }
 );
+// Uhr des Servers
+export type Clock = {
+  now: number;
+  zone: string;
+  zones: string[];
+  ntp?: boolean;
+  synchronized?: boolean;
+  // Lassen sich die Zeitserver hier einstellen?
+  own_servers?: boolean;
+  servers?: string[];
+  // Von wem die Zeit gerade kommt
+  source?: string;
+  standard?: string;
+  error?: string;
+};
 // Bereiche, die nur bestimmte Seiten brauchen und dort nachgeladen werden
 export type Extra = {
   history?: Job[];
@@ -390,6 +407,8 @@ export type Data = Extra & {
     server_name?: string;
     ok24?: number;
     failed24?: number;
+    // Zeitpunkt des jüngsten Fehlschlags
+    last_failed?: number | null;
     problems?: { id: string; hostname: string; last_backup: number }[] | null;
     stale_days?: number;
     laptop_days?: number;
