@@ -8,7 +8,7 @@ use crate::say;
 use crate::system::{self, quiet};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bastion_windows::net::{self, Letter};
-use bastion_windows::{file, system as win};
+use bastion_windows::{file, service, system as win};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -21,6 +21,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 const MIB: i64 = 1 << 20;
+const SERVICE: &str = "MMS";
 
 /// Ort mit Archiven oder ein Archiv, mit den Zugangsdaten dafür.
 #[derive(Deserialize, Default, Clone)]
@@ -143,6 +144,18 @@ struct Disk {
 
 struct Tool(PathBuf);
 
+/// Über ihn liest `acrocmd` jedes Archiv. Ohne ihn nennt es nur einen
+/// Verbindungsfehler.
+fn service_up(name: &str) -> Result<()> {
+    // Kennt Windows den Dienst nicht, meldet sich `acrocmd` selbst
+    ensure!(
+        service::running(name).unwrap_or(true),
+        "Der Dienst „Acronis Managed Machine Service“ ({name}) läuft auf {} nicht. Bitte dort in der Windows-Diensteverwaltung (services.msc) starten und den Vorgang wiederholen",
+        win::hostname()
+    );
+    Ok(())
+}
+
 /// Interne Angaben, die niemandem helfen.
 fn noise(l: &str) -> bool {
     const START: [&str; 10] = ["$module", "CommandID", "Tol::", "Fehler:", "Error:", "code =", "FailCount", "`anonymous", "Total time", ""];
@@ -156,9 +169,11 @@ impl Tool {
     fn find() -> Result<Self> {
         let dirs = [std::env::var("ProgramFiles").unwrap_or_default(), "C:\\Program Files".into()];
         let all = dirs.iter().map(|d| Path::new(d).join("Acronis\\CommandLineTool\\acrocmd.exe"));
-        Ok(Self(all.into_iter().find(|p| p.is_absolute() && p.exists()).context(
+        let tool = Self(all.into_iter().find(|p| p.is_absolute() && p.exists()).context(
             "auf diesem Rechner ist kein Acronis-Agent mit Kommandozeilenwerkzeug (acrocmd.exe) installiert: für den Import von .tibx-Archiven einen Rechner mit Acronis Cyber Protect und Bastion-Agent wählen",
-        )?))
+        )?);
+        service_up(SERVICE)?;
+        Ok(tool)
     }
 
     fn run(&self, what: &[&str], args: &[String]) -> Result<String> {
@@ -199,6 +214,8 @@ impl Tool {
         if status.success() {
             return Ok(text);
         }
+        // Er kann auch mitten im Vorgang ausfallen
+        service_up(SERVICE)?;
         let lines: Vec<_> = text.lines().chain(more.lines()).map(str::trim).filter(|l| !noise(l)).take(4).collect();
         let why = if lines.is_empty() { status.to_string() } else { lines.join(" · ") };
         bail!("acrocmd {}: {why}", what.join(" "))
@@ -627,6 +644,12 @@ mod tests {
         assert_eq!(parse_size("78,85 GB"), (78.85 * f64::from(1 << 30)) as i64);
         assert_eq!(parse_time("22.12.2026 14:05:00"), parse_time("12/22/2026 2:05:00 PM"));
         assert_eq!(parse_time("gestern"), 0);
+    }
+
+    #[test]
+    fn names_a_stopped_service() {
+        assert!(service_up("EventLog").is_ok());
+        assert!(service_up("bastion-gibt-es-nicht").is_ok());
     }
 
     #[test]
