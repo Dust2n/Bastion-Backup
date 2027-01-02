@@ -360,6 +360,8 @@ struct Writer {
     tables: Vec<u32>,
     /// Da ging zuletzt etwas an den Host.
     sent: Instant,
+    /// Warum die Verbindung in einer Pause abriss
+    lost: Option<anyhow::Error>,
 }
 
 fn head(size: u64, tables: u64) -> Vec<u8> {
@@ -405,8 +407,10 @@ impl Import {
         spawn(move || {
             while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(quiet / 2) {
                 let mut w = lock(&w1);
-                // Ein Fehler zeigt sich beim nächsten Stück
-                if w.sent.elapsed() >= quiet && w.beat().is_err() {
+                if w.sent.elapsed() >= quiet
+                    && let Err(e) = w.beat()
+                {
+                    w.lost = Some(e);
                     return;
                 }
             }
@@ -420,7 +424,8 @@ impl Writer {
         let size = size.next_multiple_of(1024);
         let count = size.div_ceil(GRAIN * TABLE) as usize;
         let pipe = Pipe::new(send);
-        let mut i = Self { pipe, moved, size, grain: (0, vec![]), pos: 0, table: vec![], tables: vec![0; count], sent: Instant::now() };
+        let mut i =
+            Self { pipe, moved, size, grain: (0, vec![]), pos: 0, table: vec![], tables: vec![0; count], sent: Instant::now(), lost: None };
         let mut h = head(size, u64::MAX);
         let text = format!(
             "# Disk DescriptorFile\nversion=1\nCID=fffffffe\nparentCID=ffffffff\ncreateType=\"streamOptimized\"\n\
@@ -434,6 +439,9 @@ impl Writer {
     }
 
     fn send(&mut self, b: Vec<u8>) -> Result<()> {
+        if let Some(e) = self.lost.take() {
+            return Err(e);
+        }
         self.pos += b.len() as u64;
         self.moved.fetch_add(b.len() as u64, Relaxed);
         self.pipe.send(b)?;
@@ -651,6 +659,20 @@ mod tests {
         let w = Import::new(1 << 20, Arc::default(), broken).unwrap();
         drop(lock(&w.w).pipe.out.take());
         assert!(lock(&w.w).finish().is_err());
+
+        // Reißt die Verbindung in einer Pause ab, geht die Ursache nicht verloren
+        let broken = |_r: Box<dyn Read + Send>| {
+            sleep(Duration::from_millis(50));
+            bail!("Host ist weg")
+        };
+        let w = Import::with(1 << 20, Arc::default(), Duration::from_millis(10), broken).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while lock(&w.w).lost.is_none() {
+            assert!(Instant::now() < end);
+            sleep(Duration::from_millis(5));
+        }
+        let e = Box::new(w).close().unwrap_err();
+        assert!(format!("{e:#}").ends_with("Host ist weg"), "{e:#}");
     }
 
     /// Kommt länger nichts, hört der Host trotzdem etwas, und die Platte
