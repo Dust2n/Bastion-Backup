@@ -113,7 +113,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
   });
   flow("Übersicht", "", async ({ p, click }) => {
     // Offene Punkte stehen nicht hier, die Glocke führt dorthin
-    const bell = p.getByRole("button", { name: "5 Meldungen ansehen" });
+    const bell = p.getByRole("button", { name: "5 neue Meldungen ansehen" });
     await bell.waitFor();
     assert.equal(await p.locator(".alerts").count(), 0);
     assert.equal(await p.locator(".disk").count(), 4);
@@ -133,6 +133,15 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     assert.equal(await p.locator(".alerts li").count(), 5);
     assert.equal(await bell.count(), 0);
     await click("Übersicht");
+    // Angesehen: Die Glocke bleibt, die Zahl ist weg, auch nach dem Neuladen
+    for (const reload of [false, true]) {
+      if (reload) await p.reload();
+      await p
+        .getByRole("button", { name: "Meldungen ansehen", exact: true })
+        .waitFor();
+      assert.equal(await p.locator("span.count").count(), 0);
+      assert.ok(!(await p.title()).startsWith("("));
+    }
     await p.locator(".dashboard").waitFor();
     await p.locator(".disk").first().click();
     await p.locator("dialog").getByText("/backup").waitFor();
@@ -191,7 +200,9 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       .click();
     assert.equal(await base(), wide);
     await p.keyboard.press("Escape");
-    await bell.click();
+    await p
+      .getByRole("button", { name: "Meldungen ansehen", exact: true })
+      .click();
     await click("Ein Löschantrag wartet auf Freigabe");
     await p.getByRole("tab", { name: "Freigaben", selected: true }).waitFor();
     await p.goBack();
@@ -558,7 +569,7 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
       dialog = p.locator("dialog");
     // Laptops melden sich erst nach ihrer Frist, die Meldung führt genau dorthin
     assert.equal(await p.getByText(/offline$/).count(), 0);
-    await click("5 Meldungen ansehen");
+    await click("5 neue Meldungen ansehen");
     await p.getByText("NB-132 war lange nicht verbunden").click();
     await rows.filter({ hasText: "NB-132" }).getByText("Offline").waitFor();
     assert.equal(await rows.count(), 1);

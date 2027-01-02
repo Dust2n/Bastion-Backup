@@ -75,6 +75,11 @@ def diagnose(s, a):
     assert made.startswith("Benutzer-") and f"Zeile im Protokoll von {made} an Benutzer-" in job, (made, job)
     assert "admin: login" in got["server.log"]
     refused(401, p.Server(), "GET", "/api/diagnose")
+    # Nur lesen und Abgelehntes: Der Test soll die Uhr dieses Rechners nicht verstellen
+    c = s.get("/api/clock")
+    assert abs(c["now"] - time.time()) < 5 and c["zone"], c
+    for bad in ({"servers": ["a b"]}, {"servers": ["a\nFallbackNTP=x"]}, {"zone": "Mond/Krater", "ntp": c.get("ntp", True)}):
+        refused(400, s, "PUT", "/api/clock", {"zone": c["zone"], "ntp": c.get("ntp", True), **bad})
     sql("DELETE FROM jobs WHERE id=7777")
     s.call("PUT", "/api/settings", {"monitor_token": ""})
     p.step(f"Diagnosedaten: {len(got)} Dateien, Protokoll des Agents dabei, keine Geheimnisse, Benutzer nur als Platzhalter")
@@ -385,6 +390,8 @@ def main():
     stale = lambda: [x["id"] for x in s.get("/api/dashboard")["problems"]]
     alarm = lambda: nobody.call("GET", "/api/monitor", None, {"Authorization": "Bearer monitor:" + token})["problems"]
     failed = lambda: s.get("/api/dashboard")["failed24"]
+    newest_failed = sql("SELECT MAX(finished) FROM jobs WHERE type='backup' AND status='failed'")[0][0]
+    assert s.get("/api/dashboard")["last_failed"] == newest_failed
 
     def away(days, backup):
         """So lange her sind letzte Meldung und letztes Backup."""

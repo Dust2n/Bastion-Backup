@@ -165,6 +165,7 @@ const events: Record<string, [string, string]> = {
     "Abschalten der Freigabe abgelehnt",
   ],
   approval_off_delete_withdrawn: ["Verwaltung", "Antrag zurückgezogen"],
+  clock: ["Verwaltung", "Uhrzeit eingestellt"],
   diagnose: ["Verwaltung", "Diagnosedaten heruntergeladen"],
   snapshot_export: ["Backup", "Backup exportiert"],
   snapshot_verify: ["Backup", "Prüfung gestartet"],

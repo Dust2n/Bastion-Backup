@@ -21,6 +21,7 @@ import {
   title,
   type Agent,
   type Certificate,
+  type Clock,
   type Data,
   type Detail,
   type Entry,
@@ -1089,6 +1090,31 @@ export function createActions(
         },
       }));
       return "Server-Backup simuliert";
+    },
+    async clock(): Promise<Clock> {
+      if (server) return request<Clock>("clock");
+      return {
+        now: now(),
+        zone: "Europe/Berlin",
+        zones: ["Europe/Berlin", "Europe/Vienna", "Europe/Zurich", "UTC"],
+        ntp: true,
+        synchronized: true,
+        own_servers: true,
+        servers: [],
+        source: "ntp.ubuntu.com",
+        standard: "ntp.ubuntu.com",
+      };
+    },
+    async setClock(wish: {
+      zone: string;
+      ntp: boolean;
+      servers: string[];
+      time: string;
+    }) {
+      if (!server) return "Demo · Uhrzeit gespeichert";
+      const { note } = await request<{ note?: string }>("clock", "PUT", wish);
+      await refresh();
+      return note ? "Gespeichert. " + note : "Uhrzeit gespeichert";
     },
     async maintenance(kind: "gc" | "scrub") {
       const text =

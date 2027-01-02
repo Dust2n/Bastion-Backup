@@ -643,7 +643,7 @@ Den Ablauf regelmäßig auf einer Test-VM durchspielen: `restore` in ein leeres 
 - Suche, Filter und Sortierung einer Liste stehen in der Adresse. Als Lesezeichen oder Link geöffnet, zeigt sie dieselbe Auswahl. Wer über das Menü zurückkommt, findet die Seite so vor, wie er sie verlassen hat. Ein zweiter Klick auf den Menüpunkt setzt sie zurück.
 - Gehen beim Verlassen einer Seite oder beim Schließen eines Fensters Eingaben verloren, fragt Bastion vorher nach.
 - Schrift und Abstände wachsen mit dem Fenster. Unter dem eigenen Namen oben rechts lassen sich **Anzeigegröße** und **Erscheinungsbild** (hell oder dunkel) fest wählen, jeweils für diesen Browser.
-- Unter **Verwaltung → Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache. Die Glocke oben zeigt auf jeder Seite, wie viele es sind, und führt dorthin.
+- Unter **Verwaltung → Zu erledigen** steht nur, was gerade nicht in Ordnung ist. Eine Meldung verschwindet mit ihrer Ursache. Die Glocke oben führt auf jeder Seite dorthin. Ihre Zahl zählt nur, was seit dem letzten Blick in die Liste dazugekommen ist, je Benutzer und Browser.
 - Ein System gilt als **Backup überfällig**, wenn das letzte Backup älter ist als unter **Verwaltung → Benachrichtigungen** eingestellt. Ein aktuelles Backup ist noch kein Beweis, dass es sich zurückspielen lässt. Dafür gibt es die [Restore-Prüfung](#10-restore-prüfung) und die [Tests](#wiederherstellungstest-je-system).
 
 ### Rollen
@@ -730,6 +730,16 @@ Einstellungen ohne Eintrag in der letzten Spalte fehlen in der Oberfläche. Ein 
 | `laptop_days` | 14 | Frist für [Laptops](#laptops) | Benachrichtigungen |
 | `pxe_*` | aus | PXE-Dienste | Rettungssysteme |
 | Server-Backup | 02:15 | [Passphrase und Uhrzeit](#einrichten-1) | Updates und Wartung |
+
+### Uhrzeit
+
+Unter **Verwaltung → Allgemein → Uhrzeit** stehen Uhrzeit, Zeitzone und Abgleich des Servers. Ein Super-Administrator stellt dort ein:
+
+- **Zeitzone:** Aufträge starten in dieser Zeit. Eine Änderung gilt sofort, ohne Neustart.
+- **NTP-Server:** eigene Zeitserver, zum Beispiel der Domänencontroller. Der Server braucht dafür UDP 123 nach außen. Bastion fragt jeden beim Speichern ab und nennt die, die nicht antworten. Leer gilt die Vorgabe des Betriebssystems.
+- **Datum und Uhrzeit von Hand:** nur bei ausgeschaltetem Abgleich. Solange Backups gegen Löschen gesperrt sind, lässt sich die Uhr insgesamt höchstens einen Tag vorstellen, sonst endeten die Sperrfristen.
+
+Voraussetzung ist `systemd-timesyncd`, bei Debian und Ubuntu der Standard. Gleicht `chrony` oder `ntpd` ab, gehören die Zeitserver in dessen Einstellungen.
 
 ---
 
@@ -844,7 +854,7 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 | Verteilung: „erreicht 172.16.50.10:8443 nicht“ | Firewall auf dem Server (eingehend TCP 8443; Ubuntu: `sudo ufw allow 8443/tcp`) oder im Netz |
 | Verteilung: „kann den Namen … nicht auflösen“ | Server-Adresse fehlt oder ist ein Name ohne DNS-Eintrag: unter **Verwaltung → Allgemein** die „Adresse für Agenten“ mit IP-Adresse oder DNS-Namen eintragen |
 | Backup bleibt auf „geplant“ | Der Auftrag nennt den Grund: Rechner offline, Grenze „Gleichzeitige Backups“ erreicht, Bereinigung oder Verschieben läuft. Steht nichts da, holt der Agent nicht ab: `agent.log` lesen |
-| Backup startet eine bzw. zwei Stunden zu spät | Server steht auf UTC; Zeitpläne laufen in Serverzeit. Linux: `sudo timedatectl set-timezone Europe/Berlin`, dann Dienst neu starten |
+| Backup startet eine bzw. zwei Stunden zu spät | Server steht auf UTC; Zeitpläne laufen in Serverzeit. Zeitzone unter [Uhrzeit](#uhrzeit) einstellen |
 | Einstellungen lassen sich nicht speichern | Die Meldung nennt das Feld. Leer = Standardwert; Uhrzeiten als HH:MM, Server-Adresse vollständig mit `https://` und Port |
 | Verteilung bleibt auf „wartet“ | Rechner aus/nicht erreichbar; läuft automatisch weiter, „Erneut versuchen“ für sofort |
 | Backup-Warnung „VSS-Writer nicht nutzbar“ | `vssadmin list writers` prüfen (Writer in Fehlerzustand → Dienst neu starten); Schattenkopie-Speicher prüfen (`vssadmin list shadowstorage`) |

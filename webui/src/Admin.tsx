@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Download, Trash2, UserCog } from "lucide-react";
 import { allowed, server } from "./api";
 import ServerUpdate from "./ServerUpdate";
@@ -14,6 +14,7 @@ import {
   type User,
   size,
   type Certificate,
+  type Clock,
   type Request,
 } from "./model";
 import {
@@ -210,6 +211,154 @@ const Block = ({ title, children }: { title: string; children: ReactNode }) => (
     {children}
   </section>
 );
+function ServerClock() {
+  const { act, can } = useApp();
+  const { busy, error, run } = useRun();
+  const [c, know] = useState<Clock>(),
+    [failed, fail] = useState(""),
+    [draft, edit] = useState<Partial<ReturnType<typeof stored>>>({});
+  const read = () => act.clock().then(know, (e: Error) => fail(e.message));
+  useEffect(() => {
+    void read();
+    const id = setInterval(() => void read(), 10000);
+    return () => clearInterval(id);
+  }, []);
+  const stored = (c?: Clock) => ({
+    zone: c?.zone ?? "",
+    ntp: c?.ntp ?? true,
+    servers: (c?.servers ?? []).join(" "),
+    time: "",
+  });
+  const old = stored(c),
+    now = { ...old, ...draft };
+  const changed = (Object.keys(old) as (keyof typeof old)[]).some(
+    (k) => now[k] !== old[k],
+  );
+  useGuard(() => changed, "page");
+  if (!c)
+    return (
+      <Block title="Uhrzeit">
+        {failed ? <Note tone="bad">{failed}</Note> : <p>Wird geladen …</p>}
+      </Block>
+    );
+  const time = new Date(c.now * 1000).toLocaleString("de-DE", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    ...(c.zone ? { timeZone: c.zone } : {}),
+  });
+  return (
+    <Block title="Uhrzeit">
+      <Facts
+        rows={[
+          ["Uhrzeit des Servers", time],
+          ["Zeitzone", c.zone || "Unbekannt"],
+          [
+            "Abgleich",
+            c.error ? (
+              "Unbekannt"
+            ) : !c.ntp ? (
+              <State tone="off">Aus</State>
+            ) : c.synchronized ? (
+              <State tone="ok">
+                {c.source ? "Abgeglichen mit " + c.source : "Abgeglichen"}
+              </State>
+            ) : (
+              <State tone="warn">Noch nicht abgeglichen</State>
+            ),
+          ],
+        ]}
+      />
+      {c.error && (
+        <Note>
+          Hier lässt sich die Uhr nicht einstellen, das geht nur im
+          Betriebssystem. {c.error}
+        </Note>
+      )}
+      {!c.error && can("super") && (
+        <form
+          className="settings"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(
+              () =>
+                act.setClock({
+                  zone: now.zone,
+                  ntp: now.ntp,
+                  servers: now.servers.split(/[\s,;]+/).filter(Boolean),
+                  time: now.ntp ? "" : now.time,
+                }),
+              () => {
+                edit({});
+                void read();
+              },
+            );
+          }}
+        >
+          <div className="grid">
+            <Field label="Zeitzone" hint="Aufträge starten in dieser Zeit.">
+              <select
+                value={now.zone}
+                onChange={(e) => edit({ ...draft, zone: e.target.value })}
+              >
+                {(c.zones.includes(c.zone)
+                  ? c.zones
+                  : [c.zone, ...c.zones]
+                ).map((z) => (
+                  <option key={z}>{z}</option>
+                ))}
+              </select>
+            </Field>
+            {now.ntp && c.own_servers && (
+              <Field
+                label="NTP-Server"
+                hint={
+                  "Mehrere mit Leerzeichen trennen. Leer: Vorgabe des Betriebssystems" +
+                  (c.standard ? ` (${c.standard.split(" ")[0]})` : "")
+                }
+              >
+                <input
+                  value={now.servers}
+                  spellCheck={false}
+                  onChange={(e) => edit({ ...draft, servers: e.target.value })}
+                />
+              </Field>
+            )}
+            {!now.ntp && (
+              <Field
+                label="Datum und Uhrzeit"
+                hint="Leer: unverändert. Ein Sprung nach vorn kann Aufträge sofort starten und meldet angemeldete Benutzer ab."
+              >
+                <input
+                  type="datetime-local"
+                  value={now.time}
+                  onChange={(e) => edit({ ...draft, time: e.target.value })}
+                />
+              </Field>
+            )}
+          </div>
+          <Check
+            checked={now.ntp}
+            onChange={(e) => edit({ ...draft, ntp: e.target.checked })}
+          >
+            Uhrzeit automatisch abgleichen (NTP)
+          </Check>
+          {now.ntp && !c.own_servers && (
+            <Note>
+              Die Zeitserver stehen auf diesem Server in den Einstellungen eines
+              anderen Dienstes, zum Beispiel chrony.
+            </Note>
+          )}
+          {error && <Note tone="bad">{error}</Note>}
+          <div className="actions left">
+            <button className="primary" disabled={busy || !changed}>
+              Speichern
+            </button>
+          </div>
+        </form>
+      )}
+    </Block>
+  );
+}
 function General() {
   const { d, can } = useApp();
   return (
@@ -281,6 +430,7 @@ function General() {
           />
         </Block>
       )}
+      {can("admin") && <ServerClock />}
       {can("admin") && (
         <Block title="Ausnahmen und Fristen">
           <Settings

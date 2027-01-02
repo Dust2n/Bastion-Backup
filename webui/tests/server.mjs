@@ -555,7 +555,7 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     "Anzeige und Rechte eines Auditors",
     "viewer",
     async ({ p, click, page, sent }) => {
-      await click("1 Meldung ansehen");
+      await click("1 neue Meldung ansehen");
       await p.locator(".alerts", { hasText: "1 Backup fehl" }).waitFor();
       await page("Übersicht");
       await p.getByText("8 erfolgreich").waitFor();
@@ -590,6 +590,113 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       await p.locator("[name=password]").waitFor();
       sent("POST logout", {});
     },
+  );
+  const clock = {
+    now: 1798891200,
+    zone: "Etc/UTC",
+    zones: ["Etc/UTC", "Europe/Berlin"],
+    ntp: true,
+    synchronized: true,
+    own_servers: true,
+    servers: [],
+    source: "ntp.ubuntu.com",
+    standard: "ntp.ubuntu.com",
+  };
+  flow(
+    "Zeitzone, NTP-Server und Uhrzeit einstellen",
+    "super",
+    async ({ p, page, said, sent }) => {
+      await page("Verwaltung/Allgemein");
+      const block = p.locator(".block", {
+        has: p.getByRole("heading", { name: "Uhrzeit", exact: true }),
+      });
+      const save = () =>
+        block.getByRole("button", { name: "Speichern" }).click();
+      await block.getByText("Abgeglichen mit ntp.ubuntu.com").waitFor();
+      await block.getByLabel("Zeitzone").selectOption("Europe/Berlin");
+      await block.getByLabel("NTP-Server").fill("10.0.0.1, dc1.firma.example");
+      await save();
+      await said("Uhrzeit gespeichert");
+      sent("PUT clock", {
+        zone: "Europe/Berlin",
+        ntp: true,
+        servers: ["10.0.0.1", "dc1.firma.example"],
+        time: "",
+      });
+      await block.getByLabel(/automatisch abgleichen/).uncheck();
+      assert.equal(await block.getByLabel("NTP-Server").count(), 0);
+      await block.getByLabel("Datum und Uhrzeit").fill("2027-01-02T14:05");
+      await save();
+      await p.waitForFunction(
+        () => !document.querySelector("input[type=datetime-local]"),
+      );
+      sent("PUT clock", {
+        zone: "Etc/UTC",
+        ntp: false,
+        servers: [],
+        time: "2027-01-02T14:05",
+      });
+    },
+    { clock },
+  );
+  flow(
+    "Uhrzeit ohne Recht zum Einstellen",
+    "admin",
+    async ({ p, page }) => {
+      await page("Verwaltung/Allgemein");
+      await p.getByText("Noch nicht abgeglichen").waitFor();
+      assert.equal(await p.getByLabel("NTP-Server").count(), 0);
+    },
+    { clock: { ...clock, synchronized: false } },
+  );
+  const seen = {
+    dashboard: { ...answers.dashboard, last_failed: 100, warnings: ["Alt"] },
+  };
+  flow(
+    "Die Glocke zählt nur Meldungen, die noch niemand angesehen hat",
+    "admin",
+    async ({ p, click, page }) => {
+      const bell = (name) => p.getByRole("button", { name, exact: true });
+      const again = async (change) => {
+        Object.assign(seen.dashboard, change);
+        await page("Übersicht");
+        await p.reload();
+        await p.locator(".dashboard").waitFor();
+      };
+      await bell("2 neue Meldungen ansehen").click();
+      await p.locator(".alerts", { hasText: "Alt" }).waitFor();
+      await page("Übersicht");
+      await bell("Meldungen ansehen").waitFor();
+      // Noch ein Fehlschlag: dieselbe Zeile, aber neu
+      await again({ failed24: 2, last_failed: 200 });
+      await bell("1 neue Meldung ansehen").click();
+      await p.locator(".alerts", { hasText: "2 Backups fehl" }).waitFor();
+      await again({});
+      await bell("Meldungen ansehen").waitFor();
+      // Erledigt und später wieder da, das zählt wieder
+      await again({ warnings: [] });
+      await bell("Meldungen ansehen").waitFor();
+      await again({ warnings: ["Alt"] });
+      await bell("1 neue Meldung ansehen").waitFor();
+      // Ein anderer Benutzer hat noch nichts gesehen
+      await p.evaluate(() => {
+        for (const k of Object.keys(localStorage))
+          if (k.startsWith("seenAlerts:")) {
+            localStorage["seenAlerts:andere"] = localStorage[k];
+            delete localStorage[k];
+          }
+      });
+      await again({});
+      await bell("2 neue Meldungen ansehen").waitFor();
+      // Alles erledigt: keine Glocke
+      await again({ failed24: 0, warnings: [] });
+      await p.getByText("Prüfer").waitFor();
+      assert.equal(
+        await p.getByRole("button", { name: /ansehen$/ }).count(),
+        0,
+      );
+    },
+    seen,
   );
   flow(
     "Älterer Server ohne Messwerte",
