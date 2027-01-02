@@ -51,6 +51,8 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster, Nachtest: gedrosseltes Backup, Live-Migration nach 40 Sekunden, der alte Knoten las danach noch über 5 Minuten | ✅ Der Checkpoint blieb bis zum Ende des Lesens und war 25 Sekunden später weg. Zurückgespielt, Prüfsummen gleich. Ein von Hand angelegter Wiederherstellungsprüfpunkt blieb unangetastet und steht als Warnung am Backup |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V-Cluster: Backup direkt nach der Live-Migration | ✅ Nach 43 Sekunden lief es von selbst auf dem neuen Knoten |
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V: Agent mitten im Backup beendet | ✅ Checkpoint 17 Sekunden nach dem Neustart entfernt, Auftrag wiederholt |
+| 02.01.2027 | nach 0.9.0 | vCenter 7.0.3 mit drei ESXi-Hosts: Backup einer laufenden VM | ❌ mit 0.9.0: Bastion verlangte vom ESXi-Host das Zertifikat des vCenters. Lag die Hilfs-VM auf einem anderen Host als die VM, wartete jede Platte auf deren Sperre. Behoben, danach ✅ auf zwei Hosts nacheinander, auch nach einem hart abgebrochenen Backup. Zurückspielen nicht geprüft |
+| 02.01.2027 | nach 0.9.0 | vCenter 7.0.3: Cluster, ESXi-Hosts und VMs in der Liste, eine ausgeschaltete VM wechselt den Host | ✅ nach 72 Sekunden unter dem neuen Host, Backup über das vCenter geht weiter, `vCLS-…` erscheint nicht |
 | 31.12.2026 | 0.9.0 (Vorstand) | ESXi 7.0 U3 ohne vCenter: laufende VM voll und inkrementell gesichert, auf einen anderen Host zurück, Systemabbild als neue VM | ✅ Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | ESXi-Host mitten im Backup hart ausgeschaltet | ✅ Der Auftrag scheitert mit Ursache, das nächste Backup räumt Hilfs-VM und Snapshot weg. Bis zur Meldung vergehen 275 Sekunden, als offline gilt der Host nach 395 |
 | 31.12.2026 | 0.9.0 (Vorstand) | ESXi nach Hyper-V-Cluster, ESXi nach Proxmox, Hyper-V nach Proxmox | ✅ Prüfsummen gleich |
@@ -275,7 +277,8 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
 - Rückweg einer Exportdatei von Band
-- Umzug und Ausfall von Hosts mit einem vCenter
+- Ausfall von Hosts mit einem vCenter
+- Backup des vCenters selbst über das vCenter
 - Backup einer Windows-VM von einem Cluster-Volume und zurück darauf
 - Hängender SQL Server während des Backups mit dem Stand von 0.9.0 (`sqltest.ps1`, Runde 3)
 - Systemabbild von einem neu aufgesetzten Server zurückspielen

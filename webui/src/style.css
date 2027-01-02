@@ -1197,6 +1197,20 @@ td:last-child > button[aria-haspopup]:hover {
   font-size: var(--base);
   font-weight: 600;
 }
+/* Das vCenter steht klein neben dem Cluster, sein Menü am Ende der Zeile */
+.vcenter {
+  display: flex;
+  align-items: center;
+  gap: 0.6875rem;
+}
+.vcenter > button:not([aria-haspopup]) {
+  color: var(--muted);
+  font-size: var(--small);
+  font-weight: 400;
+}
+.vcenter > button[aria-haspopup] {
+  margin: 0 1rem 0 auto;
+}
 .section:hover {
   background: none;
 }

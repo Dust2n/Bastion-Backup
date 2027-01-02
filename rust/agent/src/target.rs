@@ -93,12 +93,27 @@ pub struct Info {
     /// Adresse des vCenters, das einen ESXi-Host verwaltet.
     #[serde(skip_serializing_if = "zero")]
     pub vcenter: String,
+    /// Die ESXi-Hosts eines vCenters.
+    #[serde(skip_serializing_if = "zero")]
+    pub nodes: Vec<Member>,
     #[serde(skip_serializing_if = "zero")]
     pub csvs: Vec<Csv>,
     #[serde(skip_serializing_if = "zero")]
     pub cluster_error: String,
     #[serde(flatten)]
     pub memory: Option<Memory>,
+}
+
+/// Ein ESXi-Host eines vCenters. Ohne Cluster bleibt dessen Name leer.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct Member {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub cluster: String,
+    pub cluster_id: String,
+    pub online: bool,
+    pub maintenance: bool,
 }
 
 /// Arbeitsspeicher des Hosts in Byte.

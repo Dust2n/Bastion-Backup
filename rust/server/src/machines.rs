@@ -301,7 +301,7 @@ fn vms(s: &Server, agent: &str) -> Result<HashMap<String, Vec<Value>>> {
         let os = items(&vm, "nics").find_map(|n| guests.get(&mac(n["mac"].as_str()?)));
         let os = os.map_or(vm["os_name"].as_str().unwrap_or(""), |o| o);
         Ok(json!({"os": os, "agent_id": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
-            "state": r.get::<_, String>(3)?, "generation": vm["generation"], "cpus": vm["cpus"], "memory": vm["memory_startup"],
+            "state": r.get::<_, String>(3)?, "node": vm["node"], "generation": vm["generation"], "cpus": vm["cpus"], "memory": vm["memory_startup"],
             "macs": items(&vm, "nics").filter_map(|n| n["mac"].as_str()).collect::<Vec<_>>(), "disks": items(&vm, "disks").count(), "disk_bytes": size, "seen": r.get::<_, i64>(5)?, "gone": r.get::<_, i64>(6)?}))
     })?;
     let mut out: HashMap<String, Vec<Value>> = HashMap::new();
@@ -425,7 +425,8 @@ const AGENT: &str = "SELECT a.id,a.hostname,COALESCE(a.os,''),a.os_version,COALE
     COALESCE(a.macs,'[]'),COALESCE((SELECT MAX(time) FROM snapshots WHERE agent_id=a.id AND deleted=0 AND kind='image'),0),
     COALESCE((SELECT bytes FROM snapshots WHERE agent_id=a.id AND deleted=0 ORDER BY time DESC,rowid DESC LIMIT 1),0),
     COALESCE(NULLIF(json_extract(NULLIF(a.vm_target,''),'$.cluster_id'),''),json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),
-    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),COALESCE(a.hardware,'') FROM agents a";
+    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.cluster'),''),COALESCE(a.hardware,''),
+    COALESCE(json_extract(NULLIF(a.vm_target,''),'$.nodes'),'') FROM agents a";
 
 fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec<Value>> {
     let plans = s.plan_names()?;
@@ -443,7 +444,7 @@ fn agents(s: &Server, id: &str, vms: &HashMap<String, Vec<Value>>) -> Result<Vec
         Ok(json!({"id": id, "hostname": text(1)?, "device": device, "os": os, "os_version": text(3)?, "arch": arch, "version": version, "ips": list(&text(6)?),
             "group": text(7)?, "last_seen": seen, "online": online, "physical": physical.contains(&id), "laptop": laptop, "away": laptop && !online && seen >= limit, "last_backup": r.get::<_, i64>(9)?,
             "snapshots": r.get::<_, i64>(10)?, "last_status": text(11)?, "running": text(12)?, "removed": removed,
-            "cluster_id": text(23)?, "cluster_name": text(24)?, "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
+            "cluster_id": text(23)?, "cluster_name": text(24)?, "nodes": serde_json::from_str::<Value>(&text(26)?).ok(), "machine_type": text(14)?, "hypervisor": r.get::<_, bool>(15)?, "volumes": volumes(&text(16)?), "imported": imported,
             "proxy": text(18)?, "proxy_host": text(19)?, "macs": list(&text(20)?), "last_image": r.get::<_, i64>(21)?, "last_size": r.get::<_, i64>(22)?, "plans": plans.get(&id), "vms": vms.get(&id).map_or(&[][..], |v| v),
             "update_available": !imported && s.update_for(&os, &arch, &version).is_some()}))
     })?)

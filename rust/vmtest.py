@@ -250,6 +250,17 @@ def identities(s):
     wirt.poll()
     row = next(a for a in s.get("/api/agents") if a["id"] == "wirt")
     assert (row["cluster_id"], row["cluster_name"]) == ("ab12", "labor"), row
+    # Ein vCenter nennt seine ESXi-Hosts und wo eine VM liegt
+    assert row["nodes"] is None, row["nodes"]
+    nodes = [{"id": "host-1", "name": "esx01", "version": "VMware ESXi 7.0.3", "cluster": "CL", "cluster_id": "domain-c8", "online": True, "maintenance": False}]
+    wirt.info["vm_target"] = {"nodes": nodes}
+    wirt.info["vms"] = [{**vm, "node": "host-1"}]
+    wirt.poll()
+    row = next(a for a in s.get("/api/agents") if a["id"] == "wirt")
+    assert (row["nodes"], row["vms"][0]["node"], row["cluster_id"]) == (nodes, "host-1", ""), row
+    wirt.info["vm_target"] = {"kind": "proxmox", "cluster": "labor", "cluster_id": "ab12"}
+    wirt.info["vms"] = [vm]
+    wirt.poll()
     p.step("Testsystem ohne Identität, Kopie mit eigener, Ersatz übernimmt nur nach Erfolg und nur einmal")
 
 

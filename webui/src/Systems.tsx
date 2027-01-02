@@ -11,7 +11,13 @@ import {
 } from "lucide-react";
 import { server } from "./api";
 import { useApp, useRun, type App } from "./app";
-import { freshness, groupSystems, imageable, systemFilters } from "./inventory";
+import {
+  freshness,
+  groupSystems,
+  imageable,
+  nodeOf,
+  systemFilters,
+} from "./inventory";
 import {
   ago,
   date,
@@ -190,7 +196,7 @@ export default function Systems({ filter }: { filter: string }) {
         }
         heads={(page) => {
           const ids = lines(page)
-            .filter((a) => !a.gone)
+            .filter((a) => !a.gone && !a.nodeState)
             .map((a) => a.id);
           return [
             pickable && (
@@ -220,18 +226,25 @@ export default function Systems({ filter }: { filter: string }) {
           const n = group.items.length,
             there = group.items.filter((a) => !a.gone).length;
           const expanded = expansion[group.host.id] ?? group.auto;
-          const { rank, name, platform: icon } = group.section;
+          const { rank, name, platform: icon, center } = group.section;
           const before = page[i - 1]?.section;
           const first =
             !before ||
             before.rank !== rank ||
             before.name !== name ||
-            before.platform !== icon;
+            before.platform !== icon ||
+            before.center?.id !== center?.id;
           return [
             first && (
               <tr className="section" key={"section " + group.host.id}>
                 <th colSpan={6} scope="colgroup">
-                  {icon ? <PlatformLabel name={icon} label={name} /> : name}
+                  {center ? (
+                    <Center name={name} platform={icon!} center={center} />
+                  ) : icon ? (
+                    <PlatformLabel name={icon} label={name} />
+                  ) : (
+                    name
+                  )}
                 </th>
               </tr>
             ),
@@ -251,11 +264,13 @@ export default function Systems({ filter }: { filter: string }) {
                     getSelection()?.toString()
                   )
                     return;
-                  open({ name: "system", agent: a });
+                  // Ein ESXi-Host im vCenter hat keine eigenen Details
+                  if (!a.nodeState) open({ name: "system", agent: a });
+                  else if (n) toggle({ ...expansion, [a.id]: !expanded });
                 }}
               >
                 <td>
-                  {pickable && !a.gone && (
+                  {pickable && !a.gone && !a.nodeState && (
                     <input
                       type="checkbox"
                       aria-label={a.hostname}
@@ -273,10 +288,16 @@ export default function Systems({ filter }: { filter: string }) {
                 <td>
                   <div className="hostname">
                     <Presence a={a} />
-                    <button onClick={() => open({ name: "system", agent: a })}>
-                      {a.hostname}
-                    </button>
-                    {!a.online && (
+                    {a.nodeState ? (
+                      <b>{a.hostname}</b>
+                    ) : (
+                      <button
+                        onClick={() => open({ name: "system", agent: a })}
+                      >
+                        {a.hostname}
+                      </button>
+                    )}
+                    {(!a.online || a.nodeState === "Wartungsmodus") && (
                       <small>
                         {unconfirmed(d, a)
                           ? "Zertifikat nicht bestätigt"
@@ -314,10 +335,12 @@ export default function Systems({ filter }: { filter: string }) {
                 </td>
                 <td>{a.last_size ? size(a.last_size) : "–"}</td>
                 <td>
-                  <Menu
-                    label={"Aktionen " + a.hostname}
-                    items={systemActions(app, a)}
-                  />
+                  {!a.nodeState && (
+                    <Menu
+                      label={"Aktionen " + a.hostname}
+                      items={systemActions(app, a)}
+                    />
+                  )}
                 </td>
               </tr>
             )),
@@ -325,6 +348,42 @@ export default function Systems({ filter }: { filter: string }) {
         }}
       />
     </section>
+  );
+}
+// Überschrift eines Clusters, darin das vCenter: Seine Hosts und VMs werden
+// über diese eine Verbindung gesichert
+function Center({
+  name,
+  platform,
+  center,
+}: {
+  name: string;
+  platform: string;
+  center: Agent;
+}) {
+  const app = useApp();
+  const button = (
+    <button onClick={() => app.open({ name: "system", agent: center })}>
+      {center.hostname}
+    </button>
+  );
+  const alone = name === center.hostname;
+  return (
+    <div className="vcenter">
+      <PlatformLabel name={platform} label={alone ? button : name} />
+      {!alone && button}
+      {!center.online && (
+        <small>
+          {unconfirmed(app.d, center)
+            ? "Zertifikat nicht bestätigt"
+            : presence(center)}
+        </small>
+      )}
+      <Menu
+        label={"Aktionen " + center.hostname}
+        items={systemActions(app, center).filter((i) => i && !i.off)}
+      />
+    </div>
   );
 }
 const unconfirmed = (d: Data, a: Agent) =>
@@ -525,17 +584,19 @@ function Related({ a, detail }: { a: Agent; detail?: Detail }) {
   );
 }
 const presence = (a: Agent) =>
-  a.gone
-    ? "Gelöscht"
-    : a.vmState
-      ? (vmStates[a.vmState.toLowerCase()] ?? a.vmState)
-      : a.online
-        ? "Online"
-        : a.parentId
-          ? "Aus"
-          : a.away
-            ? "Zuletzt verbunden " + ago(a.last_seen!)
-            : "Offline";
+  a.nodeState
+    ? a.nodeState
+    : a.gone
+      ? "Gelöscht"
+      : a.vmState
+        ? (vmStates[a.vmState.toLowerCase()] ?? a.vmState)
+        : a.online
+          ? "Online"
+          : a.parentId
+            ? "Aus"
+            : a.away
+              ? "Zuletzt verbunden " + ago(a.last_seen!)
+              : "Offline";
 // Der Normalfall braucht keinen Text, nur Abweichungen werden ausgeschrieben
 const Presence = ({ a }: { a: Agent }) => (
   <span
@@ -633,6 +694,10 @@ export function SystemDetails({ agent }: { agent: Agent }) {
   }, [a.id]);
   const wait = error ? "–" : "Wird geladen …";
   const host = d.agents.find((h) => h.id === a.parentId);
+  const node = nodeOf(host, a);
+  const clusters = [
+    ...new Set((a.nodes ?? []).map((n) => n.cluster).filter(Boolean)),
+  ];
   // Erfolgreiche Sicherungen stehen schon unter „Letzte Sicherungen“
   const events = detail?.jobs.filter(
     (j) => j.type !== "backup" || j.status !== "success",
@@ -698,7 +763,14 @@ export function SystemDetails({ agent }: { agent: Agent }) {
             (a.os_version || a.os) && <OperatingSystem agent={a} />,
           ],
           ["IP-Adresse", a.ips?.join(", ")],
-          !!host && ["Host", host.hostname],
+          !!node && ["Host", node.name],
+          !!node?.cluster && ["Cluster", node.cluster],
+          !!host && [host.nodes?.length ? "vCenter" : "Host", host.hostname],
+          !!clusters.length && ["Cluster", clusters.join(", ")],
+          !!a.nodes?.length && [
+            "ESXi-Hosts",
+            a.nodes.map((n) => n.name).join(", "),
+          ],
           !!a.gone && ["Gelöscht", date(a.gone)],
           !!a.cluster_name && ["Cluster", a.cluster_name],
           !!a.group && ["Gruppe", a.group],

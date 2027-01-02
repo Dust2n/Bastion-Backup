@@ -115,8 +115,7 @@ pub struct Conn {
 
 impl Conn {
     pub fn address(&self) -> &str {
-        let h = self.host.trim();
-        h.split_once("://").map_or(h, |(_, h)| h).split('/').next().unwrap_or_default()
+        authority(self.host.trim())
     }
 }
 
@@ -136,6 +135,8 @@ pub struct Session {
     conn: Conn,
     http: Client,
     cookie: Mutex<String>,
+    /// ESXi-Hosts, die Platten selbst ausliefern, jeder mit eigenem Zertifikat
+    peers: Mutex<HashMap<String, Client>>,
     /// Version der Schnittstelle. Ohne sie antwortet der Host wie vor 20 Jahren.
     version: String,
     pub about: String,
@@ -147,6 +148,11 @@ pub struct Session {
     pub disks: Obj,
     pub files: Obj,
     login: Obj,
+}
+
+/// Rechner und Port einer Adresse.
+fn authority(url: &str) -> &str {
+    url.split_once("://").map_or(url, |(_, h)| h).split('/').next().unwrap_or_default()
 }
 
 pub fn clean_print(s: &str) -> String {
@@ -163,6 +169,7 @@ impl Session {
             conn: conn.clone(),
             http: pinned(&want, seen.clone())?,
             cookie: Mutex::default(),
+            peers: Mutex::default(),
             version: String::new(),
             about: String::new(),
             center: false,
@@ -317,9 +324,29 @@ impl Session {
         }
     }
 
+    /// Merkt sich den Fingerabdruck, den das vCenter für einen ESXi-Host nennt.
+    pub fn trust(&self, url: &str, print: &str) -> Result<()> {
+        let (host, print) = (authority(url), clean_print(print));
+        if self.center && host != self.conn.address() && !print.is_empty() {
+            lock(&self.peers).insert(host.into(), pinned(&print, Arc::default())?);
+        }
+        Ok(())
+    }
+
     /// Lädt eine Datei des Hosts ab `from`.
     pub fn download(&self, url: &str, from: u64) -> Result<Response> {
-        let mut r = self.http.get(url).header("Cookie", lock(&self.cookie).clone());
+        let host = authority(url);
+        let peer = lock(&self.peers).get(host).cloned();
+        let Some(peer) = peer else { return self.fetch(&self.http, url, from, true) };
+        // Die Adresse selbst berechtigt zum Lesen, die Sitzung des vCenters geht den Host nichts an
+        self.fetch(&peer, url, from, false).with_context(|| format!("ESXi-Host {host} (liefert die Platten selbst aus)"))
+    }
+
+    fn fetch(&self, http: &Client, url: &str, from: u64, own: bool) -> Result<Response> {
+        let mut r = http.get(url);
+        if own {
+            r = r.header("Cookie", lock(&self.cookie).clone());
+        }
         if from > 0 {
             r = r.header("Range", format!("bytes={from}-"));
         }
@@ -362,5 +389,6 @@ mod tests {
         let c = |h: &str| Conn { host: h.into(), ..Conn::default() }.address().to_owned();
         assert_eq!((c("https://esx.firma.example/sdk"), c(" 192.0.2.7:8443 ")), ("esx.firma.example".into(), "192.0.2.7:8443".into()));
         assert_eq!(clean_print("AB:cd 01"), "abcd01");
+        assert_eq!(authority("https://esx01.lab.example/nfc/52-a/disk-0.vmdk"), "esx01.lab.example");
     }
 }

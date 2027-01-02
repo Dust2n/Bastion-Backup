@@ -9,7 +9,7 @@ use super::lease::{self, Lease};
 use super::medium;
 use super::soap::{Node, Obj, Session, esc, fault};
 use super::stream::{Import, Pipe};
-use super::{Props, VMware, encode, is_nic, split, text};
+use super::{Props, VMware, encode, is_nic, members, split, text};
 use crate::report::Report;
 use crate::say;
 use crate::target::{self, DiskWriter, Info, Memory, Options, Storage, Target};
@@ -180,7 +180,7 @@ impl Target for VMware {
         self.with(|s| {
             if s.center {
                 // Über ein vCenter wird nur gesichert
-                return Ok(Info::default());
+                return Ok(Info { nodes: members(s)?, ..Info::default() });
             }
             let mut storages: Vec<_> = s.list("Datastore", &["summary", "info"])?.iter().filter_map(|(_, p)| storage(p)).collect();
             storages.sort_by_key(|s| std::cmp::Reverse(s.free));

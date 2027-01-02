@@ -1,4 +1,5 @@
 import { Server } from "lucide-react";
+import type { ReactNode } from "react";
 import type { Agent } from "./model";
 
 const icons: Record<string, string> = {
@@ -39,7 +40,7 @@ export function PlatformLabel({
   label = name,
 }: {
   name: string;
-  label?: string;
+  label?: ReactNode;
 }) {
   const icon = Object.hasOwn(icons, name) ? icons[name] : null;
   return (

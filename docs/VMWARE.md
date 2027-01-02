@@ -4,10 +4,18 @@ Auf einem ESXi-Host wird nichts installiert. Der Bastion-Server verbindet sich �
 die vSphere-API selbst mit ihm. Der Host erscheint in Bastion als eigene Maschine mit
 seinen VMs, Plänen und Backups, wie ein Hyper-V- oder Proxmox-Host.
 
+Ein vCenter erscheint unter „Systeme“ als Cluster mit seinen ESXi-Hosts und deren
+VMs. Hosts ohne Cluster stehen unter dem Namen des vCenters. Dessen Menü steht in der
+Überschrift. Die Hilfs-VMs `vCLS-…`, die vCenter in jedem Cluster selbst anlegt und
+verwaltet, lässt Bastion weg.
+
 ## Einrichten
 
 **Systeme → System hinzufügen → VMware ESXi**: Adresse (ESXi oder vCenter), Benutzer
-und Passwort. Der Server braucht HTTPS (Port 443) zum Host.
+und Passwort. Der Server braucht HTTPS (Port 443) zum Host. Bei einem vCenter gilt das
+auch für jeden ESXi-Host, denn die Platten laufender VMs liefert der Host selbst aus.
+Der Server muss deshalb die Namen auflösen können, unter denen die Hosts im vCenter
+stehen. Ihre Zertifikate nennt das vCenter, zu bestätigen ist nur dessen eigenes.
 
 - Beim ersten Verbinden liest der Server nur das Zertifikat des Hosts. Unter
   „Systeme“ steht dann dessen SHA-256-Fingerabdruck zur Bestätigung. Vorher geht
