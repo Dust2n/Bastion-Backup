@@ -192,16 +192,15 @@ impl Site {
         Ok(Self { host: s.center.then_some(host), pool, folder, center, storages, networks })
     }
 
-    /// Freier Platz in diesem Augenblick. Ohne Aufforderung sieht das vCenter
-    /// nur alle paar Minuten nach.
-    fn free(s: &Session, node: &str, store: &str) -> Result<i64> {
+    /// Wie `find`, mit dem freien Platz in diesem Augenblick. Ohne Aufforderung
+    /// sieht das vCenter nur alle paar Minuten nach.
+    fn fresh(s: &Session, node: &str, store: &str) -> Result<Self> {
         for (o, p) in s.list("Datastore", &["summary"])? {
             if p.get("summary").is_some_and(|x| plain(x.text("name")) == store) {
                 let _ = s.call(&o, "RefreshDatastore", "");
             }
         }
-        let site = Self::find(s, node)?;
-        site.storages.iter().find(|x| x.name == store).map(|x| x.free).context("Datastore nicht verfügbar")
+        Self::find(s, node)
     }
 
     fn on(&self) -> String {
@@ -256,7 +255,7 @@ struct Build<'a> {
 impl<'a> Build<'a> {
     fn create(s: Arc<Session>, vm: Vm, opt: Options, rep: &'a Report) -> Result<Self> {
         ensure!(!opt.name.trim().is_empty(), "Name der VM fehlt");
-        let site = Site::find(&s, &opt.node)?;
+        let site = Site::fresh(&s, &opt.node, &opt.storage)?;
         let store = site.storages.iter().find(|x| x.name == opt.storage);
         let store =
             store.with_context(|| format!("Datastore {:?} gibt es auf diesem Host nicht oder er ist nicht verfügbar", opt.storage))?;
@@ -548,10 +547,13 @@ impl target::Build for Build<'_> {
         say!(self.rep, "Platte {} ({})", d.path, human(size));
         let (node, store) = (self.opt.node.clone(), self.opt.storage.clone());
         let send = move |body| {
-            s.upload(Method::POST, &url, "application/x-vnd.vmware-streamVmdk", body).map_err(|e| match Site::free(&s, &node, &store) {
+            s.upload(Method::POST, &url, "application/x-vnd.vmware-streamVmdk", body).map_err(|e| {
                 // Ist der Datastore voll, sagt der Host nur, dass etwas schiefging
-                Ok(free) if free < 1 << 30 => e.context(format!("Datastore {store} ist voll, frei sind noch {}", human(free))),
-                _ => e,
+                let site = Site::fresh(&s, &node, &store).ok();
+                match site.and_then(|x| x.storages.into_iter().find(|x| x.name == store)) {
+                    Some(x) if x.free < 1 << 30 => e.context(format!("Datastore {store} ist voll, frei sind noch {}", human(x.free))),
+                    _ => e,
+                }
             })
         };
         Ok(Box::new(Import::new(known as u64, moved, send)?))
