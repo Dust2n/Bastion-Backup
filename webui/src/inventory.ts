@@ -92,8 +92,48 @@ export const systemFilters: Record<string, (d: Data, a: Agent) => boolean> = {
   "Update verfügbar": (_, a) => !!a.update_available,
 };
 
+// Die ESXi-Hosts eines vCenters als eigene Zeilen. Gesichert und verwaltet wird
+// alles über das vCenter, deshalb stehen sie nicht unter den Systemen
+export const nodesOf = (center: Agent): Agent[] =>
+  (center.nodes ?? []).map((n) => ({
+    id: JSON.stringify([center.id, "node", n.id]),
+    hostname: n.name,
+    os: "vmware",
+    os_version: n.version,
+    platform: platformName(center),
+    hypervisor: true,
+    ips: [],
+    version: "",
+    online: center.online && n.online,
+    nodeState: !center.online
+      ? "Unbekannt"
+      : !n.online
+        ? "Nicht verbunden"
+        : n.maintenance
+          ? "Wartungsmodus"
+          : "Online",
+    cluster_id: n.cluster_id && JSON.stringify([center.id, n.cluster_id]),
+    cluster_name: n.cluster,
+  }));
+// Der ESXi-Host, auf dem eine VM des vCenters liegt
+export const nodeOf = (center: Agent | undefined, a: Agent) =>
+  center?.nodes?.find((n) => n.id === a.vm?.node);
+
 // Abschnitt der Liste: je Cluster einer, danach Nodes ohne Cluster und der Rest
-export type Section = { rank: number; name: string; platform?: string };
+export type Section = {
+  rank: number;
+  name: string;
+  platform?: string;
+  // vCenter, das den Cluster verwaltet
+  center?: Agent;
+};
+// Hosts ohne Cluster und VMs ohne bekannten Host stehen unter dem vCenter
+const sectionIn = (center: Agent, node?: Agent): Section => ({
+  rank: 0,
+  name: node?.cluster_name || center.hostname,
+  platform: platformName(center),
+  center,
+});
 export function sectionOf(host: Agent): Section {
   const id = host.cluster_id?.trim();
   if (id)
@@ -160,28 +200,50 @@ export function groupSystems(
   };
   return roots
     .flatMap((host) => {
-      const children = guests.get(host.id) ?? [];
-      const found = matches(host);
-      const matched = found && (!only || only(host));
-      // Ein Schnellfilter gilt auch für die VMs: nur passende bleiben stehen
-      const items = children.filter(
-        (a) => (found || matches(a)) && (!only || only(a)),
-      );
-      return matched || items.length
-        ? [
-            {
-              host,
-              items: items.sort((a, b) => order(a, b)),
-              auto: !matched || !!only,
-              section: sectionOf(host),
-            },
-          ]
-        : [];
+      const all = guests.get(host.id) ?? [];
+      const group = (row: Agent, children: Agent[], section: Section) => {
+        const found = matches(host) || matches(row);
+        const matched = found && (!only || only(host));
+        // Ein Schnellfilter gilt auch für die VMs: nur passende bleiben stehen
+        const items = children.filter(
+          (a) => (found || matches(a)) && (!only || only(a)),
+        );
+        return matched || items.length
+          ? [
+              {
+                host: row,
+                items: items.sort((a, b) => order(a, b)),
+                auto: !matched || !!only,
+                section,
+              },
+            ]
+          : [];
+      };
+      const nodes = nodesOf(host);
+      if (!nodes.length) return group(host, all, sectionOf(host));
+      const rest = all.filter((a) => !nodeOf(host, a));
+      const single = nodes.every((n) => n.cluster_id === nodes[0].cluster_id);
+      return [
+        ...nodes.flatMap((node, i) =>
+          group(
+            node,
+            all.filter((a) => nodeOf(host, a) === host.nodes![i]),
+            sectionIn(host, node),
+          ),
+        ),
+        ...(rest.length
+          ? group(host, rest, sectionIn(host, single ? nodes[0] : undefined))
+          : []),
+      ];
     })
     .sort(
       (a, b) =>
         a.section.rank - b.section.rank ||
         byName(a.section.name, b.section.name) ||
+        byName(a.section.center?.id ?? "", b.section.center?.id ?? "") ||
+        // Was keinem Host zuzuordnen ist, steht hinter den Hosts
+        Number(a.host === a.section.center) -
+          Number(b.host === b.section.center) ||
         order(a.host, b.host, a.items, b.items),
     );
 }

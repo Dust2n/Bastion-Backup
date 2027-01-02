@@ -2224,6 +2224,209 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       ],
     },
   );
+  const esx = (n, cluster, more) => ({
+    id: "host-" + n,
+    name: "esx0" + n,
+    version: "VMware ESXi 7.0.3",
+    cluster,
+    cluster_id: cluster && "domain-" + cluster,
+    online: true,
+    maintenance: false,
+    ...more,
+  });
+  const center = {
+    ...pc,
+    id: "vc",
+    hostname: "vcsa",
+    os: "vmware",
+    os_version: "VMware vCenter Server 7.0.3",
+    online: true,
+    hypervisor: true,
+    proxy: "@server",
+    vms: [
+      { id: "a", name: "web", state: "Running", node: "host-1" },
+      { id: "b", name: "db", state: "Off", node: "host-1" },
+      { id: "c", name: "mail", state: "Running", node: "host-3" },
+    ],
+  };
+  const rows = (p) => p.locator("tr.section, tr.system").allInnerTexts();
+  const first = async (p) =>
+    (await rows(p)).map((t) => t.trim().split(/\s*[\n\t]\s*/)[0]);
+  flow(
+    "vCenter: Cluster mit ESXi-Hosts und ihren VMs",
+    "admin",
+    async ({ p, page, click, sent }) => {
+      await p.getByText("ESXCL").waitFor();
+      await p.getByText("2 von 3 Nodes online").waitFor();
+      await page("Systeme");
+      await p.getByText("esx01", { exact: true }).waitFor();
+      assert.deepEqual(await first(p), ["ESXCL", "esx01", "esx02", "esx03"]);
+      const row = (name) => p.locator("tr.system", { hasText: name });
+      await row("esx02").getByText("Wartungsmodus").waitFor();
+      await row("esx03").getByText("Nicht verbunden").waitFor();
+      // Ein ESXi-Host ist kein eigenes System: weder Auswahl noch Menü
+      assert.equal(
+        await row("esx01").locator("input, [aria-haspopup]").count(),
+        0,
+      );
+      await p.getByRole("button", { name: "VMs von esx01" }).click();
+      assert.deepEqual(await first(p), [
+        "ESXCL",
+        "esx01",
+        "db",
+        "web",
+        "esx02",
+        "esx03",
+      ]);
+      await p.getByLabel("Seite auswählen").check();
+      assert.equal(await p.locator("tr.system input:checked").count(), 2);
+      await p.getByLabel("Seite auswählen").uncheck();
+      await p.getByRole("button", { name: "web", exact: true }).click();
+      const facts = await p.locator("dialog").innerText();
+      for (const text of ["esx01", "ESXCL", "vCenter", "vcsa"])
+        assert.ok(facts.includes(text), facts);
+      // Gesichert wird weiter über das vCenter
+      await p.locator("dialog").getByText("Backup starten").click();
+      await p
+        .locator("dialog")
+        .last()
+        .getByRole("button", { name: /Backup.*starten|Starten/ })
+        .last()
+        .click();
+      sent("POST agents/vc/backup", { vms: ["web"] });
+    },
+    {
+      agents: [
+        {
+          ...center,
+          nodes: [
+            esx(1, "ESXCL"),
+            esx(2, "ESXCL", { maintenance: true }),
+            esx(3, "ESXCL", { online: false }),
+          ],
+        },
+      ],
+    },
+  );
+  flow(
+    "vCenter: Menü in der Überschrift",
+    "admin",
+    async ({ p, page }) => {
+      await page("Systeme");
+      await p.getByRole("button", { name: "Aktionen vcsa" }).click();
+      assert.deepEqual(await p.getByRole("menuitem").allInnerTexts(), [
+        "System bearbeiten",
+        "Verbindung ändern",
+        "System entfernen",
+      ]);
+      await p.keyboard.press("Escape");
+      await p.getByRole("button", { name: "vcsa", exact: true }).click();
+      await p.locator("dialog").getByText("esx01, esx02").waitFor();
+    },
+    {
+      agents: [
+        { ...center, vms: [], nodes: [esx(1, "ESXCL"), esx(2, "ESXCL")] },
+      ],
+    },
+  );
+  flow(
+    "vCenter: zwei Cluster, Host ohne Cluster und VM ohne Host",
+    "viewer",
+    async ({ p, page }) => {
+      await page("Systeme");
+      await p.getByText("esx01", { exact: true }).waitFor();
+      assert.deepEqual(await first(p), [
+        "CL-A",
+        "esx01",
+        "CL-B",
+        "esx02",
+        "vcsa",
+        "esx03",
+        "vcsa",
+      ]);
+      await p.getByRole("button", { name: "VMs von vcsa" }).click();
+      await p.getByRole("button", { name: "fremd", exact: true }).waitFor();
+    },
+    {
+      agents: [
+        {
+          ...center,
+          nodes: [esx(1, "CL-A"), esx(2, "CL-B"), esx(3, "")],
+          vms: [
+            ...center.vms,
+            { id: "d", name: "fremd", state: "Off", node: "host-9" },
+          ],
+        },
+      ],
+    },
+  );
+  flow(
+    "vCenter offline: Zustand der Hosts unbekannt",
+    "viewer",
+    async ({ p, page }) => {
+      await p.getByText("0 von 2 Nodes online").waitFor();
+      await page("Systeme");
+      await p.locator(".vcenter").getByText("Offline").waitFor();
+      assert.equal(await p.getByText("Unbekannt", { exact: true }).count(), 2);
+      await p.getByRole("button", { name: /^Offline/ }).click();
+      assert.deepEqual(await first(p), ["ESXCL", "esx01", "esx02"]);
+    },
+    {
+      agents: [
+        {
+          ...center,
+          online: false,
+          vms: center.vms.slice(0, 2),
+          nodes: [esx(1, "ESXCL"), esx(2, "ESXCL")],
+        },
+      ],
+    },
+  );
+  flow(
+    "vCenter mit älterem Agent steht als einzelner Node da",
+    "viewer",
+    async ({ p, page }) => {
+      await page("Systeme");
+      await p.getByRole("button", { name: "VMs von vcsa" }).click();
+      assert.deepEqual(await first(p), [
+        "Einzelne Nodes",
+        "vcsa",
+        "db",
+        "mail",
+        "web",
+      ]);
+    },
+    { agents: [{ ...center, nodes: null }] },
+  );
+  flow(
+    "vCenter: Suche nach Host, Cluster und VM",
+    "viewer",
+    async ({ p, page }) => {
+      await page("Systeme");
+      const find = async (q, want) => {
+        await p.getByLabel("Liste filtern").fill(q);
+        await p.waitForFunction(
+          (n) => document.querySelectorAll("tr.system").length === n,
+          want.length - 1,
+        );
+        assert.deepEqual(await first(p), want, q);
+      };
+      await find("esx07", ["ESXCL", "esx07"]);
+      await find("mail", ["ESXCL", "esx03", "mail"]);
+      await find(
+        "esxcl",
+        ["ESXCL"].concat([...Array(11)].map((_, i) => "esx0" + (i + 1))),
+      );
+    },
+    {
+      agents: [
+        {
+          ...center,
+          nodes: [...Array(11)].map((_, i) => esx(i + 1, "ESXCL")),
+        },
+      ],
+    },
+  );
   flow("Ohne gemeldete Hardware kein leerer Abschnitt", "viewer", async (t) => {
     await t.page("Systeme");
     await t.p.getByRole("button", { name: "host", exact: true }).click();

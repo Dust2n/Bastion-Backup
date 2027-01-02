@@ -411,11 +411,13 @@ impl Frozen {
                 f.size
             ));
         }
+        // Solange die VM läuft, kommt nur ihr eigener ESXi-Host an die Platten
+        let host = p.get("runtime.host").map(|h| h.obj().xml("host")).unwrap_or_default();
         let store = split(&self.disks[0].path).map_or("", |(d, _)| d);
         let note = format!("Bastion Backup: Hilfs-VM zum Lesen von {}. Wird nach dem Backup entfernt. Nicht starten.", vm.name);
         let args = format!(
             "<config><name>{HELPER}{}</name><guestId>otherGuest64</guestId><annotation>{}</annotation><files><vmPathName>{}</vmPathName></files>\
-             <numCPUs>1</numCPUs><memoryMB>16</memoryMB>{devices}</config>{}",
+             <numCPUs>1</numCPUs><memoryMB>16</memoryMB>{devices}</config>{}{host}",
             esc(&self.tag),
             esc(&note),
             esc(&format!("[{store}]")),
@@ -436,11 +438,12 @@ impl Frozen {
         ensure!(items.len() == self.disks.len(), "Export liefert {} von {} Platten", items.len(), self.disks.len());
         let named = |i| items.iter().find(|d| lease::unit_of(d).map(|(_, bus, unit)| (bus, unit)) == Some(place(i)));
         let sure = (0..items.len()).all(|i| named(i).is_some());
-        let urls = self.disks.iter().enumerate().map(|(i, d)| {
+        for (i, d) in self.disks.iter().enumerate() {
             let item = if sure { named(i).unwrap_or(&items[i]) } else { &items[i] };
-            (d.path.clone(), lease::url(&self.s, item))
-        });
-        self.urls = urls.collect();
+            let url = lease::url(&self.s, item);
+            self.s.trust(&url, item.text("sslThumbprint"))?;
+            self.urls.insert(d.path.clone(), url);
+        }
         Ok(())
     }
 

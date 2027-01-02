@@ -27,6 +27,9 @@ pub struct Vm {
     pub id: String,
     pub name: String,
     pub state: String,
+    /// Kennung des ESXi-Hosts, auf dem die VM eines vCenters liegt.
+    #[serde(skip_serializing_if = "zero")]
+    pub node: String,
     pub generation: i64,
     #[serde(skip_serializing_if = "zero")]
     pub version: String,

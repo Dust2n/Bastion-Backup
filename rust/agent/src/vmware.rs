@@ -13,6 +13,7 @@ mod soap;
 mod stream;
 
 use crate::report::Report;
+use crate::target::Member;
 use crate::upload::lock;
 use crate::vm::{Checkpoint, Host, Vm, VmDisk, VmNic};
 use anyhow::{Context, Result};
@@ -60,7 +61,8 @@ impl VMware {
 }
 
 fn find(s: &Session, vm: &Vm) -> Result<(Obj, Props)> {
-    let all = s.vms(&["name", "config", "runtime.powerState", "guest.toolsRunningStatus", "snapshot", "parent", "resourcePool"])?;
+    let all =
+        s.vms(&["name", "config", "runtime.powerState", "guest.toolsRunningStatus", "snapshot", "parent", "resourcePool", "runtime.host"])?;
     let this = |p: &Props| p.get("config").is_some_and(|c| c.text("template") != "true" && id(c) == vm.id);
     all.into_iter().find(|(_, p)| this(p)).with_context(|| format!("VM {} gibt es auf dem Host nicht mehr", vm.name))
 }
@@ -197,6 +199,41 @@ fn vm_of(name: &str, c: &Node, power: &str) -> (Vm, Vec<String>) {
     (vm, skipped)
 }
 
+/// Hilfs-VM, die vCenter in jedem Cluster selbst anlegt („vSphere Cluster
+/// Services“). Der Name allein genügt nicht, so kann auch eine eigene VM heißen.
+fn is_vcls(name: &str, config: &Node) -> bool {
+    let (by, kind) = (config.text("managedBy.extensionKey"), config.text("managedBy.type"));
+    by == "com.vmware.vim.eam" && kind == "cluster-agent" || !by.is_empty() && name.starts_with("vCLS")
+}
+
+/// Ein vCenter maskiert in Namen `/`, `\` und `%`.
+fn plain(name: &str) -> String {
+    name.replace("%2f", "/").replace("%2F", "/").replace("%5c", "\\").replace("%5C", "\\").replace("%25", "%")
+}
+
+/// Die ESXi-Hosts eines vCenters. Was der Benutzer nicht sehen darf, fehlt.
+fn members(s: &Session) -> Result<Vec<Member>> {
+    let clusters = s.list("ClusterComputeResource", &["name"])?;
+    let props = ["name", "parent", "runtime.connectionState", "runtime.inMaintenanceMode", "summary.config.product.fullName"];
+    let mut out: Vec<_> = s.list("HostSystem", &props)?.iter().map(|(o, p)| member(o, p, &clusters)).collect();
+    out.sort_by_key(|m| m.name.to_lowercase());
+    Ok(out)
+}
+
+fn member(host: &Obj, p: &Props, clusters: &[(Obj, Props)]) -> Member {
+    let parent = text(p, "parent");
+    let cluster = clusters.iter().find(|(o, _)| !parent.is_empty() && o.id == parent);
+    Member {
+        id: host.id.clone(),
+        name: plain(text(p, "name")),
+        version: text(p, "summary.config.product.fullName").into(),
+        cluster: cluster.map(|(_, c)| plain(text(c, "name"))).unwrap_or_default(),
+        cluster_id: cluster.map(|(o, _)| o.id.clone()).unwrap_or_default(),
+        online: text(p, "runtime.connectionState") == "connected",
+        maintenance: text(p, "runtime.inMaintenanceMode") == "true",
+    }
+}
+
 /// Zerlegt `[Datastore] pfad`.
 fn split(path: &str) -> Option<(&str, &str)> {
     path.strip_prefix('[')?.split_once(']').map(|(d, p)| (d, p.trim_start()))
@@ -209,12 +246,16 @@ fn encode(s: &str) -> String {
 
 impl Host for VMware {
     fn list(&self) -> Result<Vec<Vm>> {
-        let all = self.with(|s| s.vms(&["name", "config", "runtime.powerState"]))?;
+        let (center, all) = self.with(|s| Ok((s.center, s.vms(&["name", "config", "runtime.powerState", "runtime.host"])?)))?;
         let mut out: Vec<_> = all
             .iter()
             .filter(|(_, p)| !text(p, "name").starts_with(HELPER))
             .filter_map(|(_, p)| Some((p, p.get("config").filter(|c| c.text("template") != "true")?)))
-            .map(|(p, c)| vm_of(text(p, "name"), c, text(p, "runtime.powerState")).0)
+            .filter(|(p, c)| !is_vcls(text(p, "name"), c))
+            .map(|(p, c)| {
+                let node = if center { text(p, "runtime.host").into() } else { String::new() };
+                Vm { node, ..vm_of(text(p, "name"), c, text(p, "runtime.powerState")).0 }
+            })
             .collect();
         out.sort_by_key(|v| v.name.to_lowercase());
         Ok(out)
@@ -233,6 +274,41 @@ impl Host for VMware {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaves_out_vcls() {
+        let config = |by: &str| Node::parse(&format!("<config>{by}</config>")).unwrap();
+        let managed =
+            |by: &str, kind: &str| config(&format!("<managedBy><extensionKey>{by}</extensionKey><type>{kind}</type></managedBy>"));
+        assert!(is_vcls("vCLS-935da032", &managed("com.vmware.vim.eam", "cluster-agent")));
+        assert!(is_vcls("umbenannt", &managed("com.vmware.vim.eam", "cluster-agent")));
+        assert!(is_vcls("vCLS-1", &managed("com.vmware.vcls", "")));
+        // Eigene VMs bleiben, auch wenn sie so heißen oder zu einer Erweiterung gehören
+        assert!(!is_vcls("vCLS-test", &config("")));
+        assert!(!is_vcls("web01", &managed("com.example.backup", "vm")));
+    }
+
+    #[test]
+    fn names_hosts_and_clusters() {
+        let props = |all: &[(&str, &str)]| -> Props {
+            all.iter().map(|(k, v)| ((*k).to_owned(), Node::parse(&format!("<val>{v}</val>")).unwrap())).collect()
+        };
+        let clusters = [(Obj::new("ClusterComputeResource", "domain-c8"), props(&[("name", "Halle 1%2f2")]))];
+        let host = |all: &[(&str, &str)]| member(&Obj::new("HostSystem", "host-1"), &props(all), &clusters);
+        let m = host(&[
+            ("name", "esx01"),
+            ("parent", "domain-c8"),
+            ("runtime.connectionState", "connected"),
+            ("runtime.inMaintenanceMode", "true"),
+        ]);
+        assert_eq!((&*m.id, &*m.name, &*m.cluster, &*m.cluster_id), ("host-1", "esx01", "Halle 1/2", "domain-c8"));
+        assert!(m.online && m.maintenance);
+        // Ein Host ohne Cluster hat trotzdem ein übergeordnetes Objekt
+        let m = host(&[("name", "esx02"), ("parent", "domain-s9"), ("runtime.connectionState", "notResponding")]);
+        assert_eq!((&*m.cluster, &*m.cluster_id, m.online, m.maintenance), ("", "", false, false));
+        // Ohne Rechte auf den Cluster fehlt der Verweis
+        assert_eq!(host(&[("name", "esx03")]).cluster, "");
+    }
 
     #[test]
     fn maps_settings() {

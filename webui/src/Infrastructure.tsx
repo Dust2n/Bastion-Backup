@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useApp } from "./app";
-import { bareMetal, isOffline } from "./inventory";
+import { bareMetal, isOffline, nodesOf } from "./inventory";
 import { number, type Agent } from "./model";
 import { PlatformLabel, platformName } from "./Platform";
 import { State } from "./ui";
@@ -11,12 +11,20 @@ type Group = {
   platform: string;
   cluster: boolean;
   hosts: Agent[];
+  // Öffnet die Zeile: der Host selbst oder sein vCenter
+  system: Agent;
 };
 // Je Cluster eine Zeile, Hosts ohne Cluster stehen einzeln. VMs zählen nicht
 function groups(agents: Agent[]) {
   const result = new Map<string, Group>();
-  for (const a of agents) {
+  // Ein vCenter steht mit seinen ESXi-Hosts da
+  const all = agents.flatMap((system) => {
+    const nodes = nodesOf(system);
+    return (nodes.length ? nodes : [system]).map((a) => ({ a, system }));
+  });
+  for (const { a, system } of all) {
     if (
+      system.removed ||
       a.parentId ||
       a.removed ||
       a.imported ||
@@ -33,6 +41,7 @@ function groups(agents: Agent[]) {
       cluster: !!id,
       name: id ? a.cluster_name?.trim() || id : a.hostname,
       hosts: [],
+      system,
     };
     group.hosts.push(a);
     result.set(key, group);
@@ -80,7 +89,7 @@ export function Infrastructure() {
                   onClick={() =>
                     g.cluster
                       ? go("Systeme")
-                      : open({ name: "system", agent: g.hosts[0] })
+                      : open({ name: "system", agent: g.system })
                   }
                 >
                   <PlatformLabel name={g.platform} label={g.name} />

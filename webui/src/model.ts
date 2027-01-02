@@ -2,6 +2,8 @@ export type Vm = {
   id: string;
   name: string;
   state: string;
+  // ESXi-Host eines vCenters
+  node?: string | null;
   gone?: number;
   os?: string;
   last_size?: number;
@@ -10,6 +12,16 @@ export type Vm = {
   memory?: number;
   disks?: number;
   disk_bytes?: number;
+};
+// ESXi-Host eines vCenters. Ohne Cluster bleibt dessen Name leer
+export type ClusterNode = {
+  id: string;
+  name: string;
+  version: string;
+  cluster: string;
+  cluster_id: string;
+  online: boolean;
+  maintenance: boolean;
 };
 export type Agent = {
   id: string;
@@ -32,6 +44,9 @@ export type Agent = {
   vm?: Vm;
   cluster_id?: string;
   cluster_name?: string;
+  nodes?: ClusterNode[] | null;
+  // Zustand eines ESXi-Hosts, der nur als Zeile unter seinem vCenter steht
+  nodeState?: string;
   proxy?: string;
   proxy_host?: string;
   last_seen?: number;

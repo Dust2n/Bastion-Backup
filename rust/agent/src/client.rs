@@ -45,8 +45,15 @@ pub fn clean_fingerprint(f: &str) -> String {
     f.trim().to_lowercase().trim_start_matches("sha256:").replace(':', "")
 }
 
+/// So nennt ein vCenter die Zertifikate seiner ESXi-Hosts.
+fn sha1(cert: &[u8]) -> String {
+    let d = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, cert);
+    d.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[derive(Debug)]
 struct Pin {
+    /// SHA-256 oder SHA-1, zu erkennen an der Länge.
     print: String,
     /// Fingerabdruck des gezeigten Zertifikats.
     seen: Arc<Mutex<String>>,
@@ -64,7 +71,7 @@ impl ServerCertVerifier for Pin {
     ) -> Result<ServerCertVerified, Error> {
         let shown = Id::of(cert).to_string();
         lock(&self.seen).clone_from(&shown);
-        if shown == self.print {
+        if shown == self.print || self.print.len() == 40 && sha1(cert) == self.print {
             return Ok(ServerCertVerified::assertion());
         }
         Err(Error::General("Server-Zertifikat passt nicht zum hinterlegten Fingerabdruck".into()))
@@ -260,5 +267,24 @@ impl Store for Client {
 
     fn finish(&self, s: &Snapshot) -> Result<()> {
         self.tell("/api/agent/snapshots", s, LONG)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_by_length() {
+        let pin = |print: &str| Pin { print: print.into(), seen: Arc::default(), provider: Arc::new(aws_lc_rs::default_provider()) };
+        let fits = |print: &str| {
+            let name = ServerName::try_from("esx01").unwrap();
+            pin(print).verify_server_cert(&CertificateDer::from(b"abc".to_vec()), &[], &name, &[], UnixTime::now()).is_ok()
+        };
+        assert!(fits("a9993e364706816aba3e25717850c26c9cd0d89d"));
+        assert!(fits("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        for wrong in ["", "a9993e364706816aba3e25717850c26c9cd0d89e", "ba7816bf8f01cfea414140de5dae2223b00361a3"] {
+            assert!(!fits(wrong), "{wrong}");
+        }
     }
 }
