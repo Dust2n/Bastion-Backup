@@ -2276,6 +2276,12 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
       passphrase: "nur-ein-Test-1234",
       time: "02:00",
     });
+    assert.equal(
+      await p
+        .getByRole("link", { name: "Diagnosedaten herunterladen" })
+        .getAttribute("href"),
+      "/api/diagnose",
+    );
     await click("Jetzt bereinigen");
     await said("Bereinigung gestartet");
     sent("POST maintenance/gc");

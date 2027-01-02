@@ -481,6 +481,12 @@ pub fn all_health(s: &Server) -> Result<Vec<Value>> {
     health(s, &vms(s, "")?)
 }
 
+/// Alle Rechner und ihr Zustand.
+pub fn overview(s: &Server) -> Result<(Vec<Value>, Vec<Value>)> {
+    let vms = vms(s, "")?;
+    Ok((agents(s, "", &vms)?, health(s, &vms)?))
+}
+
 pub fn all(s: &App, r: &Req, _: &User) -> Reply {
     let vms = vms(s, "")?;
     let out = agents(s, "", &vms)?;

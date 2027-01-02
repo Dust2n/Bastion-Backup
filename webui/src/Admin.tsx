@@ -1258,6 +1258,22 @@ function Maintenance() {
           }
         />
       </Block>
+      <Block title="Fehlersuche">
+        <p>
+          Protokolle des Servers und der verbundenen Agenten, Einstellungen und
+          fehlgeschlagene Vorgänge als ZIP-Datei. Passwörter und Inhalte von
+          Backups sind nicht dabei, Namen von Systemen, Benutzern und Ordnern
+          sowie IP-Adressen schon.
+        </p>
+        {server && (
+          <div className="actions left">
+            <a className="button" href="/api/diagnose" download>
+              <Download />
+              Diagnosedaten herunterladen
+            </a>
+          </div>
+        )}
+      </Block>
       <Block title="Server-Backup">
         {b?.last ? (
           <State tone={b.last.ok ? "ok" : "bad"}>

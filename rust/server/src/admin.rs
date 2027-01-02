@@ -172,6 +172,10 @@ fn calendar(s: &Server, t: &ZonedDateTime) -> Result<Value> {
 // ---------- Speicherorte ----------
 
 pub fn storages(s: &App, _: &Req, _: &User) -> Reply {
+    json(&storage_list(s)?)
+}
+
+pub fn storage_list(s: &Server) -> Result<Value> {
     let mut out = vec![];
     for x in s.storages()? {
         let stats = parsed(&s.db.setting(&format!("storage_stats:{}", x.id), "{}"));
@@ -194,7 +198,7 @@ pub fn storages(s: &App, _: &Req, _: &User) -> Reply {
         }
         out.push(row);
     }
-    json(&out)
+    Ok(json!(out))
 }
 
 pub fn storage_create(s: &App, r: &Req, u: &User) -> Reply {
@@ -543,6 +547,10 @@ fn check_url(label: &str, v: &str) -> Result<()> {
 }
 
 pub fn settings(s: &App, _: &Req, _: &User) -> Reply {
+    json(&settings_list(s))
+}
+
+pub fn settings_list(s: &Server) -> Value {
     let mut out: serde_json::Map<_, _> = SETTINGS.iter().map(|(k, ..)| ((*k).to_owned(), json!(s.db.setting(k, "")))).collect();
     let set = if s.db.setting("smtp_pass", "").is_empty() { "" } else { "1" };
     for (k, v) in [
@@ -553,7 +561,7 @@ pub fn settings(s: &App, _: &Req, _: &User) -> Reply {
     ] {
         out.insert(k.into(), json!(v));
     }
-    json(&out)
+    Value::Object(out)
 }
 
 pub fn settings_save(s: &App, r: &Req, u: &User) -> Reply {
