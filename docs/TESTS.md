@@ -53,6 +53,20 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 31.12.2026 | 0.9.0 (Vorstand) | Hyper-V: Agent mitten im Backup beendet | ✅ Checkpoint 17 Sekunden nach dem Neustart entfernt, Auftrag wiederholt |
 | 02.01.2027 | nach 0.9.0 | vCenter 7.0.3 mit drei ESXi-Hosts: Backup einer laufenden VM | ❌ mit 0.9.0: Bastion verlangte vom ESXi-Host das Zertifikat des vCenters. Lag die Hilfs-VM auf einem anderen Host als die VM, wartete jede Platte auf deren Sperre. Behoben, danach ✅ auf zwei Hosts nacheinander, auch nach einem hart abgebrochenen Backup. Zurückspielen nicht geprüft |
 | 02.01.2027 | nach 0.9.0 | vCenter 7.0.3: Cluster, ESXi-Hosts und VMs in der Liste, eine ausgeschaltete VM wechselt den Host | ✅ nach 72 Sekunden unter dem neuen Host, Backup über das vCenter geht weiter, `vCLS-…` erscheint nicht |
+| 02.01.2027 | nach 0.9.0 | Über das vCenter auf einen gewählten ESXi-Host (NFS und VMFS): VMs aus vCenter, Hyper-V-Cluster und Proxmox, Linux-Systemabbild | ✅ starten mit Netz, Prüfsummen gleich, wo die VM Testdateien hat |
+| 02.01.2027 | nach 0.9.0 | Über das vCenter: Windows-VM mit 107-GB-Platte aus Proxmox, davon 16 GB belegt | ❌ Abbruch nach 13 Minuten: In einem großen leeren Bereich schickte Bastion nichts, der Host gab nach 50 Sekunden auf. Behoben, danach ✅ in 14 Minuten, dazwischen 80 Sekunden pausiert, Windows startet mit Netz |
+| 02.01.2027 | nach 0.9.0 | „Original ersetzen“ über das vCenter auf einem anderen Host, mit MAC-Adresse | ✅ zwei VMs, eine davon mit Prüfsummen |
+| 02.01.2027 | nach 0.9.0 | VMs aus dem vCenter nach Hyper-V (einzeln und hochverfügbar auf das CSV) und Proxmox, Windows-VM aus Proxmox nach Hyper-V | ✅ starten, Prüfsummen der Testdateien gleich, auch mit BIOS |
+| 02.01.2027 | nach 0.9.0 | vCenter: vMotion mitten im Backup, Live-Migration im Hyper-V-Cluster mitten im Backup | ✅ beide Backups erfolgreich, kein Snapshot, Checkpoint oder Hilfs-VM übrig, das nächste Backup geht am neuen Host weiter |
+| 02.01.2027 | nach 0.9.0 | vCenter: Backup und Wiederherstellung mitten in der Übertragung abgebrochen | ✅ nichts bleibt zurück, das Original ist unberührt |
+| 02.01.2027 | nach 0.9.0 | Ungültige Ziele: unbekannter Host, fremder oder fehlender Speicher, Systemabbild auf einem Test mit Netz | ✅ klar abgelehnt |
+| 02.01.2027 | nach 0.9.0 | Starttest auf Hyper-V: VM aus dem vCenter und Linux-Systemabbild | ✅ |
+| 02.01.2027 | nach 0.9.0 | Liste der Systeme mit einem echten Proxmox-Host | ❌ Der Filter „Proxmox“ erschien nicht, und im Formular für Starttests hießen ESXi-Hosts „Hyper-V“. Behoben, danach ✅ |
+| 02.01.2027 | nach 0.9.0 | vCenter: ESXi-Host mitten im Backup hart ausgeschaltet | ✅ Der Auftrag scheitert nach 150 Sekunden mit Ursache, HA startet die VM nach 161 Sekunden auf einem anderen Host. Das nächste Backup dort ist erfolgreich und räumt den alten Snapshot weg |
+| 02.01.2027 | nach 0.9.0 | Über das vCenter auf einen Datastore, der mitten in der Übertragung voll wird | ❌ Nichts blieb zurück, die Meldung war aber nur „500 Internal Server Error“. Behoben, danach ✅ „Datastore … ist voll“. Der Host meldet es erst am Ende der Platte |
+| 02.01.2027 | nach 0.9.0 | Server-Update mit einem Paket, dessen Programm eine andere Version trägt | ✅ Nach 180 Sekunden lief die alte Version mit allen Daten wieder. Bei einem laufenden Auftrag lehnt der Server das Update ab |
+| 02.01.2027 | nach 0.9.0 | vCenter sichert sich selbst: VCSA mit 17 Platten, 628 GB, auf einem NFS-Datastore | ✅ anwendungskonsistent in 93 Minuten, kein Snapshot und keine Hilfs-VM übrig. Zurückspielen nicht geprüft |
+| 02.01.2027 | nach 0.9.0 | Über das vCenter auf einen Host, der gerade in den Wartungsmodus ging | ❌ sofort abgebrochen, aber mit einer englischen Meldung. Behoben, danach ✅ „Der ESXi-Host ist im Wartungsmodus“ |
 | 31.12.2026 | 0.9.0 (Vorstand) | ESXi 7.0 U3 ohne vCenter: laufende VM voll und inkrementell gesichert, auf einen anderen Host zurück, Systemabbild als neue VM | ✅ Prüfsummen gleich |
 | 31.12.2026 | 0.9.0 (Vorstand) | ESXi-Host mitten im Backup hart ausgeschaltet | ✅ Der Auftrag scheitert mit Ursache, das nächste Backup räumt Hilfs-VM und Snapshot weg. Bis zur Meldung vergehen 275 Sekunden, als offline gilt der Host nach 395 |
 | 31.12.2026 | 0.9.0 (Vorstand) | ESXi nach Hyper-V-Cluster, ESXi nach Proxmox, Hyper-V nach Proxmox | ✅ Prüfsummen gleich |
@@ -204,7 +218,7 @@ Echter ESXi-Host (7.0.3), Proxmox-VE-Host und Hyper-V-Host (Windows Server 2025)
 | 28.12.2026 | nach 0.8.0+rc22 | `installtest.py`: Agent erneut installieren am selben Server, nach neuem Zertifikat und an einem neu aufgesetzten Server mit gleicher Adresse (Linux) | ✅ behält den Zugang oder meldet sich neu an |
 | 29.12.2026 | nach 0.8.0+rc24 | `esxausfalltest.py`: ESXi 7.0 U3 ohne Agent verliert das Netz und bekommt es wieder | ❌ Er blieb bis dahin „online“, weil schon die Nachfrage des Servers zählte. Behoben, danach ✅ nach gut drei Minuten offline, nach gut einer Minute wieder online |
 | 29.12.2026 | nach 0.8.0+rc23 | `umzugtest.py`: VM wechselt zwischen zwei ESXi-Hosts 7.0 U3 ohne vCenter (mit derselben Kennung neu angelegt statt vMotion) | ✅ nach gut einer Minute erkannt, derselbe Auftrag sichert am neuen Host weiter |
-| 29.12.2026 | nach 0.8.0+rc23 | `vmtest.py`: dasselbe mit nachgebildeten ESXi-Hosts, mit und ohne vCenter, auch nach Ausfall eines Hosts | ✅ echtes vMotion und vCenter ⏳ |
+| 29.12.2026 | nach 0.8.0+rc23 | `vmtest.py`: dasselbe mit nachgebildeten ESXi-Hosts, mit und ohne vCenter, auch nach Ausfall eines Hosts | ✅ echtes vMotion siehe [oben](#quer-zwischen-den-hosts) |
 | 27.12.2026 | nach 0.8.0+rc18 | Dasselbe Backup mit dem neuen Rettungssystem auf ESXi, Platte auf NFS | ✅ C: in 20:41 Minuten, Windows startet |
 | 27.12.2026 | nach 0.8.0+rc18 | Ordner mit 32.784 Einträgen mit `ntfs-3g` nachgebaut, in zwei Fassungen, die `chkdsk` beanstandet | ✅ nach der Korrektur beide ohne Befund, je Abbild ein geändertes Byte |
 | 27.12.2026 | nach 0.8.0+rc18 | Windows 11 (13,1 GiB, 98.019 Dateien) auf NTFS im Arbeitsspeicher zurückgespielt, vorher und nachher | ✅ 49,9 → 33,8 Sekunden. Inhalt, Rechte, Zeiten und Attribute von rund 8.500 Einträgen gleich. Für `WinSxS\Manifests` (25.000 Einträge) meldet `chkdsk` einen Indexfehler, auch bei der alten Fassung. Keine Datei betroffen, danach behoben |
@@ -277,8 +291,8 @@ Hier stehen die Ergebnisse im Einzelnen:
 - Linux-Rettungssystem auf echter Hardware
 - Backup einer VM auf echte Hardware zurückspielen
 - Rückweg einer Exportdatei von Band
-- Ausfall von Hosts mit einem vCenter
-- Backup des vCenters selbst über das vCenter
+- Backup des vCenters zurückspielen
+- vCenter mit einem Benutzer ohne volle Rechte
 - Backup einer Windows-VM von einem Cluster-Volume und zurück darauf
 - Hängender SQL Server während des Backups mit dem Stand von 0.9.0 (`sqltest.ps1`, Runde 3)
 - Systemabbild von einem neu aufgesetzten Server zurückspielen
