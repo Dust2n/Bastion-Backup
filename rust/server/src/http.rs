@@ -328,6 +328,29 @@ pub fn download(name: &str, size: Option<u64>, what: String, f: impl FnOnce(&mut
     Ok(r)
 }
 
+/// Antwort mit bekannter Größe, auf Wunsch erst ab einer Stelle: So geht ein
+/// abgebrochener Download weiter. `f` schreibt den Inhalt ab dieser Stelle.
+/// Browser setzen nur fort, wenn `tag` derselbe ist wie beim ersten Mal.
+pub fn ranged(r: &Req, size: u64, tag: &str, what: String, f: impl FnOnce(u64, &mut dyn Write) -> Any<()> + Send + 'static) -> Reply {
+    let from = r.header("range").strip_prefix("bytes=").and_then(|v| v.split_once('-'));
+    // Nur bis zum Ende, ein Stück aus der Mitte braucht niemand
+    let from = from.filter(|(_, end)| end.is_empty() || end.parse() == Ok(size.saturating_sub(1))).and_then(|(from, _)| from.parse().ok());
+    let same = r.header("if-range").is_empty() || (!tag.is_empty() && r.header("if-range") == tag);
+    let from: Option<u64> = from.filter(|f| *f < size && same);
+    let start = from.unwrap_or(0);
+    let mut a = stream(Some(size - start), what, move |w| f(start, w));
+    let h = a.headers_mut();
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if !tag.is_empty() {
+        h.insert(header::ETAG, tag.parse()?);
+    }
+    if from.is_some() {
+        h.insert(header::CONTENT_RANGE, format!("bytes {start}-{}/{size}", size - 1).parse()?);
+        *a.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
+    Ok(a)
+}
+
 /// Schickt eine Datei des Servers, auf Wunsch erst ab einer Stelle: So geht
 /// ein abgebrochener Download weiter.
 pub fn file(r: &Req, path: &Path, name: Option<&str>) -> Reply {
@@ -341,12 +364,7 @@ pub fn piece(r: &Req, path: &Path, part: Option<(u64, u64)>, (at, patch): (u64, 
         return fail(404, "404 page not found");
     };
     let (base, size) = part.unwrap_or((0, f.metadata()?.len()));
-    let from = r.header("range").strip_prefix("bytes=").and_then(|v| v.split_once('-'));
-    // Nur bis zum Ende, ein Stück aus der Mitte braucht niemand
-    let from = from.filter(|(_, end)| end.is_empty() || end.parse() == Ok(size - 1)).and_then(|(from, _)| from.parse().ok());
-    let from: Option<u64> = from.filter(|f| *f < size);
-    let start = from.unwrap_or(0);
-    let mut a = stream(Some(size - start), path.display().to_string(), move |w| {
+    let mut a = ranged(r, size, "", path.display().to_string(), move |start, w| {
         let end = at + patch.len() as u64;
         let mut copy = |from: u64, to: u64, w: &mut dyn Write| -> io::Result<()> {
             f.seek(SeekFrom::Start(base + from))?;
@@ -357,14 +375,9 @@ pub fn piece(r: &Req, path: &Path, part: Option<(u64, u64)>, (at, patch): (u64, 
         w.write_all(&patch[(start.clamp(at, end) - at) as usize..])?;
         copy(start.max(end), size, w)?;
         Ok(())
-    });
+    })?;
     if let Some(n) = name {
         attachment(&mut a, n)?;
-    }
-    a.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    if from.is_some() {
-        *a.status_mut() = StatusCode::PARTIAL_CONTENT;
-        a.headers_mut().insert(header::CONTENT_RANGE, format!("bytes {start}-{}/{size}", size - 1).parse()?);
     }
     Ok(a)
 }

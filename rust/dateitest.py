@@ -105,7 +105,24 @@ def main():
     p.sh(go_agent, "check-file", f"{root}/offen.bastion")
     url = s.call("POST", f"{of}/export", {"passphrase": KEY})["url"]
     name, export = fetch(s, url)
-    refused(404, s, "GET", url)
+    # Größe vorab, und nach einem Abbruch geht es an jeder Stelle mit derselben Datei weiter
+    def part(start, **head):
+        req = urllib.request.Request(p.BASE + url, headers={"Range": f"bytes={start}-", **head})
+        with s.web.open(req, timeout=60) as r:
+            return r.status, r.headers, r.read()
+    status, head, again = part(0)
+    tag, size = head["ETag"], len(export)
+    assert (status, head["Content-Length"], again == export) == (206, str(size), True), (status, head)
+    for start in (1, 99, size // 3, size // 2, size - 1):
+        status, head, rest = part(start, **{"If-Range": tag})
+        assert (status, head["Content-Range"]) == (206, f"bytes {start}-{size - 1}/{size}"), head
+        assert rest == export[start:], start
+    assert part(5, **{"If-Range": '"andere"'})[::2] == (200, export)
+    s.call("POST", "/api/users", {"name": "fremd", "password": p.PASS, "role": "restore"})
+    other = p.Server()
+    other.call("POST", "/api/login", {"name": "fremd", "password": p.PASS})
+    refused(404, other, "GET", url)
+    refused(404, s, "GET", "/api/exports/unbekannt")
     assert name.endswith(".bastion"), name
     file = f"{root}/{name}"
     r = s.call("POST", f"{of}/export", {"passphrase": KEY, "folder": root})

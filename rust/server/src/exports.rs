@@ -4,33 +4,47 @@
 
 use crate::auth::{Right, User, agent_id, allowed, sha, token};
 use crate::db::now;
-use crate::http::{App, Code, Reply, Req, Upload, download, fail, json};
+use crate::http::{App, Code, Reply, Req, Upload, attachment, fail, json, ranged};
 use crate::jobs::{local, space, storage_full};
 use crate::state::{Server, human, lock};
 use crate::tasks::{Task, background};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use bastion_core::bundle::{MIN_PASS, Scanner, Writer};
-use bastion_core::model::{Info, Snapshot};
+use bastion_core::bundle::{MIN_PASS, Scanner, Seal, Writer};
+use bastion_core::model::{Id, Info, Snapshot};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::json;
-use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 
-/// Ein Download, den der Browser gleich abholt. Das Passwort bleibt im
-/// Speicher und steht nie in einer Adresse.
+/// So lange lässt sich ein begonnener Download fortsetzen.
+const RESUME: i64 = 86400;
+
+/// Ein Download für den Browser. Das Passwort steht nie in einer Adresse und
+/// nach dem Bestellen auch nicht mehr im Speicher.
 pub struct Order {
-    snap: Snapshot,
-    info: Info,
-    pass: String,
+    file: Arc<Export>,
     user: i64,
     expires: i64,
+}
+
+/// Eine Exportdatei, deren Inhalt feststeht. Sie lässt sich beliebig oft
+/// schreiben, auch erst ab einer Stelle, und ist jedes Mal dieselbe.
+struct Export {
+    snap: Snapshot,
+    info: Info,
+    seal: Seal,
+    /// Blöcke in der Reihenfolge, in der sie gebraucht werden, mit ihrer
+    /// verdichteten Größe.
+    blocks: Vec<(Id, u32)>,
+    size: u64,
 }
 
 fn describe(info: &Info) -> String {
@@ -73,10 +87,12 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     let (snap, info) = selection(s, r.param("id"), &q.volume).code(404)?;
     let detail = format!("{}{}", describe(&info), if q.open { " ohne Passwort" } else { "" });
     if q.folder.is_empty() {
+        // Dauert bei vielen Dateien kurz, dafür fällt ein Fehler schon hier auf
+        let file = Arc::new(Export::new(s, snap, info, &q.passphrase).code(409)?);
         let (t, tok) = (now(), token()?);
         let mut open = lock(&s.exports);
         open.retain(|_, o| o.expires >= t);
-        open.insert(tok.clone(), Order { snap, info, pass: q.passphrase, user: u.id, expires: t + 300 });
+        open.insert(tok.clone(), Order { file, user: u.id, expires: t + 300 });
         drop(open);
         s.db.audit(&u.name, "snapshot_export", &detail);
         return json(&json!({"url": format!("/api/exports/{tok}")}));
@@ -96,53 +112,77 @@ pub fn create(s: &App, r: &Req, u: &User) -> Reply {
     let task = Task::new(s, 0, "export_file", &params, &u.name, "", "")?;
     s.db.audit(&u.name, "snapshot_export", &format!("{detail} nach {}", file.display()));
     let s = s.clone();
-    json(&json!({"job_id": task.start(move |t| to_file(&s, t, &file, &snap, &info, &q.passphrase))}))
+    json(&json!({"job_id": task.start(move |t| to_file(&s, t, &file, snap, info, &q.passphrase))}))
 }
 
 pub fn fetch(s: &App, r: &Req, u: &User) -> Reply {
-    let order = lock(&s.exports).remove(r.param("token")).filter(|o| o.expires >= now() && o.user == u.id);
-    let Some(o) = order else { return fail(404, "Der Export ist abgelaufen. Bitte neu starten.") };
-    let s = s.clone();
-    download(&o.info.file_name(), None, format!("Export von {}", o.snap.id), move |w| {
+    let token = r.param("token");
+    let order = lock(&s.exports).get_mut(token).filter(|o| o.expires >= now() && o.user == u.id).map(|o| {
+        o.expires = now() + RESUME;
+        o.file.clone()
+    });
+    let Some(x) = order else { return fail(404, "Der Export ist abgelaufen. Bitte neu starten.") };
+    let (s, name) = (s.clone(), x.info.file_name());
+    let tag = format!("\"{}\"", &sha(token)[..32]);
+    let mut a = ranged(r, x.size, &tag, format!("Export von {}", x.snap.id), move |from, w| {
         let running = |_| if s.stopping() { bail!("Server wurde beendet") } else { Ok(()) };
-        write(&s, w, &o.snap, &o.info, &o.pass, running).map(drop)
-    })
+        x.write(&s, w, from, running).map(drop)
+    })?;
+    attachment(&mut a, &name)?;
+    Ok(a)
 }
 
-/// Schreibt eine Sicherung in der Reihenfolge, in der ihre Daten gebraucht
-/// werden. `step` erfährt die Größe bisher und kann abbrechen.
-fn write<W: Write>(s: &Server, w: W, snap: &Snapshot, info: &Info, pass: &str, step: impl Fn(u64) -> Result<()>) -> Result<(W, u64)> {
-    let st = s.store(s.snapshot_storage(&snap.id)?)?;
-    let out = Writer::new(w, pass, info)?;
-    let failed = RefCell::new(None);
-    let read = snap.refs(
-        |id| {
-            ensure!(failed.borrow().is_none(), "abgebrochen");
-            st.get(id)
-        },
-        |id| {
-            if failed.borrow().is_none() && out.claim(id) {
-                let put = || out.put_compressed(id, &st.get_compressed(&id)?);
-                *failed.borrow_mut() = step(out.size()).and_then(|()| put()).err();
-            }
-        },
-    );
-    match failed.into_inner() {
-        Some(e) => Err(e)?,
-        None => read?,
+impl Export {
+    fn new(s: &Server, snap: Snapshot, info: Info, pass: &str) -> Result<Self> {
+        let st = s.store(s.snapshot_storage(&snap.id)?)?;
+        let (mut seen, mut ids) = (HashSet::new(), vec![]);
+        snap.refs(
+            |id| st.get(id),
+            |id| {
+                if seen.insert(id) {
+                    ids.push(id);
+                }
+            },
+        )?;
+        drop(seen);
+        let blocks = ids.into_iter().map(|id| Ok((id, st.compressed_len(&id)?.try_into()?))).collect::<Result<_>>()?;
+        let mut x = Self { snap, info, seal: Seal::new(pass)?, blocks, size: 0 };
+        // Einmal ohne Daten durchzählen
+        let out = Writer::sealed(io::sink(), &x.seal, &x.info, 0)?;
+        x.blocks.iter().for_each(|(id, z)| out.skip(id, (*z).into()));
+        x.size = out.close(&x.snap)?.1;
+        Ok(x)
     }
-    let n = out.size();
-    Ok((out.finish(snap)?, n))
+
+    /// Schreibt die Datei ab der Stelle `from`. `step` erfährt die Größe
+    /// bisher und kann abbrechen.
+    fn write<W: Write>(&self, s: &Server, w: W, from: u64, step: impl Fn(u64) -> Result<()>) -> Result<W> {
+        let st = s.store(s.snapshot_storage(&self.snap.id)?)?;
+        let out = Writer::sealed(w, &self.seal, &self.info, from)?;
+        for (id, z) in &self.blocks {
+            if out.has((*z).into()) {
+                out.skip(id, (*z).into());
+                continue;
+            }
+            step(out.size())?;
+            let b = st.get_compressed(id)?;
+            // Sonst stimmten Größe und Verzeichnis nicht mehr
+            ensure!(b.len() == *z as usize, "Datenblock {id} wurde inzwischen neu geschrieben. Bitte neu exportieren");
+            out.put_compressed(*id, &b)?;
+        }
+        out.finish(&self.snap)
+    }
 }
 
-fn to_file(s: &Server, t: &Task, file: &Path, snap: &Snapshot, info: &Info, pass: &str) -> Result<String> {
+fn to_file(s: &Server, t: &Task, file: &Path, snap: Snapshot, info: Info, pass: &str) -> Result<String> {
+    let x = Export::new(s, snap, info, pass)?;
     // Der richtige Name erscheint erst, wenn die Datei fertig ist
     let part = PathBuf::from(format!("{}.teil", file.display()));
     let f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).with_context(|| part.display().to_string())?;
-    let done = write(s, f, snap, info, pass, |n| t.step(n, info.bytes as u64)).and_then(|(f, n)| {
+    let done = x.write(s, f, 0, |n| t.step(n, x.size)).and_then(|f| {
         f.sync_all().context("Exportdatei schreiben")?;
         fs::rename(&part, file)?;
-        Ok(format!("{} geschrieben ({})", file.display(), human(n as i64)))
+        Ok(format!("{} geschrieben ({})", file.display(), human(x.size as i64)))
     });
     if done.is_err() {
         let _ = fs::remove_file(&part);

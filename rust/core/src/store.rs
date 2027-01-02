@@ -737,6 +737,14 @@ impl Store {
         Ok(b)
     }
 
+    /// Größe des verdichteten Blocks, ohne ihn zu lesen.
+    pub fn compressed_len(&self, id: &Id) -> Result<u64> {
+        let packed = self.read().idx.get(id).map(|l| u64::from(l.len));
+        let n = packed.map_or_else(|| fs::metadata(self.loose_file(id)).map(|m| m.len()), Ok);
+        let n = n.with_context(|| format!("Datenblock {id}"))?;
+        n.checked_sub(MIN_BLOB as u64).with_context(|| format!("Datenblock {id}: Anfang beschädigt"))
+    }
+
     /// Der verdichtete Block, wie ihn ein Agent herunterlädt.
     pub fn get_compressed(&self, id: &Id) -> Result<Vec<u8>> {
         self.unseal(id, self.blob(id, 0)?)

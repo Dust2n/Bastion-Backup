@@ -440,6 +440,7 @@ Eine Exportdatei (`*.bastion`) enthält ein Backup vollständig, auf Wunsch mit 
 - **Das Passwort steht nirgends auf dem Server.** Ohne es ist eine geschützte Datei wertlos. Mindestens 12 Zeichen.
 - **Ohne Passwort:** Beim Export „Mit Passwort schützen“ abwählen, im Rettungssystem das Feld leer lassen und mit JA bestätigen. Dann kann jeder, der die Datei bekommt, alles lesen. Außer Haus gehört sie nicht.
 - Die Datei enthält immer alles, was zum Backup gehört, auch bei einem Folge-Backup.
+- **Abgebrochener Download:** In der Download-Liste des Browsers „Fortsetzen“ wählen. Das geht 24 Stunden lang, solange das Backup nicht gelöscht und der Server nicht neu gestartet wird.
 - FAT32 erlaubt nur Dateien bis 4 GB. USB-Platten mit NTFS oder exFAT formatieren.
 - Eine unvollständig kopierte oder veränderte Datei wird abgelehnt. Während des Schreibens heißt sie `….teil`.
 - Beim Import ordnet Bastion das Backup dem bekannten System zu. Kennt es das System nicht, legt es einen Eintrag ohne Agent an. Ein Backup, das schon vorhanden ist, wird nicht doppelt importiert.
