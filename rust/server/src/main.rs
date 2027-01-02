@@ -119,7 +119,7 @@ fn routes(s: App) -> Router {
             a(M::GET, Viewer, machines::one).merge(a(M::PATCH, Operator, machines::patch)).merge(a(M::DELETE, Admin, machines::delete)),
         )
         .route("/api/agents/{id}/vms/{vm}", a(M::GET, Viewer, machines::vm))
-        .route("/api/agents/{id}/browse", get(explore::browse))
+        .route("/api/agents/{id}/browse", get(explore::browse).post(explore::browse))
         .route("/api/agents/{id}/backup", a(M::POST, Operator, machines::backup))
         .route("/api/agents/{id}/update", a(M::POST, Admin, machines::update))
         .route("/api/agents/{id}/merge", a(M::POST, Admin, machines::merge))

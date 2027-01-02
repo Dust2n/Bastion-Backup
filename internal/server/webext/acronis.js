@@ -1,26 +1,27 @@
 // Backups › Acronis-Import: Speicherorte mit .tibx-Archiven
 // durchsuchen und einzelne Zeitpunkte als Backup oder neue VM übernehmen.
-import { h, api, state, note, field, check, block, fold, actions, grid, options, jobState, openJob, table, button, dialog, confirm, form, toast } from './ui.js';
+import { h, api, state, note, field, group, check, block, actions, grid, options, jobState, openJob, table, button, dialog, confirm, form, toast } from './ui.js';
+import { explorer } from './explorer.js';
 import { bytes, when, networks, volumesText, collectArchives, placeFor, distinct } from './logic.js';
 
 const kinds = { full: 'Vollständig', incremental: 'Inkrementell', differential: 'Differenziell' };
+const archiveEndings = ['tibx', 'tib'];
+const archivePassword = (saved) => field('Archiv-Passwort', h('input', { type: 'password', name: 'archive_password', autocomplete: 'new-password', placeholder: saved ? 'Unverändert' : 'Nur bei verschlüsselten Archiven' }));
 const hostname = (a, all) => distinct(a, all) + (a.online ? '' : ' (offline)');
 const byName = (a, b) => (a.hostname || '').localeCompare(b.hostname || '', 'de');
 const machines = (agents) => agents.filter((a) => !a.removed && !a.vm && !a.proxy).sort(byName);
 
 function sourceDialog(s, readers, reload) {
-  const secret = (name, saved, hint) => h('input', { type: 'password', name, autocomplete: 'new-password', placeholder: saved ? 'Unverändert' : hint });
-  const access = fold('Zugangsdaten',
-    grid(field('Benutzer der Freigabe', h('input', { name: 'username', value: s?.username || '', autocomplete: 'off', placeholder: 'Leer = Rechte des Agents' })), field('Passwort', secret('password', s?.has_password))),
-    field('Archiv-Passwort', secret('archive_password', s?.has_archive_password, 'Nur bei verschlüsselten Archiven')));
-  access.open = !!(s?.username || s?.has_archive_password);
+  const reader = h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a, readers)]), s?.agent_id));
+  const folder = explorer(reader, { pick: 'folder', endings: archiveEndings, missing: 'Hier liegen keine Archive. Unterordner werden mit durchsucht.', login: true, value: s?.path, username: s?.username, savedPassword: s?.has_password });
   const d = dialog(s ? 'Speicherort bearbeiten' : 'Speicherort hinzufügen', form([
-    field('Ordner oder Freigabe', h('input', { name: 'path', required: true, value: s?.path || '', placeholder: '\\\\nas\\acronis' }), 'Hier liegen die .tibx-Archive. Unterordner werden mit durchsucht.'),
-    field('Name', h('input', { name: 'name', value: s?.name || '', placeholder: 'z. B. Acronis-NAS' })),
-    field('Gelesen von', h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a, readers)]), s?.agent_id)), 'Windows-System mit Bastion-Agent und Acronis-Agent (Cyber Protect).'),
-    access,
+    field('Gelesen von', reader, 'Windows-System mit Bastion-Agent und Acronis-Agent (Cyber Protect).'),
+    group('Ordner mit den Archiven', folder.el),
+    field('Name', h('input', { name: 'name', value: s?.name || '', placeholder: 'Leer = Pfad des Ordners' })),
+    archivePassword(s?.has_archive_password),
   ], s ? 'Speichern' : 'Hinzufügen und durchsuchen', async (v) => {
-    await api(s ? 'acronis/' + s.id : 'acronis', s ? 'PUT' : 'POST', v);
+    const [path] = folder.paths, { user, password } = folder.access();
+    await api(s ? 'acronis/' + s.id : 'acronis', s ? 'PUT' : 'POST', { name: v.name, agent_id: v.agent_id, path, username: user, password, archive_password: v.archive_password });
     d.close();
     reload();
   }));
@@ -29,27 +30,34 @@ function sourceDialog(s, readers, reload) {
 // Einzelnes Archiv oder VHDX-Dateien ohne Speicherort.
 function fileDialog(agents, readers) {
   const mode = h('select', {}, options([['tibx', 'Acronis-Archiv (.tibx)'], ['vhdx', 'In VHDX umgewandeltes Backup']]));
-  const archive = h('input', { name: 'archive', required: true, placeholder: '\\\\nas\\acronis\\PC-01.tibx' });
-  const files = h('textarea', { name: 'files', rows: 3, placeholder: 'D:\\Export\\PC-01.vhdx' });
-  const tibx = h('div', { class: 'form' }, field('Archivdatei', archive, 'Übernommen wird der neueste Zeitpunkt.'), fold('Zugangsdaten',
-    grid(field('Benutzer der Freigabe', h('input', { name: 'share_user', autocomplete: 'off' })), field('Passwort', h('input', { type: 'password', name: 'share_password', autocomplete: 'new-password' }))),
-    field('Archiv-Passwort', h('input', { type: 'password', name: 'archive_password', autocomplete: 'new-password' }))));
-  const vhdx = field('VHDX-Dateien', files, 'Eine Datei je Zeile, alle Platten desselben Systems, Systemplatte zuerst.');
-  const sync = () => { const t = mode.value === 'tibx'; tibx.hidden = !t; vhdx.hidden = t; archive.required = t; files.required = !t; };
+  const reader = h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a, readers)])));
+  const archive = explorer(reader, { pick: 'file', endings: archiveEndings, missing: 'In diesem Ordner liegt kein Archiv.', login: true });
+  const tibx = h('div', { class: 'form' }, group('Archivdatei', archive.el, 'Übernommen wird der neueste Zeitpunkt.'), archivePassword());
+  const vhdx = h('div');
+  let files;
+  const sync = () => {
+    const t = mode.value === 'tibx';
+    tibx.hidden = !t;
+    vhdx.hidden = t;
+    if (t || files) return;
+    files = explorer(reader, { pick: 'files', endings: ['vhdx', 'vhd'], missing: 'In diesem Ordner liegt keine VHDX-Datei.' });
+    vhdx.append(group('VHDX-Dateien', files.el, 'Alle Platten desselben Systems, Systemplatte zuerst auswählen.'));
+  };
   mode.onchange = sync;
   sync();
   const name = h('input', { name: 'hostname', placeholder: 'Leer = Name aus dem Backup' });
   const nameField = field('Name', name);
   const target = h('select', { name: 'target', onchange: () => { nameField.hidden = !!target.value; } }, options([['', 'Neues System'], ...machines(agents).map((a) => [a.id, distinct(a, agents)])]));
   const d = dialog('Einzelne Datei importieren', form([
-    field('Quelle', mode), tibx, vhdx,
-    field('Gelesen von', h('select', { name: 'agent_id', required: true }, options(readers.map((a) => [a.id, hostname(a, readers)])))),
+    field('Quelle', mode), field('Gelesen von', reader), tibx, vhdx,
     grid(field('Gehört zu', target), nameField),
     field('Zeitpunkt des Backups', h('input', { type: 'datetime-local', name: 'time' }), 'Leer = Zeitpunkt aus dem Archiv, bei VHDX jetzt.'),
   ], 'Importieren', async (v) => {
     const body = { agent_id: v.agent_id, target: v.target, hostname: v.target ? '' : v.hostname.trim(), source: 'Acronis', time: v.time ? Math.floor(new Date(v.time).getTime() / 1000) : 0 };
-    if (mode.value === 'tibx') Object.assign(body, { archive: v.archive.trim(), share_user: v.share_user.trim(), share_password: v.share_password, archive_password: v.archive_password });
-    else body.files = v.files.split('\n').map((x) => x.trim()).filter(Boolean);
+    if (mode.value === 'tibx') {
+      const [path] = archive.paths, { user, password } = archive.access();
+      Object.assign(body, { archive: path, share_user: user, share_password: password, archive_password: v.archive_password });
+    } else body.files = files.paths;
     const r = await api('import', 'POST', body);
     d.close();
     if (r.job_id) openJob(r.job_id); else toast('Import gestartet');

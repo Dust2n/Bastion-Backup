@@ -513,11 +513,9 @@ pub fn scan(rep: &Report, a: &Archive) -> Result<Outcome> {
     ensure!(!base.is_empty(), "kein Ordner angegeben");
     a.check()?;
     let tool = Tool::find()?;
-    let share = base.strip_prefix("\\\\").filter(|_| !a.share_user.is_empty()).map(|p| p.splitn(3, '\\').take(2).collect::<Vec<_>>());
-    let _login = match share {
-        Some(s) if s.len() == 2 => {
-            let share = format!("\\\\{}", s.join("\\"));
-            Some(net::connect(&share, &a.share_user, &a.share_password).with_context(|| format!("Anmeldung an {share}"))?)
+    let _login = match net::share_of(base) {
+        Some(s) if !a.share_user.is_empty() => {
+            Some(net::connect(&s, &a.share_user, &a.share_password).with_context(|| format!("Anmeldung an {s}"))?)
         }
         _ => None,
     };

@@ -1,4 +1,5 @@
-//! Zeigt dem Server, was in einem Ordner liegt, für die Auswahl im Plan.
+//! Zeigt dem Server, was in einem Ordner liegt, für die Auswahl im Plan und
+//! beim Import aus Acronis.
 
 use crate::client::Client;
 use crate::report::Log;
@@ -16,6 +17,11 @@ pub struct Request {
     token: String,
     #[serde(default)]
     path: String,
+    /// Anmeldung an der Freigabe, leer: mit den Rechten des Agents.
+    #[serde(default)]
+    share_user: String,
+    #[serde(default)]
+    share_password: String,
 }
 
 #[derive(Serialize)]
@@ -39,9 +45,30 @@ struct Reply {
 }
 
 pub fn answer(c: &Client, log: &Log, r: &Request) {
-    if let Err(e) = c.tell(&format!("/api/agent/list/{}", r.token), &list(&r.path), Duration::from_secs(30)) {
+    if let Err(e) = c.tell(&format!("/api/agent/list/{}", r.token), &open(r), Duration::from_secs(30)) {
         log.line(&format!("Ordnerinhalt: {e:#}"));
     }
+}
+
+#[cfg(windows)]
+fn open(r: &Request) -> Reply {
+    use bastion_windows::net;
+    let _login = match net::share_of(&r.path) {
+        Some(s) if !r.share_user.is_empty() => match net::connect(&s, &r.share_user, &r.share_password) {
+            Ok(l) => Some(l),
+            Err(e) => return Reply { error: format!("Anmeldung an {s}: {e}"), ..Reply::default() },
+        },
+        _ => None,
+    };
+    list(&r.path)
+}
+
+#[cfg(not(windows))]
+fn open(r: &Request) -> Reply {
+    if !r.share_user.is_empty() || !r.share_password.is_empty() {
+        return Reply { error: "Freigaben mit Anmeldung öffnet nur ein Windows-System".into(), ..Reply::default() };
+    }
+    list(&r.path)
 }
 
 /// Der Pfad ohne `..`.

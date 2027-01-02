@@ -17,6 +17,11 @@ export function when(ts, now = new Date()) {
   return day + ', ' + clock;
 }
 
+// Was der Explorer aus einem Ordner zeigt: alle Ordner, sonst nur passende Dateien.
+export const fitting = (entries, endings) => entries.filter((e) => e.dir || endings.some((x) => e.name.toLowerCase().endsWith('.' + x)));
+// \\server\freigabe, auch mit Ordnern darin
+export const isShare = (path) => /^\\\\[^\\]+\\[^\\]+/.test(path);
+
 export const days = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 export const scheduleText = (rule) => rule ? (rule.day === -1 ? 'Täglich' : days[rule.day]) + ', ' + rule.clock + ' Uhr' : 'Kein Zeitplan';
 

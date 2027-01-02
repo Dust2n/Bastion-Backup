@@ -288,8 +288,16 @@ describe("Oberfläche mit Beispieldaten", { concurrency: 4 }, () => {
     await p.evaluate(() => (location.hash = "Verwaltung/Protokolle"));
     await head("Benutzer");
     await p.locator("th[aria-sort=ascending]").waitFor();
-    const names = await column(6);
-    assert.deepEqual(names, [...names].sort(Intl.Collator("de").compare));
+    // Die Zeilen kommen erst kurz nach dem Pfeil
+    let names, sorted;
+    for (let i = 0; i < 50; i++) {
+      names = await column(6);
+      sorted = [...names].sort(Intl.Collator("de").compare);
+      if (names.join() === sorted.join()) break;
+      await p.waitForTimeout(100);
+    }
+    assert.ok(names.length > 1);
+    assert.deepEqual(names, sorted);
     // Datum und Uhrzeit bleiben in einer Zeile
     await p.setViewportSize({ width: 1440, height: 900 });
     const heights = await p.locator("td.time").evaluateAll((all) =>

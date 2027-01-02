@@ -74,6 +74,9 @@ def main():
 
     folder = s.get(f"/api/agents/{a['id']}/browse?path={p.SRC}")
     assert {e["name"] for e in folder["entries"]} >= {"ordner", "verweis", "klein.txt"}, folder
+    assert s.call("POST", f"/api/agents/{a['id']}/browse", {"path": p.SRC})["entries"] == folder["entries"]
+    refused(403, s, "POST", f"/api/agents/{a['id']}/browse", {"path": p.SRC}, head={"X-Bastion": "0"})
+    refused(400, s, "POST", f"/api/agents/{a['id']}/browse", {"path": p.SRC, "share_user": "x", "share_password": "y"})
     plan = {"name": "Test", "kind": "files", "paths": [p.SRC], "schedule": "0 3 * * *", "keep_last": 9, "enabled": True,
             "use_snapshot": False, "storage_id": store, "targets": ["agent:" + a["id"]]}
     refused(400, s, "POST", "/api/plans", {**plan, "schedule": "0 25 * * *"})

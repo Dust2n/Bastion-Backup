@@ -25,6 +25,10 @@ const paths = {
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4"/>',
+  up: '<path d="m5 12 7-7 7 7M12 19V5"/>',
+  network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/>',
   download: '<path d="M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5"/>',
 };
 export function icon(name) {
@@ -59,6 +63,8 @@ export function toast(text) {
 export const state = (tone, text, title) => h('span', { class: 'state ' + tone, title }, text);
 export const note = (tone, ...body) => h('div', { class: 'note ' + tone, role: tone === 'bad' ? 'alert' : null }, icon(tone ? 'alert' : 'info'), h('div', { class: 'ext-grow' }, body));
 export const field = (label, input, hint) => h('label', {}, label, input, hint ? h('small', {}, hint) : null);
+// Wie field, für mehrere Bedienelemente unter einer Überschrift
+export const group = (label, body, hint) => h('div', { class: 'ext-group', role: 'group', 'aria-label': label }, h('span', {}, label), hint ? h('small', {}, hint) : null, body);
 export const check = (input, text) => h('label', { class: 'check' }, input, text);
 export const block = (title, ...body) => h('section', { class: 'block' }, title ? h('h3', {}, title) : null, body);
 export const fold = (title, ...body) => h('details', { class: 'ext-fold' }, h('summary', {}, title), h('div', {}, body));
@@ -115,7 +121,7 @@ export function form(body, label, submit, extra) {
     error.replaceChildren();
     send.disabled = true;
     try { await submit(values(el)); } catch (err) { error.replaceChildren(note('bad', err.message)); } finally { send.disabled = false; }
-  } }, body, error, h('div', { class: 'actions' + (extra?.left ? ' left' : '') }, send, extra?.buttons));
+  }, onchange: () => error.replaceChildren() }, body, error, h('div', { class: 'actions' + (extra?.left ? ' left' : '') }, send, extra?.buttons));
   return el;
 }
 export function values(root) {
