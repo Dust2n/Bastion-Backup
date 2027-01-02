@@ -505,7 +505,12 @@ impl Agent {
 
     fn build_vm(&self, rep: &Report, job: &Job) -> Result<Outcome> {
         let target = self.target().context("Auf diesem Rechner läuft weder Hyper-V noch Proxmox VE")?;
-        let host = self.record(target.info()?.kind);
+        let info = target.info()?;
+        let mut host = self.record(info.hypervisor());
+        // Bei einem vCenter zählt der ESXi-Host, der die VM bekommt
+        if let Some(n) = info.nodes.iter().find(|n| job.params["node"] == *n.id) {
+            (host["name"], host["environment"]) = (json!(n.name), json!(n.version));
+        }
         let r = target::Restore { client: &self.client, target, rep, host, server: &self.guests, fingerprint: &self.cfg.fingerprint };
         r.run(serde_json::from_value(job.params.clone()).context("Auftrag nicht lesbar")?, job.kind == "test_vm")
     }

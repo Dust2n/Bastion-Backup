@@ -23,6 +23,9 @@ const TICKET: i64 = 48 * 3600;
 pub struct Target {
     #[serde(rename = "agent_id")]
     pub agent: String,
+    /// ESXi-Host eines vCenters. Es nimmt den Auftrag entgegen.
+    #[serde(skip_serializing_if = "zero")]
+    pub node: String,
     #[serde(rename = "hostname")]
     pub host: String,
     pub online: bool,
@@ -64,12 +67,28 @@ impl Target {
 
 pub fn all_targets(s: &Server) -> Result<Vec<Target>> {
     let sql = "SELECT id,hostname,last_seen,vm_target FROM agents WHERE removed=0 AND vm_target<>'' ORDER BY hostname";
-    let mut all = s.db.rows(sql, [], |r| {
+    let all = s.db.rows(sql, [], |r| {
         let target = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
-        Ok(Target { agent: r.get(0)?, host: r.get(1)?, online: now() - r.get::<_, i64>(2)? < ONLINE, target })
+        Ok(Target { agent: r.get(0)?, node: String::new(), host: r.get(1)?, online: now() - r.get::<_, i64>(2)? < ONLINE, target })
     })?;
-    all.retain(|t| t.target["kind"].as_str().is_some_and(|k| !k.is_empty()));
-    Ok(all)
+    Ok(all.into_iter().flat_map(places).collect())
+}
+
+/// Bei einem vCenter ist jeder seiner ESXi-Hosts ein Ziel.
+fn places(t: Target) -> Vec<Target> {
+    if t.target["kind"].as_str().is_some_and(|k| !k.is_empty()) {
+        return vec![t];
+    }
+    let text = |n: &Value, k: &str| n[k].as_str().unwrap_or_default().to_owned();
+    let one = |n: &Value| {
+        // Ältere Agents nennen keine Speicher, über sie geht es noch nicht
+        n["storages"].as_array()?;
+        let mut target = n.clone();
+        (target["kind"], target["image_vm"]) = (json!("vmware"), json!(true));
+        let online = t.online && n["online"] == true && n["maintenance"] != true;
+        Some(Target { agent: t.agent.clone(), node: text(n, "id"), host: text(n, "name"), online, target })
+    };
+    t.target["nodes"].as_array().into_iter().flatten().filter_map(one).collect()
 }
 
 pub fn targets(s: &App, _: &Req, _: &User) -> Reply {
@@ -102,6 +121,9 @@ pub struct Options {
     pub path: String,
     #[serde(skip_serializing_if = "zero")]
     pub storage: String,
+    /// ESXi-Host, wenn ein vCenter das Ziel ist.
+    #[serde(skip_serializing_if = "zero")]
+    pub node: String,
     #[serde(skip_serializing_if = "zero")]
     pub vmid: i64,
     #[serde(skip_serializing_if = "zero")]
@@ -130,7 +152,7 @@ pub fn check_vlan(id: i64) -> Result<()> {
 
 /// Prüft Ziel und Angaben und verwirft, was dieser Host nicht braucht.
 pub fn check_target(s: &Server, o: &mut Order, image: bool) -> Result<Target> {
-    let t = all_targets(s)?.into_iter().find(|t| t.agent == o.agent_id);
+    let t = all_targets(s)?.into_iter().find(|t| t.agent == o.agent_id && t.node == o.options.node);
     let t = t.context("Zielrechner ist kein Hyper-V-, Proxmox- oder ESXi-Host, auf dem Bastion VMs anlegen kann")?;
     let x = &mut o.options;
     x.network = x.network.trim().to_owned();

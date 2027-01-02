@@ -253,11 +253,22 @@ def identities(s):
     # Ein vCenter nennt seine ESXi-Hosts und wo eine VM liegt
     assert row["nodes"] is None, row["nodes"]
     nodes = [{"id": "host-1", "name": "esx01", "version": "VMware ESXi 7.0.3", "cluster": "CL", "cluster_id": "domain-c8", "online": True, "maintenance": False}]
-    wirt.info["vm_target"] = {"nodes": nodes}
+    offer = {"storages": [{"name": "nfs", "type": "NFS", "free": 1 << 40}], "bridges": ["LAN"], "memory": 8 * GIB, "memory_max": 8 * GIB}
+    wirt.info["vm_target"] = {"kind": "", "nodes": [{**nodes[0], **offer}, {**nodes[0], **offer, "id": "host-2", "name": "esx02", "maintenance": True}, {**nodes[0], "id": "host-3"}]}
     wirt.info["vms"] = [{**vm, "node": "host-1"}]
     wirt.poll()
     row = next(a for a in s.get("/api/agents") if a["id"] == "wirt")
-    assert (row["nodes"], row["vms"][0]["node"], row["cluster_id"]) == (nodes, "host-1", ""), row
+    assert (row["nodes"][0], row["vms"][0]["node"], row["cluster_id"]) == (nodes[0], "host-1", ""), row
+    # Jeder seiner Hosts ist ein Ziel, den Auftrag bekommt das vCenter
+    seen = [(t["node"], t["hostname"], t["online"]) for t in s.get("/api/vm-targets") if t["agent_id"] == "wirt"]
+    assert seen == [("host-1", "esx01", True), ("host-2", "esx02", False)], seen
+    url = "/api/snapshots/img/restore-vm"
+    order = {"agent_id": "wirt", "node": "host-1", "storage": "nfs", "recovery_switch": "LAN", "cpus": 2, "memory_mib": 4096}
+    for bad in ({"node": ""}, {"node": "host-2"}, {"node": "host-3"}, {"storage": "x"}, {"recovery_switch": "x"}, {"memory_mib": 16384}):
+        refused(400, s, "POST", url, {**order, **bad})
+    s.call("POST", url, order)
+    params = wirt.job("restore_vm")["params"]
+    assert (params["node"], params["storage"]) == ("host-1", "nfs"), params
     wirt.info["vm_target"] = {"kind": "proxmox", "cluster": "labor", "cluster_id": "ab12"}
     wirt.info["vms"] = [vm]
     wirt.poll()

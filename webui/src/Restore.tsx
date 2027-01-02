@@ -48,6 +48,7 @@ export const Verified = ({ s }: { s: Snapshot }) =>
 
 const GB = 2 ** 30;
 /** So viel Arbeitsspeicher in GB kann eine neue VM bekommen. */
+const targetKey = (t: Target) => t.agent_id + "/" + (t.node ?? "");
 function mostMemory(t?: Target) {
   const max = t?.target.memory_max;
   return max == null ? 1024 : Math.floor((max / GB) * 2) / 2;
@@ -95,7 +96,7 @@ export default function RestoreWizard({
     }),
     [system, setSystem] = useState({ mode: "media", delay: 60, message: "" }),
     [vm, setVm] = useState({
-      agent: "",
+      target: "",
       mode: "test" as "test" | "new" | "replace",
       name: undefined as string | undefined,
       network: "",
@@ -129,7 +130,7 @@ export default function RestoreWizard({
     vm: full,
     instant: server && "Im Server noch nicht verfügbar",
   };
-  const host = targets?.find((t) => t.agent_id === vm.agent);
+  const host = targets?.find((t) => targetKey(t) === vm.target);
   const image = chosen?.kind === "image";
   const most = mostMemory(host);
   const place = host?.target.storages?.find((s) => s.name === vm.storage);
@@ -216,7 +217,7 @@ export default function RestoreWizard({
     const fast = t.target.storages?.find((s) => s.ssd && s.free > needed);
     setVm((v) => ({
       ...v,
-      agent: t.agent_id,
+      target: targetKey(t),
       network: "",
       storage: (fast ?? t.target.storages?.[0])?.name ?? "",
       csv: t.target.csvs?.[0]?.id ?? "",
@@ -314,7 +315,8 @@ export default function RestoreWizard({
     return act.restoreVm(
       chosen,
       {
-        agent_id: vm.agent,
+        agent_id: host!.agent_id,
+        ...(host!.node ? { node: host!.node } : {}),
         restore_mode: vm.mode,
         name: vmName.trim(),
         network: vm.mode === "test" ? "" : vm.network,
@@ -591,7 +593,8 @@ export default function RestoreWizard({
               {!targets && !failed && <p>Hosts werden geladen …</p>}
               {targets && !targets.length && (
                 <Note>
-                  Kein Hyper-V- oder Proxmox-Host mit Bastion-Agent vorhanden.
+                  Kein Host für neue VMs vorhanden. Füge unter Systeme einen
+                  Hyper-V-, Proxmox- oder ESXi-Host oder ein vCenter hinzu.
                 </Note>
               )}
               {!!targets?.length && (
@@ -599,24 +602,29 @@ export default function RestoreWizard({
                   <div className="grid">
                     <Field label="Zielhost">
                       <select
-                        value={vm.agent}
+                        value={vm.target}
                         onChange={(e) =>
                           pickHost(
-                            targets.find((t) => t.agent_id === e.target.value)!,
+                            targets.find(
+                              (t) => targetKey(t) === e.target.value,
+                            )!,
                           )
                         }
                       >
                         {!host && <option value="">Bitte wählen</option>}
                         {targets.map((t) => (
                           <option
-                            key={t.agent_id}
-                            value={t.agent_id}
+                            key={targetKey(t)}
+                            value={targetKey(t)}
                             disabled={
                               !t.online || (image && !t.target.image_vm)
                             }
                           >
                             {t.hostname}
-                            {t.online ? "" : " (offline)"}
+                            {t.node && t.target.cluster
+                              ? " · " + t.target.cluster
+                              : ""}
+                            {t.online ? "" : " (nicht verfügbar)"}
                           </option>
                         ))}
                       </select>

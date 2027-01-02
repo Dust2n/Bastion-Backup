@@ -426,6 +426,8 @@ export type Detail = {
 };
 export type Target = {
   agent_id: string;
+  // ESXi-Host, wenn das Ziel über ein vCenter läuft
+  node?: string;
   hostname: string;
   online: boolean;
   target: {

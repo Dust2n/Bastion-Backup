@@ -228,20 +228,7 @@ impl Frozen {
 
     /// Sucht das Rechenzentrum, in dem die VM liegt.
     fn find_center(&mut self) -> Result<()> {
-        let (mut at, mut path) = (self.vm.clone(), vec![]);
-        for _ in 0..30 {
-            let p = self.s.props(&at, &["parent", "name"])?;
-            if at.kind == "Datacenter" {
-                self.center = at.clone();
-            }
-            let Some(up) = p.get("parent").map(Node::obj).filter(|o| !o.id.is_empty()) else { break };
-            if !self.center.id.is_empty() {
-                path.insert(0, text(&p, "name").replace("%2f", "/").replace("%25", "%"));
-            }
-            at = up;
-        }
-        self.center_path = path.join("/");
-        ensure!(!self.center.id.is_empty(), "Rechenzentrum der VM nicht gefunden");
+        (self.center, self.center_path) = super::datacenter(&self.s, &self.vm)?;
         Ok(())
     }
 

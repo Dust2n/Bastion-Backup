@@ -81,6 +81,11 @@ impl Node {
     pub fn obj(&self) -> Obj {
         Obj::new(&self.class, &self.text)
     }
+
+    /// Enthält diese Liste von Verweisen das Objekt?
+    pub fn refers(&self, o: &Obj) -> bool {
+        self.kids.iter().any(|k| k.text == o.id)
+    }
 }
 
 /// Der Host hat den Aufruf abgelehnt.
@@ -359,7 +364,12 @@ impl Session {
 
     /// Schickt eine Datei an den Host, ihre Länge muss nicht bekannt sein.
     pub fn upload(&self, method: Method, url: &str, kind: &str, body: impl Read + Send + 'static) -> Result<()> {
-        let r = self.http.request(method, url).header("Cookie", lock(&self.cookie).clone()).header("Content-Type", kind);
+        let peer = lock(&self.peers).get(authority(url)).cloned();
+        let mut r = peer.as_ref().unwrap_or(&self.http).request(method, url).header("Content-Type", kind);
+        // Wie beim Laden geht die Sitzung des vCenters den Host nichts an
+        if peer.is_none() {
+            r = r.header("Cookie", lock(&self.cookie).clone());
+        }
         // Der Host liest nur bis zum Ende der Platte, der Rest störte die
         // nächste Anfrage über dieselbe Verbindung
         let r = r.header("Connection", "close").body(Body::new(body)).send().map_err(readable)?;

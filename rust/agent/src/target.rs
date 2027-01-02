@@ -41,6 +41,8 @@ pub struct Options {
     pub network: String,
     pub path: String,
     pub storage: String,
+    /// ESXi-Host, wenn ein vCenter das Ziel ist.
+    pub node: String,
     pub vmid: i64,
     pub os_type: String,
     pub keep_mac: bool,
@@ -58,7 +60,7 @@ pub struct Params {
     options: Options,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Storage {
     pub name: String,
@@ -73,7 +75,8 @@ pub struct Storage {
 /// Was der Host anbietet.
 #[derive(Serialize, Default)]
 pub struct Info {
-    /// `hyperv`, `proxmox` oder `vmware`. Leer: Hier entstehen keine VMs.
+    /// `hyperv`, `proxmox` oder `vmware`. Leer bei einem vCenter: Dort
+    /// entstehen VMs auf einem seiner `nodes`.
     pub kind: &'static str,
     pub boot_test: bool,
     pub image_boot_test: bool,
@@ -104,6 +107,13 @@ pub struct Info {
     pub memory: Option<Memory>,
 }
 
+impl Info {
+    /// Womit neue VMs laufen.
+    pub fn hypervisor(&self) -> &'static str {
+        if self.nodes.is_empty() { self.kind } else { "vmware" }
+    }
+}
+
 /// Ein ESXi-Host eines vCenters. Ohne Cluster bleibt dessen Name leer.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Member {
@@ -114,10 +124,14 @@ pub struct Member {
     pub cluster_id: String,
     pub online: bool,
     pub maintenance: bool,
+    pub storages: Vec<Storage>,
+    pub bridges: Vec<String>,
+    #[serde(flatten)]
+    pub memory: Option<Memory>,
 }
 
 /// Arbeitsspeicher des Hosts in Byte.
-#[derive(Serialize, Clone, Copy)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 pub struct Memory {
     #[serde(rename = "memory")]
     pub total: i64,
@@ -347,7 +361,7 @@ impl Restore<'_> {
             if opt.network.is_empty() && had_network {
                 msg += "; Netzwerkkarten ohne Verbindung";
             }
-            let kind = self.target.info()?.kind;
+            let kind = self.target.info()?.hypervisor();
             let report = json!({"software": format!("Bastion-Agent {VERSION}"), "target": desc, "items": [format!("VM {}", meta.vm.name)],
                 "bytes": written, "hardware": vm_hardware(&created, kind), "host": self.host, "source": source(&meta.vm, &meta.host, snap)});
             Ok(Outcome { report: Some(report), ..Outcome::ok(msg) })
@@ -395,7 +409,7 @@ impl Restore<'_> {
         let (rep, windows) = (self.rep, snap.os == "windows");
         let disks = layout::image_disks(snap)?;
         ensure!(!opt.recovery_switch.is_empty() && opt.cpus >= 1 && opt.memory_mib >= 2048, "unvollständiges Image-Ziel");
-        let kind = self.target.info()?.kind;
+        let kind = self.target.info()?.hypervisor();
         let uefi = layout::machine(snap)?.is_some_and(|m| m.firmware == "uefi");
         opt.os_type = if windows { "windows" } else { "linux" }.into();
         let mut vm = Vm {

@@ -75,8 +75,11 @@ Bei einem eingebundenen vCenter ändert ein Umzug nichts.
 
 Der Host ist ein Ziel wie Hyper-V und Proxmox, für VMs und für Systemabbilder. Was
 woher wohin geht und wie die neue VM aussieht, steht unter
-[VMs und Systemabbilder wiederherstellen](WIEDERHERSTELLUNG.md). Ein vCenter lässt
-sich sichern, ist aber kein Ziel: dafür den einzelnen Host hinzufügen.
+[VMs und Systemabbilder wiederherstellen](WIEDERHERSTELLUNG.md).
+
+Bei einem vCenter steht jeder seiner ESXi-Hosts als Ziel zur Auswahl. Der Benutzer
+braucht dafür im vCenter das Recht, VMs anzulegen. Nicht zur Auswahl stehen Portgruppen
+verteilter Switches. Starttests gehen nur mit einem einzeln eingebundenen Host.
 
 ## Umziehen nach Hyper-V
 

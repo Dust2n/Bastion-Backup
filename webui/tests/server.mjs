@@ -1753,6 +1753,85 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     },
   );
   flow(
+    "vCenter: neue VM auf einem seiner ESXi-Hosts",
+    "admin",
+    async ({ p, click, said, page, sent }) => {
+      await page("Backups");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog"),
+        next = dialog.getByRole("button", { name: "Weiter" });
+      await dialog.getByText("Als neue virtuelle").click();
+      await next.click();
+      const host = p.getByLabel("Zielhost");
+      assert.deepEqual(await host.locator("option").allTextContents(), [
+        "esx01 · ESXCL (nicht verfügbar)",
+        "esx02 · ESXCL",
+        "esx03 · ESXCL",
+      ]);
+      // Alle drei laufen über dasselbe vCenter, gewählt wird der Host
+      await host.selectOption({ label: "esx03 · ESXCL" });
+      await p.getByLabel("Speicher auf dem Host").selectOption("nfs3");
+      await next.click();
+      await dialog.getByText("linux1-restore auf esx03").waitFor();
+      await click("Wiederherstellung starten");
+      await said("Wiederherstellung eingereiht");
+      sent("POST snapshots/s1/restore-vm", {
+        agent_id: "vc",
+        node: "host-3",
+        restore_mode: "test",
+        name: "linux1-restore",
+        network: "",
+        storage: "nfs3",
+        start: true,
+        recovery_switch: "LAN",
+        recovery_vlan: 0,
+        cpus: 4,
+        memory_mib: 8192,
+        volume: "",
+      });
+    },
+    {
+      "vm-targets": [1, 2, 3].map((n) => ({
+        agent_id: "vc",
+        node: "host-" + n,
+        hostname: "esx0" + n,
+        online: n > 1,
+        target: {
+          kind: "vmware",
+          image_vm: true,
+          cluster: "ESXCL",
+          bridges: ["LAN"],
+          storages: [{ name: "nfs" + n, type: "NFS", free: 1e12 }],
+        },
+      })),
+    },
+  );
+  flow(
+    "Kein Ziel für eine neue VM",
+    "admin",
+    async ({ p, page }) => {
+      await page("Backups");
+      await p
+        .getByRole("button", { name: /^Aktionen/ })
+        .first()
+        .click();
+      await p
+        .getByRole("menuitem", { name: titled("Wiederherstellen") })
+        .click();
+      const dialog = p.locator("dialog");
+      await dialog.getByText("Als neue virtuelle").click();
+      await dialog.getByRole("button", { name: "Weiter" }).click();
+      await dialog.getByText("ESXi-Host oder ein vCenter hinzu").waitFor();
+    },
+    { "vm-targets": [] },
+  );
+  flow(
     "Speicher und Arbeitsspeicher der neuen VM",
     "admin",
     async ({ p, click, said, page, sent }) => {

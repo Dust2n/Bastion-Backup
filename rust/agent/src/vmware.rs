@@ -13,7 +13,7 @@ mod soap;
 mod stream;
 
 use crate::report::Report;
-use crate::target::Member;
+use crate::target::{Member, Memory, Storage};
 use crate::upload::lock;
 use crate::vm::{Checkpoint, Host, Vm, VmDisk, VmNic};
 use anyhow::{Context, Result};
@@ -214,10 +214,66 @@ fn plain(name: &str) -> String {
 /// Die ESXi-Hosts eines vCenters. Was der Benutzer nicht sehen darf, fehlt.
 fn members(s: &Session) -> Result<Vec<Member>> {
     let clusters = s.list("ClusterComputeResource", &["name"])?;
-    let props = ["name", "parent", "runtime.connectionState", "runtime.inMaintenanceMode", "summary.config.product.fullName"];
-    let mut out: Vec<_> = s.list("HostSystem", &props)?.iter().map(|(o, p)| member(o, p, &clusters)).collect();
+    let stores = s.list("Datastore", &["summary", "info"])?;
+    let nets = s.list("Network", &["name"])?;
+    let props = [
+        "name",
+        "parent",
+        "runtime.connectionState",
+        "runtime.inMaintenanceMode",
+        "summary.config.product.fullName",
+        "summary.hardware.memorySize",
+        "datastore",
+        "network",
+    ];
+    let one = |(o, p): &(Obj, Props)| Member { storages: storages(&stores, p), bridges: networks(&nets, p), ..member(o, p, &clusters) };
+    let mut out: Vec<_> = s.list("HostSystem", &props)?.iter().map(one).collect();
     out.sort_by_key(|m| m.name.to_lowercase());
     Ok(out)
+}
+
+/// Speicher eines Hosts für neue VMs, der mit dem meisten Platz zuerst.
+fn storages(all: &[(Obj, Props)], host: &Props) -> Vec<Storage> {
+    let own = all.iter().filter(|(o, _)| host.get("datastore").is_some_and(|l| l.refers(o)));
+    let mut out: Vec<_> = own.filter_map(|(_, p)| storage(p)).collect();
+    out.sort_by_key(|s| std::cmp::Reverse(s.free));
+    out
+}
+
+fn storage(p: &Props) -> Option<Storage> {
+    let s = p.get("summary").filter(|s| s.text("accessible") == "true" && ["", "normal"].contains(&s.text("maintenanceMode")))?;
+    let ssd = p.get("info").and_then(|i| i.get("vmfs")).and_then(|v| v.text("ssd").parse().ok());
+    Some(Storage { name: plain(s.text("name")), kind: s.text("type").into(), free: s.num("freeSpace"), ssd })
+}
+
+/// Netze eines Hosts. Portgruppen verteilter Switches verlangen andere Angaben,
+/// als ein Name sie gibt, und fehlen deshalb.
+fn networks(all: &[(Obj, Props)], host: &Props) -> Vec<String> {
+    let own = all.iter().filter(|(o, _)| o.kind == "Network" && host.get("network").is_some_and(|l| l.refers(o)));
+    let mut out: Vec<_> = own.map(|(_, p)| plain(text(p, "name"))).collect();
+    out.sort_by_key(|n| n.to_lowercase());
+    out
+}
+
+fn memory(host: &Props) -> Option<Memory> {
+    text(host, "summary.hardware.memorySize").parse().ok().map(|total| Memory { total, most: total })
+}
+
+/// Das Rechenzentrum, in dem ein Objekt liegt, und sein Pfad mit allen Ordnern.
+fn datacenter(s: &Session, from: &Obj) -> Result<(Obj, String)> {
+    let (mut at, mut center, mut path) = (from.clone(), None, vec![]);
+    for _ in 0..30 {
+        let p = s.props(&at, &["parent", "name"])?;
+        if at.kind == "Datacenter" {
+            center = Some(at.clone());
+        }
+        let Some(up) = p.get("parent").map(Node::obj).filter(|o| !o.id.is_empty()) else { break };
+        if center.is_some() {
+            path.insert(0, plain(text(&p, "name")));
+        }
+        at = up;
+    }
+    Ok((center.context("Rechenzentrum nicht gefunden")?, path.join("/")))
 }
 
 fn member(host: &Obj, p: &Props, clusters: &[(Obj, Props)]) -> Member {
@@ -231,6 +287,8 @@ fn member(host: &Obj, p: &Props, clusters: &[(Obj, Props)]) -> Member {
         cluster_id: cluster.map(|(o, _)| o.id.clone()).unwrap_or_default(),
         online: text(p, "runtime.connectionState") == "connected",
         maintenance: text(p, "runtime.inMaintenanceMode") == "true",
+        memory: memory(p),
+        ..Member::default()
     }
 }
 
@@ -308,6 +366,29 @@ mod tests {
         assert_eq!((&*m.cluster, &*m.cluster_id, m.online, m.maintenance), ("", "", false, false));
         // Ohne Rechte auf den Cluster fehlt der Verweis
         assert_eq!(host(&[("name", "esx03")]).cluster, "");
+    }
+
+    #[test]
+    fn offers_only_what_a_host_has() {
+        let node = |x: &str| Node::parse(x).unwrap();
+        let store = |id: &str, free: i64, ok: bool| {
+            let x = format!("<s><name>lab%2f{id}</name><type>NFS</type><accessible>{ok}</accessible><freeSpace>{free}</freeSpace></s>");
+            (Obj::new("Datastore", id), Props::from([("summary".into(), node(&x))]))
+        };
+        let net = |kind: &str, id: &str| (Obj::new(kind, id), Props::from([("name".into(), node(&format!("<n>{id}</n>")))]));
+        let host = Props::from([
+            ("datastore".into(), node("<v><r type=\"Datastore\">d1</r><r type=\"Datastore\">d2</r><r type=\"Datastore\">d3</r></v>")),
+            ("network".into(), node("<v><r type=\"Network\">n1</r><r type=\"DistributedVirtualPortgroup\">n2</r></v>")),
+            ("summary.hardware.memorySize".into(), node("<m>1024</m>")),
+        ]);
+        let all = [store("d1", 1, true), store("d2", 2, true), store("d3", 3, false), store("d4", 4, true)];
+        let names: Vec<_> = storages(&all, &host).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["lab/d2", "lab/d1"]);
+        let nets = [net("Network", "n1"), net("DistributedVirtualPortgroup", "n2"), net("Network", "n3")];
+        assert_eq!(networks(&nets, &host), ["n1"]);
+        assert_eq!(memory(&host).map(|m| m.most), Some(1024));
+        // Ohne Rechte auf den Host fehlen die Listen
+        assert!(storages(&all, &Props::new()).is_empty() && networks(&nets, &Props::new()).is_empty());
     }
 
     #[test]
