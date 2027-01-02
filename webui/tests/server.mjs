@@ -2188,25 +2188,46 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
   );
   const pc = { os: "windows", ips: null, plans: null, version: "1", vms: null };
   flow(
-    "Bare Metal auf der Übersicht",
+    "Mit Agent auf der Übersicht",
     "viewer",
     async ({ p }) => {
-      // Die VM und der Host zählen nicht mit
-      await p.getByRole("button", { name: /Bare Metal/ }).click();
+      // Alles mit eigenem Agent, nur der Host mit VMs zählt nicht mit
+      await p.getByRole("button", { name: /Mit Agent/ }).click();
       await p.getByRole("button", { name: "pc1", exact: true }).waitFor();
-      assert.equal(await p.locator("tr.system").count(), 2);
+      assert.equal(await p.locator("tr.system").count(), 3);
       assert.deepEqual(await p.locator(".section").allInnerTexts(), [
-        "Bare Metal",
+        "Mit Agent",
       ]);
       await p.getByRole("button", { name: "Alle", exact: true }).click();
       await p.getByRole("button", { name: "vm1", exact: true }).waitFor();
       assert.deepEqual(await p.locator(".section").allInnerTexts(), [
         "Einzelne Nodes",
-        "Bare Metal",
-        "Weitere Systeme",
+        "Mit Agent",
       ]);
+      // Je Plattform ein Filter: Host und VMs, ohne die Systeme mit Agent
+      const names = p.locator(".filters button");
+      assert.deepEqual((await names.allInnerTexts()).slice(0, 4), [
+        "Alle",
+        "Mit Agent\n3",
+        "Hyper-V\n2",
+        "Proxmox\n1",
+      ]);
+      await p.getByRole("button", { name: "Hyper-V 2" }).click();
+      await p.getByRole("button", { name: "hv1", exact: true }).waitFor();
+      // Die VM bleibt eingeklappt, damit alle Hosts zu sehen sind
+      assert.equal(await p.locator("tr.system").count(), 1);
+      await p.getByText("1 VM", { exact: true }).click();
+      await p.getByRole("button", { name: "gast", exact: true }).waitFor();
+      await p.getByRole("button", { name: "Proxmox 1" }).click();
+      await p.getByRole("button", { name: "pve1", exact: true }).waitFor();
+      assert.equal(await p.locator("tr.system").count(), 1);
+      // Alte Lesezeichen führen weiter zum Filter
+      await p.evaluate(() => (location.hash = "Systeme/Bare Metal"));
+      await p
+        .locator("[aria-pressed=true]", { hasText: "Mit Agent" })
+        .waitFor();
       await p.evaluate(() => (location.hash = "Übersicht"));
-      await p.getByText("1 von 2 Systemen online").waitFor();
+      await p.getByText("2 von 3 online").waitFor();
     },
     {
       agents: [
@@ -2219,6 +2240,16 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
           hostname: "hv1",
           online: true,
           physical: true,
+          hypervisor: true,
+          vms: [{ id: "g", name: "gast", state: "Running" }],
+        },
+        {
+          ...pc,
+          id: "5",
+          hostname: "pve1",
+          os: "linux",
+          platform: "Proxmox",
+          online: true,
           hypervisor: true,
         },
       ],

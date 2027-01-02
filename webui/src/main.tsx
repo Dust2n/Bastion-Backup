@@ -105,6 +105,7 @@ const moved: Record<string, string> = {
   "Wiederherstellung/Acronis-Import": "Backups/Acronis-Import",
   "Wiederherstellung/Durchgeführt": "Aktivitäten/Verlauf",
   "Systeme/Sicherung überfällig": "Systeme/Backup überfällig",
+  "Systeme/Bare Metal": "Systeme/Mit Agent",
 };
 type Place = { page: string; tab: string; filters: Filters; job?: number };
 // #Seite/Reiter?Filter. Die Links in den Fehler-Mails des Servers lauten

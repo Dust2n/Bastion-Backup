@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useApp } from "./app";
-import { bareMetal, isOffline, nodesOf } from "./inventory";
+import { withAgent, isOffline, nodesOf } from "./inventory";
 import { number, type Agent } from "./model";
 import { PlatformLabel, platformName } from "./Platform";
 import { State } from "./ui";
@@ -67,8 +67,8 @@ export function Infrastructure() {
   const { d, go, open } = useApp();
   const [all, expand] = useState(false);
   const list = groups(d.agents);
-  const metal = d.agents.filter(bareMetal);
-  const metalOnline = metal.filter((a) => a.online).length;
+  const direct = d.agents.filter(withAgent);
+  const agentsOnline = direct.filter((a) => a.online).length;
   // Gestörtes darf nicht hinter „Weitere anzeigen“ verschwinden
   const sorted = [...list].sort(
     (a, b) =>
@@ -78,7 +78,7 @@ export function Infrastructure() {
   return (
     <section className="panel">
       <h2>Infrastruktur</h2>
-      {list.length || metal.length ? (
+      {list.length || direct.length ? (
         <ul className="rows nodes">
           {shown.map((g) => {
             const [tone, text] = condition(g);
@@ -98,26 +98,25 @@ export function Infrastructure() {
               </li>
             );
           })}
-          {metal.length > 0 && (
+          {direct.length > 0 && (
             <li>
-              <button onClick={() => go("Systeme", "Bare Metal")}>
-                <PlatformLabel name="Bare Metal" />
+              <button onClick={() => go("Systeme", "Mit Agent")}>
+                <PlatformLabel name="Mit Agent" />
                 {/* Ein Laptop unterwegs ist keine Störung */}
-                <State tone={metal.some(isOffline) ? "bad" : "ok"}>
-                  {metalOnline < metal.length && number(metalOnline) + " von "}
-                  {number(metal.length)}
-                  {metal.length === 1
-                    ? " System online"
-                    : metalOnline < metal.length
-                      ? " Systemen online"
-                      : " Systeme online"}
+                <State tone={direct.some(isOffline) ? "bad" : "ok"}>
+                  {agentsOnline < direct.length
+                    ? `${number(agentsOnline)} von ${number(direct.length)} online`
+                    : number(direct.length) +
+                      (direct.length === 1
+                        ? " System online"
+                        : " Systeme online")}
                 </State>
               </button>
             </li>
           )}
         </ul>
       ) : (
-        <p>Noch kein Cluster, Node oder Bare-Metal-System hinzugefügt.</p>
+        <p>Noch kein System hinzugefügt.</p>
       )}
       {list.length > shown.length && (
         <button className="more" onClick={() => expand(true)}>
