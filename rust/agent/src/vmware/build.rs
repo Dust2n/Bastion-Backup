@@ -176,10 +176,13 @@ struct Site {
 
 impl Site {
     fn find(s: &Session, node: &str) -> Result<Self> {
-        let hosts = s.list("HostSystem", &["parent", "datastore", "network"])?;
+        let hosts = s.list("HostSystem", &["parent", "datastore", "network", "runtime.connectionState", "runtime.inMaintenanceMode"])?;
         let host = hosts.into_iter().find(|(o, _)| !s.center || o.id == node);
         let (host, p) =
             host.context(if s.center { "Den gewählten ESXi-Host gibt es im vCenter nicht mehr" } else { "Host nicht gefunden" })?;
+        // Der Host sagte nur, das gehe in diesem Zustand nicht
+        ensure!(text(&p, "runtime.inMaintenanceMode") != "true", "Der ESXi-Host ist im Wartungsmodus");
+        ensure!(["", "connected"].contains(&text(&p, "runtime.connectionState")), "Der ESXi-Host ist nicht mit dem vCenter verbunden");
         let compute = p.get("parent").context("Host nicht gefunden")?.obj();
         let pool = s.props(&compute, &["resourcePool"])?.get("resourcePool").context("Ressourcenpool nicht gefunden")?.obj();
         let center = datacenter(s, &host)?;
