@@ -120,6 +120,13 @@ fn state(s: &Handle) -> io::Result<u32> {
     }
 }
 
+/// Läuft dieser Dienst? Fehlt er, ist das ein Fehler.
+pub fn running(name: &str) -> io::Result<bool> {
+    // SAFETY: dieser Rechner, Standarddatenbank
+    let m = handle(unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT) })?;
+    Ok(state(&service(&m, name, SERVICE_QUERY_STATUS)?)? == SERVICE_RUNNING)
+}
+
 /// Richtet den Dienst ein und startet ihn. Er startet mit Windows und nach
 /// einem Absturz von selbst.
 pub fn install(name: &str, title: &str, about: &str, command: &str) -> io::Result<()> {
