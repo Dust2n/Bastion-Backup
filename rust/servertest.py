@@ -49,8 +49,10 @@ def diagnose(s, a):
     """Die Diagnosedaten sind vollständig und verraten keine Geheimnisse."""
     monitor, share = "geheimer-monitor-code", "geheimes-freigabe-passwort"
     s.call("PUT", "/api/settings", {"monitor_token": monitor})
-    sql("INSERT INTO jobs(id,agent_id,plan_id,type,status,params,message,log,created) VALUES(7777,?,0,'import_image','failed',?,'ging nicht','Zeile im Protokoll',?)",
-        a["id"], json.dumps({"path": "D:\\x", "share_password": share, "then_vm": {"token": share}}), int(time.time()))
+    sql("INSERT INTO jobs(id,agent_id,plan_id,type,status,params,message,log,created,created_by) VALUES(7777,?,0,'import_image','failed',?,'ging nicht',?,?,'Erika.Muster')",
+        a["id"], json.dumps({"path": "C:\\Users\\paulpanzer\\x", "share_user": "FIRMA\\svc-import", "share_password": share, "then_vm": {"token": share}}),
+        "Zeile im Protokoll von erika.muster an heinz@firma.example", int(time.time()))
+    refused(401, p.Server(), "POST", "/api/login", {"name": "tippfehler-person", "password": "falsch"})
     begin = time.time()
     z = zipfile.ZipFile(io.BytesIO(s.call("GET", "/api/diagnose", raw=True)))
     assert time.time() - begin < 15, "Diagnosedaten dauern zu lange"
@@ -67,12 +69,15 @@ def diagnose(s, a):
     assert json.loads(got["systeme.json"])["agents"][0]["id"] == a["id"]
     job = got["vorgaenge/7777-import_image-failed.txt"]
     assert "ging nicht" in job and "Zeile im Protokoll" in job, job
-    for secret in (monitor, share, p.first_password()):
-        assert not [n for n, text in got.items() if secret in text], "Geheimnis in den Diagnosedaten"
+    for secret in (monitor, share, p.first_password(), "erika", "paulpanzer", "svc-import", "heinz", "tippfehler"):
+        assert not [n for n, text in got.items() if secret.lower() in (n + text).lower()], f"{secret} in den Diagnosedaten"
+    made = next(j for j in json.loads(got["vorgaenge.json"]) if j["id"] == 7777)["created_by"]
+    assert made.startswith("Benutzer-") and f"Zeile im Protokoll von {made} an Benutzer-" in job, (made, job)
+    assert "admin: login" in got["server.log"]
     refused(401, p.Server(), "GET", "/api/diagnose")
     sql("DELETE FROM jobs WHERE id=7777")
     s.call("PUT", "/api/settings", {"monitor_token": ""})
-    p.step(f"Diagnosedaten: {len(got)} Dateien, Protokoll des Agents dabei, keine Geheimnisse")
+    p.step(f"Diagnosedaten: {len(got)} Dateien, Protokoll des Agents dabei, keine Geheimnisse, Benutzer nur als Platzhalter")
 
 
 def main():

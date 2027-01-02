@@ -855,7 +855,7 @@ Programm und Datenverzeichnis liest der Befehl aus dem eingerichteten Dienst. Da
 | Agent dauerhaft offline | Dienst `BastionAgent` läuft? `C:\ProgramData\Bastion\agent.log` lesen |
 | Server startet nicht | `<data>\server.log` lesen |
 
-**Diagnosedaten:** **Verwaltung → Updates und Wartung → Diagnosedaten herunterladen** packt die Protokolle des Servers und der verbundenen Agents, Einstellungen, Zustand der Systeme und fehlgeschlagene Vorgänge in eine ZIP-Datei. Das geht ohne Internet, die Datei lässt sich auf einem USB-Stick mitnehmen. Passwörter, Schlüssel und Inhalte von Backups sind nicht dabei, Namen von Rechnern, Benutzern und Ordnern sowie IP-Adressen schon. Von Agents, die offline oder zu alt sind, fehlt das Protokoll, `agents/LIESMICH.txt` in der ZIP-Datei nennt sie.
+**Diagnosedaten:** **Verwaltung → Updates und Wartung → Diagnosedaten herunterladen** packt die Protokolle des Servers und der verbundenen Agents, Einstellungen, Zustand der Systeme und fehlgeschlagene Vorgänge in eine ZIP-Datei. Das geht ohne Internet, die Datei lässt sich auf einem USB-Stick mitnehmen. Passwörter, Schlüssel und Inhalte von Backups sind nicht dabei. Benutzer heißen darin `Benutzer-1`, `Benutzer-2` und so weiter, in allen Dateien gleich, auch in E-Mail-Adressen und Pfaden wie `C:\Users\…`. Namen von Rechnern, VMs und Ordnern sowie IP-Adressen sind enthalten. Von Agents, die offline oder zu alt sind, fehlt das Protokoll, `agents/LIESMICH.txt` in der ZIP-Datei nennt sie.
 
 Protokolle von Hand:
 - Server: `<data>\server.log`

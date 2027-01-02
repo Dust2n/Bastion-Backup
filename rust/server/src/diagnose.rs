@@ -1,7 +1,8 @@
 //! Diagnosedaten als ZIP: alles, was bei der Fehlersuche hilft, wenn niemand
 //! von außen auf den Server kommt. Geheimnisse und Inhalte von Sicherungen
-//! sind nie dabei.
+//! sind nie dabei, Benutzernamen nur als Platzhalter.
 
+use crate::anonym::Names;
 use crate::auth::User;
 use crate::db::now;
 use crate::http::{App, Reply, Req, download};
@@ -43,8 +44,13 @@ agents/             Protokolle der verbundenen Agents (je das letzte Megabyte)
 agents/LIESMICH.txt welche Agents fehlen und warum
 
 Nicht enthalten: Passwörter, Schlüssel, Zugangscodes und Inhalte von Backups.
-Enthalten sind aber Namen von Rechnern, Benutzern und Ordnern sowie
-IP-Adressen. Die Datei deshalb nur an Personen geben, die das sehen dürfen.
+Benutzer heißen Benutzer-1, Benutzer-2 und so weiter, in allen Dateien gleich.
+Das gilt auch für E-Mail-Adressen und die Ordner der Benutzer. Eingebaute
+Konten wie admin und root bleiben. Wer dahinter steckt, steht hier nirgends.
+
+Enthalten sind Namen von Rechnern, VMs, Aufträgen und Ordnern sowie
+IP-Adressen. Auch darin kann ein Personenname stecken. Die Datei deshalb nur
+an Personen geben, die das sehen dürfen.
 ";
 
 /// Was ein Programm ausgibt. Hängt es, ist nach zehn Sekunden Schluss.
@@ -138,7 +144,7 @@ fn systems(s: &Server) -> Result<Value> {
 }
 
 /// Protokolle einzelner Vorgänge: Dateiname und Inhalt.
-fn job_logs(s: &Server) -> Result<Vec<(String, String)>> {
+fn job_logs(s: &Server, names: &mut Names) -> Result<Vec<(String, String)>> {
     let sql = format!(
         "SELECT j.id,j.type,j.status,{HOST},j.created,j.started,j.finished,COALESCE(j.message,''),j.params,j.log
          FROM jobs j LEFT JOIN agents a ON a.id=j.agent_id
@@ -151,6 +157,7 @@ fn job_logs(s: &Server) -> Result<Vec<(String, String)>> {
         let (id, kind, status) = (r.get::<_, i64>(0)?, text(1)?, text(2)?);
         let mut params: Value = serde_json::from_str(&text(8)?).unwrap_or_default();
         clean(&mut params);
+        names.value(&mut params);
         let body = format!(
             "Vorgang {id}: {kind}, {status}\nSystem: {}\nAngelegt: {}  Begonnen: {}  Beendet: {}\nMeldung: {}\nAngaben: {params}\n\n{}",
             text(3)?,
@@ -169,19 +176,39 @@ fn plain(name: &str) -> String {
     name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect()
 }
 
-struct Zip<'a>(ZipWriter<StreamWriter<&'a mut dyn Write>>);
+/// Alle Benutzer, die der Server kennt.
+fn names(s: &Server) -> Result<Names> {
+    let mut out = Names::default();
+    let sql = "SELECT name FROM users UNION SELECT user FROM audit UNION SELECT created_by FROM jobs UNION SELECT user FROM restores
+        UNION SELECT user FROM deletion_requests UNION SELECT decided_by FROM deletion_requests UNION SELECT username FROM credentials
+        UNION SELECT username FROM storages UNION SELECT username FROM acronis_sources
+        UNION SELECT json_extract(remote,'$.user') FROM agents WHERE json_valid(remote)
+        UNION SELECT json_extract(params,'$.share_user') FROM jobs WHERE json_valid(params) UNION SELECT value FROM settings WHERE key='smtp_user'";
+    for name in s.db.column::<Option<String>>(sql, [])?.into_iter().flatten() {
+        out.add(&name);
+    }
+    Ok(out)
+}
+
+struct Zip<'a>(ZipWriter<StreamWriter<&'a mut dyn Write>>, Names);
 
 impl Zip<'_> {
-    fn add(&mut self, name: &str, data: &[u8]) -> Result<()> {
+    fn add(&mut self, name: &str, text: &str) -> Result<()> {
+        let (name, text) = (self.1.text(name), self.1.text(text));
+        self.put(&name, &text)
+    }
+
+    fn put(&mut self, name: &str, text: &str) -> Result<()> {
         self.0.start_file(name, SimpleFileOptions::default())?;
-        Ok(self.0.write_all(data)?)
+        Ok(self.0.write_all(text.as_bytes())?)
     }
 
     /// Geht ein Teil nicht, steht der Grund in der Datei. Der Rest hilft trotzdem.
     fn json(&mut self, name: &str, v: Result<Value>) -> Result<()> {
         let mut v = v.unwrap_or_else(|e| json!({"error": format!("{e:#}")}));
         clean(&mut v);
-        self.add(name, &serde_json::to_vec_pretty(&v)?)
+        self.1.value(&mut v);
+        self.put(name, &serde_json::to_string_pretty(&v)?)
     }
 }
 
@@ -201,22 +228,28 @@ fn agents(s: &App, z: &mut Zip) -> Result<()> {
         let ids: Vec<&str> = some.iter().map(|a| &*a.0).collect();
         for ((id, name, _), log) in some.iter().zip(explore::logs(s, &ids)) {
             match log {
-                Ok(text) => z.add(&format!("agents/{}-{}.log", plain(name), id.get(..8).unwrap_or(id)), text.as_bytes())?,
+                Ok(text) => z.add(&format!("agents/{}-{}.log", plain(name), id.get(..8).unwrap_or(id)), &text)?,
                 Err(why) => _ = writeln!(note, "{name}: {why}"),
             }
         }
     }
-    z.add("agents/LIESMICH.txt", note.as_bytes())
+    z.add("agents/LIESMICH.txt", &note)
 }
 
 fn pack(s: &App, w: &mut dyn Write) -> Result<()> {
-    let mut z = Zip(ZipWriter::new_stream(w));
-    z.add("LIESMICH.txt", README.as_bytes())?;
-    z.add("server.txt", system(s).as_bytes())?;
-    z.add("server.log", &tail(&s.dir.join("server.log"), SERVER_LOG).unwrap_or_else(|e| format!("{e:#}").into_bytes()))?;
+    // Ohne die Namen ließen sie sich nicht ersetzen, dann lieber keine Datei
+    let mut z = Zip(ZipWriter::new_stream(w), names(s).context("Benutzernamen")?);
+    z.put("LIESMICH.txt", README)?;
+    let log = tail(&s.dir.join("server.log"), SERVER_LOG);
+    let log = log.map_or_else(|e| format!("{e:#}"), |b| String::from_utf8_lossy(&b).into_owned());
     let journal = ["-u", "bastion-server", "--since", "-7d", "-n", "20000", "--no-pager", "-o", "short-iso"];
-    z.add("journal.txt", output("journalctl", &journal).as_bytes())?;
-    z.add("kernel.txt", output("journalctl", &["-k", "-p", "warning", "-n", "2000", "--no-pager", "-o", "short-iso"]).as_bytes())?;
+    let journal = output("journalctl", &journal);
+    z.1.learn(&log);
+    z.1.learn(&journal);
+    z.add("server.txt", &system(s))?;
+    z.add("server.log", &log)?;
+    z.add("journal.txt", &journal)?;
+    z.add("kernel.txt", &output("journalctl", &["-k", "-p", "warning", "-n", "2000", "--no-pager", "-o", "short-iso"]))?;
     z.json("einstellungen.json", Ok(admin::settings_list(s)))?;
     z.json("systeme.json", systems(s))?;
     z.json("plaene.json", plans::overview(s))?;
@@ -226,9 +259,9 @@ fn pack(s: &App, w: &mut dyn Write) -> Result<()> {
     z.json("audit.json", audit(s))?;
     let samples = json!(*lock(&s.metrics));
     z.json("messwerte.json", Ok(samples))?;
-    match job_logs(s) {
-        Ok(all) => all.iter().try_for_each(|(name, text)| z.add(name, text.as_bytes()))?,
-        Err(e) => z.add("vorgaenge/fehler.txt", format!("{e:#}").as_bytes())?,
+    match job_logs(s, &mut z.1) {
+        Ok(all) => all.iter().try_for_each(|(name, text)| z.add(name, text))?,
+        Err(e) => z.add("vorgaenge/fehler.txt", &format!("{e:#}"))?,
     }
     agents(s, &mut z)?;
     z.0.finish()?;

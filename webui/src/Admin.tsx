@@ -1262,8 +1262,9 @@ function Maintenance() {
         <p>
           Protokolle des Servers und der verbundenen Agenten, Einstellungen und
           fehlgeschlagene Vorgänge als ZIP-Datei. Passwörter und Inhalte von
-          Backups sind nicht dabei, Namen von Systemen, Benutzern und Ordnern
-          sowie IP-Adressen schon.
+          Backups sind nicht dabei, Benutzernamen sind durch Platzhalter
+          ersetzt. Namen von Systemen und Ordnern sowie IP-Adressen sind
+          enthalten.
         </p>
         {server && (
           <div className="actions left">

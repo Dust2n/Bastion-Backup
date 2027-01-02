@@ -5,6 +5,7 @@ mod logfile;
 
 mod admin;
 mod agents;
+mod anonym;
 mod auth;
 mod boottest;
 mod certificate;
