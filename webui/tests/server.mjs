@@ -44,6 +44,7 @@ const snapshot = {
   hostname: "linux1",
   time: old,
   bytes: 5e9,
+  new_bytes: 2e9,
   kind: "image",
   plan_name: "Nachts",
 };
@@ -602,6 +603,36 @@ describe("Servermodus mit nachgebildeter API", { concurrency: 4 }, () => {
     source: "ntp.ubuntu.com",
     standard: "ntp.ubuntu.com",
   };
+  flow(
+    "Backups zeigen den belegten Platz, die Details auch das Original",
+    "admin",
+    async ({ p, page }) => {
+      await page("Backups");
+      const rows = p.locator(".list tbody tr");
+      await rows.filter({ hasText: "VM-A" }).getByText("13,4 GB").waitFor();
+      assert.equal(await p.getByText("628 GB").count(), 0);
+      await p.getByRole("button", { name: "Größe" }).click();
+      assert.match(await rows.first().innerText(), /VM-A/);
+      await rows.getByRole("button", { name: "VM-A", exact: true }).click();
+      const facts = p.locator("dialog");
+      await facts.getByText("Größe der Platten").waitFor();
+      assert.match(await facts.innerText(), /13,4 GB[^]*628 GB/);
+    },
+    {
+      snapshots: [
+        { ...snapshot, bytes: 900e9 },
+        {
+          ...snapshot,
+          id: "s2",
+          kind: "vm",
+          vms: ["VM-A"],
+          volume: "VM-A",
+          bytes: 628458782720,
+          new_bytes: 13445232678,
+        },
+      ],
+    },
+  );
   flow(
     "Zeitzone, NTP-Server und Uhrzeit einstellen",
     "super",

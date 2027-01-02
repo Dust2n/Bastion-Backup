@@ -214,6 +214,7 @@ export function demo(): Data {
     hostname: saved(i).hostname,
     time: t - 480 - i * 320 - behind(i % 182),
     bytes: 120e9 + i * 1e8,
+    new_bytes: i < 1066 ? 2e9 + (i % 40) * 1e8 : 60e9 + i * 1e7,
     kind: "image",
     plan_id: 1,
     plan_name: "Nacht-Backup",

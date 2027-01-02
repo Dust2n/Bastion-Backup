@@ -179,7 +179,11 @@ export type Snapshot = {
   agent_id: string;
   hostname: string;
   time: number;
+  // Alle Dateien oder Platten, unkomprimiert
   bytes: number;
+  // Was dafür neu auf das Speicherziel kam. Fehlt, wenn ein Backup mehrere VMs
+  // enthält und nur eine davon gemeint ist
+  new_bytes?: number;
   plan_id?: number;
   plan_name: string;
   storage_id?: number;

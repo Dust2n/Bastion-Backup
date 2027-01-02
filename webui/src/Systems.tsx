@@ -820,8 +820,9 @@ export function SystemDetails({ agent }: { agent: Agent }) {
           <li key={s.id}>
             <span>{date(s.time)}</span>
             <small>
-              {size(s.bytes)}
-              {s.note && " · " + s.note}
+              {[s.new_bytes !== undefined && size(s.new_bytes), s.note]
+                .filter(Boolean)
+                .join(" · ")}
             </small>
             {can("files") && (
               <button

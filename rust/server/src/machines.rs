@@ -227,6 +227,8 @@ pub struct VmBackup {
     plan_name: String,
     consistency: String,
     size: i64,
+    /// Nur bei einer einzigen VM im Backup, der Agent zählt alle zusammen.
+    new_bytes: Option<i64>,
     keep: bool,
     note: String,
     #[serde(skip)]
@@ -259,6 +261,7 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
             note: r.get(8)?,
             consistency: String::new(),
             size: 0,
+            new_bytes: None,
             name: String::new(),
         };
         Ok((r.get::<_, String>(0)?, b, r.get::<_, String>(6)?))
@@ -266,13 +269,20 @@ pub fn vm_backups(s: &Server, agent: &str) -> Result<HashMap<(String, String), V
     let mut out: HashMap<_, Vec<_>> = HashMap::new();
     for (host, b, data) in rows {
         let Ok(d) = serde_json::from_str::<Data>(&data) else { continue };
+        let alone = d.volumes.len() == 1;
         for v in d.volumes.into_iter().filter(|v| v.fs == "hyperv" && !v.root.is_empty()) {
             let consistency = v.snapshot.trim_start_matches("hyperv-").to_owned();
             let home = homes.of(host.clone(), &v.root);
             if !agent.is_empty() && home != agent {
                 continue;
             }
-            out.entry((home, v.root)).or_default().push(VmBackup { consistency, size: v.size, name: v.key, ..b.clone() });
+            out.entry((home, v.root)).or_default().push(VmBackup {
+                consistency,
+                size: v.size,
+                new_bytes: alone.then_some(v.new_bytes),
+                name: v.key,
+                ..b.clone()
+            });
         }
     }
     Ok(out)
