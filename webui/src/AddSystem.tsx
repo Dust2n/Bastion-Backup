@@ -126,9 +126,11 @@ function Remote({
       <Field
         label="Hostname oder IP-Adresse"
         hint={
-          host
-            ? "Bei einem Cluster alle Hosts, mit Komma getrennt"
-            : "Mehrere mit Komma trennen"
+          role === "hyperv"
+            ? "Bei einem Cluster genügt sein Name"
+            : host
+              ? "Bei einem Cluster alle Hosts, mit Komma getrennt"
+              : "Mehrere mit Komma trennen"
         }
       >
         <input name="host" required maxLength={3000} autoComplete="off" />

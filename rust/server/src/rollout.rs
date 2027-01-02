@@ -2,7 +2,7 @@
 
 use crate::auth::{User, code, sha};
 use crate::db::now;
-use crate::http::{App, Code, Reply, Req, fail, json, ok};
+use crate::http::{App, Code, Fail, Reply, Req, fail, json, ok};
 use crate::jobs::local;
 use crate::ssh::{Ssh, quote};
 use crate::state::{Binary, Server, lock};
@@ -252,26 +252,51 @@ pub fn connect(s: &App, r: &Req, u: &User) -> Reply {
     if let Some(h) = hosts.iter().find(|h| !h.agent_id.is_empty()) {
         return fail(400, format!("{} ist schon angebunden", h.name));
     }
-    if windows && !q.unverified {
-        let open = parallel(16, targets.clone(), |t| (!winrm::trusted(&t) && probe(&t, 5985)).then_some(t));
-        if let Some(t) = open.into_iter().flatten().next() {
-            return fail(
-                409,
-                format!("{t} weist sich nicht mit einem Zertifikat aus, dem dieser Server vertraut (WinRM über HTTPS, Port 5986)"),
-            );
-        }
-    }
     let c = Credential { windows, user: q.user.trim().to_owned(), secret: q.password };
     let how = if windows { "winrm" } else { "ssh" };
     let ask = Request { method: how.into(), role: q.role, ..Request::default() };
-    let wrong = parallel(16, targets.clone(), |t| {
-        let k = Check::run(s, t, &ask, &c);
-        let bad = k.steps.iter().filter(|x| x["ok"] == false).map(|x| x["detail"].as_str().unwrap_or(""));
-        (!k.ok).then(|| format!("{}: {}", k.target, bad.collect::<Vec<_>>().join(" · ")))
-    });
-    let wrong: Vec<_> = wrong.into_iter().flatten().collect();
-    if !wrong.is_empty() {
-        return fail(400, wrong.join("\n"));
+    let examine = |list: &[String]| -> Result<Vec<Check>, Fail> {
+        if windows && !q.unverified {
+            let open = parallel(16, list.to_vec(), |t| (!winrm::trusted(&t) && probe(&t, 5985)).then_some(t));
+            if let Some(t) = open.into_iter().flatten().next() {
+                return fail(
+                    409,
+                    format!("{t} weist sich nicht mit einem Zertifikat aus, dem dieser Server vertraut (WinRM über HTTPS, Port 5986)"),
+                );
+            }
+        }
+        let all = parallel(16, list.to_vec(), |t| Check::run(s, t, &ask, &c));
+        let wrong = all.iter().filter(|k| !k.ok).map(|k| {
+            let bad = k.steps.iter().filter(|x| x["ok"] == false).map(|x| x["detail"].as_str().unwrap_or(""));
+            format!("{}: {}", k.target, bad.collect::<Vec<_>>().join(" · "))
+        });
+        let wrong = wrong.collect::<Vec<_>>();
+        if wrong.is_empty() { Ok(all) } else { fail(400, wrong.join("\n")) }
+    };
+    let first = examine(&targets)?;
+    if first.iter().any(|k| !k.nodes.is_empty()) {
+        // Statt des Clusters kommen seine Hosts an die Reihe, jeder mit eigener
+        // Prüfung. Angebundene bleiben, wie sie sind.
+        targets = first.iter().filter(|k| k.nodes.is_empty()).map(|k| k.target.clone()).collect();
+        let mut nodes: Vec<Vec<String>> = vec![];
+        for n in first.into_iter().flat_map(|k| k.nodes) {
+            if !targets.iter().chain(nodes.iter().map(|x| &x[0])).any(|t| short(t) == short(&n[0])) {
+                nodes.push(n);
+            }
+        }
+        let mut hosts: Vec<_> = nodes.iter().map(|n| Host { name: n[0].clone(), ip: n[0].clone(), ..Host::default() }).collect();
+        s.mark_known(&mut hosts)?;
+        nodes = nodes.into_iter().zip(hosts).filter(|x| x.1.agent_id.is_empty()).map(|x| x.0).collect();
+        // Kennt dieser Server die Namen nicht, geht es über die Adressen
+        let open = |t: &String| probe(t, 5985) || probe(t, 5986);
+        let nodes = parallel(16, nodes, |n| n.iter().find(|t| open(t)).unwrap_or(&n[0]).clone());
+        if !nodes.is_empty() {
+            examine(&nodes)?;
+        }
+        targets.extend(nodes);
+        if targets.is_empty() {
+            return fail(400, "Alle Hosts dieses Clusters sind schon angebunden");
+        }
     }
     let sql = "INSERT INTO rollouts(target,method,cred_id,plan_id,grp,status,created,updated) VALUES(?,?,0,0,'','queued',?,?)";
     let ids = targets.iter().map(|t| s.db.insert(sql, (t, how, now(), now()))).collect::<rusqlite::Result<Vec<_>>>()?;
@@ -515,6 +540,40 @@ fn push_ssh(s: &App, target: &str, c: &Credential, token: &str, step: &dyn Fn(&s
 
 // ---------- Prüfung vorab ----------
 
+/// Name ohne Domäne, zum Vergleichen. Eine Adresse bleibt ganz.
+fn short(name: &str) -> String {
+    let name = name.to_lowercase();
+    if name.parse::<IpAddr>().is_ok() { name } else { name.split('.').next().unwrap_or("").to_owned() }
+}
+
+/// Die Angaben eines Windows-Clusters. Sie stehen auf jedem Host in der
+/// Registry, ein PowerShell-Modul dafür ist nicht immer da.
+const CLUSTER: &str = r#"
+$c = Get-ItemProperty HKLM:\Cluster -ErrorAction SilentlyContinue
+if ($c) {
+  "cluster=$($c.ClusterName)"
+  'domain=' + (Get-WmiObject Win32_ComputerSystem).Domain
+  'ips=' + (@(Get-ChildItem HKLM:\Cluster\Resources | ForEach-Object { (Get-ItemProperty "$($_.PSPath)\Parameters" -ErrorAction SilentlyContinue).Address }) -join ' ')
+  $i = @(Get-ChildItem HKLM:\Cluster\NetworkInterfaces | ForEach-Object { Get-ItemProperty $_.PSPath })
+  'nodes=' + (@(Get-ChildItem HKLM:\Cluster\Nodes | ForEach-Object { $n = $_.PSChildName; (@((Get-ItemProperty $_.PSPath).NodeName) + @($i | Where-Object { $_.Node -eq $n } | ForEach-Object { $_.Address })) -join ' ' }) -join ';')
+}"#;
+
+/// Die Hosts des Clusters, wenn `target` seine Adresse ist. `ips` ist, wohin
+/// der Name führt.
+fn cluster_nodes(target: &str, ips: &[String], get: impl Fn(&str) -> String) -> Vec<Vec<String>> {
+    let (name, own, domain) = (get("cluster"), get("ips"), get("domain"));
+    let its = |ip: &str| own.split(' ').any(|x| !x.is_empty() && x == ip);
+    if name.is_empty() || !(short(target) == name.to_lowercase() || its(target) || ips.iter().any(|ip| its(ip))) {
+        return vec![];
+    }
+    let node = |n: &str| {
+        let (name, rest) = n.split_once(' ').unwrap_or((n, ""));
+        let full = (!domain.is_empty()).then(|| format!("{name}.{domain}"));
+        full.into_iter().chain([name.to_owned()]).chain(rest.split(' ').filter(|x| !x.is_empty()).map(str::to_owned)).collect()
+    };
+    get("nodes").split(';').filter(|n| !n.trim().is_empty()).map(|n| node(n.trim())).collect()
+}
+
 #[derive(Serialize)]
 struct Check {
     target: String,
@@ -523,11 +582,15 @@ struct Check {
     #[serde(skip_serializing_if = "String::is_empty")]
     agent_id: String,
     steps: Vec<serde_json::Value>,
+    /// Hosts des Clusters, wenn die Adresse ihm gehört und keinem davon: je
+    /// Host die möglichen Adressen, die beste zuerst.
+    #[serde(skip)]
+    nodes: Vec<Vec<String>>,
 }
 
 impl Check {
     fn run(s: &App, target: String, q: &Request, c: &Credential) -> Self {
-        let mut k = Self { target, method: String::new(), ok: true, agent_id: String::new(), steps: vec![] };
+        let mut k = Self { target, method: String::new(), ok: true, agent_id: String::new(), steps: vec![], nodes: vec![] };
         if let Err((name, e)) = examine(s, &mut k, q, c) {
             k.bad(name, e);
         }
@@ -652,9 +715,10 @@ if ($dns) {{
     if (-not $a.AsyncWaitHandle.WaitOne(5000)) {{ 'server=timeout' }} else {{ $t.EndConnect($a); 'server=ok' }}
     $t.Close()
   }} catch {{ 'server=' + $_.Exception.InnerException.Message }}
-}}",
+}}{}",
         ps(&host),
-        port.parse::<u16>().unwrap_or(443)
+        port.parse::<u16>().unwrap_or(443),
+        if hyperv { CLUSTER } else { "" }
     );
     let r = w.powershell(&script)?;
     k.good("Anmeldung (WinRM)", "Befehle können ausgeführt werden");
@@ -670,6 +734,12 @@ if ($dns) {{
         "Running" => k.good("Hyper-V", "Rolle installiert, Verwaltungsdienst läuft"),
         "none" | "" => k.bad("Hyper-V", "Rolle nicht installiert (Dienst vmms fehlt)"),
         x => k.bad("Hyper-V", format!("Rolle installiert, aber der Verwaltungsdienst vmms läuft nicht ({x})")),
+    }
+    let ips: Vec<_> = (&*k.target, 0).to_socket_addrs().into_iter().flatten().map(|a| a.ip().to_string()).collect();
+    k.nodes = cluster_nodes(&k.target, &ips, |key| get(key).to_owned());
+    if !k.nodes.is_empty() {
+        let names: Vec<_> = k.nodes.iter().map(|n| &*n[0]).collect();
+        k.good("Cluster", format!("{}: {}", get("cluster"), names.join(", ")));
     }
     reach(s, k, get("server"));
     Ok(())
@@ -724,6 +794,29 @@ mod tests {
         for bad in ["192.0.2.0", "192.0.2.0/19", "192.0.2.0/33", "2001:db8::/64", ""] {
             assert!(network(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn finds_cluster_nodes() {
+        let get = |key: &str| {
+            let v = match key {
+                "cluster" => "HVCL",
+                "domain" => "lab.test",
+                "ips" => "192.0.2.20  192.0.2.30",
+                "nodes" => "HV01 198.51.100.1 192.0.2.21;HV02",
+                _ => "",
+            };
+            v.to_owned()
+        };
+        let want = [vec!["HV01.lab.test", "HV01", "198.51.100.1", "192.0.2.21"], vec!["HV02.lab.test", "HV02"]];
+        for t in ["hvcl.lab.test", "HVCL", "192.0.2.20", "192.0.2.30"] {
+            assert_eq!(cluster_nodes(t, &[], get), want, "{t}");
+        }
+        assert_eq!(cluster_nodes("alias.lab.test", &["192.0.2.20".into()], get), want);
+        // Ein Host selbst bleibt allein, auch wenn er gerade den Cluster führt
+        assert!(cluster_nodes("hv01.lab.test", &["192.0.2.21".into()], get).is_empty());
+        assert!(cluster_nodes("hvcl", &[], |_| String::new()).is_empty());
+        assert_eq!((short("HV01.lab.test"), short("192.0.2.1")), ("hv01".into(), "192.0.2.1".into()));
     }
 
     #[test]

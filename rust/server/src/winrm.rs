@@ -177,6 +177,7 @@ impl WinRm {
 
     fn send(&mut self, xml: &str) -> Result<String> {
         ensure!(Instant::now() < self.deadline, "Zeitüberschreitung bei der Ausführung");
+        let mut name = None;
         let mut a = if self.signed_in {
             let (kind, body) = Self::pack(self.session.as_mut(), xml);
             self.exchange(None, &kind, &body)?
@@ -184,6 +185,7 @@ impl WinRm {
             let first = ntlm::negotiate();
             let a = self.exchange(Some(&first), "application/soap+xml;charset=UTF-8", b"")?;
             let c = a.challenge.with_context(|| format!("Der Rechner bietet keine Anmeldung mit NTLM an (HTTP {})", a.status))?;
+            name = ntlm::computer(&c);
             let (third, mut session) = ntlm::authenticate(&first, &c, &self.user, &self.password)?;
             let secure = self.scheme == "https";
             let (kind, body) = Self::pack(if secure { None } else { Some(&mut session) }, xml);
@@ -193,7 +195,8 @@ impl WinRm {
             a
         };
         if a.status == 401 {
-            bail!("401: Benutzername oder Passwort falsch bzw. keine WinRM-Berechtigung");
+            let name = name.unwrap_or_else(|| self.host.clone());
+            bail!("{name} lehnt das Konto „{}“ ab. Name oder Passwort stimmt nicht, oder es darf WinRM nicht benutzen", self.user);
         }
         let status = a.status;
         a.challenge = None;

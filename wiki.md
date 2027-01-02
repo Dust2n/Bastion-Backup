@@ -162,7 +162,7 @@ Systeme bindet ein Administrator unter **Systeme → System hinzufügen** an.
 ### Ein System hinzufügen
 
 1. **Systeme → System hinzufügen** öffnen und Windows, Linux, Proxmox, Hyper-V oder VMware ESXi wählen.
-2. Adresse, Benutzer und Passwort eingeben und **Verbinden**. Mehrere Rechner mit denselben Zugangsdaten, etwa alle Hosts eines Clusters, mit Komma trennen.
+2. Adresse, Benutzer und Passwort eingeben und **Verbinden**. Mehrere Rechner mit denselben Zugangsdaten mit Komma trennen. Bei einem Hyper-V-Cluster genügt sein Name: Bastion bindet alle Hosts darin an, die es noch nicht kennt. Bei Proxmox alle Hosts angeben.
 3. Den Rest macht der Server: Er prüft Anmeldung, Rechte und den Rückweg zum Server, installiert den Agent und wartet, bis er sich meldet. Passt etwas nicht, ändert er auf keinem der Rechner etwas und nennt den Grund. Das Passwort wird nicht gespeichert.
 
 Auf [VMware ESXi](docs/VMWARE.md) wird nichts installiert, der Server verbindet sich selbst.

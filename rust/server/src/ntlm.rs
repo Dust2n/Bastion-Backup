@@ -116,6 +116,32 @@ pub fn negotiate() -> Vec<u8> {
     [b"NTLMSSP\0".as_slice(), &1u32.to_le_bytes(), &FLAGS.to_le_bytes(), &[0; 16], &VERSION].concat()
 }
 
+/// Was der Rechner in seiner Antwort über sich angibt: Kennung und Wert.
+fn target_info(challenge: &[u8]) -> Option<Vec<(u16, &[u8])>> {
+    let u16_at = |b: &[u8], i: usize| Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?));
+    if !challenge.starts_with(b"NTLMSSP\0\x02\0\0\0") {
+        return None;
+    }
+    let at = u32::from_le_bytes(challenge.get(44..48)?.try_into().ok()?) as usize;
+    let info = challenge.get(at..)?.get(..u16_at(challenge, 40)?.into())?;
+    let (mut out, mut i) = (vec![], 0);
+    while let Some(id) = u16_at(info, i).filter(|id| *id != 0) {
+        let n = usize::from(u16_at(info, i + 2)?);
+        out.push((id, info.get(i + 4..i + 4 + n)?));
+        i += 4 + n;
+    }
+    Some(out)
+}
+
+/// Name des Rechners, der geantwortet hat. Hinter dem Namen eines Clusters
+/// steckt immer einer seiner Hosts. Geprüft ist die Angabe nicht.
+pub fn computer(challenge: &[u8]) -> Option<String> {
+    let info = target_info(challenge)?;
+    let name = [3, 1].into_iter().find_map(|id| info.iter().find(|f| f.0 == id && !f.1.is_empty()))?.1;
+    let name: Vec<_> = name.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    String::from_utf16(&name).ok().filter(|n| n.len() < 256 && n.chars().all(|c| c.is_alphanumeric() || "-._".contains(c)))
+}
+
 /// Antwort auf die Aufgabe des Rechners und die Schlüssel der Sitzung.
 pub fn authenticate(first: &[u8], challenge: &[u8], user: &str, password: &str) -> Result<(Vec<u8>, Session)> {
     answer(first, challenge, user, password, random()?, random()?)
@@ -123,28 +149,22 @@ pub fn authenticate(first: &[u8], challenge: &[u8], user: &str, password: &str) 
 
 fn answer(first: &[u8], challenge: &[u8], user: &str, password: &str, nonce: [u8; 8], exported: [u8; 16]) -> Result<(Vec<u8>, Session)> {
     let broken = "Antwort des Rechners auf die Anmeldung ist unverständlich";
-    let u16_at = |i: usize| Some(usize::from(u16::from_le_bytes(challenge.get(i..i + 2)?.try_into().ok()?)));
-    ensure!(challenge.starts_with(b"NTLMSSP\0\x02\0\0\0") && challenge.len() >= 48, broken);
+    let info = target_info(challenge).context(broken)?;
     let flags = u32::from_le_bytes(challenge[20..24].try_into()?) & FLAGS;
     // Ohne diese ließe sich nichts verschlüsseln
     ensure!(flags & 0x6008_0030 == 0x6008_0030, "Der Rechner bietet keine sichere NTLM-Sitzung an");
-    let (len, at) = (u16_at(40).context(broken)?, u32::from_le_bytes(challenge[44..48].try_into()?) as usize);
-    let info = challenge.get(at..at + len).context(broken)?;
 
     // Zieldaten übernehmen und ankündigen, dass die Nachrichten geschützt sind
-    let (mut target, mut time, mut i) = (vec![], None, 0);
-    while let Some(head) = info.get(i..i + 4) {
-        let (id, n) = (u16::from_le_bytes([head[0], head[1]]), usize::from(u16::from_le_bytes([head[2], head[3]])));
-        let value = info.get(i + 4..i + 4 + n).context(broken)?;
-        match id {
-            0 => break,
-            6 => {}
-            _ => target.extend_from_slice(&info[i..i + 4 + n]),
+    let (mut target, mut time) = (vec![], None);
+    for (id, value) in info {
+        if id != 6 {
+            target.extend(id.to_le_bytes());
+            target.extend((value.len() as u16).to_le_bytes());
+            target.extend_from_slice(value);
         }
         if id == 7 {
             time = value.try_into().ok();
         }
-        i += 4 + n;
     }
     target.extend_from_slice(&[6, 0, 4, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
     let time: [u8; 8] = match time {
@@ -201,6 +221,25 @@ mod tests {
         let (mac, data) = Session::new(&[0x55; 16]).seal(&wide("Plaintext"));
         assert_eq!(hex(&data), "54e50165bf1936dc996020c1811b0f06fb5f");
         assert_eq!(hex(&mac), "010000007fb38ec5c55d497600000000");
+    }
+
+    #[test]
+    fn names_the_computer() {
+        let challenge = |fields: &[(u16, &str)]| {
+            let info: Vec<u8> = fields
+                .iter()
+                .flat_map(|(id, v)| [&id.to_le_bytes()[..], &(wide(v).len() as u16).to_le_bytes(), &wide(v)].concat())
+                .collect();
+            let mut c = [b"NTLMSSP\0\x02\0\0\0".as_slice(), &[0; 36]].concat();
+            c[40..42].copy_from_slice(&(info.len() as u16 + 4).to_le_bytes());
+            c[44] = 48;
+            [c, info, vec![0; 4]].concat()
+        };
+        assert_eq!(computer(&challenge(&[(2, "LAB"), (1, "HV03"), (3, "hv03.lab.test")])).as_deref(), Some("hv03.lab.test"));
+        assert_eq!(computer(&challenge(&[(1, "HV03")])).as_deref(), Some("HV03"));
+        for bad in [challenge(&[]), challenge(&[(1, "a b\n")]), vec![], challenge(&[(1, "HV03")])[..52].to_vec()] {
+            assert_eq!(computer(&bad), None);
+        }
     }
 
     #[test]
